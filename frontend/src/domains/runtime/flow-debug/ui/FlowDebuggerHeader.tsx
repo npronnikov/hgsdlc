@@ -12,7 +12,6 @@
 
 import { Alert, Button, Dropdown, Space, Tooltip, type MenuProps } from 'antd';
 import {
-  AppstoreOutlined,
   CloudUploadOutlined,
   DownOutlined,
   HolderOutlined,
@@ -25,10 +24,8 @@ import {
 import { useTranslation } from 'react-i18next';
 import { RouterButton, TESTIDS } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
-import { buildPanelsDropdownMenu } from '@domains/runtime/lib';
 
 import type { FlowDebugLaunchBlock } from '../hooks/useFlowDebugger';
-import { DEBUG_VIEW_PANELS } from '../lib/flowDebuggerFormat';
 
 export interface FlowDebuggerHeaderProps {
   selectedProjectId: string | null;
@@ -53,14 +50,12 @@ export interface FlowDebuggerHeaderProps {
   launchBlockReason: FlowDebugLaunchBlock | null;
   publishLabel: string;
   releaseLabel: string;
-  visiblePanels: string[];
   onOpenRunDraft: () => void;
   onStopRun: () => void;
   onPublishDraft: (opts: { release: boolean }) => void;
   onRetryRun: () => void;
   onRecoverRun: () => void;
   onOpenContinuation: () => void;
-  onTogglePanel: (key: string) => void;
 }
 
 export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element {
@@ -70,18 +65,10 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
     debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
     runIsActive, runCompleted, runFailed, runCrashed, canContinueFromNode,
     starting, stopping, recovering, publishing, hasPublicationRequest, launchBlocked,
-    launchBlockReason, publishLabel, releaseLabel, visiblePanels,
+    launchBlockReason, publishLabel, releaseLabel,
     onOpenRunDraft, onStopRun, onPublishDraft, onOpenContinuation, onRetryRun, onRecoverRun,
-    onTogglePanel,
   } = props;
 
-  const viewsMenu = buildPanelsDropdownMenu({
-    panels: DEBUG_VIEW_PANELS,
-    visiblePanels,
-    t,
-    groupLabelKey: 'flowDebug.menuShowGroup',
-    onToggle: onTogglePanel,
-  });
   const runActions: MenuProps['items'] = [
     ...(hasDraft ? [{ key: 'start-new',
       icon: starting ? <LoadingOutlined spin /> : <PlayCircleOutlined />,
@@ -152,11 +139,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
               </RouterButton>
             </>
           )}
-          <Dropdown trigger={['click']} menu={viewsMenu}>
-            <Button type="text" icon={<AppstoreOutlined />}>
-              {t('flowDebug.btnViews')} <DownOutlined />
-            </Button>
-          </Dropdown>
+
         </Space>
       </div>
     </HeaderActionsPortal>

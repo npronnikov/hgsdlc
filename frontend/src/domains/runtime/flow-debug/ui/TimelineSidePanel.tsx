@@ -5,7 +5,7 @@
  */
 
 import { Button, Card, Typography } from 'antd';
-import { EyeInvisibleOutlined } from '@ant-design/icons';
+import { RightOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 import type { PolledNodeExecutionLike as NodeExecutionLike } from '@domains/runtime/run-detail';
@@ -38,10 +38,10 @@ export function TimelineSidePanel({
               className="flow-debugger-hide-btn"
               type="text"
               size="small"
-              icon={<EyeInvisibleOutlined />}
+              icon={<RightOutlined />}
               onClick={onHide}
-              title={t('flowDebug.hide')}
-              aria-label={t('flowDebug.ariaHideTimelinePanel')}
+              title={t('runConsole.collapse')}
+              aria-label={t('runConsole.ariaCollapsePanel', { panel: t('runConsole.executionTimeline') })}
             />
           </div>
         )}

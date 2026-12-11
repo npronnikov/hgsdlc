@@ -57,7 +57,7 @@ import {
   useRunProjects,
   useRunDetailActions,
 } from '../hooks';
-import { RunCollapsiblePanel } from './RunCollapsiblePanel';
+import { CollapsiblePanel } from '@domains/runtime/lib';
 import { RunModelResolutionNotice } from './RunModelResolutionNotice';
 
 const { Text } = Typography;
@@ -550,8 +550,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       </HeaderActionsPortal>
 
       <div className="flow-debugger-body run-console-debug-body">
-        <RunCollapsiblePanel
-          side="left" label={t('runConsole.panelRun')} collapsed={!isRunPanelVisible}
+        <CollapsiblePanel
+          testId={TESTIDS.run.panel('left')} side="left" label={t('runConsole.panelRun')} collapsed={!isRunPanelVisible}
           onExpand={() => showPanel('run')}
           className="flow-debugger-left-column run-console-debug-left-column"
         >
@@ -591,7 +591,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
               })}
             </div>
           </Card>
-        </RunCollapsiblePanel>
+        </CollapsiblePanel>
 
         <div
           ref={centerColumnRef}
@@ -707,8 +707,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             />
           )}
 
-          <RunCollapsiblePanel
-            side="bottom" railLabel={t('runConsole.infoShort')} label={t('runConsole.information')} collapsed={!isInfoPanelVisible}
+          <CollapsiblePanel
+            testId={TESTIDS.run.panel('bottom')} side="bottom" railLabel={t('runConsole.infoShort')} label={t('runConsole.information')} collapsed={!isInfoPanelVisible}
             onExpand={() => showPanel('info')} expandedRef={infoPanelRef}
             className={`flow-debugger-info-shell${hasResizableCenterPanels ? ' flow-debugger-info-shell--resizable' : ''}`}
           >
@@ -763,11 +763,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 onRunUpdated={handleRunUpdated}
               />
             </Card>
-          </RunCollapsiblePanel>
+          </CollapsiblePanel>
         </div>
 
-        <RunCollapsiblePanel
-          side="right" railLabel={t('runConsole.timelineShort')} label={t('runConsole.executionTimeline')} collapsed={!isTimelinePanelVisible}
+        <CollapsiblePanel
+          testId={TESTIDS.run.panel('right')} side="right" railLabel={t('runConsole.timelineShort')} label={t('runConsole.executionTimeline')} collapsed={!isTimelinePanelVisible}
           onExpand={() => showPanel('timeline')}
           className="flow-debugger-right-column run-console-debug-right-column"
         >
@@ -836,7 +836,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
               )}
             </div>
           </Card>
-        </RunCollapsiblePanel>
+        </CollapsiblePanel>
       </div>
     </div>
   );

@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DownOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
-import { TESTIDS } from '@shared/index';
 
-interface Props {
+export interface CollapsiblePanelProps {
+  as?: 'div' | 'aside';
   side: 'left' | 'right' | 'bottom';
   label: string;
-  railLabel?: string;
+  railLabel?: ReactNode;
+  testId?: string;
   collapsed: boolean;
   onExpand: () => void;
   className: string;
@@ -14,9 +15,9 @@ interface Props {
   children: ReactNode;
 }
 
-export function RunCollapsiblePanel({
-  side, label, railLabel, collapsed, onExpand, className, expandedRef, children,
-}: Props): JSX.Element {
+export function CollapsiblePanel({
+  as: Container = 'div', side, label, railLabel, testId, collapsed, onExpand, className, expandedRef, children,
+}: CollapsiblePanelProps): JSX.Element {
   const { t } = useTranslation();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = expandedRef ?? ownRef;
@@ -30,7 +31,7 @@ export function RunCollapsiblePanel({
   }, [collapsed, contentRef]);
 
   return (
-    <div data-testid={TESTIDS.run.panel(side)} className={`${className} run-console-collapsible run-console-collapsible--${side}${collapsed ? ' is-collapsed' : ''}`}>
+    <Container aria-label={Container === 'aside' ? label : undefined} data-testid={testId} className={`${className} run-console-collapsible run-console-collapsible--${side}${collapsed ? ' is-collapsed' : ''}`}>
       {collapsed && (
         <button
           ref={railRef}
@@ -46,6 +47,6 @@ export function RunCollapsiblePanel({
       <div ref={contentRef} className="run-console-panel-content" hidden={collapsed} tabIndex={-1}>
         {children}
       </div>
-    </div>
+    </Container>
   );
 }

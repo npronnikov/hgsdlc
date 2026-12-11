@@ -30,7 +30,6 @@ export interface GraphCenterPanelProps {
   graphPanelRef: RefObject<HTMLDivElement>;
   isGraphFullscreen: boolean;
   toggleGraphFullscreen: () => Promise<void>;
-  onHideGraph: () => void;
   centerTab: CenterTab;
   setCenterTab: (tab: CenterTab) => void;
   tabs: Array<{ key: CenterTab; label: ReactNode }>;
@@ -55,7 +54,7 @@ export interface GraphCenterPanelProps {
 
 export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
   const {
-    graphPanelRef, isGraphFullscreen, toggleGraphFullscreen, onHideGraph,
+    graphPanelRef, isGraphFullscreen, toggleGraphFullscreen,
     centerTab, setCenterTab, tabs,
     run, nodeExecutions, isActive, selectedRunId, selectedNodeId, graphFocusRequest, onNodeClick,
     onRefreshAfterGateResolve,
@@ -82,9 +81,6 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
       exitFullscreenTitle={t('flowDebug.exitFullscreen')}
       fullscreenAria={t('flowDebug.ariaFullscreenGraph')}
       exitFullscreenAria={t('flowDebug.ariaExitFullscreenGraph')}
-      onHide={onHideGraph}
-      hideTitle={t('flowDebug.hide')}
-      hideAria={t('flowDebug.ariaHideGraphPanel')}
       tabs={tabs}
       activeTab={centerTab}
       onTabChange={(tab) => setCenterTab(tab as CenterTab)}

@@ -15,11 +15,11 @@ import { type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { Button, Card, Space, Switch, Tag, Typography } from 'antd';
 
 const { Text } = Typography;
-import { CompressOutlined, ExpandOutlined, EyeInvisibleOutlined } from '@ant-design/icons';
+import { CompressOutlined, ExpandOutlined, DownOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { NodeDetailPanel, STATUS_COLORS } from '@domains/runtime/run-detail';
 
-import { useInfoPanelResize } from '@domains/runtime/lib';
+import { CollapsiblePanel, useInfoPanelResize } from '@domains/runtime/lib';
 import { FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY } from '../lib/flowDebuggerFormat';
 import type {
   PolledNodeExecutionLike as NodeExecutionLike,
@@ -27,6 +27,8 @@ import type {
 } from '@domains/runtime/run-detail';
 
 export interface ExecutionInfoPanelProps {
+  collapsed: boolean;
+  onExpand: () => void;
   centerColumnRef: RefObject<HTMLDivElement>;
   infoPanelRef: RefObject<HTMLDivElement>;
   infoPanelHeightPx: number | null;
@@ -51,6 +53,7 @@ export interface ExecutionInfoPanelProps {
 
 export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element {
   const {
+    collapsed, onExpand,
     centerColumnRef,
     infoPanelRef,
     infoPanelHeightPx,
@@ -113,8 +116,10 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
           onKeyDown={handleInfoPanelResizerKeyDown}
         />
       )}
-      <div
-        ref={infoPanelRef}
+      <CollapsiblePanel
+        side="bottom" label={t('runConsole.information')} railLabel={t('runConsole.infoShort')}
+        testId="debug-panel-bottom" collapsed={collapsed} onExpand={onExpand}
+        expandedRef={infoPanelRef}
         className={`flow-debugger-info-shell${hasResizableCenterPanels ? ' flow-debugger-info-shell--resizable' : ''}`}
       >
         <Card
@@ -145,10 +150,11 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
                   className="flow-debugger-hide-btn"
                   type="text"
                   size="small"
-                  icon={<EyeInvisibleOutlined />}
+                  icon={<DownOutlined />}
                   onClick={hidePanel}
-                  title={t('flowDebug.hide')}
-                  aria-label={t('flowDebug.ariaHideInfoPanel')}
+                  disabled={isInfoFullscreen}
+                  title={t('runConsole.collapse')}
+                  aria-label={t('runConsole.ariaCollapsePanel', { panel: t('runConsole.information') })}
                 />
               </Space>
             </div>
@@ -166,7 +172,7 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
             onRunUpdated={onRunUpdated}
           />
         </Card>
-      </div>
+      </CollapsiblePanel>
     </>
   );
 }

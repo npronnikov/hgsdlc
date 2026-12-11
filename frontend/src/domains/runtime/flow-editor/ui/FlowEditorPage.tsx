@@ -1,3 +1,4 @@
+import { CollapsiblePanel } from '@domains/runtime/lib';
 /**
  * FlowEditorPage — тонкий композитор страницы редактирования flow.
  *
@@ -16,7 +17,6 @@ import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance
 import 'reactflow/dist/style.css';
 import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
-  AppstoreOutlined,
   BugOutlined,
   CloseCircleOutlined,
   CloseOutlined,
@@ -24,8 +24,8 @@ import {
   DownOutlined,
   EditOutlined,
   ExpandOutlined,
-  EyeInvisibleOutlined,
-  EyeOutlined,
+  LeftOutlined,
+  RightOutlined,
   GithubOutlined,
   HolderOutlined,
   PlusOutlined,
@@ -155,11 +155,12 @@ interface DraftSaveCoordinator {
 interface FlowWorkspacePanelProps {
   title: string;
   onHide: () => void;
+  side: 'left' | 'right';
   className?: string;
   children: ReactNode;
 }
 
-function FlowWorkspacePanel({ title, onHide, className = '', children }: FlowWorkspacePanelProps): JSX.Element {
+function FlowWorkspacePanel({ title, onHide, side, className = '', children }: FlowWorkspacePanelProps): JSX.Element {
   const { t } = useTranslation();
   return (
     <Card className={`flow-workspace-panel ${className}`} aria-label={t('flowEditor.ariaPanel', { title })}>
@@ -169,10 +170,10 @@ function FlowWorkspacePanel({ title, onHide, className = '', children }: FlowWor
           className="flow-debugger-hide-btn"
           type="text"
           size="small"
-          icon={<EyeInvisibleOutlined />}
+          icon={side === 'left' ? <LeftOutlined /> : <RightOutlined />}
           onClick={onHide}
-          title={t('flowEditor.ariaPanelHide', { title })}
-          aria-label={t('flowEditor.ariaPanelHide', { title })}
+          title={t('runConsole.ariaCollapsePanel', { panel: title })}
+          aria-label={t('runConsole.ariaCollapsePanel', { panel: title })}
         />
       </div>
       <div className="flow-workspace-panel-body">{children}</div>
@@ -815,21 +816,6 @@ export function FlowEditorPage(): JSX.Element {
     setPendingProblemNodeId(issue.nodeId);
   };
 
-  const viewsMenu = {
-    items: PANEL_OPTIONS.map(({ key, labelKey }) => {
-      const isVisible = isPanelVisible(key);
-      return {
-        key,
-        icon: isVisible ? <EyeOutlined /> : <EyeInvisibleOutlined />,
-        label: (
-          <span className={`flow-debugger-view-menu-label ${isVisible ? 'is-visible' : 'is-hidden'}`}>
-            {t(labelKey)}
-          </span>
-        ),
-      };
-    }),
-    onClick: ({ key }: { key: string }) => togglePanel(key),
-  };
   const flowActions: Array<{
     key: string;
     label: string;
@@ -1198,20 +1184,16 @@ export function FlowEditorPage(): JSX.Element {
                 </Button>
               </>
             )}
-            <Dropdown trigger={['click']} menu={viewsMenu}>
-              <Button type="text" icon={<AppstoreOutlined />}>
-                {t('flowEditor.btnViews')} <DownOutlined />
-              </Button>
-            </Dropdown>
+
           </Space>
         </div>
       </HeaderActionsPortal>
 
       <div className="flow-editor-workspace">
-        {isPanelVisible('library') && (
-          <aside className="flow-editor-left-column">
+        <CollapsiblePanel as="aside" side="left" label={t('flowEditor.panelFlow')} collapsed={!isPanelVisible('library')}
+          testId="flow-panel-left" onExpand={() => togglePanel('library')} className="flow-editor-left-column">
             <FlowWorkspacePanel
-              title={t('flowEditor.panelFlow')}
+              side="left" title={t('flowEditor.panelFlow')}
               className="flow-workspace-panel--library"
               onHide={() => togglePanel('library')}
             >
@@ -1252,8 +1234,7 @@ export function FlowEditorPage(): JSX.Element {
                 ]}
               />
             </FlowWorkspacePanel>
-          </aside>
-        )}
+        </CollapsiblePanel>
 
         <section
           ref={canvasCardRef}
@@ -1514,7 +1495,10 @@ export function FlowEditorPage(): JSX.Element {
               )}
             </div>
           </Card>
-          {isPanelVisible('validation') && (
+          <CollapsiblePanel side="bottom" label={t('flowEditor.panelProblems')}
+            railLabel={<>{t('flowEditor.panelProblems')} <span className="flow-problems-count">{problemCount}</span></>}
+            collapsed={!isPanelVisible('validation')} onExpand={toggleProblems}
+            testId="flow-panel-bottom" className="flow-problems-shell">
             <section
               id="flow-validation-problems"
               className={`flow-problems${problemCount ? ' has-errors' : ''}`}
@@ -1567,13 +1551,13 @@ export function FlowEditorPage(): JSX.Element {
                 />
               </div>
             </section>
-          )}
+          </CollapsiblePanel>
         </section>
 
-        {isPanelVisible('inspector') && (
-          <aside className="flow-editor-right-column">
+        <CollapsiblePanel as="aside" side="right" label={t('flowEditor.panelInspector')} collapsed={!isPanelVisible('inspector')}
+          testId="flow-panel-right" onExpand={() => togglePanel('inspector')} className="flow-editor-right-column">
             <FlowWorkspacePanel
-              title={t('flowEditor.panelInspector')}
+              side="right" title={t('flowEditor.panelInspector')}
               className="flow-workspace-panel--inspector"
               onHide={() => togglePanel('inspector')}
             >
@@ -1583,8 +1567,7 @@ export function FlowEditorPage(): JSX.Element {
                 <NodeEditPanel editor={editor} />
               )}
             </FlowWorkspacePanel>
-          </aside>
-        )}
+        </CollapsiblePanel>
       </div>
 
       <Modal

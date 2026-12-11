@@ -227,6 +227,18 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     expect(searchParam(captured, 'flowId')).toBe('my-flow');
   });
 
+  it('restores the Run panel from an edge rail without remounting its content', async () => {
+    renderPage('/flow-debug?flowId=my-flow', { current: null });
+    const rows = await screen.findAllByTestId(TESTIDS.flowDebug.runsRow);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Run panel' }));
+    expect(rows[0]).not.toBeVisible();
+    const expand = screen.getByRole('button', { name: 'Expand Run panel' });
+    expect(expand).toHaveFocus();
+    fireEvent.click(expand);
+    expect(screen.getAllByTestId(TESTIDS.flowDebug.runsRow)[0]).toBe(rows[0]);
+    expect(rows[0]).toBeVisible();
+  });
+
   it('clears a stale runId when the debugger has no runs', async () => {
     vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([]);
     const captured: { current: string | null } = { current: null };
@@ -240,7 +252,7 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     renderPage('/flow-debug?flowId=my-flow', captured);
     await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
     expect(document.querySelector('.debug-versions-card')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /views/i }));
+    expect(screen.queryByRole('button', { name: /views/i })).not.toBeInTheDocument();
     expect(screen.queryByText('Versions')).not.toBeInTheDocument();
   });
 
@@ -311,7 +323,7 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     renderPage('/flow-debug?flowId=my-flow', captured);
     await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
 
-    expect(screen.getByRole('button', { name: /views/i })).toHaveClass('ant-btn-text');
+    expect(screen.queryByRole('button', { name: /views/i })).not.toBeInTheDocument();
   });
 
   it('gives the right column to the execution timeline and switches the left panel to run details', async () => {
@@ -401,10 +413,9 @@ it('disables continuation while the selected run is active', async () => {
     runFailed={false} runCrashed={false}
     canContinueFromNode starting={false} stopping={false} recovering={false} publishing={false}
     hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
-    publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
+    publishLabel="Publish" releaseLabel="Release"
     onOpenRunDraft={onOpenRunDraft} onStopRun={onStopRun} onPublishDraft={vi.fn()}
     onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={onOpenContinuation}
-    onTogglePanel={vi.fn()}
   /></MemoryRouter>);
   expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
@@ -429,10 +440,9 @@ it('offers a new run inside Actions after the selected run stops', async () => {
     runFailed={false} runCrashed={false}
     canContinueFromNode starting={false} stopping={false} recovering={false} publishing={false}
     hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
-    publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
+    publishLabel="Publish" releaseLabel="Release"
     onOpenRunDraft={onOpenRunDraft} onStopRun={vi.fn()} onPublishDraft={vi.fn()}
     onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={onOpenContinuation}
-    onTogglePanel={vi.fn()}
   /></MemoryRouter>);
   expect(screen.queryByRole('button', { name: /New run/i })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
@@ -450,10 +460,9 @@ it('offers the first run through Actions when no run is selected', async () => {
     runFailed={false} runCrashed={false}
     canContinueFromNode={false} starting={false} stopping={false} recovering={false} publishing={false}
     hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
-    publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
+    publishLabel="Publish" releaseLabel="Release"
     onOpenRunDraft={onOpenRunDraft} onStopRun={vi.fn()} onPublishDraft={vi.fn()}
     onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={vi.fn()}
-    onTogglePanel={vi.fn()}
   /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
   fireEvent.click(await screen.findByRole('menuitem', { name: /New run/i }));
@@ -471,10 +480,8 @@ it('offers draft publication inside Actions only for a completed selected run', 
     launchBlockReason: null,
     publishLabel: 'Publish minor version (1.1)',
     releaseLabel: 'Publish major version (2.0)',
-    visiblePanels: ['runs', 'graph', 'timeline', 'info'],
     onOpenRunDraft: vi.fn(), onStopRun: vi.fn(), onPublishDraft,
     onRetryRun: vi.fn(), onRecoverRun: vi.fn(), onOpenContinuation: vi.fn(),
-    onTogglePanel: vi.fn(),
   };
   const { rerender } = render(<MemoryRouter><FlowDebuggerHeader {...props} /></MemoryRouter>);
 
@@ -521,7 +528,6 @@ function mountPanel(centerTab: GraphCenterPanelProps['centerTab']) {
     graphPanelRef: { current: null },
     isGraphFullscreen: false,
     toggleGraphFullscreen: async () => {},
-    onHideGraph: () => {},
     centerTab,
     setCenterTab: () => {},
     tabs: [{ key: 'graph', label: 'Graph' }, { key: 'code', label: 'Code' }, { key: 'gate', label: 'Gate' }],

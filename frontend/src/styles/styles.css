@@ -7004,13 +7004,14 @@ textarea.ant-input.instruction-textarea {
   min-height: 0;
 }
 
-.run-console-debug-page .run-console-collapsible.is-collapsed {
+.run-console-collapsible.is-collapsed {
   flex: 0 0 30px;
   width: 30px;
   min-width: 30px;
+  min-height: 0;
 }
 
-.run-console-debug-page .run-console-collapsible--bottom.is-collapsed {
+.run-console-collapsible.run-console-collapsible--bottom.is-collapsed {
   height: 30px;
   width: 100%;
 }
@@ -7083,7 +7084,7 @@ textarea.ant-input.instruction-textarea {
 }
 
 @media (max-width: 1100px) {
-  .run-console-debug-page .run-console-collapsible.is-collapsed {
+  .run-console-collapsible.is-collapsed {
     width: 100%;
     height: 30px;
   }
@@ -11533,4 +11534,43 @@ a:focus-visible {
 .hg-sider .ant-menu-item:has(a:focus-visible) {
   outline: 2px solid var(--focus-ring-primary);
   outline-offset: -2px;
+}
+
+/* Flow workspace rails share Run behavior; the editor stacks at its own breakpoint. */
+.flow-problems-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 min(220px, 30vh);
+  min-height: 0;
+}
+
+.flow-problems-shell .flow-problems {
+  flex: 1;
+  height: 100%;
+}
+
+.flow-problems-shell .run-console-panel-rail-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 1180px) {
+  .flow-editor-workspace .run-console-collapsible.is-collapsed {
+    width: 100%;
+    height: 30px;
+    min-height: 30px;
+    flex: 0 0 30px;
+  }
+
+  .flow-editor-workspace .run-console-panel-rail-label {
+    writing-mode: horizontal-tb;
+  }
+
+  .flow-editor-workspace .run-console-panel-rail > .anticon {
+    top: 50%;
+    left: auto;
+    right: 10px;
+    transform: translateY(-50%);
+  }
 }

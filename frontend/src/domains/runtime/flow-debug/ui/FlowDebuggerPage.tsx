@@ -1,3 +1,4 @@
+import { CollapsiblePanel } from '@domains/runtime/lib';
 /**
  * FlowDebuggerPage — тонкий композитор страницы debug-режима flow.
  *
@@ -56,7 +57,7 @@ import { summarizeFlowNodes } from '../lib/draftCompatibility';
 
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
 
-const FLOW_DEBUGGER_PANEL_KEYS = ['runs', 'graph', 'timeline', 'info'] as const;
+const FLOW_DEBUGGER_PANEL_KEYS = ['runs', 'timeline', 'info'] as const;
 const HIDDEN_PANELS_STORAGE_KEY = 'flowDebugger.hiddenPanels';
 
 export function FlowDebuggerPage(): JSX.Element {
@@ -196,16 +197,8 @@ export function FlowDebuggerPage(): JSX.Element {
   const hidePanel = (panelKey: string): void => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
   };
-  const togglePanel = (panelKey: string): void => {
-    setVisiblePanels((prev) => (prev.includes(panelKey)
-      ? prev.filter((key) => key !== panelKey)
-      : [...prev, panelKey]));
-  };
-
-  const isGraphPanelVisible = visiblePanels.includes('graph');
   const isInfoPanelVisible = visiblePanels.includes('info');
-  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
-  const hasResizableCenterPanels = isGraphPanelVisible && isInfoPanelVisible;
+  const hasResizableCenterPanels = isInfoPanelVisible;
 
   const debugRunsWithLiveStatus = useMemo<RunListItem[]>(() => {
     if (!run?.run_id) return debugRuns;
@@ -390,7 +383,6 @@ export function FlowDebuggerPage(): JSX.Element {
         launchBlockReason={launchBlockReason}
         publishLabel={publishLabel}
         releaseLabel={releaseLabel}
-        visiblePanels={visiblePanels}
         onOpenRunDraft={() => {
           if (runIsActive) {
             modal.confirm({
@@ -422,12 +414,12 @@ export function FlowDebuggerPage(): JSX.Element {
         onRetryRun={() => { void retryRunAction(); }}
         onRecoverRun={() => { void recoverRunAction(); }}
         onOpenContinuation={openNodeContinuation}
-        onTogglePanel={togglePanel}
       />
 
-      <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
-        {visiblePanels.includes('runs') && (
-          <div className="flow-debugger-left-column run-console-debug-left-column">
+      <div className="flow-debugger-body run-console-debug-body">
+        <CollapsiblePanel side="left" label={t('runConsole.panelRun')} collapsed={!visiblePanels.includes('runs')}
+          testId="debug-panel-left" onExpand={() => setVisiblePanels(current => [...current, 'runs'])}
+          className="flow-debugger-left-column run-console-debug-left-column">
             <DebugRunSidePanel
               activeTab={runPanelTab}
               onTabChange={setRunPanelTab}
@@ -438,21 +430,17 @@ export function FlowDebuggerPage(): JSX.Element {
               onSelectRun={(runId) => { setSelectedRunId(runId); setRunPanelTab('run'); }}
               onHide={() => hidePanel('runs')}
             />
-          </div>
-        )}
+        </CollapsiblePanel>
 
-        {(isGraphPanelVisible || isInfoPanelVisible) && (
           <div
             ref={centerColumnRef}
-            className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
+            className={`flow-debugger-center-column${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
             style={centerColumnStyle}
           >
-            {isGraphPanelVisible && (
               <GraphCenterPanel
                 graphPanelRef={graphPanelRef}
                 isGraphFullscreen={isGraphFullscreen}
                 toggleGraphFullscreen={toggleGraphFullscreen}
-                onHideGraph={() => hidePanel('graph')}
                 centerTab={effectiveCenterTab}
                 setCenterTab={setCenterTab}
                 tabs={tabs}
@@ -478,10 +466,10 @@ export function FlowDebuggerPage(): JSX.Element {
                 }}
                 onDraftDirtyChange={setIsDraftDirty}
               />
-            )}
 
-            {isInfoPanelVisible && (
               <ExecutionInfoPanel
+                collapsed={!isInfoPanelVisible}
+                onExpand={() => setVisiblePanels(current => [...current, 'info'])}
                 centerColumnRef={centerColumnRef}
                 infoPanelRef={infoPanelRef}
                 infoPanelHeightPx={infoPanelHeightPx}
@@ -504,12 +492,12 @@ export function FlowDebuggerPage(): JSX.Element {
                   await refreshDebugRuns();
                 }}
               />
-            )}
           </div>
-        )}
 
-        {visiblePanels.includes('timeline') && (
-          <div className="flow-debugger-right-column run-console-debug-right-column">
+        <CollapsiblePanel side="right" label={t('runConsole.executionTimeline')} railLabel={t('runConsole.timelineShort')}
+          collapsed={!visiblePanels.includes('timeline')} testId="debug-panel-right"
+          onExpand={() => setVisiblePanels(current => [...current, 'timeline'])}
+          className="flow-debugger-right-column run-console-debug-right-column">
             <TimelineSidePanel
               nodeExecutions={nodeExecutions}
               selectedNodeExecutionId={selectedNodeExec?.node_execution_id
@@ -524,14 +512,12 @@ export function FlowDebuggerPage(): JSX.Element {
                     nodeId: exec.node_id,
                     requestId: ++graphFocusSequenceRef.current,
                   });
-                  setVisiblePanels((current) => current.includes('graph') ? current : [...current, 'graph']);
                   setCenterTab('graph');
                 }
               }}
               onHide={() => hidePanel('timeline')}
             />
-          </div>
-        )}
+        </CollapsiblePanel>
       </div>
 
       {launchForm}

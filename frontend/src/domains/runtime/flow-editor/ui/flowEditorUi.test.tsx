@@ -1456,6 +1456,35 @@ describe('FlowEditorPage graph canvas', () => {
     expect(screen.getByText(reason)).toBeInTheDocument();
   });
 
+  it('preserves named sidebar landmarks while collapsing and restoring panels', () => {
+    testState.editor = buildEditor('TB');
+    render(<FlowEditorPage />);
+    expect(screen.getAllByRole('complementary')).toHaveLength(2);
+    for (const title of ['Flow', 'Inspector']) {
+      const landmark = screen.getByRole('complementary', { name: title });
+      fireEvent.click(within(landmark).getByRole('button', { name: `Collapse ${title} panel` }));
+      expect(screen.getByRole('complementary', { name: title })).toBe(landmark);
+      fireEvent.click(within(landmark).getByRole('button', { name: `Expand ${title} panel` }));
+      expect(within(landmark).getByRole('button', { name: `Collapse ${title} panel` })).toBeVisible();
+    }
+  });
+
+  it('restores editor side panels directly and keeps their content mounted', () => {
+    testState.editor = buildEditor('TB');
+    render(<FlowEditorPage />);
+    for (const title of ['Flow', 'Inspector']) {
+      const hide = screen.getByRole('button', { name: `Collapse ${title} panel` });
+      const card = hide.closest('.flow-workspace-panel');
+      fireEvent.click(hide);
+      expect(card).not.toBeVisible();
+      const expand = screen.getByRole('button', { name: `Expand ${title} panel` });
+      expect(expand).toHaveFocus();
+      fireEvent.click(expand);
+      expect(card).toBeVisible();
+      expect(screen.getByRole('button', { name: `Collapse ${title} panel` }).closest('.flow-workspace-panel')).toBe(card);
+    }
+  });
+
   it('keeps Problems hidden until Show errors opens it expanded', async () => {
     testState.editor = buildEditor('TB', {
       validationIssues: [
@@ -1527,16 +1556,18 @@ describe('FlowEditorPage graph canvas', () => {
     expect(screen.getByRole('button', { name: 'Show errors' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('does not expose Problems through the generic Views menu', async () => {
+  it('replaces Views with a Problems rail that retains the error count', async () => {
     testState.editor = buildEditor('TB', {
       validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
       validationErrors: ['Missing instruction'],
     });
     render(<FlowEditorPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: /Views/ }));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByText('Problems')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Views/ })).not.toBeInTheDocument();
+    const expand = screen.getByRole('button', { name: 'Expand Problems panel' });
+    expect(expand).toHaveTextContent('1');
+    fireEvent.click(expand);
+    expect(screen.getByRole('region', { name: 'Problems' })).toBeVisible();
   });
 
   it('focuses the linked node and reopens the Inspector when a problem is clicked', async () => {
@@ -1557,7 +1588,7 @@ describe('FlowEditorPage graph canvas', () => {
     });
     render(<FlowEditorPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide Inspector panel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Inspector panel' }));
     fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
     fireEvent.click(screen.getByRole('button', { name: 'Missing instruction broken' }));
 
@@ -1569,7 +1600,7 @@ describe('FlowEditorPage graph canvas', () => {
       padding: 1.25,
       maxZoom: 1.2,
     });
-    expect(screen.getByRole('button', { name: 'Hide Inspector panel' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse Inspector panel' })).toBeInTheDocument();
   });
 
   it('waits for the initial layout to render a problem node before focusing it', async () => {

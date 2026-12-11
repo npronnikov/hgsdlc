@@ -1,5 +1,5 @@
 import { Button, Card, Tabs, Typography } from 'antd';
-import { EyeInvisibleOutlined } from '@ant-design/icons';
+import { LeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { PolledRunLike } from '@domains/runtime/run-detail';
 import { DebugRunOverviewPanel } from './DebugRunOverviewPanel';
@@ -26,8 +26,8 @@ export function DebugRunSidePanel({
     <Card className="flow-debugger-side-card run-console-debug-run-card debug-run-tabs-card">
       <div className="flow-debugger-panel-head">
         <Text strong style={{ fontSize: 12 }}>{t('runConsole.panelRun')}</Text>
-        <Button className="flow-debugger-hide-btn" type="text" size="small" icon={<EyeInvisibleOutlined />}
-          onClick={onHide} title={t('flowDebug.hide')} aria-label={t('flowDebug.ariaHideRunsPanel')} />
+        <Button className="flow-debugger-hide-btn" type="text" size="small" icon={<LeftOutlined />}
+          onClick={onHide} title={t('runConsole.collapse')} aria-label={t('runConsole.ariaCollapsePanel', { panel: t('runConsole.panelRun') })} />
       </div>
       <Tabs
         className="debug-run-tabs"
