@@ -11,9 +11,9 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfir
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -40,24 +40,24 @@ public class AcpProcessLauncher {
     // Run path: same handshake cap as the assistant path (AssistantAcpSessionStore) — a hung agent must not block a run forever.
     private static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
 
-    private final SettingsService settingsService;
+    private final AcpProcessSettings settings;
     private final ObjectMapper objectMapper;
     private final WorkerRunProcesses workerProcesses;
     private final ConcurrentLinkedQueue<DeferredCleanup> deferredCleanups = new ConcurrentLinkedQueue<>();
 
     @Autowired
-    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper,
+    public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
             ObjectProvider<WorkerRunProcesses> workerProcesses) {
-        this(settingsService, objectMapper, workerProcesses.getIfAvailable());
+        this(settings, objectMapper, workerProcesses.getIfAvailable());
     }
 
-    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper) {
-        this(settingsService, objectMapper, (WorkerRunProcesses) null);
+    public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper) {
+        this(settings, objectMapper, (WorkerRunProcesses) null);
     }
 
-    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper,
+    public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
             WorkerRunProcesses workerProcesses) {
-        this.settingsService = settingsService;
+        this.settings = settings;
         this.objectMapper = objectMapper;
         this.workerProcesses = workerProcesses;
     }
@@ -110,7 +110,7 @@ public class AcpProcessLauncher {
     private StartedAcpProcess startAdmitted(String codingAgent, Path workspaceRoot, UUID contextId,
             List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
             Duration initializationTimeout) {
-        String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
+        String command = appendCliArgs(settings.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;
         Instant startedAt = null;

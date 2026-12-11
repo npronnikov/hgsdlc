@@ -7,17 +7,14 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 public class ExecutionSettingsRevisions implements ExecutionSettingsSnapshotReader {
     private final SettingsRepository settings;
     private final Supplier<AcpCapacityLimits> capacitySnapshot;
 
     public ExecutionSettingsRevisions(SettingsRepository settings) {
-        this(settings, () -> AcpCapacityLimits.from(settings.findAll().stream()
-                .collect(Collectors.toMap(SystemSetting::getSettingKey, Function.identity()))));
+        this(settings, () -> AcpCapacityLimits.fromSettings(settings.findAll()));
     }
 
     public ExecutionSettingsRevisions(SettingsRepository settings, Supplier<AcpCapacityLimits> capacitySnapshot) {

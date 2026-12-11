@@ -74,12 +74,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getRuntimeAgentLaunchCommand(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        String settingKey = agentTemplateLoader.agentLaunchCommandKey(normalizedAgent);
-        return repository.findById(settingKey)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> value != null && !value.isBlank())
-                .orElseGet(() -> agentTemplateLoader.defaultAgentLaunchCommand(normalizedAgent));
+        return agentWorkspaceSettings.getRuntimeAgentLaunchCommand(codingAgent);
     }
 
     public Optional<SystemSetting> getRuntimeAgentLaunchCommandSetting(String codingAgent) {

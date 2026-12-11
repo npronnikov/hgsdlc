@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
@@ -23,7 +24,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
-        GateConversationTimeoutSettings {
+        GateConversationTimeoutSettings, AcpProcessSettings {
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
     public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
@@ -167,6 +168,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getRuntimeCodingAgentSetting();
     }
 
+    @Override
     public String getRuntimeAgentLaunchCommand(String codingAgent) {
         return systemSettingStore.getRuntimeAgentLaunchCommand(codingAgent);
     }
@@ -237,6 +239,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    @Override
     public AcpCapacityLimits getAcpCapacityLimits() {
         return systemSettingStore.getAcpCapacityLimits();
     }

@@ -22,6 +22,14 @@ public class AgentWorkspaceSettings {
                 .orElse("qwen");
     }
 
+    public String getRuntimeAgentLaunchCommand(String codingAgent) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(templates.agentLaunchCommandKey(normalizedAgent))
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .orElseGet(() -> templates.defaultAgentLaunchCommand(normalizedAgent));
+    }
+
     public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
         return repository.findById(templates.agentSettingsJsonEnabledKey(normalizedAgent))

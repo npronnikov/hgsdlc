@@ -12,13 +12,13 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState.ProcessState;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -45,7 +45,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final Duration processTerminationWait;
     private static final Duration PROCESS_IDENTITY_START_TOLERANCE = Duration.ofSeconds(5);
 
-    private final SettingsService settingsService;
+    private final AcpProcessSettings settings;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ExecutionRunRepository runRepository;
     private final ObjectMapper objectMapper;
@@ -69,7 +69,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     @Autowired
     public AcpProcessManager(
-            SettingsService settingsService,
+            AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionRunRepository runRepository,
             ObjectMapper objectMapper,
@@ -79,7 +79,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             Duration processTerminationWait
     ) {
         this.processTerminationWait = processTerminationWait;
-        this.settingsService = settingsService;
+        this.settings = settings;
         this.runWorkspacePaths = runWorkspacePaths;
         this.runRepository = runRepository;
         this.objectMapper = objectMapper;
@@ -88,42 +88,42 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     AcpProcessManager(
-            SettingsService settingsService,
+            AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionRunRepository runRepository,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher
     ) {
         this(
-                settingsService,
+                settings,
                 runWorkspacePaths,
                 runRepository,
                 objectMapper,
                 eventPublisher,
-                new AcpProcessLauncher(settingsService, objectMapper),
+                new AcpProcessLauncher(settings, objectMapper),
                 Duration.ofSeconds(2)
         );
     }
 
     public AcpProcessManager(
-            SettingsService settingsService,
+            AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionRunRepository runRepository,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher,
             AcpProcessLauncher processLauncher
     ) {
-        this(settingsService, runWorkspacePaths, runRepository, objectMapper, eventPublisher,
+        this(settings, runWorkspacePaths, runRepository, objectMapper, eventPublisher,
                 processLauncher, Duration.ofSeconds(2));
     }
 
     AcpProcessManager(
-            SettingsService settingsService,
+            AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionRunRepository runRepository,
             ObjectMapper objectMapper
     ) {
-        this(settingsService, runWorkspacePaths, runRepository, objectMapper, event -> {
+        this(settings, runWorkspacePaths, runRepository, objectMapper, event -> {
         });
     }
 
@@ -658,7 +658,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private ru.hgd.sdlc.application.settings.AcpCapacityLimits limits() {
-        return settingsService.getAcpCapacityLimits();
+        return settings.getAcpCapacityLimits();
     }
 
     private boolean available(Consumer consumer, ru.hgd.sdlc.application.settings.AcpCapacityLimits limits) {

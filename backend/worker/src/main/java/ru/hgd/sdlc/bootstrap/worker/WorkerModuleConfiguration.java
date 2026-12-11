@@ -4,10 +4,17 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -20,6 +27,8 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
@@ -39,6 +48,13 @@ import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
         WorkerSettingsConfiguration.class,
         WorkerHttpConfiguration.class,
         ProcessExecutionConfiguration.class,
+        AcpProcessLauncher.class,
+        AcpProcessManager.class,
+        AcpRuntimeStatusService.class,
+        OwnedAcpProcessState.class,
+        ExternalGateDispatchRecovery.class,
+        ExternalGateDispatchRecoveryRepositoryImpl.class,
+        OwnedExternalGateCallbackRepositoryImpl.class,
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
         AuditTxService.class,
@@ -60,6 +76,21 @@ public class WorkerModuleConfiguration {
     @Bean
     ExecutionSettingsRevisions executionSettingsRevisions(SettingsRepository settings) {
         return new ExecutionSettingsRevisions(settings);
+    }
+
+    @Bean
+    AcpProcessSettings acpProcessSettings(SettingsRepository settings, AgentWorkspaceSettings agents) {
+        return new AcpProcessSettings() {
+            @Override
+            public AcpCapacityLimits getAcpCapacityLimits() {
+                return AcpCapacityLimits.fromSettings(settings.findAll());
+            }
+
+            @Override
+            public String getRuntimeAgentLaunchCommand(String codingAgent) {
+                return agents.getRuntimeAgentLaunchCommand(codingAgent);
+            }
+        };
     }
 
     @Bean
