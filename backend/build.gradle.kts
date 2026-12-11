@@ -1,3 +1,6 @@
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
 import org.springframework.boot.gradle.tasks.run.BootRun
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -10,6 +13,75 @@ plugins {
 
 group = "ru.hgd"
 version = "0.0.1-SNAPSHOT"
+
+val testcontainersBom = "org.testcontainers:testcontainers-bom:1.21.4"
+val allowedModuleDependencies = mapOf(
+    ":core" to emptySet<String>(),
+    ":api" to setOf(":core"),
+    ":worker" to setOf(":core"),
+)
+val moduleClasspaths = listOf(
+    "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
+)
+
+subprojects {
+    group = rootProject.group
+    version = rootProject.version
+
+    pluginManager.withPlugin("java-library") {
+        extensions.configure<JavaPluginExtension> {
+            toolchain {
+                languageVersion = JavaLanguageVersion.of(21)
+            }
+        }
+        repositories {
+            mavenCentral()
+        }
+        dependencies {
+            add("implementation", platform(SpringBootPlugin.BOM_COORDINATES))
+            add("testImplementation", platform(testcontainersBom))
+            add("testImplementation", "org.junit.jupiter:junit-jupiter")
+            add("testRuntimeOnly", "org.junit.platform:junit-platform-launcher")
+        }
+        tasks.withType<JavaCompile>().configureEach {
+            options.compilerArgs.add("-parameters")
+            options.encoding = "UTF-8"
+        }
+        tasks.withType<Test>().configureEach {
+            configureBackendTest()
+        }
+    }
+
+    val module = this
+    val modulePath = module.path
+    val allowed = allowedModuleDependencies.getValue(modulePath)
+    tasks.register("verifyBackendModuleGraph") {
+        doLast {
+            moduleClasspaths.forEach { classpath ->
+                val resolution = module.configurations.getByName(classpath).incoming.resolutionResult
+                val unresolved = resolution.allDependencies.filterIsInstance<UnresolvedDependencyResult>()
+                check(unresolved.isEmpty()) {
+                    "$modulePath/$classpath has unresolved dependencies: ${unresolved.joinToString { it.attempted.displayName }}"
+                }
+                val actual = resolution.allComponents
+                    .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
+                    .toSet() - modulePath
+                check(actual == allowed) {
+                    "$modulePath/$classpath: expected project dependencies $allowed, got $actual"
+                }
+            }
+        }
+    }
+}
+
+val verifyBackendModuleGraph by tasks.registering {
+    group = "verification"
+    description = "Verifies resolved backend module dependencies on the main and test classpaths"
+    dependsOn(allowedModuleDependencies.keys.map { "$it:verifyBackendModuleGraph" })
+}
+tasks.named("check") {
+    dependsOn(verifyBackendModuleGraph)
+}
 
 java {
     toolchain {
@@ -30,6 +102,10 @@ repositories {
 }
 
 dependencies {
+    implementation(project(":core"))
+    implementation(project(":api"))
+    implementation(project(":worker"))
+
     // Spring Boot
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -81,11 +157,15 @@ dependencies {
 
 dependencyManagement {
     imports {
-        mavenBom("org.testcontainers:testcontainers-bom:1.21.4")
+        mavenBom(testcontainersBom)
     }
 }
 
-tasks.withType<Test> {
+tasks.withType<Test>().configureEach {
+    configureBackendTest()
+}
+
+fun Test.configureBackendTest() {
     useJUnitPlatform()
     // Сьют плоский (2747 тестов, топ-12 занимают 11% времени), поэтому форки дают
     // честное ~N× ускорение. 2 форка × 2g heap + Gradle-оверхед ≈ 5G — под лимит java-раннера.

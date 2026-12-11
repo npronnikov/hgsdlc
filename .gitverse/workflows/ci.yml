@@ -35,7 +35,7 @@ jobs:
 
       # JDK 21 уже в образе (ENV JAVA_HOME), Gradle wrapper качается один раз в том.
       - name: Build (no tests)
-        run: ./gradlew assemble testClasses -PskipFrontend=true --no-daemon --stacktrace --build-cache
+        run: ./gradlew assemble testClasses :verifyBackendModuleGraph -PskipFrontend=true --no-daemon --stacktrace --build-cache
 
   backend-test:
     name: Backend (test)

@@ -1,1 +1,2 @@
 rootProject.name = "human-guided-sdlc"
+include(":core", ":api", ":worker")
