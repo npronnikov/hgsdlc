@@ -337,14 +337,18 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         for (String parameter : JOURNAL_QUERY_PARAMS) {
             String value = request.getParameter(parameter);
             if (value != null && !value.isBlank()) {
-                details.put(parameter, value.length() > MAX_QUERY_VALUE ? value.substring(0, MAX_QUERY_VALUE) : value);
+                // в поисковой строке может оказаться секрет, который ищут в журнале: хранится только её длина
+                if ("q".equals(parameter)) {
+                    details.put("q_length", value.length());
+                } else {
+                    details.put(parameter, value.length() > MAX_QUERY_VALUE ? value.substring(0, MAX_QUERY_VALUE) : value);
+                }
             }
         }
         Integer records = ActivityResponseFacts.recordsNumber(request);
         if (records != null) {
             details.put("records_number", records);
         }
-        // поисковая строка может содержать всё что угодно — она проходит маскировку вместе с деталями
         ActivityRequestDetails.merge(request, details);
         recorder.recordAfterRequest(UserActivityRecord.builder()
                 .type(UserActivityType.JOURNAL_ACCESSED)

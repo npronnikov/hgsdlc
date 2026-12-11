@@ -7,7 +7,8 @@ import java.util.List;
 
 /**
  * Выгрузка журнала в CSV: разделитель «;» (Excel с русской локалью), кавычки по RFC 4180,
- * UTF-8 с BOM, чтобы Excel сразу определял кодировку.
+ * UTF-8 с BOM, чтобы Excel сразу определял кодировку. Ячейка, начинающаяся с символа формулы,
+ * предваряется апострофом: таблица не выполняет её как формулу.
  */
 final class UserActivityCsvWriter {
 
@@ -16,7 +17,7 @@ final class UserActivityCsvWriter {
             "entity_type", "entity_id", "entity_title", "project_id", "result", "error_code",
             "ip", "user_agent", "http_method", "http_path", "status_code", "on_behalf_of",
             "is_scheduled", "coalesce_count", "details_json",
-            "session_id", "auth_method", "source_node", "error_message"
+            "request_id", "session_id", "auth_method", "source_node", "error_message"
     };
 
     private UserActivityCsvWriter() {
@@ -61,6 +62,7 @@ final class UserActivityCsvWriter {
             case "is_scheduled" -> String.valueOf(event.isScheduled());
             case "coalesce_count" -> String.valueOf(event.getCoalesceCount());
             case "details_json" -> event.getDetailsJson();
+            case "request_id" -> event.getRequestId();
             case "session_id" -> event.getSessionId();
             case "auth_method" -> event.getAuthMethod();
             case "source_node" -> event.getSourceNode();
@@ -72,6 +74,9 @@ final class UserActivityCsvWriter {
     private static String cell(String value) {
         if (value == null) {
             return "";
+        }
+        if (!value.isEmpty() && "=+-@\t\r\n".indexOf(value.charAt(0)) >= 0) {
+            value = "'" + value;
         }
         if (value.indexOf(';') >= 0 || value.indexOf('"') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
             return '"' + value.replace("\"", "\"\"") + '"';

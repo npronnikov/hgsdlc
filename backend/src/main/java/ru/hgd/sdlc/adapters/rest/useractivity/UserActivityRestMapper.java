@@ -37,7 +37,7 @@ public class UserActivityRestMapper {
                 .toList();
         return new UserActivitySummaryResponse(summary.total24h(), summary.failedLogins24h(),
                 summary.scheduled24h(), summary.disabledCategories(), summary.failedWrites(),
-                summary.pendingWrites(), categories);
+                summary.lostWrites(), summary.pendingWrites(), categories);
     }
 
     public List<CategorySettingsResponse> toCategoryResponses(List<CategorySettings> settings) {
@@ -68,6 +68,7 @@ public class UserActivityRestMapper {
                 event.isScheduled(),
                 event.getCoalesceCount(),
                 parseDetails(event.getDetailsJson()),
+                event.getRequestId(),
                 event.getSessionId(),
                 event.getAuthMethod(),
                 event.getSourceNode(),
@@ -124,6 +125,8 @@ public class UserActivityRestMapper {
             @JsonProperty("is_scheduled") boolean scheduled,
             @JsonProperty("coalesce_count") int coalesceCount,
             JsonNode details,
+            /** идентификатор запроса — тот же, что в заголовке X-Request-Id ответа */
+            @JsonProperty("request_id") String requestId,
             @JsonProperty("session_id") String sessionId,
             @JsonProperty("auth_method") String authMethod,
             @JsonProperty("source_node") String sourceNode,
@@ -145,6 +148,8 @@ public class UserActivityRestMapper {
             @JsonProperty("scheduled_24h") long scheduled24h,
             @JsonProperty("disabled_categories") List<String> disabledCategories,
             @JsonProperty("failed_writes") long failedWrites,
+            /** события, потерянные с момента запуска узла */
+            @JsonProperty("lost_writes") long lostWrites,
             @JsonProperty("pending_writes") long pendingWrites,
             List<CategorySettingsResponse> categories
     ) {

@@ -336,8 +336,16 @@ class UserActivityHttpInterceptorTest {
         assertThat(event.getType()).isEqualTo(UserActivityType.JOURNAL_ACCESSED);
         assertThat(event.getAction()).isEqualTo("user_activity.list");
         assertThat(event.getEntityType()).isEqualTo("user_activity");
-        assertThat(event.getDetails()).containsEntry("types", "LOGIN").containsEntry("q", "alice")
+        assertThat(event.getDetails()).containsEntry("types", "LOGIN").containsEntry("q_length", 5).doesNotContainKey("q")
                 .containsEntry("records_number", 3);
+    }
+
+    @Test
+    void savingSettingsThatChangeNothingIsNotRecordedAsAChange() throws Exception {
+        begin("PUT", "/api/settings/runtime", Map.of());
+        finish(200, null, null);
+
+        verify(recorder, never()).recordAfterRequest(any());
     }
 
     @Test

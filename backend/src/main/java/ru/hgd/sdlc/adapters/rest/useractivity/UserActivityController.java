@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -70,7 +71,15 @@ public class UserActivityController {
 
     @GetMapping("/api/user-activity/summary")
     public UserActivityRestMapper.UserActivitySummaryResponse summary(@AuthenticationPrincipal User user) {
-        return mapper.toSummaryResponse(queryService.summary(user));
+        UserActivityRestMapper.UserActivitySummaryResponse summary = mapper.toSummaryResponse(queryService.summary(user));
+        recorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.JOURNAL_ACCESSED)
+                .action("user_activity.summary")
+                .userId(user == null ? null : user.getUsername())
+                .displayName(user == null ? null : user.getDisplayName())
+                .entityType("user_activity")
+                .build());
+        return summary;
     }
 
     @GetMapping(EXPORT_PATH)
@@ -94,12 +103,46 @@ public class UserActivityController {
                 .userId(viewer == null ? null : viewer.getUsername())
                 .displayName(viewer == null ? null : viewer.getDisplayName())
                 .entityType("user_activity")
-                .details(Map.of("format", "csv", "rows", events.size()))
+                .details(exportDetails(user, types, categories, projectId, entityType, entityId, result, from, to,
+                        search, events.size()))
                 .build());
         return ResponseEntity.ok()
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"user-activity.csv\"")
                 .body(UserActivityCsvWriter.write(events));
+    }
+
+    /** Что именно вынесено: фильтры выгрузки. Поисковая строка — только длиной: в ней может быть секрет. */
+    private static Map<String, Object> exportDetails(String user, String types, String categories, String projectId,
+                                                      String entityType, String entityId, String result,
+                                                      String from, String to, String search, int rows) {
+        Map<String, Object> filters = new LinkedHashMap<>();
+        putFilter(filters, "user", user);
+        putFilter(filters, "types", types);
+        putFilter(filters, "categories", categories);
+        putFilter(filters, "project_id", projectId);
+        putFilter(filters, "entity_type", entityType);
+        putFilter(filters, "entity_id", entityId);
+        putFilter(filters, "result", result);
+        putFilter(filters, "from", from);
+        putFilter(filters, "to", to);
+        String normalizedSearch = blankToNull(search);
+        if (normalizedSearch != null) {
+            filters.put("q_length", normalizedSearch.length());
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("format", "csv");
+        details.put("rows", rows);
+        details.put("truncated", rows >= UserActivityQueryService.EXPORT_LIMIT);
+        details.put("filters", filters);
+        return details;
+    }
+
+    private static void putFilter(Map<String, Object> filters, String name, String value) {
+        String normalized = blankToNull(value);
+        if (normalized != null) {
+            filters.put(name, normalized);
+        }
     }
 
     private UserActivityQuery toQuery(String user, String types, String categories, String projectId,

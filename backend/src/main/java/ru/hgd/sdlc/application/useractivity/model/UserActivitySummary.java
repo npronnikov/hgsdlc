@@ -10,6 +10,8 @@ public record UserActivitySummary(
         List<String> disabledCategories,
         /** События, которые хранилище не приняло с первого раза; большинство дописывается повтором. */
         long failedWrites,
+        /** События, потерянные с момента запуска: повторить их уже некуда. */
+        long lostWrites,
         /** События, которые ждут хранилища прямо сейчас: запись в них отстаёт. */
         long pendingWrites,
         List<CategorySettings> categories

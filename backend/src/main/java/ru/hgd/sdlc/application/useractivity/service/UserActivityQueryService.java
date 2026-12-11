@@ -34,7 +34,7 @@ import java.util.Set;
 public class UserActivityQueryService {
 
     static final int MAX_LIMIT = 200;
-    static final int EXPORT_LIMIT = 10_000;
+    public static final int EXPORT_LIMIT = 10_000;
     static final Duration SUMMARY_WINDOW = Duration.ofHours(24);
 
     private final UserActivityRepository repository;
@@ -85,7 +85,7 @@ public class UserActivityQueryService {
                 .map(category -> category.category().key())
                 .toList();
         return new UserActivitySummary(total, failedLogins, scheduled, disabled, writer.failedCount(),
-                writer.pendingCount(), categories);
+                writer.lostCount(), writer.pendingCount(), categories);
     }
 
     /** Выгрузка журнала (в пределах лимита). */
