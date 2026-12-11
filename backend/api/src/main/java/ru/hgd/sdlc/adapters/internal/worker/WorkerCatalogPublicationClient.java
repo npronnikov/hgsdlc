@@ -7,7 +7,7 @@ import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationOwner;
 
 @Component
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
-class WorkerCatalogPublicationClient implements CatalogPublicationOwner {
+public class WorkerCatalogPublicationClient implements CatalogPublicationOwner {
     private final CatalogOwnerHttp http;
 
     WorkerCatalogPublicationClient(CatalogOwnerHttp http) {
