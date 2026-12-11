@@ -86,7 +86,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiApplication.class, ApiModuleConfiguration.class,
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
                         WorkerApplication.class, WorkerModuleConfiguration.class, WorkerHttpConfiguration.class,
-                        WorkerOwnedDispatchConfiguration.class,
+                        WorkerOwnedDispatchConfiguration.class, WorkerRuntimeTimersConfiguration.class,
                         OwnedRunAdmissionConfiguration.class, CoreIdempotencyConfiguration.class,
                         RunCreationConfiguration.class, WorkerPlacementService.class,
                         BitbucketCloudScmApiClient.class, BitbucketScmApiClient.class, GitVerseScmApiClient.class,

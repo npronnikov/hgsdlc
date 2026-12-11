@@ -39,7 +39,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
@@ -260,7 +259,7 @@ class WorkerRuntimeCompositionTest {
     void managedWorkerRegistersTheExternalGateCadenceSeparatelyFromTheRunQueue() {
         var dispatcher = mock(OwnedRunDispatcher.class);
         var lifecycle = mock(WorkerRuntimeLifecycle.class);
-        var timers = new WorkerRuntimeConfiguration().ownedWorkerTimers(mock(SystemSettingStore.class),
+        var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
                 mock(WorkerRegistryRepository.class), mock(WorkerRegistrationSession.class), dispatcher,
                 mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class), lifecycle);
         try {

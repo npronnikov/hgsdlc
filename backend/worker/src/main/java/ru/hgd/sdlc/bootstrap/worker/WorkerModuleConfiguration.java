@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
@@ -47,6 +48,7 @@ import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 
 @Configuration(proxyBeanMethods = false)
@@ -69,6 +71,8 @@ import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
         RunWorkerApplicationService.class,
         OwnedRunStartupRecovery.class,
         WorkerOwnedDispatchConfiguration.class,
+        WorkerRuntimeTimersConfiguration.class,
+        FailureSnapshotRepositoryImpl.class,
         DebugContinuationTxService.class,
         PublishPipelineTxService.class,
         WebhookPersistenceConfiguration.class,

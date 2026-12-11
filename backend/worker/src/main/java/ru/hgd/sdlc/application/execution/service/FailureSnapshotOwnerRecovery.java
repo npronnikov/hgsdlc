@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRecoveryPort;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
@@ -24,12 +25,12 @@ public class FailureSnapshotOwnerRecovery {
     private final FailureSnapshotRepository operations;
     private final RunWorkerQueueRepository queue;
     private final RunActivityRegistry activities;
-    private final FailureSnapshotService snapshots;
+    private final FailureSnapshotRecoveryPort snapshots;
     private UUID cursor;
 
     public FailureSnapshotOwnerRecovery(WorkerRegistrationSession session, Supplier<OptionalLong> settingsRevision,
             FailureSnapshotRepository operations, RunWorkerQueueRepository queue, RunActivityRegistry activities,
-            FailureSnapshotService snapshots) {
+            FailureSnapshotRecoveryPort snapshots) {
         this.session = session;
         this.settingsRevision = settingsRevision;
         this.operations = operations;

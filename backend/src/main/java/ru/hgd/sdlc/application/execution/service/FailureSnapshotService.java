@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRecoveryPort;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerFailureSnapshot;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -41,7 +42,7 @@ import java.util.function.BooleanSupplier;
 /** Manual, run-scoped snapshot orchestration. No DB transaction surrounds Git I/O. */
 @Service
 @RequiredArgsConstructor
-public class FailureSnapshotService {
+public class FailureSnapshotService implements FailureSnapshotRecoveryPort {
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository bindings;
     private final FailureSnapshotRepository operations;
@@ -150,7 +151,8 @@ public class FailureSnapshotService {
     }
 
     /** Recovers capture metadata from durable local pins. Push remains an authenticated user operation. */
-    void recoverInterrupted(OwnedRun owner, UUID operationId, long expectedVersion, BooleanSupplier acceptsWork) {
+    @Override
+    public void recoverInterrupted(OwnedRun owner, UUID operationId, long expectedVersion, BooleanSupplier acceptsWork) {
         UUID runId = owner.fence().runId();
         locks.withLock(runId, () -> {
             var operation = operations.findByIdAndRunId(operationId, runId).orElse(null);

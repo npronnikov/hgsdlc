@@ -28,7 +28,6 @@ import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
@@ -200,10 +199,10 @@ class WorkerSettingsPostgresTest {
 
     @Test
     void committedRefreshBurstCannotStarveHeartbeatTimer() throws Exception {
-        var wiring = new WorkerRuntimeConfiguration();
+        var wiring = new WorkerRuntimeTimersConfiguration();
         var settingsWiring = new WorkerSettingsConfiguration();
-        var store = mock(SystemSettingStore.class);
-        when(store.findSetting("runtime.worker.heartbeat-interval"))
+        var store = mock(SettingsRepository.class);
+        when(store.findById("runtime.worker.heartbeat-interval"))
                 .thenReturn(Optional.of(SystemSetting.builder().settingValue("10ms").build()));
         var session = mock(WorkerRegistrationSession.class);
         var lifecycle = mock(WorkerRuntimeLifecycle.class);
