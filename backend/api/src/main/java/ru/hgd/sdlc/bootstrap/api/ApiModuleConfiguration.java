@@ -20,10 +20,13 @@ import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapService;
 import ru.hgd.sdlc.application.auth.initialize.PasswordSecretReader;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.support.DebugPublishStopGuard;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
 import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
@@ -56,7 +59,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiExternalGateCallbackConfiguration.class,
         ApiServerStateConfiguration.class,
         WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
-        OwnedRunAdmissionConfiguration.class, RunWorkerApplicationService.class,
+        OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunReadConfiguration.class, WorkerFailureSnapshotClient.class,
         RoutedRunFailureSnapshotAvailability.class,
@@ -67,6 +70,11 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {
+    @Bean
+    ExecutionCancelUseCase apiRunCancellation(OwnedRunStopService stops, DebugPublishStopGuard debugPublish) {
+        return (runId, user) -> stops.requestStop(runId, user, debugPublish::requirePublishNotStarted);
+    }
+
     @Bean
     ApplicationListener<ApplicationReadyEvent> apiLaunchAdmission(RuntimeStartupAdmission admission) {
         return event -> admission.applicationReady();

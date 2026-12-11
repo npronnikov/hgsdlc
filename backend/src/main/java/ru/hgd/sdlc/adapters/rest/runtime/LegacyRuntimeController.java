@@ -12,7 +12,6 @@ import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunResponse;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -34,7 +33,6 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -284,20 +282,6 @@ public class LegacyRuntimeController {
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
         return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
-    }
-
-    @PostMapping("/runs/{runId}/cancel")
-    public ResponseEntity<RunResponse> cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunOperate(runId, user);
-        RunEntity run = executionCommandUseCase.cancelRun(runId, user);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
-        var response = mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories,
-                executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user),
-                executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
-        return ResponseEntity.status(run.getStatus() == RunStatus.STOPPING ? HttpStatus.ACCEPTED : HttpStatus.OK)
-                .body(response);
     }
 
     @PostMapping("/runs/{runId}/retry")

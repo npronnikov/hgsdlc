@@ -27,6 +27,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
@@ -36,6 +37,9 @@ import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import javax.sql.DataSource;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -164,6 +168,36 @@ class ApiModuleContextTest {
                     new HttpEntity<>(headers), String.class);
             assertThat(audit.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(audit.getBody()).path("data").isEmpty()).isTrue();
+
+            String cancelUrl = base + "/api/runs/" + runId + "/cancel";
+            var unauthenticated = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(cancelUrl))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
+            assertThat(unauthenticated.statusCode()).isEqualTo(HttpStatus.UNAUTHORIZED.value());
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var cancel = http.postForEntity(cancelUrl, new HttpEntity<>(headers), String.class);
+                assertThat(cancel.getStatusCode()).as("Cancel response %s", cancel.getBody())
+                        .isEqualTo(HttpStatus.ACCEPTED);
+                assertThat(mapper.readTree(cancel.getBody()).at("/data/status").asText()).isEqualTo("stopping");
+            }
+            var stopAudit = http.exchange(base + "/api/runs/" + runId + "/audit", HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            var events = mapper.readTree(stopAudit.getBody()).path("data");
+            assertThat(events).hasSize(1);
+            assertThat(events.get(0).path("event_type").asText()).isEqualTo("run_stop_requested");
+            assertThat(events.get(0).path("actor_id").asText()).isEqualTo("role_test_admin");
+
+            UUID publishingId = UUID.randomUUID();
+            transactions.executeWithoutResult(status -> runs.insertRun(RunEntity.builder().id(publishingId)
+                    .projectId(projectId).status(RunStatus.RUNNING).flowCanonicalName("flow@1.0")
+                    .targetBranch("main").flowSnapshotJson("{}").debugMode(true).publishStatus(RunPublishStatus.RUNNING)
+                    .currentNodeId("complete").featureRequest("Run a check").createdBy("role_test_admin")
+                    .createdAt(Instant.now()).build(), workerId));
+            var publishingCancel = http.postForEntity(base + "/api/runs/" + publishingId + "/cancel",
+                    new HttpEntity<>(headers), String.class);
+            assertThat(publishingCancel.getStatusCode()).as("Cancel publishing response %s", publishingCancel.getBody())
+                    .isEqualTo(HttpStatus.CONFLICT);
+            assertThat(mapper.readTree(publishingCancel.getBody()).at("/error/message").asText())
+                    .isEqualTo("PUBLISH_ALREADY_STARTED");
         }
     }
 

@@ -14,12 +14,11 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
+import ru.hgd.sdlc.application.execution.support.DebugPublishStopGuard;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
@@ -35,7 +34,6 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStartFailure;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -75,8 +73,7 @@ public class RunLifecycleService {
     private final RunCreationPreparationService runCreationPreparation;
     private final RuntimeStartupAdmission startupAdmission;
     private final Set<UUID> activeStarts = ConcurrentHashMap.newKeySet();
-    private ExecutionAuditEventRepository continuationAudits;
-    private RunRepositoryRepository continuationRepositories;
+    private DebugPublishStopGuard debugPublishStopGuard;
     private DebugContinuationTxService continuationTx;
     private ObjectProvider<OwnedRunStopService> ownedStops;
 
@@ -86,10 +83,8 @@ public class RunLifecycleService {
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    void setDebugPublishStopGuard(ExecutionAuditEventRepository continuationAudits,
-            RunRepositoryRepository continuationRepositories, DebugContinuationTxService continuationTx) {
-        this.continuationAudits = continuationAudits;
-        this.continuationRepositories = continuationRepositories;
+    void setDebugPublishStopGuard(DebugPublishStopGuard debugPublishStopGuard, DebugContinuationTxService continuationTx) {
+        this.debugPublishStopGuard = debugPublishStopGuard;
         this.continuationTx = continuationTx;
     }
 
@@ -217,16 +212,9 @@ public class RunLifecycleService {
         return run;
     }
 
-    private void requireDebugPublishNotStarted(RunEntity beforeStop) {
-        UUID runId = beforeStop.getId();
-        if (beforeStop.isDebugMode() && continuationAudits != null && continuationRepositories != null) {
-            boolean started = continuationAudits.existsByRunIdAndEventType(runId, "publish_started")
-                    || continuationAudits.existsByRunIdAndEventType(runId, "publish_target_push_started")
-                    || beforeStop.getPublishStatus() == RunPublishStatus.RUNNING
-                    || continuationRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(runId).stream()
-                            .anyMatch(repository -> repository.getPushStatus() != RunPublishStatus.PENDING
-                                    && repository.getPushStatus() != RunPublishStatus.SKIPPED);
-            if (started) throw new ConflictException("PUBLISH_ALREADY_STARTED");
+    private void requireDebugPublishNotStarted(RunEntity run) {
+        if (debugPublishStopGuard != null) {
+            debugPublishStopGuard.requirePublishNotStarted(run);
         }
     }
 

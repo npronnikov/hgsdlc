@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
+import ru.hgd.sdlc.application.execution.support.DebugPublishStopGuard;
 import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -45,6 +46,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
         HumanApprovalContract.class,
         JsonPayloads.class,
         DebugContinuationGuard.class,
+        DebugPublishStopGuard.class,
         CurrentRunLineService.class,
         RunWorkflowLockService.class,
         WorkerOperatorDrain.class,

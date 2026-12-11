@@ -73,6 +73,7 @@ import ru.hgd.sdlc.application.publication.ScmApiClientRouter;
 import ru.hgd.sdlc.application.publication.ScmProviderProperties;
 import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCancellationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
@@ -104,7 +105,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
                         AuthRestMapper.class, RoleCatalogService.class,
                         ApiRunCreationConfiguration.class, RunCreationController.class,
-                        ApiRunReadConfiguration.class, RuntimeController.class,
+                        ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class,
                         ApiServerStateConfiguration.class, ServerStateController.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
