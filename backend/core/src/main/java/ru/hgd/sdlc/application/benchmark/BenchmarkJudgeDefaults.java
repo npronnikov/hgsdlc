@@ -18,6 +18,27 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class BenchmarkJudgeDefaults {
+    public static final String CORE_SCHEMA = """
+            {"type":"object","additionalProperties":false,"required":["reference","challenger"],
+            "properties":{"reference":{"$ref":"#/$defs/metrics"},"challenger":{"$ref":"#/$defs/result"}},
+            "$defs":{"metrics":{"type":"object","additionalProperties":false,
+            "required":["completeness","correctness","test_coverage","critical_vulnerabilities","critical_errors"],
+            "properties":{"completeness":{"type":"integer","minimum":0,"maximum":100},
+            "correctness":{"type":"integer","minimum":0,"maximum":100},
+            "test_coverage":{"type":"integer","minimum":0,"maximum":100},
+            "critical_vulnerabilities":{"type":"integer","minimum":0},
+            "critical_errors":{"type":"integer","minimum":0}}},
+            "result":{"type":"object","additionalProperties":true,
+            "required":["completeness","correctness","test_coverage","critical_vulnerabilities","critical_errors","verdict","summary","findings"],
+            "properties":{"completeness":{"type":"integer","minimum":0,"maximum":100},
+            "correctness":{"type":"integer","minimum":0,"maximum":100},
+            "test_coverage":{"type":"integer","minimum":0,"maximum":100},
+            "critical_vulnerabilities":{"type":"integer","minimum":0},
+            "critical_errors":{"type":"integer","minimum":0},
+            "verdict":{"enum":["PASS","FAIL"]},"summary":{"type":"string"},
+            "findings":{"type":"array","items":{"type":"string"}}}}}}
+            """;
+
     private final ObjectMapper json;
 
     public record Defaults(String language, String instruction, String schemaJson) {}
@@ -28,7 +49,7 @@ public class BenchmarkJudgeDefaults {
         try {
             String instruction = new ClassPathResource("benchmark/judge-instruction." + language + ".md")
                     .getContentAsString(StandardCharsets.UTF_8);
-            return new Defaults(language, instruction, BenchmarkRunService.CORE_SCHEMA);
+            return new Defaults(language, instruction, CORE_SCHEMA);
         } catch (IOException ex) {
             throw new IllegalStateException("Final Judge instruction resource is unavailable", ex);
         }
@@ -59,7 +80,7 @@ public class BenchmarkJudgeDefaults {
     }
 
     public String schema(String additionJson) {
-        if (additionJson == null || additionJson.isBlank()) return BenchmarkRunService.CORE_SCHEMA;
+        if (additionJson == null || additionJson.isBlank()) return CORE_SCHEMA;
         try {
             JsonNode addition = json.readTree(additionJson);
             if (!addition.isObject()) throw invalidSchema();
@@ -70,7 +91,7 @@ public class BenchmarkJudgeDefaults {
             JsonNode required = addition.path("required");
             if ((!properties.isMissingNode() && !properties.isObject())
                     || (!required.isMissingNode() && !required.isArray())) throw invalidSchema();
-            ObjectNode schema = (ObjectNode) json.readTree(BenchmarkRunService.CORE_SCHEMA);
+            ObjectNode schema = (ObjectNode) json.readTree(CORE_SCHEMA);
             ObjectNode result = (ObjectNode) schema.path("$defs").path("result");
             ObjectNode target = (ObjectNode) result.path("properties");
             if (properties.isObject()) {
@@ -91,7 +112,7 @@ public class BenchmarkJudgeDefaults {
                 }
             }
             if ((!properties.isObject() || properties.isEmpty())
-                    && (!required.isArray() || required.isEmpty())) return BenchmarkRunService.CORE_SCHEMA;
+                    && (!required.isArray() || required.isEmpty())) return CORE_SCHEMA;
             String merged = json.writeValueAsString(schema);
             BenchmarkJudgeSchema.compile(merged);
             return merged;
@@ -102,7 +123,7 @@ public class BenchmarkJudgeDefaults {
 
     public String additionalSchema(String stored) {
         try {
-            JsonNode base = json.readTree(BenchmarkRunService.CORE_SCHEMA).path("$defs").path("result");
+            JsonNode base = json.readTree(CORE_SCHEMA).path("$defs").path("result");
             JsonNode result = json.readTree(stored).path("$defs").path("result");
             if (!result.isObject()) return "";
             ObjectNode properties = json.createObjectNode();

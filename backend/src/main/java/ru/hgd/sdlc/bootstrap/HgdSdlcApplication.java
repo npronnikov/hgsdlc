@@ -36,6 +36,8 @@ import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkJudgeLogController;
+import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkReportReadController;
+import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkRunReadController;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateCallbackController;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateRunController;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
@@ -146,6 +148,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         WorkerGateConversationClient.class, WorkerGateConversationController.class,
                         BenchmarkOwnerReadQueriesConfiguration.class, ApiBenchmarkReadConfiguration.class,
                         WorkerBenchmarkReadConfiguration.class, BenchmarkJudgeLogController.class,
+                        ApiBenchmarkReportReadConfiguration.class,
+                        BenchmarkRunReadController.class, BenchmarkReportReadController.class,
                         WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class,
                         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackController.class,
                         ExternalGateRunController.class, ExternalGateDispatchRetry.class,
@@ -167,7 +171,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,
         ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,
-        ApiBenchmarkReadConfiguration.class, WorkerBenchmarkReadConfiguration.class,
+        ApiBenchmarkReadConfiguration.class, ApiBenchmarkReportReadConfiguration.class, WorkerBenchmarkReadConfiguration.class,
         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {

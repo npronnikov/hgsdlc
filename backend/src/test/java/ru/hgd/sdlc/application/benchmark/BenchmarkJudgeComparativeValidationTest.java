@@ -20,7 +20,7 @@ class BenchmarkJudgeComparativeValidationTest {
                   "verdict":"PASS","summary":"Same outcome","findings":[]}}
                 """);
 
-        assertTrue(judge.validate(BenchmarkRunService.CORE_SCHEMA, result).isEmpty());
+        assertTrue(judge.validate(BenchmarkJudgeDefaults.CORE_SCHEMA, result).isEmpty());
     }
 
     @Test
@@ -33,7 +33,7 @@ class BenchmarkJudgeComparativeValidationTest {
                   "verdict":"PASS","summary":"Regression","findings":[]}}
                 """);
 
-        assertTrue(judge.validate(BenchmarkRunService.CORE_SCHEMA, result).stream()
+        assertTrue(judge.validate(BenchmarkJudgeDefaults.CORE_SCHEMA, result).stream()
                 .anyMatch(error -> error.contains("candidate PASS violates comparison criteria")));
     }
 
@@ -48,8 +48,8 @@ class BenchmarkJudgeComparativeValidationTest {
                 """);
         var candidateOnly = referenceVerdict.path("challenger");
 
-        assertFalse(judge.validate(BenchmarkRunService.CORE_SCHEMA, referenceVerdict).isEmpty());
-        assertFalse(judge.validate(BenchmarkRunService.CORE_SCHEMA, candidateOnly).isEmpty());
+        assertFalse(judge.validate(BenchmarkJudgeDefaults.CORE_SCHEMA, referenceVerdict).isEmpty());
+        assertFalse(judge.validate(BenchmarkJudgeDefaults.CORE_SCHEMA, candidateOnly).isEmpty());
     }
 
     @Test
@@ -62,7 +62,7 @@ class BenchmarkJudgeComparativeValidationTest {
                   "verdict":"FAIL","summary":"Same outcome","findings":[]}}
                 """);
 
-        assertTrue(judge.validate(BenchmarkRunService.CORE_SCHEMA, result).stream()
+        assertTrue(judge.validate(BenchmarkJudgeDefaults.CORE_SCHEMA, result).stream()
                 .anyMatch(error -> error.contains("candidate FAIL requires a specific finding")));
     }
 }

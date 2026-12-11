@@ -82,7 +82,7 @@ class BenchmarkEvidenceRecoveryTest {
                 VALUES(?,?,1,?,?,?,'EVIDENCE_PENDING','Compare the feature',0)
                 """, caseId, benchmark, source.getId(), candidate.getId(), sourceManifest);
         jdbc.update("INSERT INTO benchmark_judge_configs VALUES(?, 'test', ?, '[]', '[]', ?, 'schema-hash')",
-                config, "Legacy instruction: compare ../base and ../challenger.", BenchmarkRunService.CORE_SCHEMA);
+                config, "Legacy instruction: compare ../base and ../challenger.", BenchmarkJudgeDefaults.CORE_SCHEMA);
         runs = mock(ExecutionRunRepository.class);
         when(runs.findById(source.getId())).thenReturn(Optional.of(source));
         when(runs.findById(candidate.getId())).thenReturn(Optional.of(candidate));

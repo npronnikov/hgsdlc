@@ -132,7 +132,7 @@ class ApiModuleContextTest {
             assertThat(version.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(version.getBody()).at("/data/version").asText()).isEqualTo("99.1.0");
 
-            assertTeamAndUserManagement(http, mapper, base, headers);
+            HttpHeaders teamMember = assertTeamAndUserManagement(http, mapper, base, headers);
 
             UUID projectId = createLaunchInputs(context);
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
@@ -211,6 +211,7 @@ class ApiModuleContextTest {
             var registration = new Registration(new Identity(workerId, UUID.randomUUID()),
                     URI.create("http://worker.test"), "/tmp/api-read-test", "api-context", 1);
             assertThat(context.getBean(WorkerRegistryRepository.class).insertStarting(registration)).isTrue();
+            assertBenchmarkReads(context, http, mapper, base, headers, teamMember, projectId, workerId);
             var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
             var runs = context.getBean(OwnedRunCreationRepository.class);
             transactions.executeWithoutResult(status -> runs.insertRun(RunEntity.builder().id(runId).projectId(projectId)
@@ -462,7 +463,7 @@ class ApiModuleContextTest {
         assertThat(workers.findOperatorShutdown(draining)).isEmpty();
     }
 
-    private static void assertTeamAndUserManagement(TestRestTemplate http, ObjectMapper mapper, String base,
+    private static HttpHeaders assertTeamAndUserManagement(TestRestTemplate http, ObjectMapper mapper, String base,
             HttpHeaders admin) throws Exception {
         var team = http.postForEntity(base + "/api/admin/teams",
                 new HttpEntity<>("""
@@ -490,6 +491,89 @@ class ApiModuleContextTest {
         assertThat(mapper.readTree(teams.getBody()).at("/data/0/id").asText()).isEqualTo(teamId);
         assertThat(http.exchange(base + "/api/admin/users", HttpMethod.GET, new HttpEntity<>(member), String.class)
                 .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        return member;
+    }
+
+    private static void assertBenchmarkReads(ApplicationContext context, TestRestTemplate http, ObjectMapper mapper,
+            String base, HttpHeaders admin, HttpHeaders member, UUID projectId, String workerId) throws Exception {
+        var dataSource = context.getBean(DataSource.class);
+        UUID basket = UUID.randomUUID();
+        UUID definition = UUID.randomUUID();
+        UUID run = UUID.randomUUID();
+        UUID runCase = UUID.randomUUID();
+        insertBenchmarkRow(dataSource, """
+                INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
+                    created_by, created_at, updated_at)
+                VALUES (?, ?, 'flow@1.0', '["main"]', 'admin', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, basket, projectId);
+        insertBenchmarkRow(dataSource, """
+                INSERT INTO benchmarks(id, project_id, basket_id, config_json, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, '{}', 'admin', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, definition, projectId, basket);
+        insertBenchmarkRow(dataSource, """
+                INSERT INTO benchmark_runs(id, project_id, basket_id, reference_flow, challenger_flow, comparison_mode,
+                    gate_mode, status, config_json, created_by, created_at, benchmark_id)
+                VALUES (?, ?, ?, 'flow@1.0', 'flow@1.0', 'SELF_FLOW', 'AUTOMATIC', 'COMPLETED', ?,
+                    'admin', CURRENT_TIMESTAMP, ?)
+                """, run, projectId, basket, """
+                {"env":{"TEST_VALUE":"hidden"},"repository_aliases":["main"],"run_model":"test-model"}
+                """, definition);
+        insertBenchmarkRow(dataSource, """
+                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_uuid, source_manifest_json,
+                    feature_request, status, availability_status, worker_id)
+                VALUES (?, ?, 1, ?, '{}', 'Compare outputs', 'EVALUATED', 'HEALTHY', ?)
+                """, runCase, run, UUID.randomUUID(), workerId);
+        insertBenchmarkRow(dataSource, """
+                INSERT INTO benchmark_case_evidence(id, run_case_id, root_path, manifest_json, manifest_sha256, created_at)
+                VALUES (?, ?, '/worker/evidence', '{"ready":true}', 'test', CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), runCase);
+        insertBenchmarkRow(dataSource, """
+                INSERT INTO benchmark_comparison_snapshots(id, benchmark_run_id, version_no, schema_hash,
+                    evaluation_ids_json, summary_json, created_at)
+                VALUES (?, ?, 1, 'test', '[]', '{"summary":"persisted"}', CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), run);
+
+        String path = base + "/api/benchmark/runs";
+        var list = http.exchange(path + "?projectId=" + projectId, HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(list.getBody()).at("/data/0/id").asText()).isEqualTo(run.toString());
+
+        var detail = http.exchange(path + "/" + run, HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(detail.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var data = mapper.readTree(detail.getBody()).path("data");
+        assertThat(data.path("env").isEmpty()).isTrue();
+        assertThat(data.at("/envKeys/0").asText()).isEqualTo("TEST_VALUE");
+        assertThat(data.at("/cases/0/id").asText()).isEqualTo(runCase.toString());
+
+        var report = http.exchange(path + "/" + run + "/report", HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(report.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(report.getBody()).at("/data/summary/summary").asText()).isEqualTo("persisted");
+
+        String casePath = path + "/" + run + "/cases/";
+        var caseDetail = http.exchange(casePath + runCase, HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(caseDetail.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(caseDetail.getBody()).at("/data/evidenceManifest/ready").asBoolean()).isTrue();
+        assertThat(http.exchange(casePath + UUID.randomUUID(), HttpMethod.GET, new HttpEntity<>(admin), String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(http.exchange(casePath + runCase, HttpMethod.GET, new HttpEntity<>(member), String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        var defaults = http.exchange(base + "/api/benchmark/judge-defaults?language=en",
+                HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(defaults.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var judge = mapper.readTree(defaults.getBody()).path("data");
+        assertThat(judge.path("language").asText()).isEqualTo("en");
+        assertThat(judge.path("instruction").asText()).isNotBlank();
+        assertThat(mapper.readTree(judge.path("schemaJson").asText()).path("properties").has("challenger")).isTrue();
+    }
+
+    private static void insertBenchmarkRow(DataSource dataSource, String sql, Object... args) throws Exception {
+        try (var connection = dataSource.getConnection(); var statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) {
+                statement.setObject(i + 1, args[i]);
+            }
+            assertThat(statement.executeUpdate()).isEqualTo(1);
+        }
     }
 
     private static void assertSettingsCatalogAndApiKeys(TestRestTemplate http, ObjectMapper mapper, String base,

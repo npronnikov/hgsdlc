@@ -63,7 +63,7 @@ class BenchmarkJudgeDefaultsTest {
         assertTrue(result.path("required").toString().contains("maintainability"));
         assertEquals(addition.replaceAll("\\s+", ""),
                 defaults.additionalSchema(merged).replaceAll("\\s+", ""));
-        assertEquals("", defaults.additionalSchema(BenchmarkRunService.CORE_SCHEMA));
+        assertEquals("", defaults.additionalSchema(BenchmarkJudgeDefaults.CORE_SCHEMA));
     }
 
     @Test

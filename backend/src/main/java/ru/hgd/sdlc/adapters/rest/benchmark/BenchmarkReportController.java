@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.rest.benchmark;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,26 +29,12 @@ public class BenchmarkReportController {
 
     public record DecisionRequest(String decision, String comment) {}
 
-    @GetMapping("/runs/{id}/report")
-    public BenchmarkReportService.Report report(@PathVariable UUID id, @AuthenticationPrincipal User user) {
-        var run = runs.get(id);
-        authorization.requireProjectView(run.projectId(), user);
-        return reports.get(id);
-    }
-
-    @GetMapping("/runs/{id}/cases/{caseId}")
-    public BenchmarkReportService.CaseDetail caseDetail(@PathVariable UUID id, @PathVariable UUID caseId,
-            @AuthenticationPrincipal User user) {
-        var run = runs.get(id);
-        authorization.requireProjectView(run.projectId(), user);
-        return reports.caseDetail(id, caseId);
-    }
-
     @PostMapping("/runs/{id}/cases/{caseId}/judge/retry")
     public BenchmarkReportService.Report retry(@PathVariable UUID id, @PathVariable UUID caseId,
             @AuthenticationPrincipal User user) {
-        var run = report(id, user).run();
-        if (run.cases().stream().noneMatch(item -> caseId.equals(item.id()))) {
+        var run = runs.get(id);
+        authorization.requireProjectView(run.projectId(), user);
+        if (reports.get(id).run().cases().stream().noneMatch(item -> caseId.equals(item.id()))) {
             throw new NotFoundException("Benchmark case not found: " + caseId);
         }
         judges.retry(caseId);

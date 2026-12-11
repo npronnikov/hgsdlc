@@ -33,7 +33,7 @@ class BenchmarkJudgeSchemaTest {
 
     @Test
     void preservesInternalReferencesAndDoesNotInspectLiteralDataAsSchemas() {
-        assertNotNull(BenchmarkJudgeSchema.compile(BenchmarkRunService.CORE_SCHEMA));
+        assertNotNull(BenchmarkJudgeSchema.compile(BenchmarkJudgeDefaults.CORE_SCHEMA));
         assertNotNull(defaults.schema("{\"properties\":{\"extra\":{\"$ref\":\"#/$defs/metrics\"}}}"));
         assertNotNull(defaults.schema("{\"properties\":{\"extra\":{\"const\":{\"$ref\":\"literal data\",\"$id\":\"data\"}}}}"));
     }
