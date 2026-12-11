@@ -41,11 +41,23 @@ public class IdempotencyService {
             Class<T> responseType,
             Supplier<T> supplier
     ) {
+        return execute(idempotencyKey, scope, requestHash, responseType, supplier, null);
+    }
+
+    /** {@code onReplay} вызывается, когда ответ взят из сохранённого, а операция не выполнялась. */
+    public <T> T execute(
+            String idempotencyKey,
+            String scope,
+            String requestHash,
+            Class<T> responseType,
+            Supplier<T> supplier,
+            Runnable onReplay
+    ) {
         validateInput(idempotencyKey, scope, requestHash);
 
         IdempotencyRecord existing = repository.findByIdempotencyKeyAndScope(idempotencyKey, scope).orElse(null);
         if (existing != null) {
-            return resolveExisting(existing, requestHash, responseType);
+            return resolveExisting(existing, requestHash, responseType, onReplay);
         }
 
         IdempotencyRecord record = IdempotencyRecord.builder()
@@ -63,7 +75,7 @@ public class IdempotencyService {
         } catch (DataIntegrityViolationException ex) {
             IdempotencyRecord concurrent = repository.findByIdempotencyKeyAndScope(idempotencyKey, scope)
                     .orElseThrow(() -> ex);
-            return resolveExisting(concurrent, requestHash, responseType);
+            return resolveExisting(concurrent, requestHash, responseType, onReplay);
         }
 
         try {
@@ -93,7 +105,8 @@ public class IdempotencyService {
         }
     }
 
-    private <T> T resolveExisting(IdempotencyRecord existing, String requestHash, Class<T> responseType) {
+    private <T> T resolveExisting(IdempotencyRecord existing, String requestHash, Class<T> responseType,
+                                  Runnable onReplay) {
         if (!requestHash.equals(existing.getRequestHash())) {
             throw new ConflictException("Idempotency key reused with different request");
         }
@@ -101,7 +114,11 @@ public class IdempotencyService {
         if (existing.getCompletedAt() == null) {
             throw new ConflictException("Idempotency key is already in progress");
         }
-        return deserialize(existing.getResponseJson(), responseType);
+        T response = deserialize(existing.getResponseJson(), responseType);
+        if (onReplay != null) {
+            onReplay.run();
+        }
+        return response;
     }
 
     private <T> T deserialize(String responseJson, Class<T> responseType) {

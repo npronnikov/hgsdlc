@@ -11,7 +11,17 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 public class IdempotencyInterceptor implements HandlerInterceptor {
     static final String ATTRIBUTE_KEY = IdempotencyInterceptor.class.getName() + ".key";
     static final String ATTRIBUTE_SCOPE = IdempotencyInterceptor.class.getName() + ".scope";
+    private static final String ATTRIBUTE_REPLAY = IdempotencyInterceptor.class.getName() + ".replay";
     private static final long MAX_CONTENT_LENGTH_BYTES = 32L * 1024 * 1024;
+
+    /** Запрос-повтор вернул сохранённый ответ: бизнес-операция в этом запросе не выполнялась. */
+    public static boolean isReplay(HttpServletRequest request) {
+        return request.getAttribute(ATTRIBUTE_REPLAY) == Boolean.TRUE;
+    }
+
+    static void markReplay(HttpServletRequest request) {
+        request.setAttribute(ATTRIBUTE_REPLAY, Boolean.TRUE);
+    }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
