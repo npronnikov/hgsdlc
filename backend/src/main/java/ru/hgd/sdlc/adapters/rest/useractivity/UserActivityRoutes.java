@@ -191,7 +191,21 @@ final class UserActivityRoutes {
             }
             type = singular(segment.replace('-', '_'));
         }
+        if ("launch".equals(type) && segments.size() >= 2 && "runs".equals(segments.get(segments.size() - 2))) {
+            return "run";
+        }
         return type;
+    }
+
+    /**
+     * Создание: сущность появляется только в ответе. Если в пути есть чужой идентификатор
+     * ({@code launch-profiles/{profileId}/runs}), идентификатор из ответа важнее.
+     */
+    static boolean creates(String method, String pattern) {
+        if (method == null || !"POST".equalsIgnoreCase(method)) {
+            return false;
+        }
+        return action(method, pattern).endsWith(".create") || shape(pattern).endsWith("launch-profiles/{}/runs");
     }
 
     /** Шаблон без имён переменных: {@code /api/run-schedules/{scheduleId}/trigger} → {@code run-schedules/{}/trigger}. */

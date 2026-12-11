@@ -38,6 +38,14 @@ class ActivityResponseFactsTest {
     }
 
     @Test
+    void runCreationResponseGivesRunId() {
+        ActivityResponseFacts.capture(request,
+                new RunCreated(java.util.UUID.fromString("00000000-0000-0000-0000-000000000042"), "created"));
+
+        assertThat(ActivityResponseFacts.createdId(request)).isEqualTo("00000000-0000-0000-0000-000000000042");
+    }
+
+    @Test
     void mapResponseGivesItsIdAndSaveResponseGivesTheVersion() {
         ActivityResponseFacts.capture(request, java.util.Map.of("id", "profile-1", "name", "release"));
 
@@ -70,6 +78,9 @@ class ActivityResponseFactsTest {
     }
 
     private record Created(java.util.UUID id) {
+    }
+
+    private record RunCreated(java.util.UUID runId, String status) {
     }
 
     private record Versioned(String version) {

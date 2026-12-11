@@ -50,12 +50,13 @@ public final class ActivityResponseFacts {
                 request.setAttribute(RECORDS_NUMBER_ATTRIBUTE, collection.size());
             }
         }
-        Method id = accessor(body.getClass(), "id");
-        if (id != null) {
-            Object value = invoke(id, body);
-            if (value != null) {
-                request.setAttribute(CREATED_ID_ATTRIBUTE, String.valueOf(value));
-            }
+        // ответ создания запуска называет идентификатор run_id
+        Object createdId = read(body, "id");
+        if (createdId == null) {
+            createdId = read(body, "runId");
+        }
+        if (createdId != null) {
+            request.setAttribute(CREATED_ID_ATTRIBUTE, String.valueOf(createdId));
         }
         // версия записи каталога: сущность в адресе — ключ (flowId), новая версия есть только в ответе
         Object version = read(body, "version");

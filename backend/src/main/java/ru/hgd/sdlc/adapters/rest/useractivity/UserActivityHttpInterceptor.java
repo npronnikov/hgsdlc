@@ -171,7 +171,10 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
                         ? UserActivityRoutes.publicationEntityId(pattern, variables)
                         : UserActivityRoutes.entityId(pattern, variables);
                 // у создания идентификатор появляется только в ответе — берём из него
-                String entityId = firstNonNull(pathEntityId, ActivityResponseFacts.createdId(request));
+                String createdId = ActivityResponseFacts.createdId(request);
+                String entityId = UserActivityRoutes.creates(method, pattern)
+                        ? firstNonNull(createdId, pathEntityId)
+                        : firstNonNull(pathEntityId, createdId);
                 record.type(UserActivityType.USER_MUTATION)
                         .action(UserActivityRoutes.action(method, pattern))
                         .entityType(entityType)

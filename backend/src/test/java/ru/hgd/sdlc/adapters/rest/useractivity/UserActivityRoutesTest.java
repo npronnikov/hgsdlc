@@ -62,6 +62,7 @@ class UserActivityRoutesTest {
             "/api/projects/{projectId}/launch-profiles/{profileId}/runs|run",
             "/api/projects/{projectId}/runs|run",
             "/api/projects/{projectId}/rules|project",
+            "/api/external/v1/runs/launch|run",
             "/api/projects/{projectId}/archive|project",
             "/api/settings/mcp-servers/{id}|mcp_server",
             "/api/assistant/conversations/{id}/chat|conversation",

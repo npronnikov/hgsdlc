@@ -502,6 +502,31 @@ class UserActivityHttpInterceptorTest {
     }
 
     @Test
+    void runCreatedFromProfileIsTheRunNotTheProfile() throws Exception {
+        begin("POST", "/api/projects/{projectId}/launch-profiles/{profileId}/runs",
+                Map.of("projectId", PROJECT_ID, "profileId", SERVER_ID));
+        ActivityResponseFacts.capture(request, new Created(RUN_ID));
+        finish(201, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getAction()).isEqualTo("projects.launch_profiles.runs");
+        assertThat(event.getEntityType()).isEqualTo("run");
+        assertThat(event.getEntityId()).isEqualTo(RUN_ID);
+    }
+
+    @Test
+    void externalApiLaunchIsARun() throws Exception {
+        begin("POST", "/api/external/v1/runs/launch", Map.of());
+        ActivityResponseFacts.capture(request, new Created(RUN_ID));
+        finish(201, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getAction()).isEqualTo("runs.launch.create");
+        assertThat(event.getEntityType()).isEqualTo("run");
+        assertThat(event.getEntityId()).isEqualTo(RUN_ID);
+    }
+
+    @Test
     void auditFailureInAfterCompletionNeverEscapes() throws Exception {
         doThrow(new IllegalStateException("audit down")).when(recorder).recordAfterRequest(any());
 
