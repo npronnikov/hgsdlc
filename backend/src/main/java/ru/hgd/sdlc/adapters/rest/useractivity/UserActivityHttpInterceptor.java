@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.useractivity;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -101,7 +102,12 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (handler instanceof HandlerMethod) {
-            request.setAttribute(PRINCIPAL_ATTRIBUTE, SecurityContextHolder.getContext().getAuthentication());
+            // в асинхронной диспетчеризации контекст безопасности нити пуст: актёр берётся из атрибута
+            // запроса, который поставлен первым проходом (потоковый ответ ассистента)
+            if (request.getDispatcherType() != DispatcherType.ASYNC
+                    || request.getAttribute(PRINCIPAL_ATTRIBUTE) == null) {
+                request.setAttribute(PRINCIPAL_ATTRIBUTE, SecurityContextHolder.getContext().getAuthentication());
+            }
             if (UserActivityRoutes.isMutating(request.getMethod())
                     && !UserActivityRoutes.isReadThrough(request.getMethod(), bestPattern(request))) {
                 response.setHeader("X-Request-Id", ServletRequestContextAdapter.requestId(request));
