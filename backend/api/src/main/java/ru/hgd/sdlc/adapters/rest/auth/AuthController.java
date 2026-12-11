@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 
-@RestController
+@RestController("authController")
 @RequestMapping("/api/auth")
 public class AuthController {
     private final AuthCommandUseCase authCommandUseCase;

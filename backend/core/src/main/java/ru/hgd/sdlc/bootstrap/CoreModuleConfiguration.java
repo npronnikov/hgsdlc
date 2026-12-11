@@ -7,6 +7,7 @@ import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 
 @Configuration(proxyBeanMethods = false)
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
         AuthService.class,
         ApiKeyService.class,
         OidcUserResolver.class,
+        AuthorizationService.class,
         BenchGatePolicyService.class,
         GlobalExceptionHandler.class,
         ApiResponseBodyAdvice.class

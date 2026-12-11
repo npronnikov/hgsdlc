@@ -12,7 +12,7 @@ import ru.hgd.sdlc.domain.team.Team;
 import java.util.Comparator;
 import java.util.List;
 
-@Component
+@Component("authRestMapper")
 public class AuthRestMapper {
     private final TeamRepository teamRepository;
     private final AuthorizationService authorization;

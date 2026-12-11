@@ -10,9 +10,14 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
+import ru.hgd.sdlc.adapters.rest.auth.AuthController;
+import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
+import ru.hgd.sdlc.application.auth.RoleCatalogService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 
 @SpringBootApplication
@@ -23,10 +28,13 @@ import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
                 classes = {
                         CoreModuleConfiguration.class, CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
                         SecurityConfig.class, OidcAuthConfig.class, AuthService.class, ApiKeyService.class,
-                        OidcUserResolver.class, BenchGatePolicyService.class, GlobalExceptionHandler.class, ApiResponseBodyAdvice.class
+                        OidcUserResolver.class, AuthorizationService.class, BenchGatePolicyService.class,
+                        GlobalExceptionHandler.class, ApiResponseBodyAdvice.class,
+                        ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
+                        AuthRestMapper.class, RoleCatalogService.class
                 })
 })
-@Import(CoreModuleConfiguration.class)
+@Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var arguments = new DefaultApplicationArguments(args);

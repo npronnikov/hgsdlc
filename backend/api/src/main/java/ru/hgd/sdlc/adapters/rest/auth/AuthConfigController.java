@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.auth.AuthProperties;
  * по нему экран логина. Режим выводится из настроек, без флагов-переключателей:
  * OIDC включён ⟺ настроен jwk-set-uri; иначе — локальная форма логина/пароля.
  */
-@RestController
+@RestController("authConfigController")
 @RequestMapping("/api/auth")
 public class AuthConfigController {
     private final AuthProperties authProperties;

@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-@Service
+@Service("authorizationService")
 @RequiredArgsConstructor
 public class AuthorizationService implements AuthorizeUseCase {
     private final ProjectRepository projectRepository;
