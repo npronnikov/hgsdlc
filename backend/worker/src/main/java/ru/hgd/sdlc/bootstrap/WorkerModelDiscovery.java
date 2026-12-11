@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcom
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.settings.ExecutionModelProfiles;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.time.Duration;
 import java.util.List;
@@ -24,14 +24,14 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WorkerModelDiscovery.class);
 
     private final WorkerRegistrationSession session;
-    private final SystemSettingStore settings;
+    private final SettingsRepository settings;
     private final ExecutionModelProfiles profiles;
     private final WorkerModelCatalogStore store;
     private final Function<String, List<AcpModelInfo>> probe;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("worker-model-discovery").factory());
 
-    WorkerModelDiscovery(WorkerRegistrationSession session, SystemSettingStore settings, ExecutionModelProfiles profiles,
+    WorkerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings, ExecutionModelProfiles profiles,
             WorkerModelCatalogStore store, Function<String, List<AcpModelInfo>> probe) {
         this.session = session;
         this.settings = settings;
@@ -50,7 +50,7 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
             return;
         }
         try {
-            Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting);
+            Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
             for (var selection : profiles.current()) {
                 var claim = store.claim(selection, session.identity(), heartbeatTimeout);
                 if (claim.isPresent()) {

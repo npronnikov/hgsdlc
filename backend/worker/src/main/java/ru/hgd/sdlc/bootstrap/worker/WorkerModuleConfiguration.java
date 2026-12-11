@@ -114,6 +114,7 @@ import ru.hgd.sdlc.bootstrap.WorkerGateInputConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateApprovalCommitConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerHumanGateOpeningConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerMcpConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
@@ -136,6 +137,7 @@ import java.util.stream.Collectors;
         WorkerGateDecisionPreparationConfiguration.class,
         WorkerGateApprovalCommitConfiguration.class,
         RunModelCatalogConfiguration.class,
+        WorkerModelCatalogConfiguration.class,
         AcpCodingAgentModelCatalogAdapter.class,
         AiNodeExecutionService.class,
         RunStepService.class,

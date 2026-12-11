@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap.worker;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.WorkerApplication;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -75,6 +76,13 @@ class WorkerModuleContextTest {
         assertThat(loader.getResource("runtime/takeover-snapshot-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/failure-snapshot-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/agent-settings-json/codex.settings.json")).isNotNull();
+    }
+
+    @Test
+    void workerCompositionImportsModelDiscovery() {
+        var imports = WorkerModuleConfiguration.class.getAnnotation(Import.class).value();
+        assertThat(imports).extracting(Class::getName)
+                .contains("ru.hgd.sdlc.bootstrap.WorkerModelCatalogConfiguration");
     }
 
     @Test

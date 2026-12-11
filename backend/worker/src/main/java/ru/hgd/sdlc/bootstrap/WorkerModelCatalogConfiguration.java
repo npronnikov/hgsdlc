@@ -13,16 +13,16 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.ExecutionModelProfiles;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
 @ConditionalOnProperty(name = "hgsdlc.worker.model-catalog.enabled", havingValue = "true")
-class WorkerModelCatalogConfiguration {
+public class WorkerModelCatalogConfiguration {
     @Bean
-    WorkerModelDiscovery workerModelDiscovery(WorkerRegistrationSession session, SystemSettingStore settings,
+    WorkerModelDiscovery workerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings,
             ExecutionModelProfiles profiles, WorkerModelCatalogStore store,
             ObjectProvider<AcpCodingAgentModelCatalogAdapter> adapters, AcpProcessLauncher launcher,
             AcpProcessManager processes, RunWorkspaceBootstrap workspace) {
