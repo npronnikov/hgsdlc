@@ -12,10 +12,8 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
@@ -42,7 +40,6 @@ public class RunGateOrchestrationService {
     private final GatePayloadBuilder gatePayloadBuilder;
     private final RunTerminalService runTerminals;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
-    private final OwnedHumanGateOpening ownedHumanGates;
 
     public RunGateOrchestrationService(
             GateTxService gateTxService,
@@ -55,11 +52,9 @@ public class RunGateOrchestrationService {
             GatePayloadBuilder gatePayloadBuilder,
             RunTerminalService runTerminals,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
-            HumanApprovalContract approvalContract,
-            OwnedHumanGateOpening ownedHumanGates
+            HumanApprovalContract approvalContract
     ) {
         this.approvalContract = approvalContract;
-        this.ownedHumanGates = ownedHumanGates;
         this.gateTxService = gateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.runStateTxService = runStateTxService;
@@ -73,7 +68,7 @@ public class RunGateOrchestrationService {
     }
 
     public boolean skipOrOpenGate(
-            RunStepService stepService,
+            LegacyRunStepService stepService,
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
@@ -132,11 +127,6 @@ public class RunGateOrchestrationService {
         return false;
     }
 
-    boolean openOwnedHumanGate(RunStepService steps, RunWork work, RunEntity run, NodeModel node,
-            NodeExecutionEntity execution, GateKind kind) {
-        return ownedHumanGates.open(work, run, node, execution, kind);
-    }
-
     public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         RunStatus terminalStatus = runTerminals.resolveTerminalStatus(run.getId());
         if (terminalStatus == RunStatus.FAILED) {
@@ -149,7 +139,4 @@ public class RunGateOrchestrationService {
         return false;
     }
 
-    public boolean completeOwnedTerminalNode(RunWork work, AttemptPlan plan) {
-        return runTerminals.completeOwnedTerminalNode(work, plan);
-    }
 }

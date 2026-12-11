@@ -207,7 +207,7 @@ class WorkerRuntimeCompositionTest {
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
             var stages = dispatchWiring.ownedRunDispatchStages(workspace,
-                    wiring.ownedRunStepAction(steps, acpStart, clarification), publish,
+                    dispatchWiring.ownedRunStepAction(steps, acpStart, clarification), publish,
                     wiring.ownedExternalGateAction(callbacksProvider));
             var dispatcher = dispatchWiring.ownedRunDispatcher(session, queue, tasks::add, processes,
                     stages, acp, stops, controls, activities);

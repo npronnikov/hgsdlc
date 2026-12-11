@@ -33,7 +33,7 @@ class QueuedRunDispatchTest {
             .status(RunStatus.QUEUED).currentNodeId("next").resourceVersion(3).debugContinuationEpoch(2)
             .queuedReason("executor_capacity").queuedAt(Instant.now()).build();
     private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
-    private final RunStepService steps = mock(RunStepService.class);
+    private final LegacyRunStepService steps = mock(LegacyRunStepService.class);
     private final DebugWorkerEpochService workers = new DebugWorkerEpochService(runs);
     private final RunWorkflowLockService locks = new RunWorkflowLockService();
     private final List<Runnable> tasks = new ArrayList<>();

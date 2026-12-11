@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -77,7 +78,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
-import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
+import ru.hgd.sdlc.application.execution.service.OwnedCommandNodeExecutionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership.GateTarget;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateApproval;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -224,7 +225,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired ExecutionNodeExecutionRepository attempts;
-    @Autowired CommandNodeExecutionService commandNodes;
+    @Autowired OwnedCommandNodeExecutionService commandNodes;
     @Autowired AiNodeExecutionService aiNodes;
     @Autowired TokenUsageCaptureService tokenUsage;
     @Autowired RunStepService steps;
@@ -1203,7 +1204,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             throw new IllegalStateException("Checkpoint restore interrupted during shutdown");
         }).when(revisitWorkspace).restoreCheckpoint(any(), any());
         var previous = ReflectionTestUtils.getField(steps, "ownedActivities");
-        ReflectionTestUtils.setField(steps, "ownedActivities", activities);
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("runActivities", activities);
+        ReflectionTestUtils.setField(steps, "ownedActivities", beans.getBeanProvider(RunActivityRegistry.class));
         try {
             var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                     "TRANSIENT_AGENT_ERROR", "Transient agent error", false);

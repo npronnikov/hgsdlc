@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.port.out.NodeExecutorPort;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.LegacyRunStepService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunPreparation;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -24,7 +24,7 @@ public class ExternalGateNodeExecutor implements NodeExecutorPort {
     }
 
     @Override
-    public boolean execute(RunStepService steps, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    public boolean execute(LegacyRunStepService steps, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         var prepared = preparation.prepare(run, node, () -> true).orElseThrow();
         transactions.openExternalGate(run, execution, prepared.binding(), prepared.adapter());
         return false;

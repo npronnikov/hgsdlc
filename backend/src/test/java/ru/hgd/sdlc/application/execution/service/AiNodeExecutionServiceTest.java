@@ -239,7 +239,7 @@ class AiNodeExecutionServiceTest {
 
         Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         ArgumentCaptor<CodingAgentPort.MaterializationRequest> captor =
@@ -305,7 +305,7 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("MCP_CONFIG_MATERIALIZATION_FAILED", ex.getErrorCode());
@@ -376,7 +376,7 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> openCodeService.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> openCodeService.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
@@ -455,7 +455,7 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
@@ -528,7 +528,7 @@ class AiNodeExecutionServiceTest {
 
         CapacityUnavailableException ex = Assertions.assertThrows(
                 CapacityUnavailableException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("ACP_CAPACITY_UNAVAILABLE", ex.getErrorCode());
@@ -627,7 +627,7 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException exception = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals(expectedCode, exception.getErrorCode());
@@ -669,7 +669,7 @@ class AiNodeExecutionServiceTest {
         Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(errorCode, "test"));
 
         var failure = Assertions.assertThrows(NodeFailureException.class,
-                () -> service.continueClarification(Mockito.mock(RunStepService.class), run, node, attempt, 1, "Keep"));
+                () -> service.continueClarification(Mockito.mock(LegacyRunStepService.class), run, node, attempt, 1, "Keep"));
 
         Assertions.assertEquals(expectedCode, failure.getErrorCode());
         Mockito.verify(acpRuntimePort).executeNodeTurn(Mockito.argThat(turn ->

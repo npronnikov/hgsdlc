@@ -57,7 +57,7 @@ class RunStartFailurePostgresTest extends RunScheduleRuntimeIntegrationTest {
     @SpyBean ControllableTaskExecutor executor;
     @SpyBean WorkspaceFs workspaceFs;
     @SpyBean WorkBranchService branches;
-    @SpyBean RunStepService steps;
+    @SpyBean LegacyRunStepService steps;
 
     @Override protected void resetRuntimeData() {
         jdbcTemplate.execute("TRUNCATE flows, runs CASCADE");

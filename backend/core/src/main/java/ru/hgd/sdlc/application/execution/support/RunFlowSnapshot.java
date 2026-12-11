@@ -33,7 +33,7 @@ public final class RunFlowSnapshot {
         throw new ValidationException("Node not found in flow: " + nodeId);
     }
 
-    static String normalizeNodeKind(NodeModel node) {
+    public static String normalizeNodeKind(NodeModel node) {
         String kind = TextUtil.trimToNull(node.getNodeKind());
         if (kind == null) {
             kind = TextUtil.trimToNull(node.getType());

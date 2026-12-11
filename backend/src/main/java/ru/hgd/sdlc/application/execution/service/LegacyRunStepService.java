@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,21 +16,13 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
-import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunPreparation;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -50,23 +41,23 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
+import static ru.hgd.sdlc.application.execution.service.AiNodeRetry.countConsecutiveRetryableFailures;
+import static ru.hgd.sdlc.application.execution.service.AiNodeRetry.isRetryable;
+import static ru.hgd.sdlc.application.execution.service.AiNodeRetry.resolveAiRetryPolicy;
+
 @Service
-public class RunStepService {
-    private static final Logger log = LoggerFactory.getLogger(RunStepService.class);
+public class LegacyRunStepService {
+    private static final Logger log = LoggerFactory.getLogger(LegacyRunStepService.class);
     private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
-    private static final String CAPACITY_REQUEUE_REASON = "capacity_requeue";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final RunStateTxService runStateTxService;
-    private final RunNodeTransitionTxService nodeTransitions;
     private final NodeExecutionTxService nodeExecutionTxService;
     private final AuditTxService auditTxService;
     private final ObjectMapper objectMapper;
@@ -87,52 +78,10 @@ public class RunStepService {
         this.workerEpochs = workerEpochs;
     }
 
-    private RunWorkerQueueRepository workerQueue;
-    private RunActivityRegistry ownedActivities;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwnedActivities(RunActivityRegistry ownedActivities) {
-        this.ownedActivities = ownedActivities;
-    }
-    private OwnedRunWorkspacePreparation ownedWorkspace;
-    private OwnedGateInputApplier ownedGateInputs;
-    private OwnedGateApprovalApplier ownedGateApprovals;
-    private ExternalGateRunPreparation externalGatePreparation;
-    private ExternalGateTxService externalGateTransactions;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void configureExternalGate(ExternalGateRunPreparation preparation, ExternalGateTxService transactions) {
-        this.externalGatePreparation = preparation;
-        this.externalGateTransactions = transactions;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setOwnedGateApprovals(OwnedGateApprovalApplier ownedGateApprovals) {
-        this.ownedGateApprovals = ownedGateApprovals;
-    }
-
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setOwnedGateInputs(OwnedGateInputApplier ownedGateInputs) {
-        this.ownedGateInputs = ownedGateInputs;
-    }
-
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwnedWorkspace(OwnedRunWorkspacePreparation ownedWorkspace) {
-        this.ownedWorkspace = ownedWorkspace;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
-        this.workerQueue = workerQueue;
-    }
-
-    public RunStepService(
+    public LegacyRunStepService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             RunStateTxService runStateTxService,
-            RunNodeTransitionTxService nodeTransitions,
             NodeExecutionTxService nodeExecutionTxService,
             AuditTxService auditTxService,
             ObjectMapper objectMapper,
@@ -150,7 +99,6 @@ public class RunStepService {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.runStateTxService = runStateTxService;
-        this.nodeTransitions = nodeTransitions;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.auditTxService = auditTxService;
         this.objectMapper = objectMapper;
@@ -348,236 +296,18 @@ public class RunStepService {
         return false;
     }
 
-    /** Advances an execution node from the dispatcher's per-Run writer registration. */
-    @Transactional(propagation = Propagation.NEVER)
-    public boolean processOwnedExecutionStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
-        if (!isOwnedWorkAt(work, RunStatus.QUEUED)) {
-            return false;
-        }
-        var run = getRunEntity(work.runId());
-        if (run.getResourceVersion() != work.resourceVersion()) {
-            return false;
-        }
-        var node = requireNode(parseFlowSnapshot(run), work.nodeId());
-        String kind = normalizeNodeKind(node);
-        if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)
-                && !NodeKind.HUMAN_INPUT.equals(kind) && !NodeKind.HUMAN_APPROVAL.equals(kind)
-                && !NodeKind.TERMINAL.equals(kind) && !NodeKind.EXTERNAL_GATE.equals(kind)) {
-            return false;
-        }
-        try {
-            if (run.getQueuedGateId() != null) {
-                if (!NodeKind.AI.equals(kind) || work.attemptId() == null) {
-                    return false;
-                }
-                var attempt = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
-                return aiNodeExecutionService.continueOwned(this, clarification, work, run.getQueuedGateId(), run,
-                        node, attempt);
-            }
-            int nextAttempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(),
-                    node.getId()).map(NodeExecutionEntity::getAttemptNo).orElse(0) + 1;
-            var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
-                    .nodeId(node.getId()).nodeKind(kind).attemptNo(nextAttempt).build();
-            return switch (kind) {
-                case NodeKind.COMMAND -> processOwnedCommand(work, run, node, attempt);
-                case NodeKind.HUMAN_INPUT -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_INPUT);
-                case NodeKind.HUMAN_APPROVAL -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_APPROVAL);
-                case NodeKind.TERMINAL -> processOwnedTerminal(work, attempt);
-                case NodeKind.EXTERNAL_GATE -> processOwnedExternalGate(work, node, attempt);
-                default -> aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
-            };
-        } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
-            return false;
-        } catch (AcpRuntimeException failure) {
-            if (!isOwnedWorkAt(work, RunStatus.QUEUED)) {
-                return false;
-            }
-            throw failure;
-        }
-    }
-
-    private boolean processOwnedTerminal(RunWork work, NodeExecutionEntity attempt) {
-        ownedWorkspace.requireInitialReady(work);
-        acpProcessLifecyclePort.stop(work.runId(), "leave AI section at terminal node");
-        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
-        return runGateOrchestrationService.completeOwnedTerminalNode(work, plan);
-    }
-
-    private boolean processOwnedExternalGate(RunWork work, NodeModel node, NodeExecutionEntity attempt) {
-        ownedWorkspace.requireInitialReady(work);
-        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
-        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
-        if (started.isEmpty()) return false;
-        var active = started.get();
-        try {
-            acpProcessLifecyclePort.stop(work.runId(), "leave AI section at external gate");
-            return externalGatePreparation.prepare(getRunEntity(work.runId()), node,
-                            () -> !isOwnedAdmissionClosed() && isCurrentOwnedRun(active))
-                    .filter(prepared -> externalGateTransactions.openOwnedExternalGate(active, prepared)).isPresent();
-        } catch (NodeFailureException failure) {
-            return finishOwnedFailure(active, failure);
-        } catch (AcpRuntimeException failure) {
-            return finishOwnedFailure(active, new NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED",
-                    failure.getMessage(), false, failure.getDetails()));
-        }
-    }
-
-    private boolean processOwnedHumanGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt,
-            GateKind kind) {
-        Optional<Boolean> pending = kind == GateKind.HUMAN_INPUT
-                && !OwnedGateAdmission.REWORK_ACCEPTED.equals(run.getQueuedReason())
-                ? ownedGateInputs.applyIfPending(work) : ownedGateApprovals.applyIfPending(work);
-        if (pending.isPresent()) {
-            return pending.get();
-        }
-        ownedWorkspace.requireInitialReady(work);
-        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
-        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
-        if (started.isEmpty()) {
-            return false;
-        }
-        var active = started.get();
-        var current = getRunEntity(work.runId());
-        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
-        try {
-            return runGateOrchestrationService.openOwnedHumanGate(this, active, current, node, execution, kind);
-        } catch (NodeFailureException failure) {
-            return finishOwnedFailure(active, failure);
-        } catch (ValidationException failure) {
-            String code = kind == GateKind.HUMAN_INPUT ? "GATE_INPUT_PREPARATION_FAILED" : "GATE_APPROVAL_PREPARATION_FAILED";
-            return finishOwnedFailure(active, new NodeFailureException(code, failure.getMessage(), true));
-        } catch (AcpRuntimeException failure) {
-            return finishOwnedFailure(active, new NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED",
-                    failure.getMessage(), false, failure.getDetails()));
-        }
-    }
-
-    private boolean processOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt) {
-        ownedWorkspace.requireInitialReady(work);
-        var checkpoint = checkpointService.preparePreAttemptCheckpoint(run, attempt);
-        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
-        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
-        if (started.isEmpty()) {
-            return false;
-        }
-        var active = started.get();
-        var current = getRunEntity(work.runId());
-        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
-        try {
-            return commandNodeExecutionService.invokeOwned(active, current, node, execution)
-                    .map(output -> commandNodeExecutionService.completeOwned(this, active, current, node, execution,
-                            output))
-                    .orElse(false);
-        } catch (NodeFailureException failure) {
-            return finishOwnedFailure(active, failure);
-        }
-    }
-
-    /** Resolves retry on the owner while its per-Run writer registration is held. */
-    @Transactional(propagation = Propagation.NEVER)
-    public boolean finishOwnedFailure(RunWork work, NodeFailureException failure) {
-        if (work.attemptId() == null || isOwnedAdmissionClosed() || !isCurrentOwnedRun(work)) {
-            return false;
-        }
-        var run = getRunEntity(work.runId());
-        var node = requireNode(parseFlowSnapshot(run), work.nodeId());
-        var retry = NodeKind.AI.equals(normalizeNodeKind(node)) ? resolveAiRetryPolicy(node) : null;
-        if (!isRetryable(retry, failure.getErrorCode())) {
-            return nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
-                    failure.getAuditEventType(), failure.getDetails());
-        }
-        int usedRetries = countConsecutiveRetryableFailures(run.getId(), node.getId(), retry.onErrors(), work.attemptId());
-        if (usedRetries >= retry.attempts()) {
-            return nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
-                    failure.getAuditEventType(), failure.getDetails(),
-                    new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries));
-        }
-
-        RevisitCheckpoint checkpoint;
-        try {
-            acpProcessLifecyclePort.stop(run.getId(), "restore checkpoint before AI retry");
-            if (!isCurrentOwnedRun(work)) {
-                return false;
-            }
-            checkpoint = revisitOrchestrationService.restoreOwnedRetry(run, work.attemptId());
-        } catch (RuntimeException restoreFailure) {
-            if (isOwnedAdmissionClosed()) {
-                return false;
-            }
-            String errorCode = restoreFailure instanceof AcpRuntimeException acpFailure
-                    && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())
-                    ? acpFailure.getErrorCode() : "RETRY_PATH_FAILED";
-            String message = restoreFailure.getMessage() == null ? "Could not restore the attempt checkpoint"
-                    : restoreFailure.getMessage();
-            return nodeTransitions.recordOwnedNodeFailure(work, errorCode, message,
-                    failure.getAuditEventType(), failure.getDetails());
-        }
-        return !isOwnedAdmissionClosed()
-                && nodeTransitions.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
-                        failure.getAuditEventType(), failure.getDetails(),
-                        new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries));
-    }
-
-    private boolean isOwnedAdmissionClosed() {
-        return ownedActivities != null && ownedActivities.isAdmissionClosed();
-    }
-
-    /** The dispatcher retains its executor thread only after an ordinary transition between AI nodes. */
-    public boolean continuesOwnedAiSection(RunWork previous, RunWork next) {
-        if (previous.nodeId().equals(next.nodeId()) || next.resourceVersion() != previous.resourceVersion() + 2) {
-            return false;
-        }
-        var run = getRunEntity(next.runId());
-        if (run.getStatus() != RunStatus.QUEUED || run.getQueuedGateId() != null
-                || run.getResourceVersion() != next.resourceVersion()) {
-            return false;
-        }
-        FlowModel flow = parseFlowSnapshot(run);
-        return NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, previous.nodeId())))
-                && NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, next.nodeId())));
-    }
-
-    boolean completeOwnedNode(RunWork work, String handler, String summary) {
-        return nodeTransitions.completeOwnedNode(work, handler, summary);
-    }
-
-    void closeOwnedAiSection(UUID runId, String reason) {
-        acpProcessLifecyclePort.stop(runId, reason);
-    }
-
-    boolean completeOwnedRevisit(RunWork work, RunEntity run, RevisitDecision decision, String summary) {
-        acpProcessLifecyclePort.stop(run.getId(), "prepare owned AI revisit");
-        if (!isCurrentOwnedRun(work)) {
-            return false;
-        }
-        return revisitOrchestrationService.revisitOwned(work, run, decision, summary);
-    }
-
-    boolean isCurrentOwnedRun(RunWork work) {
-        return isOwnedWorkAt(work, RunStatus.RUNNING);
-    }
-
-    private boolean isOwnedWorkAt(RunWork work, RunStatus status) {
-        return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
-                .filter(row -> row.status() == status && work.equals(row.fence())).isPresent();
-    }
-
-    private boolean isRetryable(RetryPolicy policy, String errorCode) {
-        String normalized = TextUtil.normalize(TextUtil.trimToNull(errorCode));
-        return policy != null && !normalized.startsWith("acp_completion_") && policy.onErrors().contains(normalized);
-    }
-
     private boolean scheduleAutoRetryIfEligible(
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
             String errorCode) {
-        RetryPolicy retryPolicy = resolveAiRetryPolicy(node);
+        var retryPolicy = resolveAiRetryPolicy(node);
         if (!isRetryable(retryPolicy, errorCode)) {
             return false;
         }
 
-        int consecutiveFailures = countConsecutiveRetryableFailures(run.getId(), node.getId(), retryPolicy.onErrors(), null);
+        int consecutiveFailures = countConsecutiveRetryableFailures(
+                nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId()), retryPolicy.onErrors(), null);
         int usedRetries = Math.max(0, consecutiveFailures - 1);
         if (usedRetries >= retryPolicy.attempts()) {
             auditTxService.appendAudit(
@@ -626,60 +356,6 @@ public class RunStepService {
         );
         revisitOrchestrationService.revisit(run, execution.getId(), null, retryDecision);
         return true;
-    }
-
-    private int countConsecutiveRetryableFailures(UUID runId, String nodeId, Set<String> retryableErrors,
-            UUID unfinishedAttemptId) {
-        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
-        int consecutiveFailures = 0;
-        for (NodeExecutionEntity candidate : executions) {
-            if ((unfinishedAttemptId != null && unfinishedAttemptId.equals(candidate.getId()))
-                    || isCapacityRequeueCancellation(candidate)) {
-                continue;
-            }
-            if (candidate.getStatus() != NodeExecutionStatus.FAILED) {
-                break;
-            }
-            String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(candidate.getErrorCode()));
-            if (normalizedErrorCode.isBlank() || !retryableErrors.contains(normalizedErrorCode)) {
-                break;
-            }
-            consecutiveFailures++;
-        }
-        return consecutiveFailures;
-    }
-
-    private boolean isCapacityRequeueCancellation(NodeExecutionEntity execution) {
-        return execution != null
-                && execution.getStatus() == NodeExecutionStatus.CANCELLED
-                && CAPACITY_REQUEUE_REASON.equals(TextUtil.normalize(TextUtil.trimToNull(execution.getErrorCode())));
-    }
-
-    private RetryPolicy resolveAiRetryPolicy(NodeModel node) {
-        if (node == null || node.getRetryPolicy() == null || !node.getRetryPolicy().isObject()) {
-            return null;
-        }
-        JsonNode retryPolicy = node.getRetryPolicy();
-        JsonNode attemptsNode = retryPolicy.get("attempts");
-        JsonNode onErrorsNode = retryPolicy.get("on_errors");
-        if (attemptsNode == null || !attemptsNode.canConvertToInt()) {
-            return null;
-        }
-        int attempts = attemptsNode.asInt();
-        if (attempts < 1 || onErrorsNode == null || !onErrorsNode.isArray() || onErrorsNode.isEmpty()) {
-            return null;
-        }
-        Set<String> onErrors = new LinkedHashSet<>();
-        for (JsonNode onErrorNode : onErrorsNode) {
-            String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(onErrorNode.asText(null)));
-            if (!normalizedErrorCode.isBlank()) {
-                onErrors.add(normalizedErrorCode);
-            }
-        }
-        if (onErrors.isEmpty()) {
-            return null;
-        }
-        return new RetryPolicy(attempts, onErrors);
     }
 
     public boolean executeAiNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -840,8 +516,4 @@ public class RunStepService {
         return true;
     }
 
-    private record RetryPolicy(
-            int attempts,
-            Set<String> onErrors) {
-    }
 }

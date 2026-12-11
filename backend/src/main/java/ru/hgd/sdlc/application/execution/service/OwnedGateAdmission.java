@@ -69,7 +69,6 @@ import java.util.function.Function;
 /** Accepts decisions against the stored Gate snapshot without contacting the owner or its workspace. */
 @RequiredArgsConstructor
 public class OwnedGateAdmission {
-    static final String REWORK_ACCEPTED = "gate_rework_accepted";
 
     private final OperationGateway gateway;
     private final RunWakeUseCase wakeup;
@@ -229,7 +228,7 @@ public class OwnedGateAdmission {
         }
         commands.add(objectMapper.valueToTree(command));
         return queue(locked, payload, commandId, command.expectedGateVersion(), acceptedAt, user, ActorType.HUMAN,
-                review == null ? REWORK_ACCEPTED : "gate_review_outcome_accepted",
+                review == null ? RunStepService.REWORK_ACCEPTED : "gate_review_outcome_accepted",
                 Map.of("command_id", commandId), TransitionName.ON_REWORK);
     }
 

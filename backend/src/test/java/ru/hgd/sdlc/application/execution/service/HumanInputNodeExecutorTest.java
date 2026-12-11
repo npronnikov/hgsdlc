@@ -37,7 +37,7 @@ class HumanInputNodeExecutorTest {
 
     @Test
     void executeOpensInputGateAndReturnsFalse() {
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .status(RunStatus.RUNNING)
@@ -71,7 +71,7 @@ class HumanInputNodeExecutorTest {
 
     @Test
     void executeReturnsTrueWhenGateIsSkipped() {
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .status(RunStatus.RUNNING)
@@ -108,7 +108,7 @@ class HumanInputNodeExecutorTest {
         var audit = Mockito.mock(AuditTxService.class);
         var gates = Mockito.mock(GateTxService.class);
         RunGateOrchestrationService service = orchestrationService(audit, gates);
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}")
@@ -162,7 +162,6 @@ class HumanInputNodeExecutorTest {
                 gatePayloadBuilder,
                 Mockito.mock(RunTerminalService.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
-        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
-                Mockito.mock(OwnedHumanGateOpening.class));
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
 }

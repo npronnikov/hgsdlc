@@ -63,7 +63,7 @@ class AiRetryContinuationTest {
     private CodingAgentPort codingAgentPort;
     private AiRetryContinuationProperties continuationProperties;
     private RevisitOrchestrationService revisitOrchestrationService;
-    private RunStepService stepService;
+    private LegacyRunStepService stepService;
     private AiNodeExecutionService service;
     private AiClarificationPaths clarificationPaths;
 
@@ -89,7 +89,7 @@ class AiRetryContinuationTest {
         McpWorkspaceMaterializer mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
         continuationProperties = new AiRetryContinuationProperties();
-        stepService = Mockito.mock(RunStepService.class);
+        stepService = Mockito.mock(LegacyRunStepService.class);
 
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
         Mockito.when(mcpWorkspaceMaterializer.materialize(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))

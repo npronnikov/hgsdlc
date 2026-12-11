@@ -9,7 +9,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
@@ -44,17 +43,6 @@ public class RevisitOrchestrationService {
         this.runStateTxService = runStateTxService;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
-    }
-
-    public boolean revisitOwned(RunWork work, RunEntity run, RevisitDecision decision, String stepSummaryJson) {
-        var target = requireTargetNode(run, decision.targetNodeId());
-        String targetKind = normalizeNodeKind(target);
-        if (!NodeKind.AI.equals(targetKind) && !NodeKind.COMMAND.equals(targetKind)) {
-            throw new ValidationException("revisit target must be ai or command: " + decision.targetNodeId());
-        }
-        var prepared = revisitWorkspaceService.prepareOwnedRevisit(run, work.attemptId(), decision.targetNodeId(),
-                decision.keepChanges());
-        return runStateTxService.completeOwnedRevisit(work, decision, targetKind, prepared, stepSummaryJson);
     }
 
     public void revisit(RunEntity run, UUID nodeExecutionId, UUID gateId, RevisitDecision decision) {
@@ -149,10 +137,6 @@ public class RevisitOrchestrationService {
                         "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
                 )
         );
-    }
-
-    public RevisitCheckpoint restoreOwnedRetry(RunEntity run, UUID attemptId) {
-        return revisitWorkspaceService.restoreOwnedRetry(run, attemptId);
     }
 
     public void retryFailedExecution(RunEntity run, UUID failedExecutionId) {

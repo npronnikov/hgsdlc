@@ -9,7 +9,6 @@ import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -19,7 +18,7 @@ import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
 import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
 import ru.hgd.sdlc.application.execution.service.RunGateOrchestrationService;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.LegacyRunStepService;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
@@ -39,7 +38,6 @@ class RunStepServiceTest {
     private ExecutionRunRepository runRepository;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private RunStateTxService runStateTxService;
-    private RunNodeTransitionTxService nodeTransitions;
     private NodeExecutionTxService nodeExecutionTxService;
     private AuditTxService auditTxService;
     private NodeExecutionRouter nodeExecutionRouter;
@@ -50,14 +48,13 @@ class RunStepServiceTest {
     private AiNodeExecutionService aiNodeExecutionService;
     private CommandNodeExecutionService commandNodeExecutionService;
     private AcpProcessLifecyclePort acpProcessLifecyclePort;
-    private RunStepService service;
+    private LegacyRunStepService service;
 
     @BeforeEach
     void setUp() {
         runRepository = Mockito.mock(ExecutionRunRepository.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         runStateTxService = Mockito.mock(RunStateTxService.class);
-        nodeTransitions = Mockito.mock(RunNodeTransitionTxService.class);
         nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
         nodeExecutionRouter = Mockito.mock(NodeExecutionRouter.class);
@@ -68,11 +65,10 @@ class RunStepServiceTest {
         aiNodeExecutionService = Mockito.mock(AiNodeExecutionService.class);
         commandNodeExecutionService = Mockito.mock(CommandNodeExecutionService.class);
         acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
-        service = new RunStepService(
+        service = new LegacyRunStepService(
                 runRepository,
                 nodeExecutionRepository,
                 runStateTxService,
-                nodeTransitions,
                 nodeExecutionTxService,
                 auditTxService,
                 new ObjectMapper(),
@@ -174,11 +170,10 @@ class RunStepServiceTest {
 
     @Test
     void customMaxIterationsLimitIsRespected() {
-        RunStepService smallService = new RunStepService(
+        LegacyRunStepService smallService = new LegacyRunStepService(
                 runRepository,
                 nodeExecutionRepository,
                 runStateTxService,
-                nodeTransitions,
                 nodeExecutionTxService,
                 auditTxService,
                 new ObjectMapper(),
@@ -446,7 +441,7 @@ class RunStepServiceTest {
                 });
         Mockito.when(nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
                 .thenReturn(List.of(current, prior));
-        RunStepService oneStep = new RunStepService(runRepository, nodeExecutionRepository, runStateTxService, nodeTransitions,
+        LegacyRunStepService oneStep = new LegacyRunStepService(runRepository, nodeExecutionRepository, runStateTxService,
                 nodeExecutionTxService, auditTxService, new ObjectMapper(), nodeExecutionRouter, jsonPayloads,
                 checkpointService, revisitOrchestrationService, runGateOrchestrationService,
                 aiNodeExecutionService, commandNodeExecutionService, acpProcessLifecyclePort, new RunWorkflowLockService(), 1);

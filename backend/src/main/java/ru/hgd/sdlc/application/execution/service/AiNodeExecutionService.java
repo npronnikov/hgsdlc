@@ -64,7 +64,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 @Service
-public class AiNodeExecutionService {
+public class AiNodeExecutionService implements RunStepService.AiActions {
 
     private static final Logger log = LoggerFactory.getLogger(AiNodeExecutionService.class);
 
@@ -200,7 +200,7 @@ public class AiNodeExecutionService {
         );
     }
 
-    public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    public boolean execute(LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         var turn = prepareInitialTurn(run, node, execution, false);
         traceInitialTurn(run, node, execution, turn);
         var baseline = snapshotBeforeTurn(run, node, execution, turn.artifactPolicy());
@@ -573,7 +573,7 @@ public class AiNodeExecutionService {
                                AttemptArtifactPolicy artifactPolicy, boolean clarificationAvailable) {}
 
     public boolean continueClarification(
-            RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             int answeredTurnNo, String reply
     ) {
         if (!AiClarificationForm.hasAnswerText(reply)) {
@@ -616,7 +616,7 @@ public class AiNodeExecutionService {
     }
 
     private boolean executeTurn(
-            RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             String codingAgent, AgentSessionSelection agentSessionSelection, Path runWorkspaceRoot,
             Path promptPath, Path stdoutPath, Path stderrPath, String promptChecksum, RenderedMcpConfig mcpConfig,
             AttemptState baseline, boolean clarificationAvailable, int turnNo, String reply
@@ -1123,7 +1123,7 @@ public class AiNodeExecutionService {
 
     /** Хвост попытки после всех проверок: фиксация summary и переход. */
     private boolean completeTurn(
-            RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             String stepSummaryJson, String handlerName) {
         HandlerConfig handler = node.getHandler(handlerName);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);

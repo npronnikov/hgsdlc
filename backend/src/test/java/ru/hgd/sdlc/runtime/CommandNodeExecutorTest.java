@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.executor.CommandNodeExecutor;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.LegacyRunStepService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -23,7 +23,7 @@ class CommandNodeExecutorTest {
 
     @Test
     void executeDelegatesToStepServiceExecuteCommandNode() {
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .status(RunStatus.RUNNING)
@@ -54,7 +54,7 @@ class CommandNodeExecutorTest {
 
     @Test
     void executeReturnsFalseWhenStepServiceReturnsFalse() {
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
         NodeModel node = NodeModel.builder().id("cmd-node").nodeKind("command").build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()

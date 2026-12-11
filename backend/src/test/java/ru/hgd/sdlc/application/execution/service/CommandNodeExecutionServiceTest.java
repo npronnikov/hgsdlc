@@ -108,7 +108,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -166,7 +166,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -203,7 +203,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -244,7 +244,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -282,7 +282,7 @@ class CommandNodeExecutionServiceTest {
                 .thenReturn(stepSummaryJson);
         Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson))
                 .thenReturn("on_branch");
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         Mockito.when(stepService.isRunCancelled(runId)).thenReturn(false);
         ArgumentCaptor<RevisitDecision> decisionCaptor = ArgumentCaptor.forClass(RevisitDecision.class);
 

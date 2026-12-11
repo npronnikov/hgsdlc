@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
 import ru.hgd.sdlc.application.execution.port.out.NodeExecutorPort;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.LegacyRunStepService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -25,7 +25,7 @@ class NodeExecutionRouterTest {
             }
 
             @Override
-            public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+            public boolean execute(LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
                 called.set(true);
                 return true;
             }

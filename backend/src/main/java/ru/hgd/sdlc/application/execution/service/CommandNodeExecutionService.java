@@ -4,14 +4,11 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.service.OwnedCommandNodeExecutionService.CommandOutput;
 import ru.hgd.sdlc.application.execution.service.OwnedCommandNodeExecutionService.RunCancelledException;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-
-import java.util.Optional;
 
 @Service
 public class CommandNodeExecutionService {
@@ -26,7 +23,7 @@ public class CommandNodeExecutionService {
         this.revisitOrchestrationService = revisitOrchestrationService;
     }
 
-    public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    public boolean execute(LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         CommandOutput output;
         try {
             output = ownedCommands.invoke(run, node, execution, () -> !stepService.isRunCancelled(run.getId()));
@@ -52,16 +49,4 @@ public class CommandNodeExecutionService {
         return true;
     }
 
-    public Optional<CommandOutput> invokeOwned(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        return ownedCommands.invokeOwned(work, run, node, execution);
-    }
-
-    boolean completeOwned(RunStepService steps, RunWork work, RunEntity run, NodeModel node,
-            NodeExecutionEntity execution, CommandOutput output) {
-        var revisit = ownedCommands.resolveOwnedRevisit(run, node, execution, output);
-        if (revisit.isPresent()) {
-            return steps.completeOwnedRevisit(work, run, revisit.orElseThrow(), output.stepSummaryJson());
-        }
-        return steps.completeOwnedNode(work, output.route(), output.stepSummaryJson());
-    }
 }

@@ -58,7 +58,7 @@ public class RunLifecycleService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final RunStateTxService runStateTxService;
     private final AuditTxService auditTxService;
-    private final RunStepService runStepService;
+    private final LegacyRunStepService runStepService;
     private final ClockPort clockPort;
     private final IdentityPort identityPort;
     private final RunPublishService runPublishService;

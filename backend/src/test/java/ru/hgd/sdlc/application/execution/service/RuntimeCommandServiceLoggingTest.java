@@ -26,7 +26,7 @@ class RuntimeCommandServiceLoggingTest {
         doThrow(new RuntimeException("boom")).when(runLifecycleService).startRun(runId);
         RuntimeCommandService service = new RuntimeCommandService(
                 runLifecycleService,
-                mock(RunStepService.class),
+                mock(LegacyRunStepService.class),
                 mock(GateDecisionService.class),
                 mock(RunPublishService.class),
                 mock(GateAskService.class),
@@ -48,7 +48,7 @@ class RuntimeCommandServiceLoggingTest {
 
     @Test
     void dispatchProcessRunStepLogsNormalizedFailure() {
-        RunStepService runStepService = mock(RunStepService.class);
+        LegacyRunStepService runStepService = mock(LegacyRunStepService.class);
         UUID runId = UUID.randomUUID();
         doThrow(new RuntimeException("boom")).when(runStepService).processRunStep(runId);
         RuntimeCommandService service = new RuntimeCommandService(
@@ -79,7 +79,7 @@ class RuntimeCommandServiceLoggingTest {
         String secret = "https://alice:super-secret@example.com/repo.git /Users/alice/private/repo";
         RuntimeCommandService service = new RuntimeCommandService(
                 mock(RunLifecycleService.class),
-                mock(RunStepService.class),
+                mock(LegacyRunStepService.class),
                 mock(GateDecisionService.class),
                 mock(RunPublishService.class),
                 mock(GateAskService.class),

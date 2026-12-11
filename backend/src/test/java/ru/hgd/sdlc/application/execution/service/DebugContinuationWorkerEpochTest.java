@@ -32,7 +32,7 @@ class DebugContinuationWorkerEpochTest {
             if (!accepting.get()) throw new RejectedExecutionException("executor full");
             queue.add(task);
         };
-        RunStepService steps = mock(RunStepService.class);
+        LegacyRunStepService steps = mock(LegacyRunStepService.class);
         RuntimeCommandService runtime = new RuntimeCommandService(mock(RunLifecycleService.class), steps,
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
                 mock(RunCleanupService.class), executor, mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
@@ -62,7 +62,7 @@ class DebugContinuationWorkerEpochTest {
         DebugWorkerEpochService epochs = new DebugWorkerEpochService(runs);
         List<Runnable> queue = new ArrayList<>();
         TaskExecutor executor = queue::add;
-        RunStepService steps = mock(RunStepService.class);
+        LegacyRunStepService steps = mock(LegacyRunStepService.class);
         RuntimeCommandService runtime = new RuntimeCommandService(mock(RunLifecycleService.class), steps,
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
                 mock(RunCleanupService.class), executor, mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
@@ -87,7 +87,7 @@ class DebugContinuationWorkerEpochTest {
         DebugWorkerEpochService epochs = new DebugWorkerEpochService(runs);
         List<Runnable> queue = new ArrayList<>();
         RunLifecycleService lifecycle = mock(RunLifecycleService.class);
-        RuntimeCommandService runtime = new RuntimeCommandService(lifecycle, mock(RunStepService.class),
+        RuntimeCommandService runtime = new RuntimeCommandService(lifecycle, mock(LegacyRunStepService.class),
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
                 mock(RunCleanupService.class), queue::add,
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class), mock(RunFileEditUseCase.class));
@@ -111,7 +111,7 @@ class DebugContinuationWorkerEpochTest {
         DebugWorkerEpochService epochs = new DebugWorkerEpochService(runs);
         List<Runnable> queue = new ArrayList<>();
         RuntimeCommandService runtime = new RuntimeCommandService(mock(RunLifecycleService.class),
-                mock(RunStepService.class), mock(GateDecisionService.class), mock(RunPublishService.class),
+                mock(LegacyRunStepService.class), mock(GateDecisionService.class), mock(RunPublishService.class),
                 mock(GateAskService.class), mock(RunCleanupService.class), queue::add,
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class), mock(RunFileEditUseCase.class));
         runtime.setEpochCoordination(epochs, new RunWorkflowLockService());

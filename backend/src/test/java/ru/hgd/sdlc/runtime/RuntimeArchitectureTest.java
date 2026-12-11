@@ -151,7 +151,7 @@ class RuntimeArchitectureTest {
                 .that().haveSimpleName("RunWorkspacePaths")
                 .or().haveSimpleName("ProjectWorkspacePathResolver")
                 .should().dependOnClassesThat()
-                .haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\.RunStepService(\\$.*)?")
+                .haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\.(?:Legacy)?RunStepService(\\$.*)?")
                 .check(RUNTIME_CLASSES);
     }
 
@@ -273,6 +273,8 @@ class RuntimeArchitectureTest {
                 .or()
                 .haveSimpleName("RunLifecycleService")
                 .or()
+                .haveSimpleName("LegacyRunStepService")
+                .or()
                 .haveSimpleName("RunStepService")
                 .or()
                 .haveSimpleName("GateDecisionService")
@@ -334,6 +336,8 @@ class RuntimeArchitectureTest {
         classes()
                 .that()
                 .haveSimpleName("RunLifecycleService")
+                .or()
+                .haveSimpleName("LegacyRunStepService")
                 .or()
                 .haveSimpleName("RunStepService")
                 .or()

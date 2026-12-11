@@ -37,7 +37,7 @@ class HumanApprovalNodeExecutorTest {
 
     @Test
     void executeOpensApprovalGateAndReturnsFalse() {
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .status(RunStatus.RUNNING)
@@ -72,7 +72,7 @@ class HumanApprovalNodeExecutorTest {
 
     @Test
     void executeReturnsTrueWhenGateIsSkipped() {
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .status(RunStatus.RUNNING)
@@ -110,7 +110,7 @@ class HumanApprovalNodeExecutorTest {
         var audit = Mockito.mock(AuditTxService.class);
         var gates = Mockito.mock(GateTxService.class);
         RunGateOrchestrationService service = orchestrationService(audit, gates);
-        RunStepService stepService = Mockito.mock(RunStepService.class);
+        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}")
@@ -150,7 +150,7 @@ class HumanApprovalNodeExecutorTest {
         RunEntity run = RunEntity.builder().id(UUID.randomUUID())
                 .launchParamsJson("{}").gateMode(RunGateMode.SKIP_ALL_GATES).build();
         Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
-                () -> orchestrationService().skipOrOpenGate(Mockito.mock(RunStepService.class), run,
+                () -> orchestrationService().skipOrOpenGate(Mockito.mock(LegacyRunStepService.class), run,
                         NodeModel.builder().id("review").nodeKind("human_approval").build(),
                         NodeExecutionEntity.builder().id(UUID.randomUUID()).build(),
                         GateKind.HUMAN_APPROVAL, GateStatus.AWAITING_ASSIGNEE_DECISION));
@@ -190,7 +190,6 @@ class HumanApprovalNodeExecutorTest {
                 gatePayloadBuilder,
                 Mockito.mock(RunTerminalService.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
-        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
-                Mockito.mock(OwnedHumanGateOpening.class));
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
 }

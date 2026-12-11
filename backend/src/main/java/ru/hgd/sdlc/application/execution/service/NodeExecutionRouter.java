@@ -26,7 +26,7 @@ public class NodeExecutionRouter {
     }
 
     public boolean execute(
-            RunStepService stepService,
+            LegacyRunStepService stepService,
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,

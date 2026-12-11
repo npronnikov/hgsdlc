@@ -51,6 +51,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.RunTerminalService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
@@ -103,7 +104,10 @@ import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerHumanGateOpeningConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerMcpConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerPromptConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -118,6 +122,10 @@ import java.util.stream.Collectors;
         WorkerSettingsConfiguration.class,
         WorkerHttpConfiguration.class,
         WorkerNodeExecutionConfiguration.class,
+        WorkerHumanGateOpeningConfiguration.class,
+        WorkerMcpConfiguration.class,
+        WorkerPromptConfiguration.class,
+        RunStepService.class,
         ProcessExecutionConfiguration.class,
         AcpProcessLauncher.class,
         AcpProcessManager.class,

@@ -38,7 +38,7 @@ import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.LegacyRunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
@@ -126,7 +126,7 @@ class RunLifecycleServiceTest {
     private RunStateTxService runStateTxService;
     private RunCreationTxService runCreationTxService;
     private AuditTxService auditTxService;
-    private RunStepService runStepService;
+    private LegacyRunStepService runStepService;
     private FlowYamlParser flowYamlParser;
     private SettingsService settingsService;
     private CatalogContentResolver catalogContentResolver;
@@ -162,7 +162,7 @@ class RunLifecycleServiceTest {
         runCreationTxService = Mockito.mock(RunCreationTxService.class);
         runWorkspaceCleanupService = Mockito.mock(RunWorkspaceCleanupService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
-        runStepService = Mockito.mock(RunStepService.class);
+        runStepService = Mockito.mock(LegacyRunStepService.class);
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
         settingsService = Mockito.mock(SettingsService.class);
         catalogContentResolver = Mockito.mock(CatalogContentResolver.class);

@@ -67,7 +67,7 @@ public class RuntimeCommandService implements
     private static final Logger log = LoggerFactory.getLogger(RuntimeCommandService.class);
 
     private final RunLifecycleService runLifecycleService;
-    private final RunStepService runStepService;
+    private final LegacyRunStepService runStepService;
     private final GateDecisionService gateDecisionService;
     private final RunPublishService runPublishService;
     private final GateAskService gateAskService;
@@ -105,7 +105,7 @@ public class RuntimeCommandService implements
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
-            RunStepService runStepService,
+            LegacyRunStepService runStepService,
             GateDecisionService gateDecisionService,
             RunPublishService runPublishService,
             GateAskService gateAskService,
