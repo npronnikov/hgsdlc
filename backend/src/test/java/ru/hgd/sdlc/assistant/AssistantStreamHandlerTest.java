@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepositor
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpClientGoneException;
+import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
 import java.io.ByteArrayOutputStream;
@@ -466,7 +467,7 @@ class AssistantStreamHandlerTest {
                 "Assistant session failed: /tmp/secret-ws claude --api-key=XYZ");
         leaky.initCause(new RuntimeException("Command failed: /tmp/secret-ws claude --api-key=XYZ"));
 
-        AcpRuntimeException safe = AssistantStreamHandler.rewrapForClient(leaky);
+        AcpRuntimeException safe = AcpClientErrors.rewrapForClient(leaky);
 
         assertEquals("ACP_ASSISTANT_FAILED", safe.getErrorCode());
         assertNotEquals(leaky.getMessage(), safe.getMessage(),
@@ -485,7 +486,7 @@ class AssistantStreamHandlerTest {
 
     @Test
     void rewrapForClientFallsBackSafelyForNonAcpException() {
-        AcpRuntimeException safe = AssistantStreamHandler.rewrapForClient(
+        AcpRuntimeException safe = AcpClientErrors.rewrapForClient(
                 new IllegalStateException("boom: /tmp/secret leak"));
 
         assertEquals("acp_error", safe.getErrorCode());
@@ -523,7 +524,7 @@ class AssistantStreamHandlerTest {
 
         Set<String> missing = new TreeSet<>();
         for (String code : thrown) {
-            if (!AssistantStreamHandler.safeErrorCodes().contains(code)) {
+            if (!AcpClientErrors.safeErrorCodes().contains(code)) {
                 missing.add(code);
             }
         }
@@ -535,11 +536,11 @@ class AssistantStreamHandlerTest {
     @Test
     void errorMessageMapHasNoDeadEntries() {
         // ACP_AGENT_TIMEOUT was dead (nothing throws it) and ACP_TIMEOUT was missing — guard against regression.
-        assertFalse(AssistantStreamHandler.safeErrorCodes().contains("ACP_AGENT_TIMEOUT"),
+        assertFalse(AcpClientErrors.safeErrorCodes().contains("ACP_AGENT_TIMEOUT"),
                 "ACP_AGENT_TIMEOUT is dead (no throw site) and must not be in the map");
-        assertTrue(AssistantStreamHandler.safeErrorCodes().contains("ACP_TIMEOUT"),
+        assertTrue(AcpClientErrors.safeErrorCodes().contains("ACP_TIMEOUT"),
                 "ACP_TIMEOUT is thrown by AcpClientSideConnection.await and must be in the map");
-        assertTrue(AssistantStreamHandler.safeErrorCodes().contains("ACP_CALL_FAILED"),
+        assertTrue(AcpClientErrors.safeErrorCodes().contains("ACP_CALL_FAILED"),
                 "ACP_CALL_FAILED is thrown by AcpClientSideConnection.await and must be in the map");
     }
 

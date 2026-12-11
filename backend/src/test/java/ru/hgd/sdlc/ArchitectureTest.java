@@ -87,6 +87,15 @@ class ArchitectureTest {
     }
 
     @Test
+    void globalHttpErrorHandlingMustNotDependOnAssistantExecution() {
+        noClasses()
+                .that().haveSimpleName("GlobalExceptionHandler")
+                .should().dependOnClassesThat()
+                .resideInAPackage("ru.hgd.sdlc.application.assistant..")
+                .check(CLASSES);
+    }
+
+    @Test
     void restControllersMustNotDependOnPersistenceAdapters() {
         noClasses()
                 .that()

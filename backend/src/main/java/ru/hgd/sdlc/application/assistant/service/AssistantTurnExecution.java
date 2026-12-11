@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
@@ -82,12 +83,12 @@ public class AssistantTurnExecution {
                 throw ex;
             }
             // Flag the error reply so idempotency excludes it — same-key retry re-runs the agent.
-            chatService.saveAgentReply(id, AssistantStreamHandler.safeErrorMessage(ex), true, idemKey);
+            chatService.saveAgentReply(id, AcpClientErrors.safeErrorMessage(ex), true, idemKey);
             AssistantStreamHandler.logTurnEvent("error", user.getId(), id, screen,
                     entityCount(context), message.length(), 0,
-                    (System.nanoTime() - started) / 1_000_000L, null, AssistantStreamHandler.errorCode(ex));
+                    (System.nanoTime() - started) / 1_000_000L, null, AcpClientErrors.errorCode(ex));
             if (ex instanceof AcpRuntimeException) {
-                throw AssistantStreamHandler.rewrapForClient(ex);
+                throw AcpClientErrors.rewrapForClient(ex);
             }
             throw ex;
         } finally {
@@ -151,16 +152,16 @@ public class AssistantTurnExecution {
                 String msg;
                 if (ex instanceof AcpRuntimeException acp) {
                     code = acp.getErrorCode() != null ? acp.getErrorCode() : "acp_error";
-                    msg = AssistantStreamHandler.safeErrorMessage(acp);
+                    msg = AcpClientErrors.safeErrorMessage(acp);
                 } else if (ex instanceof ConflictException) {
                     code = "ACP_TURN_ALREADY_ACTIVE";
-                    msg = AssistantStreamHandler.safeMessageForCode(code);
+                    msg = AcpClientErrors.safeMessageForCode(code);
                 } else if (ex instanceof NotFoundException) {
                     code = "not_found";
                     msg = "Conversation not found.";
                 } else {
                     code = "acp_error";
-                    msg = AssistantStreamHandler.safeErrorMessage(ex);
+                    msg = AcpClientErrors.safeErrorMessage(ex);
                 }
                 streamHandler.writeError(out, code, msg);
             } finally {

@@ -17,7 +17,7 @@ import org.springframework.web.context.request.async.AsyncRequestNotUsableExcept
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.util.DisconnectedClientHelper;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
-import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
@@ -96,13 +96,13 @@ public class GlobalExceptionHandler {
         // Message routed through the ERROR_MESSAGES whitelist (never ex.getMessage(), which may be built
         // from the cause and carry launch command / workspace / OS text) — same #5 sanitization as handleAcpRuntime.
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiError.of(ex.getErrorCode(), AssistantStreamHandler.safeErrorMessage(ex), ex.getDetails()));
+                .body(ApiError.of(ex.getErrorCode(), AcpClientErrors.safeErrorMessage(ex), ex.getDetails()));
     }
 
     @ExceptionHandler(CapacityUnavailableException.class)
     public ResponseEntity<ApiError> handleCapacityUnavailable(CapacityUnavailableException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(ApiError.of(ex.getErrorCode(), AssistantStreamHandler.safeErrorMessage(ex), ex.getDetails()));
+                .body(ApiError.of(ex.getErrorCode(), AcpClientErrors.safeErrorMessage(ex), ex.getDetails()));
     }
 
     @ExceptionHandler(AcpRuntimeException.class)
@@ -122,7 +122,7 @@ public class GlobalExceptionHandler {
         // a real-time load signal an attacker must not read. Message is routed through the
         // same ERROR_MESSAGES whitelist as the stream path — never the raw ex.getMessage(),
         // which is built from the cause and may carry the launch command / workspace / OS text.
-        return bodyBuilder.body(ApiError.of(code, AssistantStreamHandler.safeErrorMessage(ex), clientSafeDetails(details)));
+        return bodyBuilder.body(ApiError.of(code, AcpClientErrors.safeErrorMessage(ex), clientSafeDetails(details)));
     }
 
     @ExceptionHandler(ForbiddenException.class)
