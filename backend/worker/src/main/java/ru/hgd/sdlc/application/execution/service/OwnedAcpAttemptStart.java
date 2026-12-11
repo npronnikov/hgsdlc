@@ -60,7 +60,7 @@ public class OwnedAcpAttemptStart {
             var model = prepared.modelSelection();
             var session = new SessionRef(prepared.sessionId(), model == null ? request.requestedModel() : model.requestedModel(),
                     model == null ? null : model.effectiveModel(), model == null ? null : model.selectionReason());
-            var started = RunStepService.commitOwnedAttempt(transactions, queued, plan, session);
+            var started = NodeExecutionTxService.commitOwnedAttempt(transactions, queued, plan, session);
             if (started.isPresent() && invocation.traceStart() != null) {
                 invocation.traceStart().run();
                 started = transactions.findCommittedStart(queued, plan, session);

@@ -21,7 +21,7 @@ public final class RunFlowSnapshot {
         }
     }
 
-    static NodeModel requireNode(FlowModel flowModel, String nodeId) {
+    public static NodeModel requireNode(FlowModel flowModel, String nodeId) {
         if (flowModel.getNodes() == null) {
             throw new ValidationException("Flow nodes are empty");
         }

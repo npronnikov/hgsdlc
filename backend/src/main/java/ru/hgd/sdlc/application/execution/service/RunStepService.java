@@ -18,7 +18,6 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService.SessionRef;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -407,7 +406,7 @@ public class RunStepService {
     private boolean processOwnedExternalGate(RunWork work, NodeModel node, NodeExecutionEntity attempt) {
         ownedWorkspace.requireInitialReady(work);
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
-        var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
         if (started.isEmpty()) return false;
         var active = started.get();
         try {
@@ -433,7 +432,7 @@ public class RunStepService {
         }
         ownedWorkspace.requireInitialReady(work);
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
-        var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
         if (started.isEmpty()) {
             return false;
         }
@@ -457,7 +456,7 @@ public class RunStepService {
         ownedWorkspace.requireInitialReady(work);
         var checkpoint = checkpointService.preparePreAttemptCheckpoint(run, attempt);
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
-        var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
         if (started.isEmpty()) {
             return false;
         }
@@ -472,25 +471,6 @@ public class RunStepService {
         } catch (NodeFailureException failure) {
             return finishOwnedFailure(active, failure);
         }
-    }
-
-    static Optional<RunWork> commitOwnedAttempt(NodeExecutionTxService transactions, RunWork queued,
-            AttemptPlan plan, SessionRef session) {
-        try {
-            if (!transactions.recordStart(queued, plan, session)) {
-                return Optional.empty();
-            }
-        } catch (RuntimeException failure) {
-            Optional<RunWork> committed;
-            try {
-                committed = transactions.findCommittedStart(queued, plan, session);
-            } catch (RuntimeException readFailure) {
-                failure.addSuppressed(readFailure);
-                throw failure;
-            }
-            return Optional.of(committed.orElseThrow(() -> failure));
-        }
-        return transactions.findCommittedStart(queued, plan, session);
     }
 
     /** Resolves retry on the owner while its per-Run writer registration is held. */

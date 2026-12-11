@@ -191,6 +191,25 @@ public class NodeExecutionTxService {
                 && Objects.equals(checkpoint.sha(), attempt.getPreAttemptSha());
     }
 
+    public static Optional<RunWork> commitOwnedAttempt(NodeExecutionTxService transactions, RunWork queued,
+            AttemptPlan plan, SessionRef session) {
+        try {
+            if (!transactions.recordStart(queued, plan, session)) {
+                return Optional.empty();
+            }
+        } catch (RuntimeException failure) {
+            Optional<RunWork> committed;
+            try {
+                committed = transactions.findCommittedStart(queued, plan, session);
+            } catch (RuntimeException readFailure) {
+                failure.addSuppressed(readFailure);
+                throw failure;
+            }
+            return Optional.of(committed.orElseThrow(() -> failure));
+        }
+        return transactions.findCommittedStart(queued, plan, session);
+    }
+
     public record AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, PreparedCheckpoint checkpoint,
                               String clarificationBaseline) {
         public AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, PreparedCheckpoint checkpoint) {

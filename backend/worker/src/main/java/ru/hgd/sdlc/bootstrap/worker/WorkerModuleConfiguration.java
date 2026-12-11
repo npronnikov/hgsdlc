@@ -27,10 +27,13 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputFiles;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState;
@@ -109,6 +112,9 @@ import java.util.stream.Collectors;
         AcpRuntimeAdapter.class,
         AcpSessionResumeProperties.class,
         OwnedAcpProcessState.class,
+        OwnedAcpAttemptStart.class,
+        OwnedAcpClarification.class,
+        AiClarificationGateService.class,
         ExternalGateDispatchRecovery.class,
         ExternalGateDispatchRecoveryRepositoryImpl.class,
         ExternalGateCallbackConfiguration.class,

@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -21,9 +21,11 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
-import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.RunFlowSnapshot;
+import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
@@ -37,6 +39,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -61,8 +64,8 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private final ExecutionGateInstanceRepository gates;
     private final AuthorizationService authorization;
     private final BenchGatePolicyService benchmark;
-    private final GateDecisionPolicyService gatePolicy;
-    private final RunStateTxService runState;
+    private final AuditTxService audits;
+    private final AfterCommitHookDispatcher hooks;
     private final ClockPort clock;
     private final ObjectMapper mapper;
     private final RunWorkerQueueRepository workerQueue;
@@ -91,7 +94,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
                 || summary.path("attempt").intValue() != attempt.getAttemptNo()) {
             throw new ValidationException("Clarification summary does not match the running attempt");
         }
-        var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), work.nodeId());
+        var node = RunFlowSnapshot.requireNode(RunFlowSnapshot.parse(mapper, run), work.nodeId());
         if (!AiClarificationPolicy.isAvailable(run, node)) {
             throw new ConflictException("Clarification is disabled for this attempt");
         }
@@ -133,7 +136,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         execution.setStatus(NodeExecutionStatus.WAITING_GATE);
         executions.save(execution);
         run.setStatus(RunStatus.WAITING_GATE);
-        runState.saveGateRunState(run, gate, "gate_opened", ActorType.SYSTEM, "runtime",
+        saveGateRunState(run, gate, "gate_opened", ActorType.SYSTEM, "runtime",
                 Map.of("gate_kind", "ai_clarification", "turn_no", turnNo));
         return Optional.of(gate);
     }
@@ -205,7 +208,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         run.setQueuedGateId(gateId);
         run.setQueuedAt(now);
         run.setQueuedReason(QUEUE_REASON);
-        runState.saveGateRunState(run, gate, AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN,
+        saveGateRunState(run, gate, AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN,
                 user.getId().toString(), Map.of("gate_kind", "ai_clarification",
                         "decision_id", decisionId, "queued_reason", QUEUE_REASON));
         return new Decision(gateId, decisionId, run.getStatus());
@@ -276,7 +279,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         run.setQueuedGateId(null);
         run.setQueuedAt(null);
         run.setQueuedReason(null);
-        runState.saveGateRunState(run, gate, AuditEvent.RUN_RESUMED, ActorType.SYSTEM, "runtime",
+        saveGateRunState(run, gate, AuditEvent.RUN_RESUMED, ActorType.SYSTEM, "runtime",
                 Map.of("queued_reason", QUEUE_REASON, "turn_no", gate.getClarificationTurn()));
         return Optional.of(answer.continuation());
     }
@@ -289,13 +292,22 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
 
     public record OwnedReply(Continuation answer, String sessionId) {}
 
+    private void saveGateRunState(RunEntity run, GateInstanceEntity gate, String event,
+            ActorType actorType, String actor, Map<String, Object> details) {
+        runs.save(run);
+        RunScheduleStatus.updateLastRunStatus(schedules, run, clock);
+        audits.appendAuditInCurrentTransaction(run.getId(), gate.getNodeExecutionId(), gate.getId(),
+                event, actorType, actor, details, clock.now());
+        WebhookEvent.fromAuditEvent(event).ifPresent(webhook -> hooks.dispatch(run.getId(), webhook));
+    }
+
     private boolean canAnswer(RunEntity run, GateInstanceEntity gate, User user) {
         NodeExecutionEntity execution = executionFor(gate);
         if (!isCurrentQuestion(run, gate) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
                 || !benchmark.isClarificationAllowed(run, gate.getId(), user)) {
             return false;
         }
-        var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), gate.getNodeId());
+        var node = RunFlowSnapshot.requireNode(RunFlowSnapshot.parse(mapper, run), gate.getNodeId());
         TeamRole assignee = AiClarificationPolicy.assignee(node);
         return AiClarificationPolicy.isAvailable(run, node) && (authorization.isPlatformOperator(user)
                 || (assignee == null ? RoleAssignments.TEAM_MEMBER_ROLES.stream().anyMatch(user::hasTeamRole)
