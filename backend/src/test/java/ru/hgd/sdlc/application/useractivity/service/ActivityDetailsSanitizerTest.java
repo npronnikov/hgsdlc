@@ -60,6 +60,35 @@ class ActivityDetailsSanitizerTest {
     }
 
     @Test
+    void tokenCountersAndPresenceFlagsAreNotSecrets() throws Exception {
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("input_tokens", 120L);
+        details.put("total_tokens", 345);
+        details.put("usage", Map.of("cache_read_input_tokens", 10, "output_tokens", 5));
+        details.put("token_set", true);
+        details.put("token", "glpat-secret-value");
+        details.put("api_key", "secret-value");
+        details.put("has_token", Boolean.TRUE);
+        details.put("token_value", "secret-value");
+        details.put("token_count_label", "secret-value");
+
+        JsonNode json = objectMapper.readTree(sanitizer.toJson(details));
+
+        assertThat(json.toString()).doesNotContain("secret-value");
+        assertThat(json.get("input_tokens").asLong()).isEqualTo(120L);
+        assertThat(json.get("total_tokens").asInt()).isEqualTo(345);
+        assertThat(json.get("usage").get("cache_read_input_tokens").asInt()).isEqualTo(10);
+        assertThat(json.get("token_set").asBoolean()).isTrue();
+        assertThat(json.get("has_token").asBoolean()).isTrue();
+        assertThat(json.get("token").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("api_key").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("token_value").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("token_count_label").asText()).isEqualTo("[redacted]");
+        // под видом счётчика может прийти только число или флаг
+        assertThat(sanitizer.isSecretKey("input_tokens")).isTrue();
+    }
+
+    @Test
     void emptyDetailsGiveNoJson() {
         assertThat(sanitizer.toJson(null)).isNull();
         assertThat(sanitizer.toJson(Map.of())).isNull();

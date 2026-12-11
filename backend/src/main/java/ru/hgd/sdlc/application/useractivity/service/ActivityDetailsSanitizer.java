@@ -34,6 +34,10 @@ public class ActivityDetailsSanitizer {
             "(?i)\\b(password|passwd|pwd|secret|token|api[_-]?key|credentials?)\\s*[=:]\\s*[^\\s,;]+");
     private static final Pattern URL_PASSWORD = Pattern.compile(
             "(?i)([a-z][a-z0-9+.-]*://[^/\\s:@]+:)[^@\\s/]+@");
+    /** Секрет по имени ключа — всегда, кроме счётчиков и флагов: число или логическое значение под таким именем — не секрет. */
+    private static final Pattern SECRET_KEY_EXCEPT_COUNTER = Pattern.compile(
+            "(?:_tokens?|token_usage|_usage|_count|_counter|_limit|_quota|_budget)$|^(?:has|is|was)_[a-z0-9_]*token|_token_set$|^token_set$");
+
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
@@ -74,6 +78,16 @@ public class ActivityDetailsSanitizer {
         return key != null && SECRET_KEY.matcher(key.toLowerCase(Locale.ROOT)).find();
     }
 
+    private boolean isSecretEntry(String key, Object value) {
+        if (!isSecretKey(key)) {
+            return false;
+        }
+        // счётчики токенов и факт наличия токена — числа и флаги, а не значение секрета
+        boolean counterOrFlag = (value instanceof Number || value instanceof Boolean)
+                && SECRET_KEY_EXCEPT_COUNTER.matcher(key.toLowerCase(Locale.ROOT)).find();
+        return !counterOrFlag;
+    }
+
     private Map<String, Object> sanitizeMap(Map<?, ?> source, int depth) {
         Map<String, Object> result = new LinkedHashMap<>();
         int count = 0;
@@ -83,7 +97,7 @@ public class ActivityDetailsSanitizer {
                 break;
             }
             String key = String.valueOf(entry.getKey());
-            result.put(cut(key, 128), isSecretKey(key) ? "[redacted]" : sanitizeValue(entry.getValue(), depth + 1));
+            result.put(cut(key, 128), isSecretEntry(key, entry.getValue()) ? "[redacted]" : sanitizeValue(entry.getValue(), depth + 1));
         }
         return result;
     }
