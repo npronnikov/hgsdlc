@@ -76,6 +76,7 @@ import ru.hgd.sdlc.bootstrap.ApiRunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunPreflightConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunWorkspaceConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiRuntimeSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerModelCatalogConfiguration;
@@ -100,7 +101,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         BenchmarkJudgeDefaults.class,
         ApiExternalGateCallbackConfiguration.class, ApiExternalAdapterConfiguration.class,
         ApiDebugContinuationConfiguration.class,
-        ApiServerStateConfiguration.class,
+        ApiServerStateConfiguration.class, ApiRuntimeSettingsConfiguration.class,
         WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,

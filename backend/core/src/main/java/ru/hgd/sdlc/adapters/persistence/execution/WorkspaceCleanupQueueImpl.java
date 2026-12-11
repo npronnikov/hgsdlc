@@ -57,19 +57,10 @@ public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
 
     @Override
     public List<Job> pending(String workerId, Job after, int limit) {
-        return pendingForKind(workerId, null, after, limit);
-    }
-
-    @Override
-    public List<Job> pendingForKind(String workerId, Kind kind, Job after, int limit) {
         var parameters = new MapSqlParameterSource("worker", workerId).addValue("limit", limit);
         var filter = "";
-        if (kind != null) {
-            filter = "AND target_kind = :onlyKind";
-            parameters.addValue("onlyKind", kind.name());
-        }
         if (after != null) {
-            filter += " AND (target_kind, target_key) > (:kind, :key)";
+            filter = "AND (target_kind, target_key) > (:kind, :key)";
             parameters.addValue("kind", after.kind().name()).addValue("key", after.targetKey());
         }
         return jdbc.query("""

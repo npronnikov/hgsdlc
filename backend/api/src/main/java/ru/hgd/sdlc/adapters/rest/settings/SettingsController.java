@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -10,7 +9,6 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
@@ -24,14 +22,20 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/settings")
-@RequiredArgsConstructor
 public class SettingsController {
 
     private final SettingsQueryUseCase settingsQueryUseCase;
     private final SettingsCommandUseCase settingsCommandUseCase;
-    private final CatalogRepairUseCase catalogRepairUseCase;
     private final SettingsRestMapper mapper;
     private final AuthorizationService authorizationService;
+
+    public SettingsController(SettingsQueryUseCase settingsQueryUseCase, SettingsCommandUseCase settingsCommandUseCase,
+            SettingsRestMapper mapper, AuthorizationService authorizationService) {
+        this.settingsQueryUseCase = settingsQueryUseCase;
+        this.settingsCommandUseCase = settingsCommandUseCase;
+        this.mapper = mapper;
+        this.authorizationService = authorizationService;
+    }
 
     @GetMapping("/runtime")
     public RuntimeSettingsResponse getRuntimeSettings(@AuthenticationPrincipal User user) {
@@ -95,17 +99,6 @@ public class SettingsController {
                 mapper.toUpdateCatalogSettingsCommand(request, user == null ? "system" : user.getUsername())
         );
         return ResponseEntity.status(HttpStatus.OK).body(mapper.toRuntimeSettingsResponse(updated));
-    }
-
-    @PutMapping("/catalog/repair")
-    public ResponseEntity<RepairResponse> repairCatalog(
-            @RequestBody(required = false) RepairRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireSettingsEdit(user);
-        return ResponseEntity.status(HttpStatus.OK).body(mapper.toRepairResponse(catalogRepairUseCase.repairCatalog(
-                mapper.toRepairCatalogCommand(user == null ? "system" : user.getUsername(), request)
-        )));
     }
 
     // ---- Request / Response types ----
@@ -221,30 +214,5 @@ public class SettingsController {
             @JsonProperty("catalog_scm_provider_id") UUID catalogScmProviderId,
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail
-    ) {}
-
-    public record RepairResponse(
-            @JsonProperty("status") String status,
-            @JsonProperty("message") String message,
-            @JsonProperty("started_at") Instant startedAt,
-            @JsonProperty("finished_at") Instant finishedAt,
-            @JsonProperty("mode") String mode,
-            @JsonProperty("requested_by") String requestedBy,
-            @JsonProperty("scanned_skills") int scannedSkills,
-            @JsonProperty("scanned_subagents") int scannedSubagents,
-            @JsonProperty("scanned_flows") int scannedFlows,
-            @JsonProperty("inserted") int inserted,
-            @JsonProperty("updated") int updated,
-            @JsonProperty("skipped") int skipped,
-            @JsonProperty("errors") List<RepairErrorItem> errors
-    ) {}
-
-    public record RepairRequest(
-            @JsonProperty("mode") String mode
-    ) {}
-
-    public record RepairErrorItem(
-            @JsonProperty("path") String path,
-            @JsonProperty("message") String message
     ) {}
 }

@@ -19,8 +19,6 @@ public interface WorkspaceCleanupQueue {
     /** Selects a bounded page in kind/key order for a single owner. */
     List<Job> pending(String workerId, Job after, int limit);
 
-    List<Job> pendingForKind(String workerId, Kind kind, Job after, int limit);
-
     Optional<Job> find(Job key);
 
     void complete(Job job);

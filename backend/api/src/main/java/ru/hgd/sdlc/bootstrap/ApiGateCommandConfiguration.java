@@ -12,7 +12,6 @@ import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
 import ru.hgd.sdlc.application.execution.GateCommandStateWriter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.AiClarificationAccessPolicy;
 import ru.hgd.sdlc.application.execution.service.GateCommandStatusReader;
@@ -39,11 +38,8 @@ import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
 import ru.hgd.sdlc.application.execution.support.ReviewDisplayNames;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
-import java.util.stream.Collectors;
 
 @Configuration(proxyBeanMethods = false)
 @Import({GateCommandController.class, OwnedGateAdmission.class, GateCommandStateWriter.class, GateCommandStatusReader.class,
@@ -57,17 +53,6 @@ import java.util.stream.Collectors;
         GateReviewDiscussionSnapshot.class, SettingsNormalizer.class, OwnedGateInputRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
 class ApiGateCommandConfiguration {
-    @Bean
-    RunGitIdentitySettings apiGateGitIdentity(SettingsRepository settings, SettingsNormalizer normalizer) {
-        return () -> {
-            var values = settings.findAll().stream()
-                    .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue));
-            return new RunGitIdentitySettings.Identity(
-                    normalizer.normalizeLocalGitUsername(values.get(RunGitIdentitySettings.USERNAME_KEY)),
-                    normalizer.normalizeLocalGitEmail(values.get(RunGitIdentitySettings.EMAIL_KEY)));
-        };
-    }
-
     @Bean
     ReworkCheckpointReader apiGateReworkCheckpointReader(CurrentRunLineService runLine, RunRepositoryRepository repositories,
             ExecutionAuditEventRepository audit, JsonPayloads json) {

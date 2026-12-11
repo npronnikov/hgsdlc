@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
@@ -48,7 +47,7 @@ public class CatalogMirrorAccess implements CatalogMirrorCleanupAccess {
     }
 
     public static String repoKey(String repoUrl) {
-        return Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
+        return CatalogMirrorPath.repoKey(repoUrl);
     }
 
     public static String publicationMirrorBinding(String repoKey) {
@@ -56,11 +55,7 @@ public class CatalogMirrorAccess implements CatalogMirrorCleanupAccess {
     }
 
     public static Path resolvePath(String workspaceRoot, String repoUrl) {
-        return mirrorRoot(workspaceRoot).resolve(repoKey(repoUrl));
-    }
-
-    private static Path mirrorRoot(String workspaceRoot) {
-        return Path.of(workspaceRoot).toAbsolutePath().normalize().resolve(".catalog-repo");
+        return CatalogMirrorPath.resolvePath(workspaceRoot, repoUrl);
     }
 
     public Optional<Registration> readyOwner() {
@@ -104,7 +99,7 @@ public class CatalogMirrorAccess implements CatalogMirrorCleanupAccess {
                     && (entry.state() == State.READY || entry.state() == State.DRAINING)).orElse(null);
             String key = path.getFileName().toString();
             if (owner == null || !key.matches("[0-9a-f]{1,8}")
-                    || !path.equals(mirrorRoot(owner.workspaceRoot()).resolve(key)) || !purge.canDelete(key)) {
+                    || !path.equals(CatalogMirrorPath.root(owner.workspaceRoot()).resolve(key)) || !purge.canDelete(key)) {
                 return Optional.empty();
             }
             retained = true;

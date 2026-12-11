@@ -4,9 +4,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderOption;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
-import ru.hgd.sdlc.application.settings.CatalogService;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
@@ -81,10 +79,6 @@ public class SettingsRestMapper {
                 request.localGitEmail(),
                 actorId
         );
-    }
-
-    public RepairCatalogCommand toRepairCatalogCommand(String actorId, SettingsController.RepairRequest request) {
-        return new RepairCatalogCommand(actorId, request == null ? null : request.mode());
     }
 
     public SettingsController.RuntimeSettingsResponse toRuntimeSettingsResponse(SettingsService.RuntimeSettings settings) {
@@ -167,26 +161,6 @@ public class SettingsRestMapper {
                 commandResult.agentSettingsJson(),
                 commandResult.agentSettingsJsonTemplate(),
                 commandResult.agentSettingsJsonEnabled()
-        );
-    }
-
-    public SettingsController.RepairResponse toRepairResponse(CatalogService.RepairResult result) {
-        return new SettingsController.RepairResponse(
-                result.status(),
-                result.message(),
-                result.startedAt(),
-                result.finishedAt(),
-                result.mode(),
-                result.requestedBy(),
-                result.scannedSkills(),
-                result.scannedSubagents(),
-                result.scannedFlows(),
-                result.inserted(),
-                result.updated(),
-                result.skipped(),
-                result.errors() == null ? List.of() : result.errors().stream()
-                        .map(err -> new SettingsController.RepairErrorItem(err.path(), err.message()))
-                        .toList()
         );
     }
 }

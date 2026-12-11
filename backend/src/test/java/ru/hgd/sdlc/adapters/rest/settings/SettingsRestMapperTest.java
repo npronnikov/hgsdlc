@@ -15,7 +15,6 @@ class SettingsRestMapperTest {
 
     @Test
     void repairResponseIncludesScannedSubagents() {
-        SettingsRestMapper mapper = new SettingsRestMapper(Mockito.mock(ScmProviderRegistry.class), new RuntimeRetryProperties());
         Instant startedAt = Instant.parse("2026-07-08T00:00:00Z");
         Instant finishedAt = Instant.parse("2026-07-08T00:00:01Z");
         CatalogService.RepairResult result = new CatalogService.RepairResult(
@@ -34,7 +33,7 @@ class SettingsRestMapperTest {
                 List.of()
         );
 
-        SettingsController.RepairResponse response = mapper.toRepairResponse(result);
+        CatalogRepairController.RepairResponse response = CatalogRepairController.toRepairResponse(result);
 
         Assertions.assertEquals(2, response.scannedSubagents());
     }

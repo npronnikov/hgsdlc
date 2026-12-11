@@ -71,10 +71,10 @@ class WorkerAssistantRoleContextTest {
                         VALUES (?, ?, ?, ?)
                         """, owner, entry.getKey().name(), entry.getValue().toString(), workspace.resolve(entry.getValue().toString()).toString());
             }
-            var pending = queue.pendingForKind(owner, Kind.ASSISTANT_CONVERSATION, null, 32);
-            assertThat(pending).singleElement().satisfies(job -> assertThat(job.targetKey()).isEqualTo(conversationId.toString()));
-            assertThat(queue.pendingForKind(owner, Kind.ASSISTANT_CONVERSATION, pending.getFirst(), 32)).isEmpty();
-            assertThat(queue.pending(owner, null, 32)).hasSize(2);
+            var pending = queue.pending(owner, null, 32);
+            assertThat(pending).extracting(WorkspaceCleanupQueue.Job::kind)
+                    .containsExactlyInAnyOrder(Kind.ASSISTANT_CONVERSATION, Kind.RUN);
+            assertThat(queue.pending(owner, pending.getLast(), 32)).isEmpty();
         }
     }
 }

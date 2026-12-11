@@ -42,24 +42,12 @@ public final class WorkerWorkspaceCleanupExecutor {
     public WorkerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue, WorkerRegistrationSession session,
             WorkerRegistryRepository registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
             CatalogMirrorCleanupAccess mirror, Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
-        this(queue, session, registry, lease, processes, volume, jdbc, transactions, Objects.requireNonNull(mirror));
-    }
-
-    public static WorkerWorkspaceCleanupExecutor forAssistantConversations(WorkspaceCleanupQueue queue,
-            WorkerRegistrationSession session, WorkerRegistryRepository registry, WorkerWorkspaceLease lease,
-            WorkerRunProcesses processes, Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
-        return new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes, volume, jdbc, transactions, null);
-    }
-
-    private WorkerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue, WorkerRegistrationSession session,
-            WorkerRegistryRepository registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
-            Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions, CatalogMirrorCleanupAccess mirror) {
         this.queue = queue;
         this.session = session;
         this.registry = registry;
         this.lease = lease;
         this.processes = processes;
-        this.mirror = mirror;
+        this.mirror = Objects.requireNonNull(mirror);
         this.volume = volume;
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactions);
@@ -71,8 +59,7 @@ public final class WorkerWorkspaceCleanupExecutor {
             return;
         }
         String workerId = session.identity().workerId();
-        var jobs = mirror != null ? queue.pending(workerId, cursor, BATCH_SIZE)
-                : queue.pendingForKind(workerId, Kind.ASSISTANT_CONVERSATION, cursor, BATCH_SIZE);
+        var jobs = queue.pending(workerId, cursor, BATCH_SIZE);
         for (Job job : jobs) {
             if (Thread.currentThread().isInterrupted()) {
                 return;

@@ -133,6 +133,18 @@ class ApiModuleContextTest {
             assertThat(cleanupData.path("log").isArray()).isTrue();
             assertThat(cleanupData.path("disk").isNull()).isTrue();
 
+            var updatedRuntime = http.exchange(base + "/api/settings/runtime", HttpMethod.PUT,
+                    new HttpEntity<>("""
+                            {"server_metric_interval_seconds":25}
+                            """, headers), String.class);
+            assertThat(updatedRuntime.getStatusCode()).as("Runtime settings %s", updatedRuntime.getBody())
+                    .isEqualTo(HttpStatus.OK);
+            var runtimeSettings = http.exchange(base + "/api/settings/runtime", HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            assertThat(runtimeSettings.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(runtimeSettings.getBody()).at("/data/server_metric_interval_seconds").asInt())
+                    .isEqualTo(25);
+
             var version = http.exchange(base + "/api/system/version", HttpMethod.GET,
                     new HttpEntity<>(headers), String.class);
             assertThat(version.getStatusCode()).isEqualTo(HttpStatus.OK);

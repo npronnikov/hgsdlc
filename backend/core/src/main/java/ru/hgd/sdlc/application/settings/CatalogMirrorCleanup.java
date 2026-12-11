@@ -30,7 +30,7 @@ public class CatalogMirrorCleanup {
         String previous = previousRaw.trim();
         String next = nextRaw.trim();
         if (!previous.equals(next) && !previous.isBlank() && !next.isBlank()
-                && CatalogMirrorAccess.repoKey(previous).equals(CatalogMirrorAccess.repoKey(next))) {
+                && CatalogMirrorPath.repoKey(previous).equals(CatalogMirrorPath.repoKey(next))) {
             throw new ConflictException("Disable the current catalog mirror and wait for cleanup before reusing its path");
         }
         Optional<Owner> current = state.lockOwner();
@@ -63,12 +63,12 @@ public class CatalogMirrorCleanup {
 
     boolean canDelete(String key) {
         String configured = settings.getCatalogRepoUrl().trim();
-        return (configured.isBlank() || !CatalogMirrorAccess.repoKey(configured).equals(key))
+        return (configured.isBlank() || !CatalogMirrorPath.repoKey(configured).equals(key))
                 && !state.hasUnresolvedPublication(key);
     }
 
     private Job job(String workerId, String workspaceRoot, String repoUrl) {
-        Path path = CatalogMirrorAccess.resolvePath(workspaceRoot, repoUrl);
-        return new Job(workerId, Kind.CATALOG_MIRROR, CatalogMirrorAccess.repoKey(repoUrl), path);
+        Path path = CatalogMirrorPath.resolvePath(workspaceRoot, repoUrl);
+        return new Job(workerId, Kind.CATALOG_MIRROR, CatalogMirrorPath.repoKey(repoUrl), path);
     }
 }
