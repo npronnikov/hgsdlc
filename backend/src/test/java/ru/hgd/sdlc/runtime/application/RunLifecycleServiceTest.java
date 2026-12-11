@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -23,7 +24,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
+import ru.hgd.sdlc.application.execution.service.LegacyRunCreationWorkspace;
+import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
@@ -52,6 +57,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowGroupModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
@@ -139,6 +145,7 @@ class RunLifecycleServiceTest {
     private RunUserFileService runUserFileService;
     private WorkspacePort workspacePort;
     private RunLifecycleService service;
+    private RunCreationPreparationService preparation;
     private DebugWorkerEpochService workerEpochs;
 
     @BeforeEach
@@ -177,44 +184,7 @@ class RunLifecycleServiceTest {
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.isNull())).thenReturn("main");
 
         workerEpochs = new DebugWorkerEpochService(runRepository);
-        service = new RunLifecycleService(
-                runRepository,
-                nodeExecutionRepository,
-                flowVersionRepository,
-                runStateTxService,
-                auditTxService,
-                runStepService,
-                flowYamlParser,
-                settingsService,
-                catalogContentResolver,
-                clockPort,
-                identityPort,
-                runPublishService,
-                jsonPayloads,
-                runWorkspacePaths,
-                workspaceFs,
-                new FlowSnapshotPathNormalizer(),
-                createRunValidator,
-                Mockito.mock(RunWorkspaceBootstrap.class),
-                revisitWorkspaceService,
-                projectRepository,
-                new AiInstructionEnvVarScanner(),
-                authorizationService,
-                Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService.class),
-                runRepositorySelectionService,
-                multirepoFlowPathService,
-                acpProcessLifecyclePort,
-                Mockito.mock(ScmProviderUsageService.class),
-                null,
-                runtimeRetryProperties,
-                null,
-                runWorkspaceCleanupService,
-                runUserFilePreparation,
-                runUserFileService,
-                workspacePort,
-                new RunWorkflowLockService(),
-                workerEpochs
-        );
+        service = createLifecycleService(null);
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
                         .id(UUID.randomUUID())
@@ -370,7 +340,7 @@ class RunLifecycleServiceTest {
                 RunModelResolution.Confirmation.IMPLICIT
         );
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
-        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        ReflectionTestUtils.setField(preparation, "runModelResolutionService", modelService);
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
                 .thenReturn(Optional.of(flowVersion));
@@ -448,7 +418,7 @@ class RunLifecycleServiceTest {
                 .build();
         RuntimeException reachedImplicitConfirmation = new RuntimeException("implicit-confirmation");
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
-        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        ReflectionTestUtils.setField(preparation, "runModelResolutionService", modelService);
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
                 .thenReturn(Optional.of(flowVersion));
@@ -523,7 +493,7 @@ class RunLifecycleServiceTest {
                 .build();
         RuntimeException reachedImplicitConfirmation = new RuntimeException("implicit-confirmation");
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
-        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        ReflectionTestUtils.setField(preparation, "runModelResolutionService", modelService);
         Mockito.when(authorizationService.requireLaunchFromProductUi(Mockito.eq(projectId), Mockito.any(User.class)))
                 .thenReturn(project);
         Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
@@ -586,7 +556,7 @@ class RunLifecycleServiceTest {
                 RunModelResolution.Confirmation.IMPLICIT
         );
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
-        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        ReflectionTestUtils.setField(preparation, "runModelResolutionService", modelService);
         java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
         arrangeSuccessfulModelResolutionLaunch(projectId, user, flowModel);
         Mockito.when(modelService.resolve(flowModel, "claude", "model-a", false)).thenReturn(resolution);
@@ -652,7 +622,7 @@ class RunLifecycleServiceTest {
                 new RunModelReplacementEntry("draft", "legacy", "model-a")
         );
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
-        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        ReflectionTestUtils.setField(preparation, "runModelResolutionService", modelService);
         java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
         arrangeSuccessfulModelResolutionLaunch(projectId, user, flowModel);
         Mockito.when(modelService.resolve(flowModel, "claude", "model-a", false)).thenReturn(resolution);
@@ -702,7 +672,7 @@ class RunLifecycleServiceTest {
                 ))
                 .build();
         RunModelResolutionService modelService = Mockito.mock(RunModelResolutionService.class);
-        ReflectionTestUtils.setField(service, "runModelResolutionService", modelService);
+        ReflectionTestUtils.setField(preparation, "runModelResolutionService", modelService);
         java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
         Project project = Project.builder()
                 .id(projectId)
@@ -2667,43 +2637,62 @@ class RunLifecycleServiceTest {
     }
 
     private RunLifecycleService serviceWithMcp(McpServerSettingsRepository mcpRepository) {
-        return new RunLifecycleService(
+        return createLifecycleService(
+                new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper));
+    }
+
+    private RunLifecycleService createLifecycleService(McpRunSnapshotService mcpSnapshots) {
+        var startupAdmission = new RuntimeStartupAdmission();
+        startupAdmission.applicationReady();
+        var externalGateBindings = Mockito.mock(ExternalGateBindingService.class);
+        preparation = new RunCreationPreparationService(
                 runRepository,
-                nodeExecutionRepository,
                 flowVersionRepository,
                 runStateTxService,
                 auditTxService,
-                runStepService,
                 flowYamlParser,
                 settingsService,
                 catalogContentResolver,
                 clockPort,
                 identityPort,
-                runPublishService,
                 jsonPayloads,
-                runWorkspacePaths,
-                workspaceFs,
                 new FlowSnapshotPathNormalizer(),
                 createRunValidator,
-                Mockito.mock(RunWorkspaceBootstrap.class),
-                revisitWorkspaceService,
                 projectRepository,
                 new AiInstructionEnvVarScanner(),
                 authorizationService,
-                Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService.class),
+                externalGateBindings,
                 runRepositorySelectionService,
                 multirepoFlowPathService,
-                acpProcessLifecyclePort,
                 Mockito.mock(ScmProviderUsageService.class),
-                new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper),
-                runtimeRetryProperties,
+                mcpSnapshots,
                 null,
-                runWorkspaceCleanupService,
                 runUserFilePreparation,
-                runUserFileService,
-                workspacePort,
+                new LegacyRunCreationWorkspace(runWorkspacePaths, workspaceFs, runUserFileService, workspacePort),
+                startupAdmission,
+                new DefaultListableBeanFactory().getBeanProvider(OwnedRunAdmission.class)
+        );
+        return new RunLifecycleService(
+                runRepository,
+                nodeExecutionRepository,
+                runStateTxService,
+                auditTxService,
+                runStepService,
+                clockPort,
+                identityPort,
+                runPublishService,
+                jsonPayloads,
+                Mockito.mock(RunWorkspaceBootstrap.class),
+                revisitWorkspaceService,
+                authorizationService,
+                externalGateBindings,
+                acpProcessLifecyclePort,
+                runtimeRetryProperties,
+                runWorkspaceCleanupService,
                 new RunWorkflowLockService(),
-                workerEpochs
+                workerEpochs,
+                preparation,
+                startupAdmission
         );
     }
 

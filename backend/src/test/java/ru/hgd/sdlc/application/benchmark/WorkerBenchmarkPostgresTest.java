@@ -40,7 +40,9 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
+import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -872,8 +874,14 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private void useRealPreparation(RunLifecycleService lifecycle) {
-        ReflectionTestUtils.setField(lifecycle, "createRunValidator", new CreateRunValidator());
-        ReflectionTestUtils.setField(lifecycle, "projectRepository", projectRepository());
+        var preparation = mock(RunCreationPreparationService.class);
+        var startupAdmission = new RuntimeStartupAdmission();
+        startupAdmission.applicationReady();
+        ReflectionTestUtils.setField(preparation, "startupAdmission", startupAdmission);
+        ReflectionTestUtils.setField(preparation, "createRunValidator", new CreateRunValidator());
+        ReflectionTestUtils.setField(preparation, "projectRepository", projectRepository());
+        when(preparation.prepareBenchmarkRun(any(), any())).thenCallRealMethod();
+        ReflectionTestUtils.setField(lifecycle, "runCreationPreparation", preparation);
         when(lifecycle.prepareBenchmarkRun(any(), any())).thenCallRealMethod();
     }
 

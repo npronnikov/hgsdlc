@@ -12,6 +12,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -223,6 +224,24 @@ class RuntimeArchitectureTest {
                 .should()
                 .dependOnClassesThat()
                 .resideInAnyPackage("..application.execution.command..")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
+    void runCreationPreparationIsIndependentOfExecutionLifecycle() {
+        noClasses()
+                .that()
+                .haveSimpleName("RunLifecycleService")
+                .should()
+                .implement(RunCreationPreparation.class)
+                .check(RUNTIME_CLASSES);
+
+        noClasses()
+                .that()
+                .implement(RunCreationPreparation.class)
+                .should()
+                .dependOnClassesThat()
+                .haveSimpleName("RunLifecycleService")
                 .check(RUNTIME_CLASSES);
     }
 
