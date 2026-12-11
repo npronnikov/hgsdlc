@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatProperties;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
@@ -506,38 +507,38 @@ class AssistantChatServiceTest {
 
     @Test
     void validateTurnInputRejectsOversizedMessage() {
-        String big = "x".repeat(AssistantChatService.MAX_MESSAGE_BYTES + 1);
+        String big = "x".repeat(AssistantTurnInput.MAX_MESSAGE_BYTES + 1);
 
         ValidationException ex = assertThrows(ValidationException.class,
-                () -> AssistantChatService.validateTurnInput(new ChatContext(big, null, List.of())));
+                () -> AssistantTurnInput.validateTurnInput(new ChatContext(big, null, List.of())));
 
         assertTrue(ex.getMessage().contains("32KB"), "the cap must be named in the error: " + ex.getMessage());
     }
 
     @Test
     void validateTurnInputRejectsTooManyEntityIds() {
-        List<ChatContext.EntityId> ids = Collections.nCopies(AssistantChatService.MAX_ENTITY_IDS + 1,
+        List<ChatContext.EntityId> ids = Collections.nCopies(AssistantTurnInput.MAX_ENTITY_IDS + 1,
                 (ChatContext.EntityId) null);
 
         assertThrows(ValidationException.class,
-                () -> AssistantChatService.validateTurnInput(new ChatContext("hello", null, ids)),
+                () -> AssistantTurnInput.validateTurnInput(new ChatContext("hello", null, ids)),
                 "LC-4: entity_ids above the cap must be rejected before persist/ACP");
     }
 
     @Test
     void validateTurnInputAcceptsBoundarySizes() {
-        String exact = "x".repeat(AssistantChatService.MAX_MESSAGE_BYTES);
-        List<ChatContext.EntityId> ids = Collections.nCopies(AssistantChatService.MAX_ENTITY_IDS,
+        String exact = "x".repeat(AssistantTurnInput.MAX_MESSAGE_BYTES);
+        List<ChatContext.EntityId> ids = Collections.nCopies(AssistantTurnInput.MAX_ENTITY_IDS,
                 (ChatContext.EntityId) null);
 
-        AssistantChatService.validateTurnInput(new ChatContext(exact, null, ids));
+        AssistantTurnInput.validateTurnInput(new ChatContext(exact, null, ids));
     }
 
     @Test
     void validateTurnInputRejectsBlankMessage() {
         assertThrows(ValidationException.class,
-                () -> AssistantChatService.validateTurnInput(new ChatContext("   ", null, List.of())));
-        assertThrows(ValidationException.class, () -> AssistantChatService.validateTurnInput(null));
+                () -> AssistantTurnInput.validateTurnInput(new ChatContext("   ", null, List.of())));
+        assertThrows(ValidationException.class, () -> AssistantTurnInput.validateTurnInput(null));
     }
 
     @Test

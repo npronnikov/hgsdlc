@@ -7,6 +7,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
@@ -36,7 +37,7 @@ import java.util.UUID;
 
 @Service
 @Conditional(WorkerExecutionMode.V2Schema.class)
-public class AssistantConversationOwnership {
+public class AssistantConversationOwnership implements AssistantConversationAccess {
     private final AssistantChatService chats;
     private final AssistantConversationOwnerStore store;
     private final AuthorizationService authorization;
@@ -68,6 +69,7 @@ public class AssistantConversationOwnership {
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
+    @Override
     public Registration bind(UUID id, User user, ChatContext context) {
         String contextKey = chats.requireAssistantKind(id, user.getId()).getContextKey();
         UUID requestedRun = requestedRun(contextKey, context, user);
@@ -118,6 +120,7 @@ public class AssistantConversationOwnership {
     }
 
     /** Recheck a current address and the authorized conversation immediately before local I/O. */
+    @Override
     public void requireLocal(UUID id, User user, Identity addressed, ChatContext context) {
         var session = local.getIfAvailable();
         if (session == null || !session.identity().equals(addressed) || !session.acceptsWork()) {

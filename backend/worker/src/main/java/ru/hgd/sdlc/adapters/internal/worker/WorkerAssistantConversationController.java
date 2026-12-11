@@ -13,10 +13,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
-import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
-import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -28,16 +28,16 @@ import static ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationRe
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class WorkerAssistantConversationController {
-    private final AssistantConversationOwnership ownership;
-    private final AssistantTurnExecution turns;
+public class WorkerAssistantConversationController {
+    private final AssistantConversationAccess ownership;
+    private final AssistantTurns turns;
     private final AssistantAcpPort acp;
 
     @PostMapping(value = PATH + "chat", consumes = MediaType.APPLICATION_JSON_VALUE)
-    AssistantTurnExecution.Reply chat(@PathVariable UUID id, @RequestBody WorkerAssistantConversationRequest request,
+    AssistantTurns.Reply chat(@PathVariable UUID id, @RequestBody WorkerAssistantConversationRequest request,
             @AuthenticationPrincipal User user) {
         requireActor(user);
-        AssistantChatService.validateTurnInput(request.context());
+        AssistantTurnInput.validateTurnInput(request.context());
         ownership.requireLocal(id, user, request.identity(), request.context());
         return turns.chat(id, request.context(), request.idempotencyKey(), user);
     }
@@ -47,7 +47,7 @@ class WorkerAssistantConversationController {
     ResponseEntity<StreamingResponseBody> stream(@PathVariable UUID id,
             @RequestBody WorkerAssistantConversationRequest request, @AuthenticationPrincipal User user) {
         requireActor(user);
-        AssistantChatService.validateTurnInput(request.context());
+        AssistantTurnInput.validateTurnInput(request.context());
         ownership.requireLocal(id, user, request.identity(), request.context());
         var stream = turns.stream(id, request.context(), request.idempotencyKey(), user);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(out -> {

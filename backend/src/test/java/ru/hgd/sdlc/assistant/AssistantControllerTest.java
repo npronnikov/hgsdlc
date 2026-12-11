@@ -9,6 +9,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantController;
+import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
@@ -16,6 +17,7 @@ import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
@@ -75,6 +77,7 @@ class AssistantControllerTest {
     private AssistantChatService chatService;
     private AssistantStreamHandler streamHandler;
     private AssistantController controller;
+    private AssistantStreamController streamController;
 
     private UUID userId;
     private User user;
@@ -87,11 +90,13 @@ class AssistantControllerTest {
         AssistantProposalRepository proposalRepository = mock(AssistantProposalRepository.class);
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
-        streamHandler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
+        var ndjson = new AssistantNdjson(objectMapper);
+        streamHandler = new AssistantStreamHandler(ndjson, chatService, new AssistantProposalService(
                 proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
-        controller = new AssistantController(adapter, chatService, streamHandler,
-                new AssistantTurnExecution(adapter, chatService, streamHandler, mock(AuthorizationService.class),
-                        mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class)));
+        var turns = new AssistantTurnExecution(adapter, chatService, streamHandler, mock(AuthorizationService.class),
+                mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
+        controller = new AssistantController(adapter, chatService, Optional.of(turns));
+        streamController = new AssistantStreamController(Optional.empty(), Optional.empty(), Optional.of(turns), ndjson);
 
         userId = UUID.randomUUID();
         user = User.builder().id(userId).build();
@@ -129,7 +134,7 @@ class AssistantControllerTest {
         scriptAdapterTurn("Hello", " world", "end_turn");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-        StreamingResponseBody body = controller.chatStream(
+        StreamingResponseBody body = streamController.chatStream(
                 conv, context("Hello assistant", AssistantScreen.RUN_CONSOLE), null, auth).getBody();
         body.writeTo(out);
 
@@ -160,7 +165,7 @@ class AssistantControllerTest {
         });
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-        StreamingResponseBody body = controller.chatStream(
+        StreamingResponseBody body = streamController.chatStream(
                 conv, context("why is my run queued?", AssistantScreen.RUN_CONSOLE), null, auth).getBody();
         body.writeTo(out);
 
@@ -179,7 +184,7 @@ class AssistantControllerTest {
                 .thenThrow(new AcpRuntimeException("ACP_ASSISTANT_FAILED", "internal boom"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-        StreamingResponseBody body = controller.chatStream(
+        StreamingResponseBody body = streamController.chatStream(
                 conv, context("do something", AssistantScreen.RUN_CONSOLE), null, auth).getBody();
         body.writeTo(out);
 
@@ -201,7 +206,7 @@ class AssistantControllerTest {
         UUID conv = UUID.randomUUID();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-        StreamingResponseBody body = controller.chatStream(
+        StreamingResponseBody body = streamController.chatStream(
                 conv, context("   ", AssistantScreen.RUN_CONSOLE), null, auth).getBody();
         body.writeTo(out);
 
@@ -225,7 +230,7 @@ class AssistantControllerTest {
         when(chatService.findIdempotentReply(any(), any())).thenReturn(Optional.of("cached answer"));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        StreamingResponseBody body = controller.chatStream(
+        StreamingResponseBody body = streamController.chatStream(
                 conv, context("same question", AssistantScreen.RUN_CONSOLE), "idem-key", auth).getBody();
         body.writeTo(out);
 
@@ -260,7 +265,7 @@ class AssistantControllerTest {
         when(chatService.persistUserMessage(any(), anyString(), any())).thenReturn(Optional.of("raced answer"));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        StreamingResponseBody body = controller.chatStream(
+        StreamingResponseBody body = streamController.chatStream(
                 conv, context("concurrent question", AssistantScreen.RUN_CONSOLE), "idem-key", auth).getBody();
         body.writeTo(out);
 
@@ -325,7 +330,7 @@ class AssistantControllerTest {
         try {
             pool.submit(() -> {
                 try {
-                    StreamingResponseBody body = controller.chatStream(
+                    StreamingResponseBody body = streamController.chatStream(
                             conv, context("long turn", AssistantScreen.RUN_CONSOLE), null, auth).getBody();
                     body.writeTo(out);
                 } catch (Exception ex) {
@@ -436,7 +441,7 @@ class AssistantControllerTest {
                 new ChatContext.UiContext(AssistantScreen.RUN_CONSOLE, "/run", "stub", null),
                 null, List.of(), "qwen-max");
 
-        StreamingResponseBody body = controller.chatStream(conv, ctx, null, auth).getBody();
+        StreamingResponseBody body = streamController.chatStream(conv, ctx, null, auth).getBody();
         body.writeTo(new ByteArrayOutputStream());
 
         verify(adapter).askStreaming(eq(conv.toString()), anyString(), eq("qwen-max"), any());

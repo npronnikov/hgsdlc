@@ -2,11 +2,13 @@ package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnArtifacts;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -16,8 +18,6 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.io.IOException;
-import java.io.OutputStream;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -26,24 +26,24 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Runs a turn on the already selected local owner. */
-@Service
 @RequiredArgsConstructor
-public class AssistantTurnExecution {
+public class AssistantTurnExecution implements AssistantTurns {
     private static final int IDEMPOTENCY_KEY_MAX_LENGTH = 120;
     private static final long RATE_LIMIT_RETRY_AFTER_SECONDS = 2L;
 
     private final AssistantAcpPort assistantAcpPort;
-    private final AssistantChatService chatService;
+    private final AssistantTurnHistory chatService;
     private final AssistantStreamHandler streamHandler;
     private final AuthorizationService authorizationService;
-    private final BenchmarkAssistantArtifacts benchmarkArtifacts;
+    private final AssistantTurnArtifacts benchmarkArtifacts;
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean owned;
     private final Set<UUID> activeConversations = ConcurrentHashMap.newKeySet();
 
+    @Override
     public Reply chat(UUID id, ChatContext context, String idempotencyKey, User user) {
         chatService.requireAssistantKind(id, user.getId());
-        AssistantChatService.validateTurnInput(context);
+        AssistantTurnInput.validateTurnInput(context);
         String message = context.message();
         String idemKey = normalizeKey(idempotencyKey);
 
@@ -96,10 +96,11 @@ public class AssistantTurnExecution {
         }
     }
 
+    @Override
     public Stream stream(UUID id, ChatContext context, String idempotencyKey, User user) {
         chatService.requireAssistantKind(id, user.getId());
         try {
-            AssistantChatService.validateTurnInput(context);
+            AssistantTurnInput.validateTurnInput(context);
         } catch (ValidationException ex) {
             return out -> streamHandler.writeError(out, "validation_error", ex.getMessage());
         }
@@ -229,13 +230,6 @@ public class AssistantTurnExecution {
     private static int entityCount(ChatContext context) {
         return context.entityIds() == null ? 0 : context.entityIds().size();
     }
-
-    @FunctionalInterface
-    public interface Stream {
-        void write(OutputStream output) throws IOException;
-    }
-
-    public record Reply(String reply, String createdAt) {}
 
     private record Warmth(boolean includeHistory, ContextDedup dedup) {}
 }

@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
@@ -42,7 +43,8 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
         RunWorkflowLockService.class,
         WorkerOperatorDrain.class,
         GlobalExceptionHandler.class,
-        ApiResponseBodyAdvice.class
+        ApiResponseBodyAdvice.class,
+        AssistantNdjson.class
 })
 public class CoreModuleConfiguration {
 }

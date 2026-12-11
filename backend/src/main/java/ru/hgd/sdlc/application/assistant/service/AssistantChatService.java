@@ -4,13 +4,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
@@ -22,7 +23,6 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,17 +35,13 @@ import java.util.UUID;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class AssistantChatService {
+public class AssistantChatService implements AssistantTurnHistory {
 
     /** Max prior messages re-fed to the agent as context on each new turn. */
     public static final int HISTORY_TURNS_FED = 20;
 
     public static final int MAX_CONVERSATIONS_PER_USER = 20;
 
-    /** LC-4 input caps — enforced before any persist/fetch/ACP work. */
-    public static final int MAX_MESSAGE_BYTES = 32 * 1024;
-    public static final int MAX_ENTITY_IDS = 50;
-    public static final int MAX_MODEL_ID_LENGTH = 200;
     public static final int MAX_CONTEXT_KEY_LENGTH = 120;
 
     /** Default page sizes for cursor pagination (overridable via ?limit=). */
@@ -152,24 +148,6 @@ public class AssistantChatService {
         return key;
     }
 
-    // LC-4: message/entity_ids caps are checked before any persist/fetch/ACP work (400 up front).
-    // Passing validation implies context != null and message non-blank — callers use fields directly.
-    public static void validateTurnInput(ChatContext context) {
-        String message = context == null ? null : context.message();
-        if (message == null || message.isBlank()) {
-            throw new ValidationException("message is required");
-        }
-        if (message.getBytes(StandardCharsets.UTF_8).length > MAX_MESSAGE_BYTES) {
-            throw new ValidationException("message must be at most " + (MAX_MESSAGE_BYTES / 1024) + "KB");
-        }
-        if (context.entityIds() != null && context.entityIds().size() > MAX_ENTITY_IDS) {
-            throw new ValidationException("entity_ids must contain at most " + MAX_ENTITY_IDS + " items");
-        }
-        if (context.model() != null && context.model().length() > MAX_MODEL_ID_LENGTH) {
-            throw new ValidationException("model must be at most " + MAX_MODEL_ID_LENGTH + " characters");
-        }
-    }
-
     // LC-3: first page = newest N (returned oldest-first so the client renders as before); the cursor
     // of the oldest row in the page leads the next page further into the past.
     @Transactional(readOnly = true)
@@ -230,6 +208,7 @@ public class AssistantChatService {
     // Owner-checked then kind-checked: posting into a GATE conversation from the assistant surface would leak
     // messages into the gate agent's history. Reject with ConflictException so the assistant endpoints stay ASSISTANT-only.
     @Transactional(readOnly = true)
+    @Override
     public AssistantConversationEntity requireAssistantKind(UUID conversationId, UUID ownerUserId) {
         AssistantConversationEntity conversation = requireOwnedConversation(conversationId, ownerUserId);
         if (conversation.getConversationKind() != ConversationKind.ASSISTANT) {
@@ -255,6 +234,7 @@ public class AssistantChatService {
     }
 
     @Transactional(readOnly = true)
+    @Override
     public Optional<String> findIdempotentReply(UUID conversationId, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return Optional.empty();
@@ -264,6 +244,7 @@ public class AssistantChatService {
 
     // Persist USER msg before the turn (crash-safe). On key conflict: replay cached success reply, else return empty to re-run (error/abandoned), else throw if in-flight.
     @Transactional
+    @Override
     public Optional<String> persistUserMessage(UUID conversationId, String message, String idempotencyKey) {
         var userMessage = userMessage(conversationId, message, idempotencyKey);
         try {
@@ -280,6 +261,7 @@ public class AssistantChatService {
 
     /** Serialize acceptance with soft deletion and other turns on the committed binding. */
     @Transactional
+    @Override
     public Optional<String> persistOwnedUserMessage(UUID conversationId, UUID actor, String message, String idempotencyKey) {
         conversationOwners.lock(conversationId, actor).filter(owner -> owner.workerId() != null)
                 .orElseThrow(() -> new NotFoundException("Assigned conversation not found: " + conversationId));
@@ -322,6 +304,7 @@ public class AssistantChatService {
 
     /** Persist the agent's reply (or a safe error note) AFTER the turn; returns the persisted text. */
     @Transactional
+    @Override
     public String saveAgentReply(UUID conversationId, String agentContent, String idempotencyKey) {
         return saveAgentReply(conversationId, agentContent, false, idempotencyKey);
     }
@@ -330,6 +313,7 @@ public class AssistantChatService {
     // The reply is stamped with the SAME turnId as the keyed USER message (resolved by idempotencyKey) so replay
     // binds to the exact turn and a later successful turn can never masquerade as this turn's reply.
     @Transactional
+    @Override
     public String saveAgentReply(UUID conversationId, String agentContent, boolean errorFlag, String idempotencyKey) {
         String turnId = resolveTurnId(conversationId, idempotencyKey);
         String content = SecretRedactor.redact(agentContent == null ? "" : agentContent);
@@ -370,6 +354,7 @@ public class AssistantChatService {
 
     // includeHistory re-feeds the thread ONLY on a cold/missing/dead ACP session (warm session holds it server-side).
     @Transactional
+    @Override
     public String buildPromptWithHistory(
             UUID conversationId,
             User user,

@@ -10,6 +10,8 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
@@ -17,6 +19,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunCreationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
@@ -54,11 +57,15 @@ import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
                         WorkerRunWorkspaceConfiguration.class, WorkerRunWorkspaceReadController.class,
                         WorkerRunWorkspaceWriteController.class,
-                        WorkerRunAccess.class, WorkerRunOwnerDataController.class, RunCodeViewService.class, NodeLogService.class
+                        WorkerRunAccess.class, WorkerRunOwnerDataController.class, RunCodeViewService.class, NodeLogService.class,
+                        ApiAssistantConfiguration.class, AssistantStreamController.class,
+                        WorkerAssistantConversationClient.class, WorkerAssistantExecutionConfiguration.class,
+                        WorkerAssistantConversationController.class
                 })
 })
 @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class,
-        WorkerRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class})
+        WorkerRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class,
+        ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var arguments = new DefaultApplicationArguments(args);

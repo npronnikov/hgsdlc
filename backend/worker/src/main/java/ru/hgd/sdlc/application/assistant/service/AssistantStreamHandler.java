@@ -1,11 +1,11 @@
 package ru.hgd.sdlc.application.assistant.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
@@ -30,7 +30,6 @@ import java.util.regex.Pattern;
 
 // Orchestrates the streaming turn; takes the ACP call as a TurnRunner lambda so this handler has no ACP-adapter dependency.
 @Slf4j
-@Component
 public class AssistantStreamHandler {
 
     /** Heartbeat interval: bounds worst-case disconnect detection to ~1s. */
@@ -56,17 +55,17 @@ public class AssistantStreamHandler {
     // Separator + value still held RIGHT of the cut ("key : value"): the key word ending at the cut must stay held too.
     private static final Pattern SEPARATOR_AHEAD = Pattern.compile("\\s*[:=]");
 
-    private final ObjectMapper objectMapper;
-    private final AssistantChatService chatService;
-    private final AssistantProposalService proposalService;
+    private final AssistantNdjson ndjson;
+    private final AssistantTurnHistory chatService;
+    private final AssistantProposalText proposalService;
     private final ScheduledExecutorService heartbeatExecutor;
 
     public AssistantStreamHandler(
-            ObjectMapper objectMapper,
-            AssistantChatService chatService,
-            AssistantProposalService proposalService
+            AssistantNdjson ndjson,
+            AssistantTurnHistory chatService,
+            AssistantProposalText proposalService
     ) {
-        this.objectMapper = objectMapper;
+        this.ndjson = ndjson;
         this.chatService = chatService;
         this.proposalService = proposalService;
         this.heartbeatExecutor = Executors.newScheduledThreadPool(HEARTBEAT_POOL_SIZE, runnable -> {
@@ -141,7 +140,7 @@ public class AssistantStreamHandler {
                     return;
                 }
                 try {
-                    writeNdjsonLine(out, messageEvent(emit));
+                    ndjson.writeLine(out, messageEvent(emit));
                 } catch (IOException ex) {
                     cancelDisconnectedTurn(clientGone, req);
                     throw new AcpClientGoneException(ex);
@@ -160,9 +159,7 @@ public class AssistantStreamHandler {
                     if (terminated.get()) {
                         return;
                     }
-                    out.write(objectMapper.writeValueAsBytes(pingEvent()));
-                    out.write('\n');
-                    out.flush();
+                    ndjson.writeLine(out, pingEvent());
                 }
             } catch (IOException ex) {
                 log.debug("assistant stream heartbeat: write failed (client gone), aborting turn");
@@ -192,7 +189,7 @@ public class AssistantStreamHandler {
             if (!persistOk) {
                 writeQuiet(out, persistFailedEvent());
             }
-            writeNdjsonLine(out, doneEvent(stopReason));
+            ndjson.writeLine(out, doneEvent(stopReason));
         } catch (Exception ex) {
             // Как в рантайме рана (error_code + error_message в аудите): код и редлагированный
             // корневой диагноз — на WARN, полный стек — на DEBUG.
@@ -221,7 +218,7 @@ public class AssistantStreamHandler {
                 if (!persistOk) {
                     writeQuiet(out, persistFailedEvent());
                 }
-                writeQuiet(out, errorEvent(AcpClientErrors.errorCode(ex), AcpClientErrors.safeErrorMessage(ex), safeErrorDetail(ex)));
+                writeQuiet(out, AssistantNdjson.errorEvent(AcpClientErrors.errorCode(ex), AcpClientErrors.safeErrorMessage(ex), safeErrorDetail(ex)));
             }
         } finally {
             terminated.set(true);
@@ -241,13 +238,13 @@ public class AssistantStreamHandler {
 
     /** Pre-stream validation: emit a single in-band error line. */
     public void writeError(OutputStream out, String code, String message) throws IOException {
-        writeNdjsonLine(out, errorEvent(code, message, ""));
+        ndjson.writeError(out, code, message);
     }
 
     /** Idempotent replay over the stream: replay the cached reply (redacted) then terminate. */
     public void emitCachedReply(OutputStream out, String reply) throws IOException {
-        writeNdjsonLine(out, messageEvent(SecretRedactor.redact(reply == null ? "" : reply)));
-        writeNdjsonLine(out, doneEvent("end_turn"));
+        ndjson.writeLine(out, messageEvent(SecretRedactor.redact(reply == null ? "" : reply)));
+        ndjson.writeLine(out, doneEvent("end_turn"));
     }
 
     // ---- error mapping (#5: no raw leak) ----
@@ -382,7 +379,7 @@ public class AssistantStreamHandler {
         String tail = flushHoldback(out, holdback, true);
         if (tail != null) {
             try {
-                writeNdjsonLine(out, messageEvent(tail));
+                ndjson.writeLine(out, messageEvent(tail));
             } catch (IOException ex) {
                 throw new AcpClientGoneException(ex);
             }
@@ -419,7 +416,7 @@ public class AssistantStreamHandler {
     // whole block (plus any tail after it) waits for the terminal flush, which mirrors the persist
     // path — the live display then matches the persisted row.
     private static int proposalGate(StringBuffer buf, int cut) {
-        int open = buf.indexOf(AssistantProposalService.PROPOSAL_FENCE_OPEN);
+        int open = buf.indexOf(AssistantProposalText.PROPOSAL_FENCE_OPEN);
         if (open < 0 || open >= cut) {
             return cut;
         }
@@ -487,17 +484,9 @@ public class AssistantStreamHandler {
         }
     }
 
-    private void writeNdjsonLine(OutputStream out, Object event) throws IOException {
-        synchronized (out) {
-            out.write(objectMapper.writeValueAsBytes(event));
-            out.write('\n');
-            out.flush();
-        }
-    }
-
     private void writeQuiet(OutputStream out, Object event) {
         try {
-            writeNdjsonLine(out, event);
+            ndjson.writeLine(out, event);
         } catch (IOException ex) {
             log.debug("assistant stream: failed to write terminal line (client gone?)", ex);
         }
@@ -514,19 +503,6 @@ public class AssistantStreamHandler {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", "done");
         event.put("stopReason", stopReason == null ? "end_turn" : stopReason);
-        return event;
-    }
-
-    private static Map<String, Object> errorEvent(String code, String message, String detail) {
-        Map<String, Object> event = new LinkedHashMap<>();
-        event.put("type", "error");
-        event.put("code", code);
-        event.put("message", message == null ? "" : message);
-        // Agent-side diagnosis (e.g. "ACP agent error -32603: Internal error") shown under
-        // the whitelisted message; blank for codes without an agent-originated cause.
-        if (detail != null && !detail.isBlank()) {
-            event.put("detail", detail);
-        }
         return event;
     }
 

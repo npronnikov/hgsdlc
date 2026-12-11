@@ -2,9 +2,7 @@ package ru.hgd.sdlc.adapters.rest.assistant;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -16,32 +14,30 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
-import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
-import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
-@Slf4j
 @RestController
 @RequestMapping("/api/assistant")
 @RequiredArgsConstructor
 public class AssistantController {
     private final AssistantAcpPort assistantAcpPort;
     private final AssistantChatService chatService;
-    private final AssistantStreamHandler streamHandler;
-    private final AssistantTurnExecution turns;
+    private final Optional<AssistantTurns> localTurns;
     @Autowired(required = false)
     private AssistantConversationOwnership ownership;
     @Autowired(required = false)
@@ -142,17 +138,17 @@ public class AssistantController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        AssistantTurnExecution.Reply result;
+        AssistantTurns.Reply result;
         if (ownership == null) {
-            result = turns.chat(id, context, idempotencyKey, user);
+            result = localTurns().chat(id, context, idempotencyKey, user);
         } else {
-            AssistantChatService.validateTurnInput(context);
+            AssistantTurnInput.validateTurnInput(context);
             var owner = ownership.bind(id, user, context);
             if (workerClient != null) {
                 result = workerClient.chat(owner, id, context, idempotencyKey);
             } else {
                 ownership.requireLocal(id, user, owner.identity(), context);
-                result = turns.chat(id, context, idempotencyKey, user);
+                result = localTurns().chat(id, context, idempotencyKey, user);
             }
         }
         return new ChatResponse(result.reply(), result.createdAt());
@@ -189,37 +185,6 @@ public class AssistantController {
         return toChatModelsResponse(assistantAcpPort.chatModelCatalog());
     }
 
-    // -------------------- chat (stream) --------------------
-
-    @PostMapping(value = "/conversations/{id}/chat/stream", produces = "application/x-ndjson")
-    public ResponseEntity<StreamingResponseBody> chatStream(
-            @PathVariable UUID id,
-            @RequestBody ChatContext context,
-            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            Authentication authentication) {
-        User user = (User) authentication.getPrincipal();
-
-        if (ownership != null) {
-            try {
-                AssistantChatService.validateTurnInput(context);
-            } catch (ValidationException ex) {
-                return ndjsonBody(out -> streamHandler.writeError(out, "validation_error", ex.getMessage()));
-            }
-            var owner = ownership.bind(id, user, context);
-            if (workerClient != null) {
-                return ndjsonBody(workerClient.stream(owner, id, context, idempotencyKey));
-            }
-            ownership.requireLocal(id, user, owner.identity(), context);
-            var stream = turns.stream(id, context, idempotencyKey, user);
-            return ndjsonBody(out -> {
-                ownership.requireLocal(id, user, owner.identity(), context);
-                stream.write(out);
-            });
-        }
-        var stream = turns.stream(id, context, idempotencyKey, user);
-        return ndjsonBody(stream::write);
-    }
-
     // -------------------- helpers --------------------
 
     private static ChatModelsResponse toChatModelsResponse(AssistantChatModels models) {
@@ -228,6 +193,11 @@ public class AssistantController {
                         .map(m -> new ModelResponse(m.modelId(), m.name(), m.description()))
                         .toList(),
                 models.currentModelId());
+    }
+
+    private AssistantTurns localTurns() {
+        return localTurns.orElseThrow(() ->
+                new RunWorkerUnavailableException("The assigned assistant worker is unavailable"));
     }
 
     private static String bearerToken(String authorization) {
@@ -269,10 +239,6 @@ public class AssistantController {
             builder.header("X-Next-Cursor", token);
         }
         return builder.body(items);
-    }
-
-    private ResponseEntity<StreamingResponseBody> ndjsonBody(StreamingResponseBody body) {
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(body);
     }
 
     // ---- Response records (inline, per project convention) ----

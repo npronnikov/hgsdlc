@@ -6,27 +6,30 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
-import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -109,6 +112,14 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", credential).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"Check this project\"}"))
                 .andExpect(status().isServiceUnavailable());
+        mockMvc.perform(post("/api/assistant/conversations/{id}/chat/stream", conversation)
+                        .header("Authorization", credential)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_NDJSON, MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"Check this project\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(request().asyncNotStarted())
+                .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
         mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversation).header("Authorization", credential))
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/assistant/capabilities").header("Authorization", credential))
@@ -135,10 +146,19 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
             return "end_turn";
         });
-        String requestBody = objectMapper.writeValueAsString(Map.of("message", "Inspect this project"));
+        String requestBody = objectMapper.writeValueAsString(Map.of("message", "Inspect this project",
+                "model", "selected-model"));
         Identity original;
         try (var worker = startWorker(acp)) {
             original = worker.identity();
+            var workerModule = WorkerRunWorkspaceReadController.class.getProtectionDomain().getCodeSource();
+            assertThat(AssistantTurnExecution.class.getProtectionDomain().getCodeSource()).isEqualTo(workerModule);
+            var mappings = worker.context().getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+            assertThat(mappings.getHandlerMethods().entrySet())
+                    .filteredOn(mapping -> mapping.getKey().getPatternValues()
+                            .contains("/internal/worker/assistant/conversations/{id}/stream"))
+                    .singleElement().satisfies(mapping -> assertThat(mapping.getValue().getBeanType()
+                            .getProtectionDomain().getCodeSource()).isEqualTo(workerModule));
             var mvc = mockMvc.perform(post("/api/assistant/conversations/{id}/chat/stream", conversation)
                             .header("Authorization", credential).header("Idempotency-Key", "forwarded-stream")
                             .contentType(MediaType.APPLICATION_JSON).content(requestBody))
@@ -150,6 +170,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                 release.countDown();
             }
             mockMvc.perform(asyncDispatch(mvc)).andExpect(status().isOk());
+            verify(acp).askStreaming(eq(conversation.toString()), anyString(), eq("selected-model"), any());
             assertThat(mvc.getResponse().getContentAsString()).contains("\"type\":\"done\"");
             assertThat(jdbcTemplate.queryForObject("""
                     SELECT worker_id FROM assistant_conversations WHERE id = ?
@@ -162,7 +183,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                     .andExpect(status().isConflict());
 
             var stale = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + worker.port()
-                            + "/internal/worker/assistant/conversations/" + conversation + "/chat"))
+                            + "/internal/worker/assistant/conversations/" + conversation + "/stream"))
                     .header("Authorization", credential).header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(Map.of(
                             "workerId", worker.identity().workerId(), "incarnationId", UUID.randomUUID(),

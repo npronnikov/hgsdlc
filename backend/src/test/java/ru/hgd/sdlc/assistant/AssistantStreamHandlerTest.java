@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler.CancelRunner;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler.StreamTurnRequest;
@@ -77,7 +78,7 @@ class AssistantStreamHandlerTest {
         AssistantProposalRepository proposalRepository = mock(AssistantProposalRepository.class);
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
-        handler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
+        handler = new AssistantStreamHandler(new AssistantNdjson(objectMapper), chatService, new AssistantProposalService(
                 proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
     }
 

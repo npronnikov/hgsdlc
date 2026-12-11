@@ -5,11 +5,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantController;
+import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
@@ -27,6 +29,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.io.ByteArrayOutputStream;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.anyString;
@@ -47,6 +50,7 @@ class AssistantControllerAppLogsGateTest {
 
     private AssistantAcpPort port;
     private AssistantController controller;
+    private AssistantStreamController streamController;
     private Authentication adminAuth;
     private Authentication configuratorAuth;
     private Authentication teamMemberAuth;
@@ -65,9 +69,10 @@ class AssistantControllerAppLogsGateTest {
                 mock(ExecutionGateInstanceRepository.class),
                 mock(ExecutionRunScheduleRepository.class),
                 mock(TeamRepository.class));
-        controller = new AssistantController(port, chatService, streamHandler,
-                new AssistantTurnExecution(port, chatService, streamHandler, authorizationService,
-                        mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class)));
+        var turns = new AssistantTurnExecution(port, chatService, streamHandler, authorizationService,
+                mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
+        controller = new AssistantController(port, chatService, Optional.of(turns));
+        streamController = new AssistantStreamController(Optional.empty(), Optional.empty(), Optional.of(turns), mock(AssistantNdjson.class));
 
         adminAuth = auth(user(GlobalRole.ADMIN));
         configuratorAuth = auth(user(GlobalRole.FLOW_CONFIGURATOR));
@@ -111,7 +116,7 @@ class AssistantControllerAppLogsGateTest {
     void chatStreamTurnOfAdminRefreshesAdminArtifacts() throws Exception {
         UUID conv = UUID.randomUUID();
 
-        StreamingResponseBody body = controller
+        StreamingResponseBody body = streamController
                 .chatStream(conv, context("гейт не закрылся после CI", AssistantScreen.SETTINGS), null, adminAuth)
                 .getBody();
         body.writeTo(new ByteArrayOutputStream());
@@ -123,7 +128,7 @@ class AssistantControllerAppLogsGateTest {
     void chatStreamTurnOfConfiguratorRefreshesLogArtifacts() throws Exception {
         UUID conv = UUID.randomUUID();
 
-        StreamingResponseBody body = controller
+        StreamingResponseBody body = streamController
                 .chatStream(conv, context("гейт не закрылся после CI", AssistantScreen.HUMAN_GATE), null, configuratorAuth)
                 .getBody();
         body.writeTo(new ByteArrayOutputStream());

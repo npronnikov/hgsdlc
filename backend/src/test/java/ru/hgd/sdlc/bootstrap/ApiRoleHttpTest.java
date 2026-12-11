@@ -17,7 +17,9 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
+import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 
@@ -52,7 +54,7 @@ class ApiRoleHttpTest {
     @Autowired
     ApplicationContext context;
     @SpyBean
-    AssistantStreamHandler assistantStream;
+    AssistantNdjson assistantStream;
 
     @Test
     void apiDoesNotRegisterTheLocalRunCodeReader() {
@@ -73,6 +75,19 @@ class ApiRoleHttpTest {
         assertThat(mappings.getHandlerMethods().values())
                 .anyMatch(handler -> handler.getBeanType().equals(RunWorkspaceWriteController.class));
         assertThat(context.getBeansOfType(RunCodeEditService.class)).isEmpty();
+    }
+
+    @Test
+    void assistantStreamHandlerBelongsToTheApiModule() {
+        assertThat(context.getBeansOfType(AssistantTurnExecution.class)).isEmpty();
+        assertThat(context.getBeansOfType(AssistantStreamHandler.class)).isEmpty();
+        var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+        assertThat(mappings.getHandlerMethods().entrySet())
+                .filteredOn(mapping -> mapping.getKey().getPatternValues()
+                        .contains("/api/assistant/conversations/{id}/chat/stream"))
+                .singleElement().satisfies(mapping -> assertThat(mapping.getValue().getBeanType()
+                        .getProtectionDomain().getCodeSource())
+                        .isEqualTo(RunWorkspaceReadController.class.getProtectionDomain().getCodeSource()));
     }
 
     @Test

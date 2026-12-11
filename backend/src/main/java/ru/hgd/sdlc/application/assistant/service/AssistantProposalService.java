@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.assistant.ProposalKind;
@@ -33,14 +34,11 @@ import java.util.regex.Pattern;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class AssistantProposalService {
-
-    // Opening fence literal — the stream-side holdback gates on the same marker (F12).
-    static final String PROPOSAL_FENCE_OPEN = "```assistant-proposal";
+public class AssistantProposalService implements AssistantProposalText {
 
     // Closing fence must sit at a line start; the JSON body is non-greedy up to it.
     private static final Pattern PROPOSAL_BLOCK = Pattern.compile(
-            Pattern.quote(PROPOSAL_FENCE_OPEN) + "[ \\t]*\\r?\\n(.*?)\\r?\\n```", Pattern.DOTALL);
+            Pattern.quote(AssistantProposalText.PROPOSAL_FENCE_OPEN) + "[ \\t]*\\r?\\n(.*?)\\r?\\n```", Pattern.DOTALL);
 
     private static final int TITLE_MAX_LENGTH = 200;
 
@@ -62,6 +60,7 @@ public class AssistantProposalService {
     }
 
     /** Strips VALID proposal blocks from a display text without persisting anything (stream flush, F12). */
+    @Override
     public String stripValidBlocks(String text) {
         return strip(null, null, text, false);
     }
