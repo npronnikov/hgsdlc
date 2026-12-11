@@ -14,7 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -31,7 +31,7 @@ class PerAttemptCheckpointIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
-    private RunStateTxService runStateTxService;
+    private RunCreationTxService creation;
 
     @Autowired
     private NodeExecutionTxService nodeExecutionTxService;
@@ -58,7 +58,7 @@ class PerAttemptCheckpointIntegrationTest {
                 """, legacyExecutionId, legacyRunId, Instant.now());
 
         UUID newRunId = UUID.randomUUID();
-        runStateTxService.createRun(
+        creation.createRun(
                 newRunId, ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "new-flow", "{}", null,
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
                 null, RunPublishMode.LOCAL, "main", RunPublishStatus.PENDING,

@@ -47,7 +47,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String WORKSPACE_CLEANUP_CRON_KEY = "runtime.workspace_cleanup_cron";
     public static final String SERVER_METRIC_INTERVAL_SECONDS_KEY = "runtime.server_metric_interval_seconds";
     public static final String SERVER_METRIC_RETENTION_DAYS_KEY = "runtime.server_metric_retention_days";
-    public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
+    public static final String ALLOW_PARALLEL_RUNS_KEY = RunParallelismSetting.KEY;
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String BENCH_JUDGE_FLOW_KEY = "bench.judge.flow";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";

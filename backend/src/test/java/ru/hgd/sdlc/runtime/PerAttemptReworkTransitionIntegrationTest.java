@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -54,6 +55,7 @@ class PerAttemptReworkTransitionIntegrationTest {
     @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
     @TempDir Path tempDir;
     @Autowired RunStateTxService state;
+    @Autowired RunCreationTxService creation;
     @Autowired NodeExecutionTxService nodeTx;
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired ExecutionRunRepository runs;
@@ -299,7 +301,7 @@ class PerAttemptReworkTransitionIntegrationTest {
 
     private RunEntity newRun(String currentNodeId) {
         UUID id = UUID.randomUUID();
-        return state.createRun(id, ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
+        return creation.createRun(id, ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                 RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, currentNodeId, "test", null, null, "[]", null,

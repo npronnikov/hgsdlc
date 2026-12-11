@@ -79,7 +79,7 @@ public class ExternalGateRequestParameterService {
             // wire length as the eventual attempt; all run/repository/env data is real.
             UUID plannedGateId = new UUID(0, 0);
             String callbackUrl = adapter.getCompletionMode() == ExternalGateCompletionMode.CALLBACK
-                    ? ExternalGateTxService.genericCallbackUrl(properties.getPublicBaseUrl(), run.getId(), plannedGateId)
+                    ? ExternalGateCallbackUrl.forAttempt(properties.getPublicBaseUrl(), run.getId(), plannedGateId)
                     : null;
             var resolved = resolve(config, run, plannedRepositories, plannedGateId, callbackUrl);
             provider.buildTriggerRequest(config, "", new ExternalGateProviderPort.TriggerContext(

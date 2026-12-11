@@ -131,7 +131,7 @@ public class ExternalGateTxService {
         String callbackUrl = null;
         if (settings.mode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
             // Внешней job передаётся URL; отдельный Callback-токен пользователь хранит в её секретах.
-            callbackUrl = genericCallbackUrl(properties.getPublicBaseUrl(), run.getId(), executionId);
+            callbackUrl = ExternalGateCallbackUrl.forAttempt(properties.getPublicBaseUrl(), run.getId(), executionId);
         }
         ExternalGateExecutionEntity execution = executionRepository.save(ExternalGateExecutionEntity.builder()
                 .id(executionId)
@@ -174,16 +174,6 @@ public class ExternalGateTxService {
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_WAITING);
         return new GateOpened(execution);
     }
-
-    /** URL generic-колбека /api/external-gates/callback/{runId}/{gateId} — тот, что UI показывает на адаптере. */
-    public static String genericCallbackUrl(String publicBaseUrl, UUID runId, UUID gateId) {
-        String base = publicBaseUrl == null ? "" : publicBaseUrl.trim();
-        while (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
-        }
-        return base + "/api/external-gates/callback/" + runId + "/" + gateId;
-    }
-
 
     public ExternalGateExchangeEntity appendExchange(AppendExchangeRequest request) {
         return exchangeJournal.appendExchange(request);

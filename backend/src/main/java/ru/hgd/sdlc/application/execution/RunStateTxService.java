@@ -19,7 +19,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
@@ -45,7 +44,6 @@ import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
-import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -67,7 +65,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
@@ -98,7 +95,6 @@ public class RunStateTxService {
     private final GateReviewOutcomeTxService reviewOutcomeTxService;
     private final ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService finalizationReceipts;
     private final HumanApprovalContract approvalContract;
-    private final ExternalGateBindingService externalGateBindingService;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
     private final RunWorkerQueueRepository workerQueue;
     private ExternalGateTxService externalGateTransactions;
@@ -106,105 +102,6 @@ public class RunStateTxService {
     @Autowired(required = false)
     void configureExternalGateTransactions(ExternalGateTxService transactions) {
         this.externalGateTransactions = transactions;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRED,
-            noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
-    public RunEntity createRun(
-            UUID runId,
-            UUID projectId,
-            String targetBranch,
-            String flowCanonicalName,
-            String flowSnapshotJson,
-            String modelResolutionJson,
-            RunLaunchSource launchSource,
-            AiSessionMode aiSessionMode,
-            String runSessionId,
-            RunPublishMode publishMode,
-            String workBranch,
-            RunPublishStatus publishStatus,
-            RunPublishStatus pushStatus,
-            RunPublishStatus prStatus,
-            String currentNodeId,
-            String featureRequest,
-            String environmentJson,
-            String launchParamsJson,
-            String contextFileManifestJson,
-            String workspaceRoot,
-            String createdBy,
-            Instant createdAt,
-            RunGateMode gateMode,
-            boolean debugMode,
-            UUID scheduleId,
-            Instant scheduledFor,
-            List<RunRepositoryEntity> repositories,
-            String mcpSnapshotJson,
-            FlowModel flowModel,
-            Map<String, String> externalGateChoices,
-            String debugFlowBaselineJson,
-            Consumer<RunEntity> insertOwnedRun
-    ) {
-        creationGuard.check(projectId, targetBranch, debugMode, launchSource);
-        RunEntity entity = RunEntity.builder()
-                .id(runId)
-                .projectId(projectId)
-                .targetBranch(targetBranch)
-                .flowCanonicalName(flowCanonicalName)
-                .flowSnapshotJson(flowSnapshotJson)
-                .debugFlowBaselineJson(debugFlowBaselineJson)
-                .modelResolutionJson(modelResolutionJson)
-                .checkpointMode("PER_ATTEMPT")
-                .launchSource(launchSource)
-                .benchmarkProtected(launchSource == RunLaunchSource.BENCHMARK)
-                .aiSessionMode(aiSessionMode)
-                .runSessionId(runSessionId)
-                .publishMode(publishMode)
-                .workBranch(workBranch)
-                .publishStatus(publishStatus)
-                .status(RunStatus.CREATED)
-                .currentNodeId(currentNodeId)
-                .featureRequest(featureRequest)
-                .environmentJson(environmentJson)
-                .launchParamsJson(launchParamsJson)
-                .contextFileManifestJson(contextFileManifestJson)
-                .workspaceRoot(workspaceRoot)
-                .scheduleId(scheduleId)
-                .scheduledFor(scheduledFor)
-                .mcpSnapshotJson(mcpSnapshotJson)
-                .createdBy(createdBy)
-                .createdAt(createdAt)
-                .gateMode(gateMode)
-                .debugMode(debugMode)
-                .build();
-        if (insertOwnedRun == null) {
-            runRepository.save(entity);
-        } else {
-            insertOwnedRun.accept(entity);
-        }
-        if (repositories != null && !repositories.isEmpty()) {
-            runRepositoryRepository.saveAll(repositories);
-        }
-        externalGateBindingService.bindForRun(runId, flowModel, externalGateChoices);
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "run_created",
-                ActorType.HUMAN,
-                createdBy,
-                jsonPayloads.mapOf(
-                        "project_id", projectId,
-                        "target_branch", targetBranch,
-                        "flow_canonical_name", flowCanonicalName,
-                        "launch_source", launchSource == null ? null : launchSource.apiValue(),
-                        "ai_session_mode", aiSessionMode == null ? null : aiSessionMode.apiValue(),
-                        "run_session_id", runSessionId,
-                        "publish_mode", publishMode == null ? null : publishMode.name().toLowerCase(Locale.ROOT),
-                        "gate_mode", gateMode == null ? null : gateMode.name().toLowerCase(Locale.ROOT),
-                        "work_branch", workBranch
-                )
-        );
-        return entity;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1872,11 +1769,6 @@ public class RunStateTxService {
         if (execution.getStatus() != NodeExecutionStatus.WAITING_GATE) {
             throw new ConflictException("Node execution is not waiting at gate");
         }
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean isRunAbsentAfterCreation(UUID projectId, UUID runId) {
-        return creationGuard.isRunAbsentAfterCreation(projectId, runId);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

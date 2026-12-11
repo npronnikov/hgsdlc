@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
@@ -51,6 +52,7 @@ class PerAttemptRetryIntegrationTest {
     @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
     @TempDir Path tempDir;
     @Autowired RunStateTxService state;
+    @Autowired RunCreationTxService creation;
     @Autowired NodeExecutionTxService nodeTx;
     @Autowired ExecutionNodeExecutionRepository persistedExecutions;
     @Autowired ExecutionRunRepository runs;
@@ -264,7 +266,7 @@ class PerAttemptRetryIntegrationTest {
     }
 
     private RunEntity newRun(String nodeId) {
-        return state.createRun(UUID.randomUUID(), ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
+        return creation.createRun(UUID.randomUUID(), ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                 RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, nodeId, "test", null, null, "[]", null,

@@ -24,6 +24,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -51,6 +52,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private RunStateTxService runStateTxService;
+
+    @Autowired
+    private RunCreationTxService creation;
 
     @Autowired
     private ExecutionAuditEventRepository auditEventRepository;
@@ -651,7 +655,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     @Test
     void createRunIgnoresActiveBenchmarkRunsForConflictCheck() {
         // канонический createRun: миграции не используют model/env/launch-параметры
-        runStateTxService.createRun(
+        creation.createRun(
                 UUID.randomUUID(),
                 project.getId(),
                 "main",

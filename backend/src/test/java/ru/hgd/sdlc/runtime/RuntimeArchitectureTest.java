@@ -243,6 +243,9 @@ class RuntimeArchitectureTest {
                 .should()
                 .dependOnClassesThat()
                 .haveSimpleName("RunLifecycleService")
+                .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("RunStateTxService")
                 .check(RUNTIME_CLASSES);
     }
 

@@ -258,7 +258,7 @@ public class ExternalGateDispatchWorker {
 
     /** URL generic-колбека: /api/external-gates/callback/{runId}/{gateId} — тот, что UI показывает на адаптере. */
     private String buildGenericCallbackUrl(ExternalGateExecutionEntity execution) {
-        return ExternalGateTxService.genericCallbackUrl(
+        return ExternalGateCallbackUrl.forAttempt(
                 properties.getPublicBaseUrl(), execution.getRunId(), execution.getId());
     }
 

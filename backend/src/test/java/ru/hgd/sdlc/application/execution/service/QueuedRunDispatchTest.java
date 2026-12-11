@@ -12,7 +12,6 @@ import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -51,7 +50,7 @@ class QueuedRunDispatchTest {
                 audits, mock(RunRepositoryRepository.class), json,
                 mock(ClockPort.class), mock(AfterCommitHookDispatcher.class), mock(GateReviewOutcomeTxService.class),
                 mock(GateReviewRequestReceiptService.class), new HumanApprovalContract(json),
-                mock(ExternalGateBindingService.class), mock(RunExternalGateBindingRepository.class),
+                mock(RunExternalGateBindingRepository.class),
                 mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class)));
         runtime = runtimeWith(task -> {
             if (rejecting) throw new RejectedExecutionException("full");

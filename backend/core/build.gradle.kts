@@ -9,6 +9,8 @@ dependencies {
 
     implementation("com.fasterxml.jackson.core:jackson-annotations")
     implementation("com.fasterxml.jackson.core:jackson-databind")
+    implementation("org.freemarker:freemarker:2.3.34")
+    implementation("org.yaml:snakeyaml")
 
     api("jakarta.persistence:jakarta.persistence-api")
     api("org.springframework:spring-context")

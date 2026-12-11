@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
@@ -86,7 +86,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
 
     private final ExecutionRunRepository runRepository;
     private final WorkflowRepository flowVersionRepository;
-    private final RunStateTxService runStateTxService;
+    private final RunCreationTxService runCreationTxService;
     private final AuditTxService auditTxService;
     private final FlowYamlParser flowYamlParser;
     private final SettingsService settingsService;
@@ -400,7 +400,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
             String preparedModelResolution = modelResolutionJson;
             List<StoredUserFile> preparedUserFiles = storedUserFiles;
             return new PreparedRunCreation(runId, insertOwnedRun -> {
-                RunEntity run = runStateTxService.createRun(
+                RunEntity run = runCreationTxService.createRun(
                         runId,
                         project.getId(),
                         normalizedBranch,
@@ -454,7 +454,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                 }
                 // A commit/afterCommit failure may have left a durable Run. Never remove its files.
                 try {
-                    if (runStateTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
+                    if (runCreationTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
                         legacyWorkspace.deleteAfterFailedCreation(runWorkspaceRoot);
                     }
                 } catch (RuntimeException ex) {

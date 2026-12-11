@@ -10,6 +10,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -121,6 +122,7 @@ class RunLifecycleServiceTest {
     private ProjectRepository projectRepository;
     private WorkflowRepository flowVersionRepository;
     private RunStateTxService runStateTxService;
+    private RunCreationTxService runCreationTxService;
     private AuditTxService auditTxService;
     private RunStepService runStepService;
     private FlowYamlParser flowYamlParser;
@@ -155,6 +157,7 @@ class RunLifecycleServiceTest {
         projectRepository = Mockito.mock(ProjectRepository.class);
         flowVersionRepository = Mockito.mock(WorkflowRepository.class);
         runStateTxService = Mockito.mock(RunStateTxService.class);
+        runCreationTxService = Mockito.mock(RunCreationTxService.class);
         runWorkspaceCleanupService = Mockito.mock(RunWorkspaceCleanupService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
         runStepService = Mockito.mock(RunStepService.class);
@@ -870,7 +873,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
         Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
-        Mockito.when(runStateTxService.createRun(
+        Mockito.when(runCreationTxService.createRun(
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -912,7 +915,7 @@ class RunLifecycleServiceTest {
         service.createRun(command, null);
 
         ArgumentCaptor<String> flowSnapshotCaptor = ArgumentCaptor.forClass(String.class);
-        Mockito.verify(runStateTxService).createRun(
+        Mockito.verify(runCreationTxService).createRun(
                 Mockito.any(),
                 Mockito.eq(projectId),
                 Mockito.eq("main"),
@@ -994,7 +997,7 @@ class RunLifecycleServiceTest {
 
         service.createRun(command, null);
 
-        Mockito.verify(runStateTxService).createRun(
+        Mockito.verify(runCreationTxService).createRun(
                 Mockito.any(),
                 Mockito.eq(projectId),
                 Mockito.eq("trunk"),
@@ -1142,7 +1145,7 @@ class RunLifecycleServiceTest {
         service.createRun(command, null);
 
         ArgumentCaptor<String> flowSnapshotCaptor = ArgumentCaptor.forClass(String.class);
-        Mockito.verify(runStateTxService).createRun(
+        Mockito.verify(runCreationTxService).createRun(
                 Mockito.any(),
                 Mockito.eq(projectId),
                 Mockito.eq("develop"),
@@ -1338,7 +1341,7 @@ class RunLifecycleServiceTest {
 
         service.createRun(command, null);
 
-        Mockito.verify(runStateTxService).createRun(
+        Mockito.verify(runCreationTxService).createRun(
                 Mockito.any(),
                 Mockito.eq(projectId),
                 Mockito.eq("release/main"),
@@ -1418,7 +1421,7 @@ class RunLifecycleServiceTest {
                 projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
         ));
         RuntimeException insertFailure = new IllegalStateException("insert failed");
-        Mockito.when(runStateTxService.createRun(
+        Mockito.when(runCreationTxService.createRun(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
@@ -1430,10 +1433,10 @@ class RunLifecycleServiceTest {
                 Mockito.isNull()
         )).thenThrow(insertFailure);
         if (outcome.equals("unavailable")) {
-            Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
+            Mockito.when(runCreationTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
                     .thenThrow(new IllegalStateException("database unavailable"));
         } else {
-            Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
+            Mockito.when(runCreationTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
                     .thenReturn(outcome.equals("absent"));
         }
         Path runRoot = Path.of("/tmp/workspace/runs/run-1");
@@ -1668,7 +1671,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
         Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
-        Mockito.when(runStateTxService.createRun(
+        Mockito.when(runCreationTxService.createRun(
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1710,7 +1713,7 @@ class RunLifecycleServiceTest {
 
         service.createRun(command, null);
 
-        Mockito.verify(runStateTxService).createRun(
+        Mockito.verify(runCreationTxService).createRun(
                 Mockito.any(),
                 Mockito.eq(projectId),
                 Mockito.eq("main"),
@@ -1764,7 +1767,7 @@ class RunLifecycleServiceTest {
     private void verifyRunRepositoriesPassedToCreateRun(
             org.mockito.ArgumentMatcher<List<RunRepositoryEntity>> repositoriesMatcher
     ) {
-        Mockito.verify(runStateTxService).createRun(
+        Mockito.verify(runCreationTxService).createRun(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
@@ -1779,7 +1782,7 @@ class RunLifecycleServiceTest {
 
     private java.util.concurrent.atomic.AtomicReference<Object[]> stubCreateRunCapturingArgs() {
         java.util.concurrent.atomic.AtomicReference<Object[]> captured = new java.util.concurrent.atomic.AtomicReference<>();
-        Mockito.when(runStateTxService.createRun(
+        Mockito.when(runCreationTxService.createRun(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
@@ -1943,7 +1946,7 @@ class RunLifecycleServiceTest {
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
         Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
-        Mockito.when(runStateTxService.createRun(
+        Mockito.when(runCreationTxService.createRun(
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -2648,7 +2651,7 @@ class RunLifecycleServiceTest {
         preparation = new RunCreationPreparationService(
                 runRepository,
                 flowVersionRepository,
-                runStateTxService,
+                runCreationTxService,
                 auditTxService,
                 flowYamlParser,
                 settingsService,

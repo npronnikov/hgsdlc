@@ -33,7 +33,6 @@ public class SystemSettingStore implements ServerMetricSettings {
     private static final int DEFAULT_ASSISTANT_TURN_TIMEOUT_SECONDS = 600;
     private static final int DEFAULT_ASSISTANT_CHARS_PER_TOKEN = 3;
     private static final int DEFAULT_ASSISTANT_STALENESS_MARGIN_TOKENS = 130000;
-    private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
     private static final String DEFAULT_CATALOG_REPO_URL = "";
@@ -265,12 +264,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public boolean isAllowParallelRuns() {
-        return repository.findById(SettingsService.ALLOW_PARALLEL_RUNS_KEY)
-                .map(SystemSetting::getSettingValue)
-                .map(String::trim)
-                .filter(value -> !value.isBlank())
-                .map(Boolean::parseBoolean)
-                .orElse(DEFAULT_ALLOW_PARALLEL_RUNS);
+        return RunParallelismSetting.isAllowed(repository);
     }
 
     public Optional<SystemSetting> getAllowParallelRunsSetting() {

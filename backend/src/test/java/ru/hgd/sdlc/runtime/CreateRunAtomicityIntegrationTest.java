@@ -18,6 +18,7 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
@@ -42,7 +43,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
  * the commits left a CREATED run without bindings — permanently unstartable
  * (RunRepositoryWorkspaceService#repositoriesForRun throws) and blocking the branch under
  * allowParallelRuns=false. The canonical createRun now commits run + bindings + snapshot +
- * run_created audit in ONE REQUIRES_NEW transaction: a failing bindings save rolls everything
+ * run_created audit in one transaction: a failing bindings save rolls everything
  * back, leaving no zombie run behind.
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
@@ -53,6 +54,9 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private RunStateTxService runStateTxService;
+
+    @Autowired
+    private RunCreationTxService runCreationTxService;
 
     @SpyBean
     private RunRepositoryRepository runRepositoryRepository;
@@ -173,7 +177,7 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
 
     private RunEntity createRun(UUID runId, FlowModel flowModel, Map<String, String> choices) {
         Instant now = Instant.parse("2026-09-24T10:00:00Z");
-        return runStateTxService.createRun(
+        return runCreationTxService.createRun(
                 runId,
                 projectId,
                 "main",

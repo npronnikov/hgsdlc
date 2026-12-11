@@ -52,25 +52,31 @@ public class AuditTxService {
             String actorId,
             Object payload
     ) {
-        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload);
+        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload, Instant.now());
     }
 
     /** Input Rework already owns the run and gate locks; do not suspend that transaction. */
     @Transactional(propagation = Propagation.MANDATORY)
     public AuditEventEntity appendAuditInCurrentTransaction(UUID runId, UUID nodeExecutionId, UUID gateId,
             String eventType, ActorType actorType, String actorId, Object payload) {
-        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload);
+        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload, Instant.now());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public AuditEventEntity appendAuditInCurrentTransaction(UUID runId, UUID nodeExecutionId, UUID gateId,
+            String eventType, ActorType actorType, String actorId, Object payload, Instant eventTime) {
+        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload, eventTime);
     }
 
     private AuditEventEntity persistAudit(UUID runId, UUID nodeExecutionId, UUID gateId, String eventType,
-            ActorType actorType, String actorId, Object payload) {
+            ActorType actorType, String actorId, Object payload, Instant eventTime) {
         AuditEventEntity event = AuditEventEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)
                 .nodeExecutionId(nodeExecutionId)
                 .gateId(gateId)
                 .eventType(eventType)
-                .eventTime(Instant.now())
+                .eventTime(eventTime)
                 .actorType(actorType)
                 .actorId(actorId)
                 .payloadJson(payload == null ? null : jsonPayloads.toJson(payload))

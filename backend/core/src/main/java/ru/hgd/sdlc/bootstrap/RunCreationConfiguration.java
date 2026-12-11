@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 
 @Configuration(proxyBeanMethods = false)
-@Import(CoreIdempotencyConfiguration.class)
+@Import({CoreIdempotencyConfiguration.class, RunCreationTransactionConfiguration.class})
 public class RunCreationConfiguration {
     @Bean
     RunCreationService runCreationService(RunCreationPreparation preparation, OperationGateway operations,

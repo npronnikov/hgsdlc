@@ -5,7 +5,8 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.RunParallelismSetting;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
@@ -19,7 +20,7 @@ import java.util.UUID;
 public class RunCreationGuard {
     private final ProjectRepository projects;
     private final ExecutionRunRepository runs;
-    private final SettingsService settings;
+    private final SettingsRepository settings;
 
     /** The project lock waits out any still-finishing creation transaction before testing absence. */
     public boolean isRunAbsentAfterCreation(UUID projectId, UUID runId) {
@@ -34,7 +35,7 @@ public class RunCreationGuard {
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw new ProjectArchivedException(projectId);
         }
-        if (debugMode || settings.isAllowParallelRuns()) return;
+        if (debugMode || RunParallelismSetting.isAllowed(settings)) return;
         runs.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                 projectId, effectiveBranch, RunStatus.parallelBlockingStatuses(launchSource)).ifPresent(blocker -> {
             throw new RunParallelismConflictException("Cannot start run for target branch '" + blocker.targetBranch()
