@@ -23,18 +23,18 @@ public final class OwnedRunStopHandler implements Consumer<RunWork> {
     private final Executor controlExecutor;
     private final RunStopProcessPort processes;
     private final AcpProcessLifecyclePort acp;
-    private final OwnedRunStopService stops;
+    private final OwnedRunStopFinalizer stops;
     private final Duration timeout;
     private final Predicate<RunWork> currentStop;
     private final Set<UUID> pending = ConcurrentHashMap.newKeySet();
 
     public OwnedRunStopHandler(Executor controlExecutor, RunStopProcessPort processes,
-            AcpProcessLifecyclePort acp, OwnedRunStopService stops, Duration timeout) {
+            AcpProcessLifecyclePort acp, OwnedRunStopFinalizer stops, Duration timeout) {
         this(controlExecutor, processes, acp, stops, timeout, work -> true);
     }
 
     public OwnedRunStopHandler(Executor controlExecutor, RunStopProcessPort processes,
-            AcpProcessLifecyclePort acp, OwnedRunStopService stops, Duration timeout, Predicate<RunWork> currentStop) {
+            AcpProcessLifecyclePort acp, OwnedRunStopFinalizer stops, Duration timeout, Predicate<RunWork> currentStop) {
         this.currentStop = currentStop;
         this.controlExecutor = controlExecutor;
         this.processes = processes;

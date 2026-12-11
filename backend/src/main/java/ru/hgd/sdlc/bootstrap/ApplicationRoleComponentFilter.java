@@ -8,7 +8,6 @@ import org.springframework.core.type.filter.TypeFilter;
 import org.springframework.stereotype.Controller;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
-import ru.hgd.sdlc.adapters.rest.runtime.WorkerDrainController;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService;
@@ -17,6 +16,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
@@ -54,6 +54,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             OwnedExternalGateCallbackResolver.class.getName(),
             OwnedExternalGateWork.class.getName(),
             OwnedExternalGateWorker.class.getName(),
+            OwnedRunStartupRecovery.class.getName(),
             PublicationPrPollService.class.getName(),
             RunScheduleDispatchJob.class.getName(),
             RunWorkspaceCleanupJob.class.getName(),
@@ -85,9 +86,6 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
     @Override
     public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
         String name = reader.getClassMetadata().getClassName();
-        if (!workerSchema && name.equals(WorkerDrainController.class.getName())) {
-            return true;
-        }
         if (workerSchema && name.equals(RunScheduleDispatchJob.class.getName())) {
             return role == ApplicationRole.API;
         }

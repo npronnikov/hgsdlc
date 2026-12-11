@@ -45,7 +45,7 @@ class WorkerRuntimeFenceLifecycleTest {
         when(processes.confirmWorkerShutdown(any())).thenReturn(false, true);
         when(work.completeWhenIdle(identity)).thenReturn(true);
         var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery, registry,
-                mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class), work);
+                OptionalLong::empty, () -> {}, work);
 
         lifecycle.run(null);
         lifecycle.pollOperatorShutdown();
@@ -71,7 +71,7 @@ class WorkerRuntimeFenceLifecycleTest {
         when(registration.beginShutdown()).thenReturn(true);
         var recovery = mock(OwnedRunStartupRecovery.class);
         var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery,
-                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class),
+                mock(WorkerRegistryRepository.class), OptionalLong::empty, () -> {},
                 mock(WorkerShutdownWork.class));
 
         assertTrue(lifecycle.isReadyForTraffic());
@@ -101,7 +101,7 @@ class WorkerRuntimeFenceLifecycleTest {
         var recovery = mock(OwnedRunStartupRecovery.class);
         when(processes.activities()).thenReturn(new RunActivityRegistry());
         var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery,
-                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class),
+                mock(WorkerRegistryRepository.class), OptionalLong::empty, () -> {},
                 mock(WorkerShutdownWork.class));
 
         assertFalse(lifecycle.beginDrain(Duration.ofSeconds(1)));
@@ -132,7 +132,7 @@ class WorkerRuntimeFenceLifecycleTest {
             return reconcile.test(identity);
         });
         when(recovery.reconcileBeforeReady(identity)).thenReturn(true);
-        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery, registry, settings, applier,
+        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery, registry, settings::revision, applier::refresh,
                 mock(WorkerShutdownWork.class));
 
         lifecycle.run(null);

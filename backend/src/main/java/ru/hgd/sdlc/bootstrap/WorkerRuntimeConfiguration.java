@@ -27,6 +27,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
@@ -65,8 +66,8 @@ class WorkerRuntimeConfiguration {
     WorkerRuntimeLifecycle workerRuntimeLifecycle(WorkerRegistrationSession session, WorkerRunProcesses processes,
             OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, SystemSettingStore settings,
             WorkerSettingsApplier applier, WorkerShutdownWork shutdownWork) {
-        return new WorkerRuntimeLifecycle(session, processes, recovery, registry, new WorkerExecutionSettings(settings),
-                applier, shutdownWork);
+        return new WorkerRuntimeLifecycle(session, processes, recovery, registry,
+                new WorkerExecutionSettings(settings)::revision, applier::refresh, shutdownWork);
     }
 
     @Bean
@@ -93,7 +94,7 @@ class WorkerRuntimeConfiguration {
             @Qualifier("applicationTaskExecutor") Executor executor, WorkerRunProcesses processes,
             OwnedRunWorkspacePreparation workspace, RunStepService steps, OwnedAcpAttemptStart acpStart,
             OwnedAcpClarification clarification, RunPublishService publish, AcpProcessLifecyclePort acp,
-            OwnedRunStopService stops, WorkerControlExecutor controls, RunActivityRegistry activities,
+            OwnedRunStopFinalizer stops, WorkerControlExecutor controls, RunActivityRegistry activities,
             ObjectProvider<OwnedExternalGateWorker> externalGates) {
         var stop = new OwnedRunStopHandler(controls.executor(), processes, acp, stops,
                 WorkerRuntimeLifecycle.PROCESS_STOP_TIMEOUT,

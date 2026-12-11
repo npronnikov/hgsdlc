@@ -209,7 +209,7 @@ public class BenchmarkJudgeService {
                     UPDATE benchmark_evaluations SET status=?, raw_response=?, reference_result_json=?,
                         challenger_result_json=?, validation_errors_json=?, finished_at=? WHERE id=?
                     """, response.valid() ? "VALID" : "INVALID", response.raw(), response.reference(), response.candidate(),
-                    response.valid() ? "[]" : toErrorJson(response.error()), Timestamp.from(Instant.now()), evaluationId);
+                    response.valid() ? "[]" : BenchmarkEvaluationErrors.toErrorJson(response.error()), Timestamp.from(Instant.now()), evaluationId);
             jdbc.update("""
                     UPDATE benchmark_run_cases SET status=?, judge_status=?, dispatch_lease_until=NULL,
                         error_code=?, error_message=? WHERE id=?
@@ -353,11 +353,6 @@ public class BenchmarkJudgeService {
         } catch (Exception ex) {
             throw new IllegalArgumentException("Invalid Final Judge schema", ex);
         }
-    }
-
-    static String toErrorJson(String message) {
-        try { return new ObjectMapper().writeValueAsString(List.of(message)); }
-        catch (Exception ex) { return "[]"; }
     }
 
     static String hash(String value) {

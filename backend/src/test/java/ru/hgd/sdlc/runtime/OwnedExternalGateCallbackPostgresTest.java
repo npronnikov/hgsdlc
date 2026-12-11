@@ -38,6 +38,9 @@ import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
+import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.PreparedRevisit;
@@ -120,6 +123,8 @@ class OwnedExternalGateCallbackPostgresTest {
     @Autowired ExternalGateTxService gateTransactions;
     @Autowired ExternalGateDispatchRecovery recovery;
     @Autowired OwnedGateInputTransitions stopTransitions;
+    @Autowired OwnedGateInputRepository gateInputs;
+    @Autowired RunStateTxService runState;
     @SpyBean ExternalGateResolutionService resolution;
     @SpyBean RunWakeUseCase wake;
     @SpyBean ExecutionRunRepository runs;
@@ -840,9 +845,11 @@ class OwnedExternalGateCallbackPostgresTest {
         jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
         jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
         var owner = new Identity(workerId, workerIncarnation);
+        var finalizer = new OwnedRunStopFinalizer(queue, runs, gateInputs, work -> Optional.empty(),
+                stopTransitions::finishStoppedCommand, runState::completeOwnedStop, transactions);
         var dispatcher = new OwnedRunDispatcher(owner, queue, () -> false, Runnable::run,
                 work -> { throw new AssertionError("A stopping Run cannot apply the accepted callback"); },
-                stop -> assertThat(stopTransitions.finishStop(stop, Optional.empty())).isTrue());
+                stop -> assertThat(finalizer.finishStop(stop)).isTrue());
         dispatcher.pollExternalGates(10);
         assertThat(gateStatus()).isEqualTo("WAITING");
         dispatcher.poll(10);

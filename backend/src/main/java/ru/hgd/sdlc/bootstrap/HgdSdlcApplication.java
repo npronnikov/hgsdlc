@@ -20,6 +20,7 @@ import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
+import ru.hgd.sdlc.adapters.rest.runtime.WorkerDrainController;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.RoleCatalogService;
@@ -27,6 +28,7 @@ import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
 
 @SpringBootApplication
 @ComponentScan(basePackages = "ru.hgd.sdlc", excludeFilters = {
@@ -35,6 +37,7 @@ import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
                         CoreModuleConfiguration.class, CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
+                        WorkerOperatorDrain.class, ApiWorkerDrainConfiguration.class, WorkerDrainController.class,
                         RunWorkerQueueRepositoryImpl.class, WorkerRegistryRepositoryImpl.class,
                         WorkerWriterFenceHealthIndicator.class,
                         SecurityConfig.class, OidcAuthConfig.class, AuthService.class, ApiKeyService.class,
@@ -50,7 +53,7 @@ import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
                 })
 })
 @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class,
-        WorkerRunWorkspaceConfiguration.class})
+        WorkerRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var arguments = new DefaultApplicationArguments(args);

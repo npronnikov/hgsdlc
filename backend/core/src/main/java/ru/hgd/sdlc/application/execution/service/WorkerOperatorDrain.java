@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -16,7 +16,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class WorkerOperatorDrain implements WorkerOperatorDrainUseCase {
     private final WorkerRegistryRepository registry;
-    private final SystemSettingStore settings;
+    private final SettingsRepository settings;
 
     @Override
     public void request(String workerId, UUID incarnationId) {
@@ -31,7 +31,8 @@ public class WorkerOperatorDrain implements WorkerOperatorDrainUseCase {
     @Override
     public void requestShutdown(String workerId, UUID incarnationId, String actorId) {
         var target = target(workerId, incarnationId);
-        if (registry.requestOperatorShutdown(target, actorId, WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting))) {
+        var staleAfter = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
+        if (registry.requestOperatorShutdown(target, actorId, staleAfter)) {
             return;
         }
         requireRegistered(target);

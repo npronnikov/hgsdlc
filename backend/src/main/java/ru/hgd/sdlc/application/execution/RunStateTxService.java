@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
+import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -334,28 +335,6 @@ public class RunStateTxService {
         run.setQueuedAt(now);
         appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_QUEUED,
                 ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("reason", run.getQueuedReason()));
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void recordStopRequested(RunEntity run, ActorType actorType, String actorId) {
-        recordStopRequested(run, actorType, actorId, null);
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void recordStopRequested(RunEntity run, ActorType actorType, String actorId, RunStopReason reason) {
-        RunStatus previous = run.getStatus();
-        run.setStatus(RunStatus.STOPPING);
-        if (reason != null) {
-            run.setErrorCode(reason.name());
-            run.setErrorMessage(reason.message());
-        }
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        var details = jsonPayloads.mapOf("from_status", previous.name().toLowerCase(Locale.ROOT));
-        if (reason != null) {
-            details.put("reason", reason.name());
-        }
-        appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STOP_REQUESTED, actorType, actorId, details);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -2249,17 +2228,7 @@ public class RunStateTxService {
     }
 
     private void syncScheduleLastRunStatus(RunEntity run) {
-        UUID scheduleId = run.getScheduleId();
-        if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
-            return;
-        }
-        try {
-            runScheduleRepository.updateLastRunStatusIfLastRunMatches(scheduleId, run.getId(),
-                    run.getStatus().name().toLowerCase(Locale.ROOT), clockPort.now());
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            // Bulk updates flush pending Run/gate changes; preserve their conflict contract.
-            throw new ConflictException("Run state changed concurrently");
-        }
+        RunScheduleStatus.updateLastRunStatus(runScheduleRepository, run, clockPort);
     }
 
     private RunEntity getRun(UUID runId) {

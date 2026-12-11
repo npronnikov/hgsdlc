@@ -86,6 +86,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
@@ -199,6 +200,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
     @Autowired OwnedRunStopService stops;
+    @Autowired OwnedRunStopFinalizer stopFinalizer;
     @Autowired RuntimeCommandService runtimeCommands;
     @SpyBean AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
@@ -1723,7 +1725,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
         assertFalse(steps.processOwnedExecutionStep(pending, null, null));
         var stopping = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        assertTrue(stops.finishStop(stopping));
+        assertTrue(stopFinalizer.finishStop(stopping));
 
         assertEquals(before, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
         assertEquals("CANCELLED", runRepository.findById(runId).orElseThrow().getStatus().name());
@@ -1770,7 +1772,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
         assertFalse(steps.processOwnedExecutionStep(pending, null, null));
-        assertTrue(stops.finishStop(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        assertTrue(stopFinalizer.finishStop(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
 
         var command = gatePayload(gateId).path("worker_commands").get(0);
         assertEquals("CANCELLED", command.path("status").asText());
@@ -2467,7 +2469,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             } else {
                 var stopping = queue.findOwnedRun(fixture.worker(), runId).orElseThrow().fence();
                 var processControl = mock(AcpProcessLifecyclePort.class);
-                new OwnedRunStopHandler(Runnable::run, (fence, timeout) -> true, processControl, stops,
+                new OwnedRunStopHandler(Runnable::run, (fence, timeout) -> true, processControl, stopFinalizer,
                         Duration.ofSeconds(1)).accept(stopping);
             }
             assertEquals("CANCELLED", runRepository.findById(runId).orElseThrow().getStatus().name());
@@ -2850,7 +2852,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         var actor = userRepository.findByUsername("admin").orElseThrow();
         stops.requestStop(runId, actor, ignored -> {});
-        assertTrue(stops.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        assertTrue(stopFinalizer.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var stopped = queue.findOwnedRun(owner, runId).orElseThrow();
         assertEquals(RunStatus.CANCELLED, stopped.status());
         var continuation = beans.getBean(DebugContinuationService.class);
@@ -2937,7 +2939,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         var actor = userRepository.findByUsername("admin").orElseThrow();
         stops.requestStop(runId, actor, ignored -> {});
-        assertTrue(stops.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        assertTrue(stopFinalizer.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var stopped = queue.findOwnedRun(owner, runId).orElseThrow();
         var continuation = beans.getBean(DebugContinuationService.class);
         doThrow(new AssertionError("owner interrupted after marking RESTORING")).doCallRealMethod()
@@ -3648,7 +3650,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var adapter = new AcpRuntimeAdapter(manager, settingsService, objectMapper);
         var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
         var clarification = new OwnedAcpClarification(clarifications, queue, manager, adapter);
-        var stopHandler = new OwnedRunStopHandler(Runnable::run, processes, manager, stops, Duration.ofSeconds(5));
+        var stopHandler = new OwnedRunStopHandler(Runnable::run, processes, manager, stopFinalizer, Duration.ofSeconds(5));
         var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, Runnable::run,
                 dispatch -> assertFalse(steps.processOwnedExecutionStep(dispatch.fence(), starter, clarification)),
                 stopHandler, processes.activities(), steps::continuesOwnedAiSection);

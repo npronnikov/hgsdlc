@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
@@ -89,6 +90,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Autowired OwnedRunStopService stops;
+    @Autowired OwnedRunStopFinalizer stopFinalizer;
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
@@ -128,7 +130,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         var handler = new OwnedRunStopHandler(Runnable::run, (work, timeout) -> {
             assertEquals(attempt, work.attemptId());
             return writersExited.get();
-        }, acp, stops, Duration.ofSeconds(1));
+        }, acp, stopFinalizer, Duration.ofSeconds(1));
         var dispatcher = new OwnedRunDispatcher(worker, queue, () -> true, Runnable::run,
                 work -> { throw new AssertionError("STOPPING cannot advance the Run"); }, handler);
 
@@ -276,7 +278,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         publishing.recordPrDuringOperatorStop(publish, "receipt", "a".repeat(40), prUrl, 42);
         assertFalse(publishing.finishOwnedPush(publish, "confirmed-push", push, RunPublishStatus.SUCCEEDED));
         assertEquals(RunStatus.STOPPING, runRepository.findStatusById(run).orElseThrow());
-        assertTrue(stops.finishStop(stopping.fence()));
+        assertTrue(stopFinalizer.finishStop(stopping.fence()));
         assertEquals(RunStatus.CANCELLED, runRepository.findStatusById(run).orElseThrow());
         assertThat(jdbcTemplate.queryForMap("""
                 SELECT push_status, pr_status, pr_url FROM run_repositories WHERE run_id=? AND alias='receipt'

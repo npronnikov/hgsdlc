@@ -75,8 +75,8 @@ public class OwnedBenchmarkShutdownRepository {
                     UPDATE benchmark_evaluations SET status = 'INTERRUPTED',
                         validation_errors_json = :errors, finished_at = clock_timestamp()
                     WHERE run_case_id = :caseId AND status = 'RUNNING'
-                    """, args.addValue("errors", BenchmarkJudgeService.toErrorJson(reason.message())));
-            OwnedBenchmarkDispatchRepository.finishParentIfTerminal(jdbc.getJdbcTemplate(), item.benchmarkId());
+                    """, args.addValue("errors", BenchmarkEvaluationErrors.toErrorJson(reason.message())));
+            BenchmarkRunCompletion.finishParentIfTerminal(jdbc.getJdbcTemplate(), item.benchmarkId());
         }
     }
 

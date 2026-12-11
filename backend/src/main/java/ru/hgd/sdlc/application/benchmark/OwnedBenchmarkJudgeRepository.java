@@ -133,7 +133,7 @@ class OwnedBenchmarkJudgeRepository {
                     UPDATE benchmark_evaluations SET status='INTERRUPTED', validation_errors_json=?,
                         finished_at=clock_timestamp()
                     WHERE id=? AND run_case_id=? AND status='RUNNING'
-                    """, BenchmarkJudgeService.toErrorJson(reason), attempt.id(), claim.caseId());
+                    """, BenchmarkEvaluationErrors.toErrorJson(reason), attempt.id(), claim.caseId());
             if (interrupted != 1) {
                 throw stale();
             }
@@ -163,7 +163,7 @@ class OwnedBenchmarkJudgeRepository {
                     challenger_result_json=?, validation_errors_json=?, finished_at=clock_timestamp()
                 WHERE id=? AND run_case_id=? AND status='RUNNING'
                 """, result.valid() ? "VALID" : "INVALID", result.raw(), result.reference(), result.candidate(),
-                result.valid() ? "[]" : BenchmarkJudgeService.toErrorJson(result.error()), attempt.id(), claim.caseId());
+                result.valid() ? "[]" : BenchmarkEvaluationErrors.toErrorJson(result.error()), attempt.id(), claim.caseId());
         if (evaluation != 1) {
             throw stale();
         }

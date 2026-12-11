@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,10 +14,14 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.util.UUID;
 
 @RestController
-@RequiredArgsConstructor
 public class WorkerDrainController {
     private final WorkerOperatorDrainUseCase workerDrain;
     private final AuthorizationService authorization;
+
+    public WorkerDrainController(WorkerOperatorDrainUseCase workerDrain, AuthorizationService authorization) {
+        this.workerDrain = workerDrain;
+        this.authorization = authorization;
+    }
 
     @PostMapping("/api/runtime/server-state/workers/drain")
     @ResponseStatus(HttpStatus.NO_CONTENT)

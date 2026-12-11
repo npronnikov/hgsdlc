@@ -12,18 +12,18 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-public class OwnedRunStartupRecovery {
+public class OwnedRunStartupRecovery implements WorkerRunRecovery {
     private static final int PAGE_SIZE = 100;
 
     private final RunWorkerQueueRepository queue;
     private final RunStateTxService state;
     private final PublishPipelineTxService publish;
-    private final OwnedGateInputApplier gateInputs;
-    private final OwnedGateInputTransitions gateInputTransitions;
+    private final OwnedRunStopFinalizer stops;
     private final DebugContinuationTxService debugContinuations;
     private final ExternalGateDispatchRecovery externalGateDispatches;
 
     /** Invoked by the registration session after the previous generation's writers have exited. */
+    @Override
     public boolean reconcileBeforeReady(Identity worker) {
         UUID afterRunId = null;
         while (true) {
@@ -32,7 +32,7 @@ public class OwnedRunStartupRecovery {
                 boolean reconciled = switch (run.status()) {
                     case FAILED -> state.releaseOwnedRetryReservation(run.fence());
                     case WAITING_PUBLISH -> publish.interruptOwnedPublish(run.fence());
-                    case STOPPING -> gateInputTransitions.finishStop(run.fence(), gateInputs.observeForStop(run.fence()));
+                    case STOPPING -> stops.finishStop(run.fence());
                     default -> state.reconcileInterruptedOwnedExecution(run.fence(), run.status());
                 };
                 if (!reconciled) {
@@ -47,6 +47,7 @@ public class OwnedRunStartupRecovery {
     }
 
     /** Records failures for remaining active Runs after this worker has stopped all its writers. */
+    @Override
     public void reconcileAfterShutdown(Identity worker) {
         UUID afterRunId = null;
         while (true) {

@@ -34,7 +34,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
@@ -197,7 +197,7 @@ class WorkerRuntimeCompositionTest {
             var clarification = mock(OwnedAcpClarification.class);
             var publish = mock(RunPublishService.class);
             var acp = mock(AcpProcessLifecyclePort.class);
-            var stops = mock(OwnedRunStopService.class);
+            var stops = mock(OwnedRunStopFinalizer.class);
             var callbacks = mock(OwnedExternalGateWorker.class);
             var runtimeBeans = new DefaultListableBeanFactory();
             runtimeBeans.registerSingleton("callbacks", callbacks);

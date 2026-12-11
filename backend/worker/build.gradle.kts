@@ -8,7 +8,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.13.0")
     implementation("org.slf4j:slf4j-api")
     implementation("org.springframework.boot:spring-boot-starter-web")
-    implementation("org.springframework.security:spring-security-core")
+    implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework:spring-tx")
 
     testImplementation("org.assertj:assertj-core")

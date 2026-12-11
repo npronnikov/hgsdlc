@@ -12,6 +12,8 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.OwnedGateInputCommand;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer.FileObservation;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer.StoppedInput;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -78,25 +80,8 @@ public class OwnedGateInputTransitions {
         return loadPending(work, gate, RunStatus.STOPPING);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean finishStop(RunWork work, Optional<StoppedInput> observation) {
-        if (!queue.lockForTransition(work, RunStatus.STOPPING)) {
-            return false;
-        }
-        var gateId = inputs.pendingGateId(work.runId());
-        var run = runs.findById(work.runId()).orElseThrow(() -> new ConflictException("The stopping Run is missing"));
-        if (gateId.isPresent()) {
-            var captured = observation.filter(item -> gateId.get().equals(item.gateId()));
-            if (captured.isEmpty()) {
-                return false;
-            }
-            finishStoppedCommand(run, captured.get());
-        }
-        state.completeOwnedStop(run, work.workerId());
-        return true;
-    }
-
-    private void finishStoppedCommand(RunEntity run, StoppedInput observation) {
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void finishStoppedCommand(RunEntity run, StoppedInput observation) {
         var gate = gates.findByIdForUpdate(observation.gateId())
                 .filter(row -> run.getId().equals(row.getRunId())
                         && (row.getGateKind() == GateKind.HUMAN_INPUT || row.getGateKind() == GateKind.HUMAN_APPROVAL))
@@ -363,15 +348,6 @@ public class OwnedGateInputTransitions {
                                ObjectNode payload, ObjectNode entry, OwnedGateInputCommand command) {}
 
     public record AppliedFile(String artifactKey, Path path, String sha256, long size) {}
-
-    public record FileObservation(String workspacePath, String sha256, String status, String displayedContent) {}
-
-    public record StoppedInput(UUID gateId, String commandId, List<FileObservation> files, String issue) {
-        public StoppedInput {
-            files = List.copyOf(files);
-        }
-    }
-
 
     public static final class BlockedCommand extends RuntimeException {
         private final String commandId;

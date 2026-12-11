@@ -165,7 +165,7 @@ public class BenchmarkDispatcher {
         if (cancelled != 1) {
             throw new ConflictException("Benchmark case cannot be cancelled in its current state");
         }
-        OwnedBenchmarkDispatchRepository.finishParentIfTerminal(jdbc, parent.id());
+        BenchmarkRunCompletion.finishParentIfTerminal(jdbc, parent.id());
         return null;
     }
 

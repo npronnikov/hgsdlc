@@ -9,11 +9,13 @@ import org.springframework.context.event.EventListener;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.WorkerRunRecovery;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.OptionalLong;
+import java.util.function.Supplier;
 
 final class WorkerRuntimeLifecycle implements ApplicationRunner, WorkerWriterFenceReadiness {
     static final Duration PROCESS_STOP_TIMEOUT = Duration.ofSeconds(15);
@@ -22,10 +24,10 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner, WorkerWriterFen
 
     private final WorkerRegistrationSession registration;
     private final WorkerRunProcesses processes;
-    private final OwnedRunStartupRecovery recovery;
+    private final WorkerRunRecovery recovery;
     private final WorkerRegistryRepository registry;
-    private final WorkerExecutionSettings settings;
-    private final WorkerSettingsApplier applier;
+    private final Supplier<OptionalLong> settingsRevision;
+    private final Runnable applySettings;
     private final WorkerShutdownWork shutdownWork;
     private boolean starting;
     private volatile boolean registered;
@@ -35,14 +37,14 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner, WorkerWriterFen
     private boolean shutdownComplete;
 
     WorkerRuntimeLifecycle(WorkerRegistrationSession registration, WorkerRunProcesses processes,
-            OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, WorkerExecutionSettings settings,
-            WorkerSettingsApplier applier, WorkerShutdownWork shutdownWork) {
+            WorkerRunRecovery recovery, WorkerRegistryRepository registry, Supplier<OptionalLong> settingsRevision,
+            Runnable applySettings, WorkerShutdownWork shutdownWork) {
         this.registration = registration;
         this.processes = processes;
         this.recovery = recovery;
         this.registry = registry;
-        this.settings = settings;
-        this.applier = applier;
+        this.settingsRevision = settingsRevision;
+        this.applySettings = applySettings;
         this.shutdownWork = shutdownWork;
     }
 
@@ -73,7 +75,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner, WorkerWriterFen
 
     void refreshSettings() {
         if (registered && !operatorStopping) {
-            applier.refresh();
+            applySettings.run();
             publishReadyIfSettingsApplied();
         }
     }
@@ -83,13 +85,13 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner, WorkerWriterFen
                 || registry.findOperatorShutdown(registration.identity()).isPresent() || !recoverWriterGeneration()) {
             return;
         }
-        var desired = settings.revision();
+        var desired = settingsRevision.get();
         var identity = registration.identity();
         var current = registry.findByWorkerId(identity.workerId()).orElse(null);
         if (desired.isPresent() && current != null && current.registration().identity().equals(identity)
                 && current.settingsAppliedRevision() == desired.getAsLong()
                 && registration.publishReady(desired.getAsLong(), worker -> recovery.reconcileBeforeReady(worker)
-                        && settings.revision().equals(desired))) {
+                        && settingsRevision.get().equals(desired))) {
             starting = false;
             ready = true;
         }

@@ -25,8 +25,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
-import ru.hgd.sdlc.application.execution.service.OwnedGateInputApplier;
-import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
@@ -249,8 +248,7 @@ class ExternalGateOwnershipPostgresTest {
         @Bean AuditTxService audit() { return mock(AuditTxService.class); }
         @Bean RunStateTxService state() { return mock(RunStateTxService.class); }
         @Bean PublishPipelineTxService publish() { return mock(PublishPipelineTxService.class); }
-        @Bean OwnedGateInputApplier gateInputs() { return mock(OwnedGateInputApplier.class); }
-        @Bean OwnedGateInputTransitions gateInputTransitions() { return mock(OwnedGateInputTransitions.class); }
+        @Bean OwnedRunStopFinalizer stops() { return mock(OwnedRunStopFinalizer.class); }
         @Bean DebugContinuationTxService debugContinuations() { return mock(DebugContinuationTxService.class); }
     }
 }
