@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
@@ -261,7 +261,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
         RunModelResolutionService runModelResolutionService = new RunModelResolutionService(
                 adapter,
                 new ObjectMapper(),
-                Mockito.mock(SettingsService.class)
+                Mockito.mock(SettingsRepository.class)
         );
         return new SettingsController(
                 Mockito.mock(SettingsQueryUseCase.class),

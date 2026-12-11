@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.ExecutionModelProfile;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Selection;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -15,12 +16,14 @@ import java.util.HashSet;
 import java.util.List;
 
 public class ExecutionModelProfiles {
-    private final SystemSettingStore settings;
+    public static final String SETTING_KEY = "_internal.execution_profiles";
+
+    private final SettingsRepository settings;
     private final ObjectMapper mapper;
     private final String executionProfile;
     private final String credentialScope;
 
-    public ExecutionModelProfiles(SystemSettingStore settings, ObjectMapper mapper, String executionProfile,
+    public ExecutionModelProfiles(SettingsRepository settings, ObjectMapper mapper, String executionProfile,
             String credentialScope) {
         this.settings = settings;
         this.mapper = mapper;
@@ -30,14 +33,11 @@ public class ExecutionModelProfiles {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public List<Selection> current() {
-        var revision = settings.findSetting(SystemSettingStore.SETTINGS_REVISION_KEY);
-        var stored = settings.findSetting(SystemSettingStore.EXECUTION_PROFILES_KEY);
-        if (revision.isEmpty() || stored.isEmpty()) {
-            throw RunModelException.catalogUnavailable();
-        }
+        long revision = new WorkerExecutionSettings(settings::findById).revision()
+                .orElseThrow(RunModelException::catalogUnavailable);
+        var stored = settings.findById(SETTING_KEY).orElseThrow(RunModelException::catalogUnavailable);
         try {
-            long settingsRevision = ExecutionSettingsRevisions.parse(revision.orElseThrow());
-            return decode(mapper.readTree(stored.orElseThrow().getSettingValue()), settingsRevision);
+            return decode(mapper.readTree(stored.getSettingValue()), revision);
         } catch (IOException | IllegalArgumentException | IllegalStateException invalid) {
             throw RunModelException.catalogUnavailable();
         }

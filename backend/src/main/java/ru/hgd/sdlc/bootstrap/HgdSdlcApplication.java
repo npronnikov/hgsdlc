@@ -127,6 +127,7 @@ import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
                 })
 })
 @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
+        RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class,
         ApiRunCreationConfiguration.class, ApiRunWorkspaceConfiguration.class, ApiServerStateConfiguration.class,
         WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,

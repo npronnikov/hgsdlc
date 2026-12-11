@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.settings;
 
 import ru.hgd.sdlc.domain.settings.SystemSetting;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -8,6 +9,16 @@ import java.util.function.Function;
 
 public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> settings) {
     public static final String REVISION_KEY = "_internal.settings_revision";
+
+    public static final String DEFAULT_CODING_MODEL_KEY = "runtime.default_coding_model";
+
+    public String defaultCodingModel() {
+        return settings.apply(DEFAULT_CODING_MODEL_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(TextUtil::trimToNull)
+                .orElse(null);
+    }
 
     public OptionalLong revision() {
         return settings.apply(REVISION_KEY).map(WorkerExecutionSettings::parse).orElseGet(OptionalLong::empty);

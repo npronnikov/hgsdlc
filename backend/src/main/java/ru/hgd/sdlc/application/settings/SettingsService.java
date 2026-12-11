@@ -27,7 +27,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
-    public static final String DEFAULT_CODING_MODEL_KEY = "runtime.default_coding_model";
+    public static final String DEFAULT_CODING_MODEL_KEY = WorkerExecutionSettings.DEFAULT_CODING_MODEL_KEY;
     public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = "runtime.agent_launch_command.";
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";

@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SystemSettingStore implements ServerMetricSettings {
     public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
-    public static final String EXECUTION_PROFILES_KEY = "_internal.execution_profiles";
+    public static final String EXECUTION_PROFILES_KEY = ExecutionModelProfiles.SETTING_KEY;
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final String DEFAULT_CODING_AGENT = "qwen";

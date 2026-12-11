@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.ExecutionModelProfile;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -165,7 +165,7 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     private boolean lockCurrentSettings(long settingsRevision) {
         return jdbc.queryForList("""
                 SELECT setting_value FROM system_settings WHERE setting_key = ? FOR SHARE
-                """, String.class, SystemSettingStore.SETTINGS_REVISION_KEY)
+                """, String.class, WorkerExecutionSettings.REVISION_KEY)
                 .stream().anyMatch(Long.toString(settingsRevision)::equals);
     }
 

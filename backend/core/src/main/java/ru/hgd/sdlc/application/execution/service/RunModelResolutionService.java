@@ -3,20 +3,20 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
-import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.ArrayList;
@@ -26,22 +26,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-@Service
 public class RunModelResolutionService {
     private static final Logger log = LoggerFactory.getLogger(RunModelResolutionService.class);
 
     private final CodingAgentModelCatalogPort catalogPort;
     private final ObjectMapper objectMapper;
-    private final SettingsService settingsService;
+    private final WorkerExecutionSettings settings;
 
     public RunModelResolutionService(
             CodingAgentModelCatalogPort catalogPort,
             ObjectMapper objectMapper,
-            SettingsService settingsService
+            SettingsRepository settings
     ) {
         this.catalogPort = catalogPort;
         this.objectMapper = objectMapper;
-        this.settingsService = settingsService;
+        this.settings = new WorkerExecutionSettings(settings::findById);
     }
 
     public List<AcpModelInfo> loadModels(String codingAgent) {
@@ -195,8 +194,7 @@ public class RunModelResolutionService {
     }
 
     private String resolveDefaultModel(Set<String> availableModelIds, List<AcpModelInfo> validModels) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String configuredDefault = settings == null ? null : TextUtil.trimToNull(settings.defaultCodingModel());
+        String configuredDefault = settings.defaultCodingModel();
         if (configuredDefault != null) {
             if (availableModelIds.contains(configuredDefault)) {
                 return configuredDefault;
