@@ -107,7 +107,7 @@ public class RunScheduleRestMapper {
         }
     }
 
-    private java.util.List<RuntimeController.RunOutboundHookRequest> parseOutboundHooks(String rawJson) {
+    private java.util.List<RunCreationController.RunOutboundHookRequest> parseOutboundHooks(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             return java.util.List.of();
         }
@@ -116,11 +116,11 @@ public class RunScheduleRestMapper {
             if (!node.isArray()) {
                 return java.util.List.of();
             }
-            java.util.List<RuntimeController.RunOutboundHookRequest> result = new java.util.ArrayList<>();
+            java.util.List<RunCreationController.RunOutboundHookRequest> result = new java.util.ArrayList<>();
             for (com.fasterxml.jackson.databind.JsonNode item : node) {
                 String hookId = item.path("hook_id").asText(null);
                 if (hookId != null && !hookId.isBlank()) {
-                    result.add(new RuntimeController.RunOutboundHookRequest(java.util.UUID.fromString(hookId)));
+                    result.add(new RunCreationController.RunOutboundHookRequest(java.util.UUID.fromString(hookId)));
                 }
             }
             return result;

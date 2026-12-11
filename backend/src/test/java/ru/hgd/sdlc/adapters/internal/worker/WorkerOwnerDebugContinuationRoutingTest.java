@@ -144,7 +144,7 @@ class WorkerOwnerDebugContinuationRoutingTest {
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunOperate(runId, actor)).thenReturn(run);
             var api = mvc(new RuntimeController(null, null, new RuntimeRestMapper(mapper), apiAuthorization,
-                    mapper, null, null, null, apiActions, apiQueries));
+                    mapper, null, null, apiActions, apiQueries));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(OPTIONS, runId).param("node_id", "ai").header("Authorization", AUTHORIZATION))

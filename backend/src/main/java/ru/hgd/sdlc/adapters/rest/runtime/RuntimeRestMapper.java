@@ -6,7 +6,6 @@ import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
 import ru.hgd.sdlc.domain.execution.*;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,81 +14,10 @@ import java.util.UUID;
 
 @Component
 public class RuntimeRestMapper {
-    private final ObjectMapper objectMapper;
+    private final RunSnapshotJson snapshotJson;
 
     public RuntimeRestMapper(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
-
-    public CreateRunCommand toCreateRunCommand(
-            RuntimeController.RunCreateRequest request,
-            UUID projectId,
-            RunLaunchSource launchSource
-    ) {
-        return new CreateRunCommand(
-                projectId,
-                null,
-                request.flowCanonicalName(),
-                request.featureRequest(),
-                launchSource.apiValue(),
-                request.aiSessionMode(),
-                request.publishMode(),
-                request.gateMode(),
-                request.workBranch(),
-                request.env(),
-                request.outboundHooks() == null ? List.of() : request.outboundHooks().stream()
-                        .map(hook -> new RunOutboundHookEntry(hook.hookId()))
-                        .toList(),
-                request.debugMode(),
-                null,
-                null,
-                request.repositoryAliases(),
-                request.repositoryAliasMapping(),
-                request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides(),
-                request.runModel(),
-                request.confirmModelReplacements(),
-                modelReplacements(request.confirmedModelReplacements()),
-                userFilePayloads(request.userFiles()),
-                request.externalGateBindings(),
-                request.expectedDraftResourceVersion(),
-                modelCatalogConfirmation(request.modelCatalogConfirmation())
-        );
-    }
-
-    private RunModelCatalogConfirmation modelCatalogConfirmation(RuntimeController.ModelCatalogConfirmationRequest request) {
-        return request == null ? null : new RunModelCatalogConfirmation(
-                request.schemaVersion(), request.profileKey(), request.catalogRevision());
-    }
-
-    private List<UserFilePayload> userFilePayloads(List<RuntimeController.UserFileRequest> userFiles) {
-        if (userFiles == null) {
-            return List.of();
-        }
-        return userFiles.stream()
-                .map(file -> {
-                    if (file == null) {
-                        throw new ValidationException("invalid content_base64 for user file: null");
-                    }
-                    return new UserFilePayload(file.name(), file.contentBase64());
-                })
-                .toList();
-    }
-
-    private List<RunModelReplacementEntry> modelReplacements(
-            List<RuntimeController.ConfirmedModelReplacementRequest> replacements
-    ) {
-        if (replacements == null) {
-            return List.of();
-        }
-        return replacements.stream()
-                .filter(java.util.Objects::nonNull)
-                .map(item -> new RunModelReplacementEntry(
-                        item.nodeId(),
-                        item.configuredModel(),
-                        item.effectiveModel()
-                ))
-                .toList();
+        this.snapshotJson = new RunSnapshotJson(objectMapper);
     }
 
     public PurgeRunsBeforeCommand toPurgeRunsBeforeCommand(RuntimeController.RunPurgeRequest request, String requestedBy) {
@@ -98,19 +26,6 @@ public class RuntimeRestMapper {
                 request != null && Boolean.TRUE.equals(request.dryRun()),
                 requestedBy,
                 request != null && Boolean.TRUE.equals(request.includeBenchmarkRuns())
-        );
-    }
-
-    public RuntimeController.RunCreateResponse toRunCreateResponse(RunEntity run) {
-        return new RuntimeController.RunCreateResponse(
-                run.getId(),
-                run.getStatus().name().toLowerCase(),
-                run.getFlowCanonicalName(),
-                run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
-                run.getRunSessionId(),
-                run.getResourceVersion(),
-                mcpWarnings(run.getMcpSnapshotJson()),
-                parseJson(run.getModelResolutionJson())
         );
     }
 
@@ -151,12 +66,12 @@ public class RuntimeRestMapper {
                 run,
                 toGateSummaryResponse(currentGate),
                 null,
-                parseJson(run.getModelResolutionJson()),
-                parseJson(run.getTokenUsageJson()),
+                snapshotJson.parse(run.getModelResolutionJson()),
+                snapshotJson.parse(run.getTokenUsageJson()),
                 teamId,
                 teamName,
                 runRepositories(repositories),
-                mcpWarnings(run.getMcpSnapshotJson()),
+                snapshotJson.mcpWarnings(run.getMcpSnapshotJson()),
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
@@ -179,13 +94,13 @@ public class RuntimeRestMapper {
         return RuntimeController.RunResponse.from(
                 run,
                 toGateSummaryResponse(currentGate),
-                parseJson(run.getFlowSnapshotJson()),
-                parseJson(run.getModelResolutionJson()),
-                parseJson(run.getTokenUsageJson()),
+                snapshotJson.parse(run.getFlowSnapshotJson()),
+                snapshotJson.parse(run.getModelResolutionJson()),
+                snapshotJson.parse(run.getTokenUsageJson()),
                 teamId,
                 teamName,
                 runRepositories(repositories),
-                mcpWarnings(run.getMcpSnapshotJson()),
+                snapshotJson.mcpWarnings(run.getMcpSnapshotJson()),
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
@@ -251,7 +166,7 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.NodeExecutionResponse toNodeExecutionResponse(NodeExecutionEntity execution) {
-        return RuntimeController.NodeExecutionResponse.from(execution, parseJson(execution.getTokenUsageJson()));
+        return RuntimeController.NodeExecutionResponse.from(execution, snapshotJson.parse(execution.getTokenUsageJson()));
     }
 
     public RuntimeController.ArtifactResponse toArtifactResponse(ru.hgd.sdlc.domain.execution.ArtifactVersionEntity artifact) {
@@ -380,7 +295,7 @@ public class RuntimeRestMapper {
                 event.getEventTime(),
                 event.getActorType().name().toLowerCase(),
                 event.getActorId(),
-                parseJson(event.getPayloadJson())
+                snapshotJson.parse(event.getPayloadJson())
         );
     }
 
@@ -451,19 +366,8 @@ public class RuntimeRestMapper {
         return new RuntimeController.DiskSpaceResponse(diskSpace.freeBytes(), diskSpace.totalBytes());
     }
 
-    private Object parseJson(String rawJson) {
-        if (rawJson == null || rawJson.isBlank()) {
-            return null;
-        }
-        try {
-            return objectMapper.readValue(rawJson, Object.class);
-        } catch (Exception ex) {
-            return rawJson;
-        }
-    }
-
     private GatePayloadView publicGatePayload(String rawJson) {
-        if (!(parseJson(rawJson) instanceof Map<?, ?> stored)) return new GatePayloadView(null, null);
+        if (!(snapshotJson.parse(rawJson) instanceof Map<?, ?> stored)) return new GatePayloadView(null, null);
 
         var payload = new LinkedHashMap<>(stored);
         Object workerCommands = payload.remove("worker_commands");
@@ -483,12 +387,4 @@ public class RuntimeRestMapper {
     }
 
     private record GatePayloadView(Map<?, ?> payload, UUID latestCommandId) {}
-
-    private Object mcpWarnings(String rawJson) {
-        Object parsed = parseJson(rawJson);
-        if (parsed instanceof java.util.Map<?, ?> map && map.get("warnings") instanceof List<?> warnings) {
-            return warnings;
-        }
-        return List.of();
-    }
 }

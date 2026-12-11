@@ -1,14 +1,12 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateRequest;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateResponse;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateRequest;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateResponse;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunCreator;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -18,14 +16,21 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-@Component
-@RequiredArgsConstructor
 public class RunCreationFacade {
-    private final ExecutionCommandUseCase commands;
-    private final RuntimeRestMapper mapper;
+    private final RunCreator creator;
+    private final RunCreationMapper mapper;
     private final RunWakeUseCase runWorkers;
     private final RunCreationUseCase ownedCreation;
     private final AuthorizationService authorization;
+
+    public RunCreationFacade(RunCreator creator, RunCreationMapper mapper, RunWakeUseCase runWorkers,
+            RunCreationUseCase ownedCreation, AuthorizationService authorization) {
+        this.creator = creator;
+        this.mapper = mapper;
+        this.runWorkers = runWorkers;
+        this.ownedCreation = ownedCreation;
+        this.authorization = authorization;
+    }
 
     public RunCreateResponse create(RunCreateRequest request, UUID projectId,
             RunLaunchSource launchSource, User actor) {
@@ -58,7 +63,7 @@ public class RunCreationFacade {
             return ownedCreation.createWithReceipt(receipt, projectId, actor, requireAccess,
                     prepareCommand, mapper::toRunCreateResponse);
         }
-        RunEntity run = commands.createRun(prepareCommand.get(), actor);
+        RunEntity run = creator.createRun(prepareCommand.get(), actor);
         RunCreateResponse created = mapper.toRunCreateResponse(run);
         runWorkers.wakeAfterCommit(run.getId());
         return created;

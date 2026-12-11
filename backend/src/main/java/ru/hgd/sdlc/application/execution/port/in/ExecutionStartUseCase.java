@@ -15,9 +15,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-public interface ExecutionStartUseCase extends GateConversationUseCase {
-    RunEntity createRun(CreateRunCommand command, User user);
-
+public interface ExecutionStartUseCase extends GateConversationUseCase, RunCreator {
     ru.hgd.sdlc.application.execution.service.PreparedRunCreation prepareRun(CreateRunCommand command, User user);
 
     boolean canAcceptStart();

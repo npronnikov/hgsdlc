@@ -28,6 +28,7 @@ import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkJudgeLogController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
@@ -82,6 +83,7 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         GlobalExceptionHandler.class, ApiResponseBodyAdvice.class,
                         ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
                         AuthRestMapper.class, RoleCatalogService.class,
+                        ApiRunCreationConfiguration.class, RunCreationController.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
                         WorkerRunWorkspaceConfiguration.class, WorkerWakeConfiguration.class,
@@ -103,7 +105,8 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 })
 @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         ApiAuthConfiguration.class,
-        ApiRunWorkspaceConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
+        ApiRunCreationConfiguration.class, ApiRunWorkspaceConfiguration.class,
+        WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,
         ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,

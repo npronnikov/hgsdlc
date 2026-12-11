@@ -13,8 +13,8 @@ import ru.hgd.sdlc.adapters.http.ApiError;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
 import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
@@ -38,14 +38,14 @@ public class ExternalRuntimeController {
     private final ExecutionCommandUseCase executionCommandUseCase;
     private final ProjectRepository projectRepository;
     private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
-    private final RuntimeRestMapper mapper;
+    private final RunCreationMapper mapper;
 
     private final RunCreationUseCase ownedCreation;
 
     @PostMapping("/runs/launch")
     @Idempotent(scope = "runs.external.launch", runCreation = true)
     @ResponseStatus(HttpStatus.CREATED)
-    public RuntimeController.RunCreateResponse launchRun(
+    public RunCreationController.RunCreateResponse launchRun(
             @RequestBody ExternalLaunchRequest request,
             @AuthenticationPrincipal ApiKeyPrincipal principal
     ) {
@@ -64,7 +64,7 @@ public class ExternalRuntimeController {
                 throw new ForbiddenException("This API key is not authorized for project: " + request.projectId());
             }
         };
-        var receipt = IdempotencyAspect.delegatedRequest(RuntimeController.RunCreateResponse.class);
+        var receipt = IdempotencyAspect.delegatedRequest(RunCreationController.RunCreateResponse.class);
         if (receipt != null) {
             return ownedCreation.createWithReceipt(receipt, request.projectId(), null, requireAccess,
                     () -> prepareCommand(request), mapper::toRunCreateResponse);
@@ -72,7 +72,7 @@ public class ExternalRuntimeController {
 
         requireAccess.run();
         RunEntity run = executionCommandUseCase.createRun(prepareCommand(request), null);
-        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
+        RunCreationController.RunCreateResponse created = mapper.toRunCreateResponse(run);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             UUID createdRunId = run.getId();
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

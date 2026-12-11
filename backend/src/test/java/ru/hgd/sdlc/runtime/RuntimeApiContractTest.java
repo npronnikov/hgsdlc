@@ -28,7 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
@@ -552,7 +552,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
 
     @Test
     void runCreateRequestContractDoesNotExposeLaunchSourceField() {
-        List<String> componentNames = List.of(RuntimeController.RunCreateRequest.class.getRecordComponents()).stream()
+        List<String> componentNames = List.of(RunCreationController.RunCreateRequest.class.getRecordComponents()).stream()
                 .map(component -> component.getName())
                 .toList();
 
@@ -562,7 +562,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
 
     @Test
     void projectRunCreateRequestContractOmitsProjectIdAndLaunchSourceFields() {
-        List<String> componentNames = List.of(RuntimeController.ProjectRunCreateRequest.class.getRecordComponents()).stream()
+        List<String> componentNames = List.of(RunCreationController.ProjectRunCreateRequest.class.getRecordComponents()).stream()
                 .map(component -> component.getName())
                 .toList();
 

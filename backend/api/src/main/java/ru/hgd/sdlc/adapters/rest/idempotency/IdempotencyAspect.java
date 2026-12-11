@@ -5,7 +5,6 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
@@ -18,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Aspect
-@Component
 public class IdempotencyAspect {
     private static final String DELEGATED_RECEIPT = IdempotencyAspect.class.getName() + ".delegatedReceipt";
 

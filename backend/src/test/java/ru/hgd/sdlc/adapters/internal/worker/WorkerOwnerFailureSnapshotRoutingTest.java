@@ -150,7 +150,7 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             doReturn(List.of(RunRepositoryEntity.builder().alias("main").repoUrl("https://example.test/repo.git").build()))
                     .when(queries).findRunRepositories(runId);
             var api = mvc(new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), apiAuthorization,
-                    mapper, null, null, null, null, null));
+                    mapper, null, null, null, null));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(PUBLIC_RUN, runId).header("Authorization", AUTHORIZATION)).andExpect(status().isOk())

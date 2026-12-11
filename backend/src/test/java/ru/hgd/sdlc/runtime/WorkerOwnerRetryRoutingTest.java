@@ -87,7 +87,7 @@ class WorkerOwnerRetryRoutingTest {
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {
             var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
-                    mapper, null, null, null, null, null);
+                    mapper, null, null, null, null);
             var mvc = MockMvcBuilders.standaloneSetup(controller)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();

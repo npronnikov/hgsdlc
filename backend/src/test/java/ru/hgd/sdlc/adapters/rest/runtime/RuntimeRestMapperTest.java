@@ -30,6 +30,7 @@ import java.util.UUID;
 
 class RuntimeRestMapperTest {
     private final RuntimeRestMapper mapper = new RuntimeRestMapper(new ObjectMapper());
+    private final RunCreationMapper creationMapper = new RunCreationMapper(new ObjectMapper());
 
     @Test
     void gateSummaryRetainsPublicTakeoverFieldsAndOmitsTheInternalRequestProof() {
@@ -104,7 +105,7 @@ class RuntimeRestMapperTest {
     @Test
     void mapsRepositorySelectionFieldsIntoCreateRunCommand() {
         UUID projectId = UUID.randomUUID();
-        RuntimeController.RunCreateRequest request = new RuntimeController.RunCreateRequest(
+        RunCreationController.RunCreateRequest request = new RunCreationController.RunCreateRequest(
                 projectId,
                 "flow@1.0",
                 "Do work",
@@ -121,7 +122,7 @@ class RuntimeRestMapperTest {
                 Map.of("api", "release/api")
         );
 
-        var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
+        var command = creationMapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
 
         Assertions.assertEquals(List.of("main", "api"), command.repositoryAliases());
         Assertions.assertEquals(Map.of("backend", "api"), command.repositoryAliasMapping());
@@ -132,13 +133,13 @@ class RuntimeRestMapperTest {
     @Test
     void mapsConfirmedModelReplacementsIntoCreateRunCommand() {
         UUID projectId = UUID.randomUUID();
-        List<RuntimeController.ConfirmedModelReplacementRequest> requestConfirmed = List.of(
-                new RuntimeController.ConfirmedModelReplacementRequest("draft", "legacy", "model-a")
+        List<RunCreationController.ConfirmedModelReplacementRequest> requestConfirmed = List.of(
+                new RunCreationController.ConfirmedModelReplacementRequest("draft", "legacy", "model-a")
         );
         List<RunModelReplacementEntry> confirmed = List.of(
                 new RunModelReplacementEntry("draft", "legacy", "model-a")
         );
-        RuntimeController.RunCreateRequest request = new RuntimeController.RunCreateRequest(
+        RunCreationController.RunCreateRequest request = new RunCreationController.RunCreateRequest(
                 projectId,
                 "flow@1.0",
                 "Do work",
@@ -159,7 +160,7 @@ class RuntimeRestMapperTest {
                 List.of()
         );
 
-        var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
+        var command = creationMapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
 
         Assertions.assertEquals(confirmed, command.confirmedModelReplacements());
     }
@@ -262,7 +263,7 @@ class RuntimeRestMapperTest {
                 {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_NOT_FOUND","message":"missing"}]}
                 """);
 
-        RuntimeController.RunCreateResponse response = mapper.toRunCreateResponse(run);
+        RunCreationController.RunCreateResponse response = creationMapper.toRunCreateResponse(run);
 
         Assertions.assertEquals("MCP_REF_NOT_FOUND", ((List<?>) response.warnings()).stream()
                 .map(item -> (Map<?, ?>) item)
@@ -359,7 +360,7 @@ class RuntimeRestMapperTest {
                  "defaulted_node_ids":["draft"],"replacements":[],"confirmation":"not_required"}
                 """);
 
-        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
+        RunCreationController.RunCreateResponse created = creationMapper.toRunCreateResponse(run);
         RuntimeController.RunResponse detail = mapper.toRunResponse(
                 run, null, null, null, List.of(), List.of(), false, false
         );

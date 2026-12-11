@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
@@ -17,7 +16,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
-import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
@@ -35,7 +33,6 @@ import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
@@ -64,7 +61,6 @@ public class RuntimeController {
     private final ObjectMapper objectMapper;
     private final ServerMetricSamplerService serverMetricSamplerService;
     private final ExecutionGateReviewUseCase gateReviews;
-    private final RunCreationFacade runCreationFacade;
     private final ExecutionDebugContinuationUseCase debugContinuations;
     private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
     private WorkerLiveObservability workerLive;
@@ -123,31 +119,6 @@ public class RuntimeController {
                         result.catalog().executionProfileKey(), result.catalog().profileRevision(),
                         result.catalog().catalogRevision())
         );
-    }
-
-    @PostMapping("/runs")
-    @Idempotent(scope = "runs.create", runCreation = true)
-    @ResponseStatus(HttpStatus.CREATED)
-    public RunCreateResponse createRun(
-            @RequestBody RunCreateRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        RunLaunchSource launchSource = request != null && Boolean.TRUE.equals(request.debugMode())
-                ? RunLaunchSource.FLOW_DEBUGGER
-                : RunLaunchSource.RUN_CONSOLE;
-        return runCreationFacade.create(request, request == null ? null : request.projectId(), launchSource, user);
-    }
-
-    @PostMapping("/projects/{projectId}/runs")
-    @Idempotent(scope = "runs.project.create", runCreation = true)
-    @ResponseStatus(HttpStatus.CREATED)
-    public RunCreateResponse createProjectRun(
-            @PathVariable UUID projectId,
-            @RequestBody ProjectRunCreateRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireLaunchFromRunConsole(projectId, user);
-        return runCreationFacade.create(toRunCreateRequest(projectId, request), projectId, RunLaunchSource.PRODUCT_UI, user);
     }
 
     @GetMapping("/runs/{runId}")
@@ -826,218 +797,6 @@ public class RuntimeController {
         return mapper.toAuditQueryResponse(result);
     }
 
-    public record RunCreateRequest(
-            @JsonProperty("project_id") UUID projectId,
-            @JsonProperty("flow_canonical_name") String flowCanonicalName,
-            @JsonProperty("feature_request") String featureRequest,
-            @JsonProperty("ai_session_mode") String aiSessionMode,
-            @JsonProperty("publish_mode") String publishMode,
-            @JsonProperty("gate_mode") String gateMode,
-            @JsonProperty("work_branch") String workBranch,
-            @JsonProperty("env") Map<String, Object> env,
-            @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
-            @JsonProperty("debug_mode") Boolean debugMode,
-            @JsonProperty("repository_aliases") List<String> repositoryAliases,
-            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
-            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
-            @JsonProperty("run_model") String runModel,
-            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
-            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
-            @JsonProperty("user_files") List<UserFileRequest> userFiles,
-            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings,
-            @JsonProperty("expected_draft_resource_version") Long expectedDraftResourceVersion,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            @JsonProperty("model_catalog_confirmation") ModelCatalogConfirmationRequest modelCatalogConfirmation
-    ) {
-        public RunCreateRequest(
-                UUID projectId, String flowCanonicalName, String featureRequest,
-                String aiSessionMode, String publishMode, String gateMode, String workBranch,
-                Map<String, Object> env, List<RunOutboundHookRequest> outboundHooks, Boolean debugMode,
-                List<String> repositoryAliases, Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias, Map<String, String> repositoryBranchOverrides,
-                String runModel, Boolean confirmModelReplacements,
-                List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
-                List<UserFileRequest> userFiles, Map<String, String> externalGateBindings,
-                Long expectedDraftResourceVersion
-        ) {
-            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, env, outboundHooks, debugMode, repositoryAliases, repositoryAliasMapping,
-                    flowRepositoryAlias, repositoryBranchOverrides, runModel, confirmModelReplacements,
-                    confirmedModelReplacements, userFiles, externalGateBindings, expectedDraftResourceVersion, null);
-        }
-
-        public RunCreateRequest(
-                UUID projectId, String flowCanonicalName, String featureRequest,
-                String aiSessionMode, String publishMode, String gateMode, String workBranch,
-                Map<String, Object> env, List<RunOutboundHookRequest> outboundHooks, Boolean debugMode,
-                List<String> repositoryAliases, Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias, Map<String, String> repositoryBranchOverrides,
-                String runModel, Boolean confirmModelReplacements,
-                List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
-                List<UserFileRequest> userFiles, Map<String, String> externalGateBindings
-        ) {
-            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, env, outboundHooks, debugMode, repositoryAliases, repositoryAliasMapping,
-                    flowRepositoryAlias, repositoryBranchOverrides, runModel, confirmModelReplacements,
-                    confirmedModelReplacements, userFiles, externalGateBindings, null);
-        }
-        public RunCreateRequest(
-                UUID projectId,
-                String flowCanonicalName,
-                String featureRequest,
-                String aiSessionMode,
-                String publishMode,
-                String gateMode,
-                String workBranch,
-                Map<String, Object> env,
-                List<RunOutboundHookRequest> outboundHooks,
-                Boolean debugMode,
-                List<String> repositoryAliases,
-                Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias,
-                Map<String, String> repositoryBranchOverrides,
-                String runModel,
-                Boolean confirmModelReplacements
-        ) {
-            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
-                    confirmModelReplacements, List.of(), List.of(), Map.of());
-        }
-
-        public RunCreateRequest(
-                UUID projectId,
-                String flowCanonicalName,
-                String featureRequest,
-                String aiSessionMode,
-                String publishMode,
-                String gateMode,
-                String workBranch,
-                Map<String, Object> env,
-                List<RunOutboundHookRequest> outboundHooks,
-                Boolean debugMode,
-                List<String> repositoryAliases,
-                Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias,
-                Map<String, String> repositoryBranchOverrides,
-                String runModel,
-                Boolean confirmModelReplacements,
-                List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
-                List<UserFileRequest> userFiles
-        ) {
-            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
-                    confirmModelReplacements, confirmedModelReplacements, userFiles, Map.of());
-        }
-
-
-        public RunCreateRequest(
-                UUID projectId,
-                String flowCanonicalName,
-                String featureRequest,
-                String aiSessionMode,
-                String publishMode,
-                String gateMode,
-                String workBranch,
-                Map<String, Object> env,
-                List<RunOutboundHookRequest> outboundHooks,
-                Boolean debugMode,
-                List<String> repositoryAliases,
-                Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias,
-                Map<String, String> repositoryBranchOverrides
-        ) {
-            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
-                    workBranch, env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
-                    List.of(), Map.of());
-        }
-    }
-
-    public record ProjectRunCreateRequest(
-            @JsonProperty("flow_canonical_name") String flowCanonicalName,
-            @JsonProperty("feature_request") String featureRequest,
-            @JsonProperty("ai_session_mode") String aiSessionMode,
-            @JsonProperty("publish_mode") String publishMode,
-            @JsonProperty("gate_mode") String gateMode,
-            @JsonProperty("work_branch") String workBranch,
-            @JsonProperty("env") Map<String, Object> env,
-            @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
-            @JsonProperty("debug_mode") Boolean debugMode,
-            @JsonProperty("repository_aliases") List<String> repositoryAliases,
-            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
-            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
-            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
-            @JsonProperty("run_model") String runModel,
-            @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
-            @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
-            @JsonProperty("user_files") List<UserFileRequest> userFiles,
-            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            @JsonProperty("model_catalog_confirmation") ModelCatalogConfirmationRequest modelCatalogConfirmation
-    ) {
-        public ProjectRunCreateRequest(
-                String flowCanonicalName, String featureRequest, String aiSessionMode, String publishMode,
-                String gateMode, String workBranch, Map<String, Object> env, List<RunOutboundHookRequest> outboundHooks,
-                Boolean debugMode, List<String> repositoryAliases, Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias, Map<String, String> repositoryBranchOverrides,
-                String runModel, Boolean confirmModelReplacements,
-                List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
-                List<UserFileRequest> userFiles, Map<String, String> externalGateBindings
-        ) {
-            this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch, env,
-                    outboundHooks, debugMode, repositoryAliases, repositoryAliasMapping, flowRepositoryAlias,
-                    repositoryBranchOverrides, runModel, confirmModelReplacements,
-                    confirmedModelReplacements, userFiles, externalGateBindings, null);
-        }
-
-        public ProjectRunCreateRequest(
-                String flowCanonicalName,
-                String featureRequest,
-                String aiSessionMode,
-                String publishMode,
-                String gateMode,
-                String workBranch,
-                Map<String, Object> env,
-                List<RunOutboundHookRequest> outboundHooks,
-                Boolean debugMode,
-                List<String> repositoryAliases,
-                Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias,
-                Map<String, String> repositoryBranchOverrides,
-                String runModel,
-                Boolean confirmModelReplacements
-        ) {
-            this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
-                    env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, runModel,
-                    confirmModelReplacements, List.of(), List.of(), Map.of());
-        }
-
-        public ProjectRunCreateRequest(
-                String flowCanonicalName,
-                String featureRequest,
-                String aiSessionMode,
-                String publishMode,
-                String gateMode,
-                String workBranch,
-                Map<String, Object> env,
-                List<RunOutboundHookRequest> outboundHooks,
-                Boolean debugMode,
-                List<String> repositoryAliases,
-                Map<String, String> repositoryAliasMapping,
-                String flowRepositoryAlias,
-                Map<String, String> repositoryBranchOverrides
-        ) {
-            this(flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode, workBranch,
-                    env, outboundHooks, debugMode, repositoryAliases,
-                    repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides, null, false, List.of(),
-                    List.of(), Map.of());
-        }
-    }
-
     private List<RunResponse> toRunResponses(List<RunEntity> runs, User user) {
         Map<UUID, AuthorizationService.ProjectTeamRef> teamRefsByProjectId = authorizationService.resolveProjectTeamRefs(
                 runs.stream().map(RunEntity::getProjectId).toList()
@@ -1064,50 +823,6 @@ public class RuntimeController {
                 .toList();
     }
 
-    private RunCreateRequest toRunCreateRequest(UUID projectId, ProjectRunCreateRequest request) {
-        if (request == null) {
-            return null;
-        }
-        return new RunCreateRequest(
-                projectId,
-                request.flowCanonicalName(),
-                request.featureRequest(),
-                request.aiSessionMode(),
-                request.publishMode(),
-                request.gateMode(),
-                request.workBranch(),
-                request.env(),
-                request.outboundHooks(),
-                request.debugMode(),
-                request.repositoryAliases(),
-                request.repositoryAliasMapping(),
-                request.flowRepositoryAlias(),
-                request.repositoryBranchOverrides(),
-                request.runModel(),
-                request.confirmModelReplacements(),
-                request.confirmedModelReplacements(),
-                request.userFiles(),
-                request.externalGateBindings(),
-                null,
-                request.modelCatalogConfirmation()
-        );
-    }
-
-    public record UserFileRequest(
-            @JsonProperty("name") String name,
-            @JsonProperty("content_base64") String contentBase64
-    ) {}
-
-    public record RunOutboundHookRequest(
-            @JsonProperty("hook_id") UUID hookId
-    ) {}
-
-    public record ConfirmedModelReplacementRequest(
-            @JsonProperty("node_id") String nodeId,
-            @JsonProperty("configured_model") String configuredModel,
-            @JsonProperty("effective_model") String effectiveModel
-    ) {}
-
     public record RunModelPreflightRequest(
             @JsonProperty("project_id") UUID projectId,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
@@ -1126,13 +841,6 @@ public class RuntimeController {
             @JsonProperty("unavailable_model_nodes") List<UnavailableModelNodeResponse> unavailableModelNodes,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
             @JsonProperty("catalog") ModelCatalogVersionResponse catalog
-    ) {}
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record ModelCatalogConfirmationRequest(
-            @JsonProperty("schema_version") int schemaVersion,
-            @JsonProperty("profile_key") String profileKey,
-            @JsonProperty("catalog_revision") long catalogRevision
     ) {}
 
     public record ModelCatalogVersionResponse(
@@ -1159,17 +867,6 @@ public class RuntimeController {
             @JsonProperty("delete_before") Instant deleteBefore,
             @JsonProperty("dry_run") Boolean dryRun,
             @JsonProperty("include_benchmark_runs") Boolean includeBenchmarkRuns
-    ) {}
-
-    public record RunCreateResponse(
-            @JsonProperty("run_id") UUID runId,
-            @JsonProperty("status") String status,
-            @JsonProperty("flow_canonical_name") String flowCanonicalName,
-            @JsonProperty("ai_session_mode") String aiSessionMode,
-            @JsonProperty("run_session_id") String runSessionId,
-            @JsonProperty("resource_version") long resourceVersion,
-            @JsonProperty("warnings") Object warnings,
-            @JsonProperty("model_resolution") Object modelResolution
     ) {}
 
     public record RunLaunchParamsResponse(

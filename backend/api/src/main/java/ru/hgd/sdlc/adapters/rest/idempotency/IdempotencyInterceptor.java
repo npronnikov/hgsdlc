@@ -2,12 +2,10 @@ package ru.hgd.sdlc.adapters.rest.idempotency;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-@Component
 public class IdempotencyInterceptor implements HandlerInterceptor {
     static final String ATTRIBUTE_KEY = IdempotencyInterceptor.class.getName() + ".key";
     static final String ATTRIBUTE_SCOPE = IdempotencyInterceptor.class.getName() + ".scope";

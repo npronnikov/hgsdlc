@@ -22,8 +22,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateRequest;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateRequest;
+import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
@@ -107,7 +107,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     RunLifecycleService runLifecycle;
 
     @Autowired
-    RuntimeRestMapper runtimeMapper;
+    RunCreationMapper creationMapper;
 
     @BeforeEach
     void loadManifest() {
@@ -359,7 +359,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 "publish_mode", "local",
                 "model_catalog_confirmation", Map.of("schema_version", 1,
                         "profile_key", selection.profile().key(), "catalog_revision", 1)), RunCreateRequest.class);
-        var command = runtimeMapper.toCreateRunCommand(request, project.getId(), RunLaunchSource.RUN_CONSOLE);
+        var command = creationMapper.toCreateRunCommand(request, project.getId(), RunLaunchSource.RUN_CONSOLE);
         var admin = userRepository.findByUsername("admin").orElseThrow();
 
         try (var prepared = runLifecycle.prepareRun(command, admin)) {
