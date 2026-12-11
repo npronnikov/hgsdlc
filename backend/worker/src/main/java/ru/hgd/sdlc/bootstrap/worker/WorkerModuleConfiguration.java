@@ -13,6 +13,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
@@ -80,6 +81,7 @@ import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
         HookDispatchService.class,
         HookManagementService.class,
         AuditTxService.class,
+        NodeExecutionTxService.class,
         WorkspaceFs.class,
         RunWorkspacePaths.class,
         RunRepositoryWorkspaceService.class,

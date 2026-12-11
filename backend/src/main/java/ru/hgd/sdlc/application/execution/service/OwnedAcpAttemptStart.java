@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
-import ru.hgd.sdlc.application.execution.support.CheckpointService.PreparedCheckpoint;
+import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 

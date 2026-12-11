@@ -18,7 +18,6 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -113,13 +112,6 @@ public class CheckpointService {
                     anyCreatedNow ? "checkpoint_created" : "checkpoint_loaded", repositories);
         } catch (ValidationException ex) {
             throw checkpointCreationFailure(ex.getMessage(), ex);
-        }
-    }
-
-    public record PreparedCheckpoint(String sha, String ref, Instant createdAt, String auditEvent,
-                                     List<Map<String, Object>> repositories) {
-        public PreparedCheckpoint {
-            repositories = List.copyOf(repositories);
         }
     }
 
