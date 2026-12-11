@@ -45,6 +45,10 @@ services:
       AUTH_OIDC_AUDIENCE: ${AUTH_OIDC_AUDIENCE:-hgsdlc-backend}
       AUTH_OIDC_CLIENT_ID: ${AUTH_OIDC_CLIENT_ID:-hgsdlc-frontend}
       AUTH_OIDC_JIT_PROVISION_ENABLED: ${AUTH_OIDC_JIT_PROVISION_ENABLED:-true}
+      # Срок жизни кэша списка моделей coding-агентов и минимальный возраст кэша, после которого
+      # запрос отсутствующей модели перечитывает список. Дефолты те же, что в application.yml.
+      HGSDLC_MODEL_NAMES_CACHE_TTL: ${HGSDLC_MODEL_NAMES_CACHE_TTL:-24h}
+      HGSDLC_MODEL_NAMES_CACHE_REFRESH_ON_MISS_MIN_AGE: ${HGSDLC_MODEL_NAMES_CACHE_REFRESH_ON_MISS_MIN_AGE:-1h}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport}
       HOME: /home/app
       QWEN_BIN: ${QWEN_BIN:-qwen}
