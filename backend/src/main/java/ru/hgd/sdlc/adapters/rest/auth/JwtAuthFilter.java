@@ -10,11 +10,13 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.web.filter.OncePerRequestFilter;
 import ru.hgd.sdlc.application.auth.exception.AccountDisabledException;
+import ru.hgd.sdlc.application.auth.oidc.OidcLoginJournal;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -34,11 +36,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtDecoder jwtDecoder;
     private final OidcUserResolver userResolver;
     private final JsonAuthErrorHandler errorHandler;
+    private final OidcLoginJournal loginJournal;
 
-    public JwtAuthFilter(JwtDecoder jwtDecoder, OidcUserResolver userResolver, JsonAuthErrorHandler errorHandler) {
+    public JwtAuthFilter(JwtDecoder jwtDecoder, OidcUserResolver userResolver, JsonAuthErrorHandler errorHandler,
+                         OidcLoginJournal loginJournal) {
         this.jwtDecoder = jwtDecoder;
         this.userResolver = userResolver;
         this.errorHandler = errorHandler;
+        this.loginJournal = loginJournal;
     }
 
     @Override
@@ -63,8 +68,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // поэтому невалидный/неузнанный JWT — сразу 401 (в общем API-конверте),
         // без падения в anonymous и без ненужного lookup'а сессии.
         User user;
+        Jwt jwt;
         try {
-            user = userResolver.resolve(jwtDecoder.decode(token));
+            jwt = jwtDecoder.decode(token);
+            user = userResolver.resolve(jwt);
         } catch (JwtException e) {
             log.debug("JWT rejected: {} ({})", e.getMessage(), e.getClass().getSimpleName());
             writeUnauthorized(request, response);
@@ -87,6 +94,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
         AuthenticationTrace.mark(request, AuthenticationTrace.OIDC, null);
+        if (loginJournal != null) {
+            loginJournal.loggedIn(user, jwt);
+        }
         filterChain.doFilter(request, response);
     }
 

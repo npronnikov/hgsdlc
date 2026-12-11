@@ -14,6 +14,7 @@ import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.IdentityLinkEntity;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -29,6 +30,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -44,6 +49,8 @@ class OidcUserResolverTest {
     private UserRepository userRepository;
     @Mock
     private IdentityLinkRepository identityLinkRepository;
+    @Mock
+    private UserActivityRecorder recorder;
 
     private AuthProperties properties;
     private OidcUserResolver resolver;
@@ -52,7 +59,8 @@ class OidcUserResolverTest {
     void setUp() {
         properties = new AuthProperties();
         properties.getOidc().setRolesClaims(java.util.List.of("groups", "realm_access.roles"));
-        resolver = new OidcUserResolver(userRepository, identityLinkRepository, properties);
+        resolver = new OidcUserResolver(userRepository, identityLinkRepository, properties,
+                new OidcLoginJournal(recorder));
     }
 
     private Jwt jwt(Map<String, Object> claims) {
@@ -223,6 +231,61 @@ class OidcUserResolverTest {
 
         assertEquals(GlobalRole.FLOW_CONFIGURATOR, resolved.getGlobalRole());
         assertEquals("11962353", resolved.getUsername());
+    }
+
+    @Test
+    void firstAppearanceOfAnAccountIsJournaledButLinkingAKnownOneIsNot() {
+        when(userRepository.findByIdentityLink(ISSUER, "11962353")).thenReturn(Optional.empty());
+        when(userRepository.findByUsername("11962353")).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User user = inv.getArgument(0);
+            user.setId(UUID.randomUUID());
+            return user;
+        });
+        when(identityLinkRepository.findByUserIdAndIssuer(any(UUID.class), anyString()))
+                .thenReturn(Optional.empty());
+        when(identityLinkRepository.save(any(IdentityLinkEntity.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        org.mockito.ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> events =
+                org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+
+        resolver.resolve(jwt(Map.of("iss", ISSUER, "sub", "11962353", "preferred_username", "11962353")));
+
+        verify(recorder).record(events.capture());
+        assertThat(events.getValue().getAction()).isEqualTo("admin.user.jit_created");
+        assertThat(events.getValue().getUserId()).isEqualTo("11962353");
+        assertThat(events.getValue().getEntityType()).isEqualTo("user");
+        assertThat(events.getValue().getEntityId()).isNotBlank();
+
+        // существующий пользователь с тем же именем — тот же человек, новую учётную запись не заводят
+        when(userRepository.findByUsername("11962353")).thenReturn(Optional.of(dbUser(GlobalRole.ADMIN, true)));
+        resolver.resolve(jwt(Map.of("iss", ISSUER, "sub", "reissued-subject", "preferred_username", "11962353")));
+        verifyNoMoreInteractions(recorder);
+    }
+
+    @Test
+    void rejectedProviderLoginIsJournaledWithItsReason() {
+        User linked = dbUser(GlobalRole.ADMIN, false);
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+
+        assertThrows(AccountDisabledException.class, () -> resolver.resolve(jwt(Map.of(
+                "iss", ISSUER, "sub", "12205385"))));
+
+        properties.getOidc().getJitProvision().setEnabled(false);
+        when(userRepository.findByIdentityLink(ISSUER, "unknown")).thenReturn(Optional.empty());
+        assertNull(resolver.resolve(jwt(Map.of("iss", ISSUER, "sub", "unknown"))));
+
+        org.mockito.ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> events =
+                org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+        // отказ пишется независимо от транзакции входа — она откатывается исключением
+        verify(recorder, times(2)).recordIndependent(events.capture());
+        assertThat(events.getAllValues()).extracting(
+                        ru.hgd.sdlc.application.useractivity.model.UserActivityRecord::getErrorCode)
+                .containsExactly("user_disabled", "identity_not_linked");
+        assertThat(events.getAllValues()).allSatisfy(event -> {
+            assertThat(event.getType()).isEqualTo(ru.hgd.sdlc.domain.useractivity.UserActivityType.LOGIN_FAILED);
+            assertThat(event.getResult()).isEqualTo(ru.hgd.sdlc.domain.useractivity.ActivityResult.DENIED);
+        });
     }
 
     @Test

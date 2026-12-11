@@ -20,6 +20,7 @@ import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -51,6 +52,14 @@ class OidcEnabledSecurityTest {
 
     @MockBean
     private OidcUserResolver oidcUserResolver;
+
+    @MockBean
+    private org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
+
+    @MockBean
+    private ru.hgd.sdlc.application.auth.oidc.OidcLoginJournal loginJournal;
+
+    private static final String TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzZXNzaW9uLXVzZXIifQ.c2lnbmF0dXJl";
 
     private final MockMvc mockMvc;
 
@@ -103,6 +112,36 @@ class OidcEnabledSecurityTest {
                 .willReturn(new AuthQueryUseCase.AuthenticatedSession(disabled, null));
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer 4e1e8654-3805-4397-b88d-dc250a894dbf"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // Каждый запрос с валидным JWT фильтр передаёт журналу вместе с токеном: по токену журнал отличает
+    // первый запрос от повтора (см. OidcLoginJournalTest).
+    @Test
+    void firstRequestWithAJwtIsJournaledAsALoginOncePerToken() throws Exception {
+        org.springframework.security.oauth2.jwt.Jwt jwt = new org.springframework.security.oauth2.jwt.Jwt(
+                TOKEN, Instant.now().minusSeconds(60), Instant.now().plusSeconds(600),
+                Map.of("alg", "RS256"), Map.of("sub", "session-user"));
+        given(jwtDecoder.decode(TOKEN)).willReturn(jwt);
+        User user = sessionUser();
+        given(oidcUserResolver.resolve(jwt)).willReturn(user);
+
+        mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk());
+
+        // фильтр сообщает о каждом аутентифицированном запросе; повторы складывает сам журнал
+        org.mockito.Mockito.verify(loginJournal, org.mockito.Mockito.times(2)).loggedIn(user, jwt);
+    }
+
+    @Test
+    void rejectedJwtIsNotJournaledAsALogin() throws Exception {
+        given(jwtDecoder.decode(TOKEN)).willThrow(new org.springframework.security.oauth2.jwt.JwtException("expired"));
+
+        mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isUnauthorized());
+
+        org.mockito.Mockito.verifyNoInteractions(loginJournal);
     }
 
     private static ApiKeyEntity apiKey() {

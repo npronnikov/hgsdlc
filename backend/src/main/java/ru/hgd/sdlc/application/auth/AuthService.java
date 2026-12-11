@@ -4,10 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.auth.command.LoginCommand;
 import ru.hgd.sdlc.application.auth.command.LogoutCommand;
-import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.auth.exception.LoginFailedException;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
@@ -41,6 +44,7 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
     private final UserActivityRecorder activityRecorder;
+    private final TransactionOperations transactions;
     private final Map<UUID, Instant> reportedExpiredSessions =
             Collections.synchronizedMap(new LinkedHashMap<>(128, 0.75f, false) {
                 @Override
@@ -54,17 +58,29 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
             AuthSessionRepository sessionRepository,
             PasswordEncoder passwordEncoder,
             AuthProperties properties,
-            UserActivityRecorder activityRecorder
+            UserActivityRecorder activityRecorder,
+            PlatformTransactionManager transactionManager
     ) {
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
         this.activityRecorder = activityRecorder;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    @Transactional
+    @Override
     public LoginResult login(LoginCommand command) {
+        try {
+            return transactions.execute(status -> authenticatePassword(command));
+        } catch (LoginFailedException failure) {
+            // после конца транзакции входа: её соединение уже возвращено в пул
+            recordFailedLogin(failure);
+            throw failure;
+        }
+    }
+
+    private LoginResult authenticatePassword(LoginCommand command) {
         String username = command.username();
         String password = command.password();
         // benchmark-system — суррогатный актор диспетчера бенчмарка; реальная сессия под ним
@@ -166,26 +182,32 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
         });
     }
 
-    /**
-     * Неудачный вход пишется в отдельной транзакции: текущая всё равно откатывается
-     * из-за исключения. Пароль в событии нет — только имя учётной записи и причина.
-     */
-    private AuthException loginFailed(String username, String reason) {
+    private static LoginFailedException loginFailed(String username, String reason) {
         String message = switch (reason) {
             case "reserved_username" -> "Username 'benchmark-system' is reserved for the benchmark dispatcher";
             case "user_disabled" -> "User is disabled";
             default -> "Invalid credentials";
         };
+        return new LoginFailedException(message, username, reason);
+    }
+
+    /**
+     * Неудачный вход пишется синхронно и независимо от транзакции входа. Вызванный внутри неё,
+     * такой запрос ждёт второе соединение, пока первое держит транзакция входа: при числе
+     * параллельных неудачных входов не меньше размера пула ждут все. Пароль в событии нет —
+     * только имя учётной записи и причина.
+     */
+    private void recordFailedLogin(LoginFailedException failure) {
+        String username = failure.username();
         activityRecorder.recordIndependent(UserActivityRecord.builder()
                 .type(UserActivityType.LOGIN_FAILED)
                 .action("auth.login")
                 .userId(username)
                 .result(ActivityResult.DENIED)
-                .errorCode(reason)
-                .errorMessage(message)
+                .errorCode(failure.reason())
+                .errorMessage(failure.getMessage())
                 .details(Map.of("attempted_username", String.valueOf(username == null ? "" : username.strip())))
                 .build());
-        return new AuthException(message);
     }
 
     /** Один клиент с истёкшим токеном может долбить API — событие пишется не чаще раза в интервал. */

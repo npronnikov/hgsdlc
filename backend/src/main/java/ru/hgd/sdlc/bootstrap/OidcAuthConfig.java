@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -19,6 +20,7 @@ import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.adapters.rest.auth.JwtAuthFilter;
 import ru.hgd.sdlc.application.auth.AuthProperties;
+import ru.hgd.sdlc.application.auth.oidc.OidcLoginJournal;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 
 import java.time.Duration;
@@ -58,9 +60,10 @@ public class OidcAuthConfig {
     public JwtAuthFilter jwtAuthFilter(
             JwtDecoder jwtDecoder,
             OidcUserResolver userResolver,
-            JsonAuthErrorHandler errorHandler
+            JsonAuthErrorHandler errorHandler,
+            ObjectProvider<OidcLoginJournal> loginJournal
     ) {
-        return new JwtAuthFilter(jwtDecoder, userResolver, errorHandler);
+        return new JwtAuthFilter(jwtDecoder, userResolver, errorHandler, loginJournal.getIfAvailable());
     }
 
     private static OAuth2TokenValidator<Jwt> tokenValidator(AuthProperties.OidcProperties oidc) {
