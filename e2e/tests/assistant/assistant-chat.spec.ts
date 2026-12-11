@@ -4,6 +4,7 @@ import { World } from '../../fixtures/api-world';
 import { AssistantConsole } from '../../pages/AssistantConsole';
 import { RunConsolePage } from '../../pages/RunConsolePage';
 import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
+import { chooseAntSelectOption } from '../../lib/antd';
 import { GateCheck, verifyGateHistory } from '../../lib/gate-ask';
 import { randomUUID } from 'node:crypto';
 
@@ -56,7 +57,9 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     await new RunConsolePage(page).open(world.runId!);
     await assistant.open();
     await expect(page.getByTestId(TESTIDS.assistant.convoSelect)).toBeVisible();
-    await expect(page.getByTestId(TESTIDS.assistant.sessionSelect)).toBeVisible({ timeout: 15000 });
+    const sessionSelect = page.getByTestId(TESTIDS.assistant.sessionSelect);
+    await expect(sessionSelect).toBeVisible({ timeout: 15000 });
+    await chooseAntSelectOption(page, sessionSelect, 'ai-refine');
     reply = await assistant.askGate(gateId, question);
     expect(reply.trim().length, 'ответ ассистента непустой').toBeGreaterThan(0);
   });

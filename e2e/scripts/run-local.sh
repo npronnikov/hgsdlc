@@ -213,7 +213,7 @@ if [[ "$SKIP_BACKEND" -eq 0 ]]; then
     unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
     unset SPRING_LIQUIBASE_URL SPRING_LIQUIBASE_USER SPRING_LIQUIBASE_PASSWORD \
       SPRING_LIQUIBASE_DRIVER_CLASS_NAME SPRING_LIQUIBASE_CHANGE_LOG SPRING_LIQUIBASE_CONTEXTS
-    exec env "${BACKEND_ENV[@]}" ./gradlew bootRun --no-daemon --build-cache
+    exec env "${BACKEND_ENV[@]}" ./gradlew :bootRun --no-daemon --build-cache
   ) > "$RUN_DIR/backend.log" 2>&1 &
   PIDS+=("$!")
 fi
