@@ -25,7 +25,9 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.service.LegacyRunCreationWorkspace;
+import ru.hgd.sdlc.application.execution.service.LegacyRunPreparationAdapter;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
@@ -2648,14 +2650,16 @@ class RunLifecycleServiceTest {
         var startupAdmission = new RuntimeStartupAdmission();
         startupAdmission.applicationReady();
         var externalGateBindings = Mockito.mock(ExternalGateBindingService.class);
+        var preparationBeans = new DefaultListableBeanFactory();
+        preparationBeans.registerSingleton("legacyRunPreparation", new LegacyRunPreparationAdapter(
+                settingsService, catalogContentResolver,
+                new LegacyRunCreationWorkspace(runWorkspacePaths, workspaceFs, runUserFileService, workspacePort)));
         preparation = new RunCreationPreparationService(
                 runRepository,
                 flowVersionRepository,
                 runCreationTxService,
                 auditTxService,
                 flowYamlParser,
-                settingsService,
-                catalogContentResolver,
                 clockPort,
                 identityPort,
                 jsonPayloads,
@@ -2671,9 +2675,9 @@ class RunLifecycleServiceTest {
                 mcpSnapshots,
                 null,
                 runUserFilePreparation,
-                new LegacyRunCreationWorkspace(runWorkspacePaths, workspaceFs, runUserFileService, workspacePort),
+                preparationBeans.getBeanProvider(LegacyRunPreparation.class),
                 startupAdmission,
-                new DefaultListableBeanFactory().getBeanProvider(OwnedRunAdmission.class)
+                preparationBeans.getBeanProvider(OwnedRunAdmission.class)
         );
         return new RunLifecycleService(
                 runRepository,

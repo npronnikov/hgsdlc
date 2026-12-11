@@ -4,7 +4,6 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -15,21 +14,23 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.RunCreationTxService;
+import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation.StoredUserFile;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.service.RunUserFileService.StoredUserFile;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.FlowSnapshotPathNormalizer;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
@@ -40,7 +41,6 @@ import ru.hgd.sdlc.application.execution.support.RunRepositorySelectionService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -79,7 +79,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-@Service
 @RequiredArgsConstructor
 public class RunCreationPreparationService implements RunCreationPreparation {
     private static final Logger log = LoggerFactory.getLogger(RunCreationPreparationService.class);
@@ -89,8 +88,6 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     private final RunCreationTxService runCreationTxService;
     private final AuditTxService auditTxService;
     private final FlowYamlParser flowYamlParser;
-    private final SettingsService settingsService;
-    private final CatalogContentResolver catalogContentResolver;
     private final ClockPort clockPort;
     private final IdentityPort identityPort;
     private final JsonPayloads jsonPayloads;
@@ -106,7 +103,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     private final McpRunSnapshotService mcpRunSnapshotService;
     private final RunModelResolutionService runModelResolutionService;
     private final RunUserFilePreparation runUserFilePreparation;
-    private final LegacyRunCreationWorkspace legacyWorkspace;
+    private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final RuntimeStartupAdmission startupAdmission;
     private final ObjectProvider<OwnedRunAdmission> ownedAdmission;
 
@@ -147,6 +144,10 @@ public class RunCreationPreparationService implements RunCreationPreparation {
             throw new ValidationException("An owned benchmark candidate requires benchmark launch without user files");
         }
         var preflight = admission == null ? null : admission.preflight();
+        var legacy = admission == null ? legacyPreparation.getIfAvailable() : null;
+        if (admission == null && legacy == null) {
+            throw new RunWorkerUnavailableException("Run worker admission is unavailable");
+        }
         FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
         boolean debugMode = Boolean.TRUE.equals(command.debugMode());
@@ -165,9 +166,9 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         if (flowVersion.getLifecycleStatus() != null && flowVersion.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        String flowYaml = admission == null
-                ? catalogContentResolver.resolveFlowYaml(flowVersion)
-                : catalogContentResolver.resolveRuntimeFlowYaml(flowVersion);
+        String flowYaml = legacy != null
+                ? legacy.resolveFlowYaml(flowVersion)
+                : StoredCatalogContent.resolveFlowYaml(flowVersion);
         String debugFlowBaselineJson = debugMode
                 ? jsonPayloads.toJson(flowYamlParser.parseNormalizedTree(flowYaml))
                 : null;
@@ -264,7 +265,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         if (TextUtil.trimToNull(normalizedBranch) == null) {
             throw new ValidationException("primary repository target branch is required");
         }
-        if (admission == null && !debugMode && !settingsService.isAllowParallelRuns()) {
+        if (legacy != null && !debugMode && !legacy.allowsParallelRuns()) {
             Optional<ExecutionRunRepository.BlockingRun> blockingRun = runRepository.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                     project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses(launchSource)
             );
@@ -312,9 +313,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                         .map(repository -> Map.of("repo_url", repository.getRepoUrl(), "work_branch", workBranch))
                         .toList());
 
-        var runWorkspaceRoot = admission == null
-                ? legacyWorkspace.resolveRoot(settingsService.getWorkspaceRoot(), runId)
-                : null;
+        var runWorkspaceRoot = legacy == null ? null : legacy.resolveWorkspaceRoot(runId);
         Supplier<Consumer<RunEntity>> lockWorkerCandidates = null;
         if (admission != null) {
             var insert = benchmarkOwner == null
@@ -326,9 +325,9 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;
         try {
-            if (admission == null) {
+            if (legacy != null) {
                 var preparedFiles = runUserFilePreparation.prepareUserFiles(command.userFiles());
-                storedUserFiles = legacyWorkspace.materializeUserFiles(runWorkspaceRoot, preparedFiles);
+                storedUserFiles = legacy.materializeUserFiles(runWorkspaceRoot, preparedFiles);
             }
 
             String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
@@ -449,21 +448,21 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                 }
                 return run;
             }, () -> {
-                if (admission != null) {
+                if (legacy == null) {
                     return;
                 }
                 // A commit/afterCommit failure may have left a durable Run. Never remove its files.
                 try {
                     if (runCreationTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
-                        legacyWorkspace.deleteAfterFailedCreation(runWorkspaceRoot);
+                        legacy.deleteAfterFailedCreation(runWorkspaceRoot);
                     }
                 } catch (RuntimeException ex) {
                     log.warn("Cannot establish creation outcome for run_id={}; keeping workspace", runId, ex);
                 }
             }, lockWorkerCandidates);
         } catch (RuntimeException e) {
-            if (admission == null) {
-                legacyWorkspace.deleteAfterFailedCreation(runWorkspaceRoot);
+            if (legacy != null) {
+                legacy.deleteAfterFailedCreation(runWorkspaceRoot);
             }
             throw e;
         }

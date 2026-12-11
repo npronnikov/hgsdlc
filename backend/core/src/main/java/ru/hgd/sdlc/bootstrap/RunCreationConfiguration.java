@@ -4,12 +4,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
+import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.RunCreationService;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 
 @Configuration(proxyBeanMethods = false)
-@Import({CoreIdempotencyConfiguration.class, RunCreationTransactionConfiguration.class, RunLaunchDataConfiguration.class})
+@Import({CoreIdempotencyConfiguration.class, RunCreationTransactionConfiguration.class,
+        RunLaunchDataConfiguration.class, RunCreationPreparationService.class, RuntimeStartupAdmission.class})
 public class RunCreationConfiguration {
     @Bean
     RunCreationService runCreationService(RunCreationPreparation preparation, OperationGateway operations,
