@@ -81,6 +81,8 @@ class RuntimeArchitectureTest {
                         || "RunWorkspaceQueryUseCase".equals(simpleName)
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateCommandUseCase")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateCommandStatusUseCase")
                         || "ExecutionGateReviewUseCase".equals(simpleName)
                         || "ExecutionClarificationUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")
