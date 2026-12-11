@@ -12,6 +12,6 @@ public record GateFinalizationIntent(UUID gateId, GateStatus originPhase, GateRe
         GateDecisionExecution execution,
         long runVersion, long nodeExecutionVersion, RevisitWorkspaceService.RevisitCheckpoint checkpoint, Instant reservedAt,
         GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
-    public static final String PAYLOAD_KEY = "finalization_intent";
+    public static final String PAYLOAD_KEY = HumanApprovalContract.FINALIZATION_INTENT_KEY;
     public GateFinalizationIntent { includedCommentIds = List.copyOf(includedCommentIds); }
 }

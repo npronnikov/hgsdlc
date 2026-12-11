@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
-import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
@@ -69,19 +68,6 @@ public class WorkerRunWorkspaceController {
                     request.source() == null ? NodeLogSource.STDOUT : request.source(), actor, null);
             default -> throw new ValidationException("Unknown workspace operation");
         });
-    }
-
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "save-file")
-    ResponseEntity<SaveRunFileResult> saveFile(@PathVariable UUID runId, @RequestBody WorkerRunFileEditRequest request,
-            @AuthenticationPrincipal User actor) {
-        if (access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
-            return staleOwner();
-        }
-        if (request.content() == null) {
-            throw new ValidationException("content is required");
-        }
-        return withWriter(runId, () -> ResponseEntity.ok(
-                commands.saveRunFile(runId, request.path(), request.content(), request.baseHash(), actor)));
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "confirm-gate-context")

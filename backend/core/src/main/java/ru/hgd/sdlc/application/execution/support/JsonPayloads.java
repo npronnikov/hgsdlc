@@ -3,13 +3,11 @@ package ru.hgd.sdlc.application.execution.support;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-@Component
 public class JsonPayloads {
 
     private final ObjectMapper objectMapper;

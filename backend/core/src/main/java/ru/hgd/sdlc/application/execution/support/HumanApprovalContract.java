@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.support;
 
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
@@ -11,10 +10,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /** Immutable launch and gate boundary. Missing markers never acquire the new contract. */
-@Component
 public final class HumanApprovalContract {
     public static final String KEY = "human_approval_contract";
     public static final String VERSION = "role_review_v1";
+    public static final String FINALIZATION_INTENT_KEY = "finalization_intent";
     private final JsonPayloads json;
 
     public HumanApprovalContract(JsonPayloads json) { this.json = json; }
@@ -36,7 +35,7 @@ public final class HumanApprovalContract {
     }
 
     public void requireNoFinalizationIntent(GateInstanceEntity gate) {
-        if (json.parseMap(gate.getPayloadJson()).containsKey(GateFinalizationIntent.PAYLOAD_KEY)) {
+        if (json.parseMap(gate.getPayloadJson()).containsKey(FINALIZATION_INTENT_KEY)) {
             throw new ru.hgd.sdlc.domain.shared.ConflictException("Gate finalization is pending or complete");
         }
     }

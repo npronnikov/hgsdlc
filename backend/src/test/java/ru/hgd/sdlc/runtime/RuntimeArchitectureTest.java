@@ -70,6 +70,7 @@ class RuntimeArchitectureTest {
                         && ("ExecutionCommandUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName)
                         || "RunWorkspaceQueryUseCase".equals(simpleName)
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase")
                         || "ExecutionGateReviewUseCase".equals(simpleName)
                         || "ExecutionClarificationUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")

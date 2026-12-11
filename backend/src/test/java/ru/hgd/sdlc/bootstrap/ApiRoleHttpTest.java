@@ -16,7 +16,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 
 import java.util.concurrent.atomic.AtomicReference;
@@ -63,6 +65,14 @@ class ApiRoleHttpTest {
         assertThat(mappings.getHandlerMethods().values())
                 .filteredOn(handler -> handler.getBeanType().equals(RunWorkspaceReadController.class))
                 .hasSize(5);
+    }
+
+    @Test
+    void apiRegistersThePublicWorkspaceWriteController() {
+        var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+        assertThat(mappings.getHandlerMethods().values())
+                .anyMatch(handler -> handler.getBeanType().equals(RunWorkspaceWriteController.class));
+        assertThat(context.getBeansOfType(RunCodeEditService.class)).isEmpty();
     }
 
     @Test

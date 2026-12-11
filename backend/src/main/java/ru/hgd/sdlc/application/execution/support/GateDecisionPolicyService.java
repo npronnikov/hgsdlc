@@ -49,33 +49,11 @@ public class GateDecisionPolicyService {
     }
 
     public NodeModel requireNode(FlowModel flowModel, String nodeId) {
-        if (flowModel.getNodes() == null) {
-            throw new ValidationException("Flow nodes are empty");
-        }
-        for (NodeModel node : flowModel.getNodes()) {
-            if (nodeId != null && nodeId.equals(node.getId())) {
-                return node;
-            }
-        }
-        throw new ValidationException("Node not found in flow: " + nodeId);
+        return RunFlowSnapshot.requireNode(flowModel, nodeId);
     }
 
     public String normalizeNodeKind(NodeModel node) {
-        String kind = TextUtil.trimToNull(node.getNodeKind());
-        if (kind == null) {
-            kind = TextUtil.trimToNull(node.getType());
-        }
-        if (kind == null && node.getGateKind() != null) {
-            kind = node.getGateKind();
-        }
-        if (kind == null) {
-            return "";
-        }
-        String normalized = TextUtil.normalize(kind);
-        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
-            return NodeKind.COMMAND;
-        }
-        return normalized;
+        return RunFlowSnapshot.normalizeNodeKind(node);
     }
 
     public void enforceGateReadRole(NodeModel node, User user) {

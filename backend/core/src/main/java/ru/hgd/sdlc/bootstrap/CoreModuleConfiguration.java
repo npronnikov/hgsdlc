@@ -9,7 +9,13 @@ import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.execution.service.RunFileEditService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
+import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
+import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
@@ -23,6 +29,12 @@ import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
         AuthorizationService.class,
         BenchGatePolicyService.class,
         RunWorkspaceQueryService.class,
+        RunFileEditService.class,
+        GateAssigneePolicy.class,
+        HumanApprovalContract.class,
+        JsonPayloads.class,
+        DebugContinuationGuard.class,
+        RunWorkflowLockService.class,
         GlobalExceptionHandler.class,
         ApiResponseBodyAdvice.class
 })

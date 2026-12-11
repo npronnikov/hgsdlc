@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
+import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.domain.execution.*;
@@ -30,6 +31,7 @@ public class DebugContinuationTxService {
     private final ExecutionNodeExecutionRepository executions;
     private final ExecutionAuditEventRepository audits;
     private final DebugContinuationRepository continuations;
+    private final DebugContinuationGuard continuationGuard;
     private final CurrentRunLineService currentLine;
     private final JsonPayloads json;
     private RunWorkerQueueRepository queue;
@@ -41,11 +43,13 @@ public class DebugContinuationTxService {
 
     public DebugContinuationTxService(ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository executions, ExecutionAuditEventRepository audits,
-            DebugContinuationRepository continuations, CurrentRunLineService currentLine, JsonPayloads json) {
+            DebugContinuationRepository continuations, CurrentRunLineService currentLine, JsonPayloads json,
+            DebugContinuationGuard continuationGuard) {
         this.runs = runs;
         this.executions = executions;
         this.audits = audits;
         this.continuations = continuations;
+        this.continuationGuard = continuationGuard;
         this.currentLine = currentLine;
         this.json = json;
     }
@@ -332,12 +336,8 @@ public class DebugContinuationTxService {
         }
     }
 
-    /** Git restore is complete once dispatch is pending; ordinary run work may continue. */
     public void requireNoPendingGitRestore(UUID runId) {
-        if (continuations.findByRunIdAndStatusNot(runId, DebugContinuationStatus.COMMITTED).stream()
-                .anyMatch(operation -> operation.getStatus() != DebugContinuationStatus.NEEDS_DISPATCH)) {
-            throw new ConflictException("DEBUG_CONTINUATION_PENDING");
-        }
+        continuationGuard.requireNoPendingGitRestore(runId);
     }
 
     private boolean eligible(RunEntity run) {

@@ -8,6 +8,7 @@ import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.adapters.plugin.executor.LocalRunWorkerAdapter;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
@@ -220,7 +221,7 @@ class QueuedRunDispatchTest {
     private RuntimeCommandService runtimeWith(TaskExecutor executor) {
         RuntimeCommandService service = new RuntimeCommandService(mock(RunLifecycleService.class), steps,
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
-                mock(RunCleanupService.class), executor, mock(AuthorizationService.class), mock(RunCodeEditService.class));
+                mock(RunCleanupService.class), executor, mock(AuthorizationService.class), mock(RunFileEditUseCase.class));
         service.setEpochCoordination(workers, locks);
         service.setQueuedRunCoordination(runs, state);
         return service;

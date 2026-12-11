@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.support;
 
-import org.springframework.stereotype.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,7 +17,6 @@ import java.util.function.Supplier;
  * This is deliberately a single-JVM coordination primitive; a multi-instance deployment
  * requires a database lease or distributed lock around the same workflow boundary.
  */
-@Component
 public class RunWorkflowLockService {
     private static final Logger log = LoggerFactory.getLogger(RunWorkflowLockService.class);
     private final ConcurrentMap<UUID, LockHolder> locks = new ConcurrentHashMap<>();

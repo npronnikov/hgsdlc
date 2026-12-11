@@ -18,6 +18,8 @@ import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.AuditEventJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.AuditEventRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
@@ -39,6 +41,7 @@ import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -96,6 +99,11 @@ public class CorePersistenceConfiguration {
     @Bean
     public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository, EntityManager entityManager) {
         return new RunRepositoryImpl(runRepository, entityManager);
+    }
+
+    @Bean
+    public DebugContinuationRepository debugContinuationRepository(DebugContinuationJpaRepository repository) {
+        return new DebugContinuationRepositoryImpl(repository);
     }
 
     @Bean

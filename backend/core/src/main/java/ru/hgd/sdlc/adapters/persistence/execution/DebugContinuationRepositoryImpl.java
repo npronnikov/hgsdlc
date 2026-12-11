@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.stereotype.Repository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
@@ -9,7 +8,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-@Repository
 public class DebugContinuationRepositoryImpl implements DebugContinuationRepository {
     private final DebugContinuationJpaRepository repository;
 

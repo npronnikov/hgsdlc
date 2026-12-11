@@ -5,17 +5,17 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 import java.util.List;
-import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeWriter;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
+import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -24,8 +24,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 /** Запись файла в workspace рана (редактирование кода на вкладке Code). */
-@Service
-public class RunCodeEditService {
+public class RunCodeEditService implements LocalRunCodeWriter {
 
     private final HumanApprovalContract approvalContract;
     private final ExecutionRunRepository runRepository;
@@ -34,7 +33,7 @@ public class RunCodeEditService {
     private final RunGitReviewCore gitReviewCore;
     private final RunWorkflowLockService workflowLocks;
     private final ExecutionGateInstanceRepository gates;
-    private DebugContinuationTxService continuationTx;
+    private final DebugContinuationGuard continuationGuard;
 
     public RunCodeEditService(
             ExecutionRunRepository runRepository,
@@ -42,7 +41,8 @@ public class RunCodeEditService {
             WorkspacePort workspacePort,
             RunGitReviewCore gitReviewCore,
             RunWorkflowLockService workflowLocks,
-            ExecutionGateInstanceRepository gates, HumanApprovalContract approvalContract
+            ExecutionGateInstanceRepository gates, HumanApprovalContract approvalContract,
+            DebugContinuationGuard continuationGuard
     ) {
         this.approvalContract = approvalContract;
         this.runRepository = runRepository;
@@ -51,20 +51,17 @@ public class RunCodeEditService {
         this.gitReviewCore = gitReviewCore;
         this.workflowLocks = workflowLocks;
         this.gates = gates;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setDebugContinuationGuard(DebugContinuationTxService continuationTx) {
-        this.continuationTx = continuationTx;
+        this.continuationGuard = continuationGuard;
     }
 
     // Serialize application workspace writes with finalization; repository reads use short transactions.
+    @Override
     public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash) {
         return workflowLocks.withLock(runId, () -> saveFileLocked(runId, path, content, baseHash));
     }
 
     private SaveRunFileResult saveFileLocked(UUID runId, String path, String content, String baseHash) {
-        if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
+        continuationGuard.requireNoPendingGitRestore(runId);
         RunEntity run = runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (run.getStatus().isTerminal()) {

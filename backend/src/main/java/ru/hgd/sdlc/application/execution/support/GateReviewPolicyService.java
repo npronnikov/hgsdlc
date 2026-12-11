@@ -6,10 +6,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.TeamRole;
-import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -17,12 +14,9 @@ import ru.hgd.sdlc.domain.execution.GateReviewSlotEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
-import ru.hgd.sdlc.domain.team.Team;
-import ru.hgd.sdlc.domain.team.TeamStatus;
 
 /** Current access, configured/default assignee roles, exact reviewer roles and phase checks. */
 @Component
@@ -30,16 +24,14 @@ public class GateReviewPolicyService {
     private final HumanApprovalContract approvalContract;
     private final AuthorizeUseCase authorization;
     private final GateDecisionPolicyService decisions;
-    private final ProjectRepository projects;
-    private final TeamRepository teams;
+    private final GateAssigneePolicy assignees;
     private final ExecutionRunRepository runs;
     private final ExecutionNodeExecutionRepository executions;
     private final ru.hgd.sdlc.application.benchmark.BenchGatePolicyService benchmarkPolicy;
 
     public GateReviewPolicyService(
             AuthorizeUseCase authorization,
-            ProjectRepository projects,
-            TeamRepository teams,
+            GateAssigneePolicy assignees,
             ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository executions,
             ru.hgd.sdlc.application.benchmark.BenchGatePolicyService benchmarkPolicy,
@@ -48,8 +40,7 @@ public class GateReviewPolicyService {
     ) {
         this.approvalContract = approvalContract;
         this.authorization = authorization;
-        this.projects = projects;
-        this.teams = teams;
+        this.assignees = assignees;
         this.runs = runs;
         this.executions = executions;
         this.benchmarkPolicy = benchmarkPolicy;
@@ -57,10 +48,7 @@ public class GateReviewPolicyService {
     }
 
     public RunEntity requireReadAccess(UUID runId, User actor) {
-        if (actor == null || !actor.isEnabled()) {
-            throw new ForbiddenException("An active account is required to access gate review");
-        }
-        return authorization.requireRunView(runId, actor);
+        return assignees.requireReadAccess(runId, actor);
     }
 
     public ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult inputPermissions(
@@ -113,39 +101,17 @@ public class GateReviewPolicyService {
     }
 
     public void requireAssignee(UUID runId, TeamRole assignee, User actor) {
-        RunEntity run = requireReadAccess(runId, actor);
-        requireAssignee(run, assignee, actor);
+        assignees.requireAssignee(runId, assignee, actor);
     }
 
     public void requireAssignee(GateInstanceEntity gate, User actor) {
-        RunEntity run = requireReadAccess(gate.getRunId(), actor);
-        var node = assigneeNode(gate, run);
-        requireAssignee(run, node.getAssignee() == null ? null : HumanApprovalContract.assignee(node), actor);
-    }
-
-    private void requireAssignee(RunEntity run, TeamRole assignee, User actor) {
-        requireHumanWriteAccess(run, actor);
-        requireActiveProjectTeam(run);
-        if (!authorization.isPlatformOperator(actor)
-                && RoleAssignments.approvalAssigneeRoles(assignee).stream().noneMatch(actor::hasTeamRole)) {
-            throw new ForbiddenException("Actor role is not allowed as gate assignee");
-        }
-    }
-
-    private ru.hgd.sdlc.application.catalog.workflow.result.NodeModel assigneeNode(
-            GateInstanceEntity gate, RunEntity run) {
-        var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
-        if (!"human_approval".equals(decisions.normalizeNodeKind(node))
-                || !HumanApprovalContract.assignee(node).name().equals(gate.getAssigneeRole())) {
-            throw new ru.hgd.sdlc.domain.shared.ValidationException("Approval gate does not match its launch snapshot");
-        }
-        return node;
+        assignees.requireAssignee(gate, actor);
     }
 
     public void requireReviewer(UUID runId, TeamRole reviewerRole, UUID ownerId, User actor) {
         RunEntity run = requireReadAccess(runId, actor);
         requireHumanWriteAccess(run, actor);
-        UUID projectTeamId = requireActiveProjectTeam(run);
+        UUID projectTeamId = assignees.requireActiveProjectTeam(run);
         if (!actor.isTeamUser() || !actor.belongsToTeam(projectTeamId) || actor.getId() == null) {
             throw new ForbiddenException("Reviewer must be a current member of the project team");
         }
@@ -200,12 +166,12 @@ public class GateReviewPolicyService {
     public void requireDiscussionAccess(GateInstanceEntity gate, RunEntity run,
             java.util.List<GateReviewSlotEntity> slots, User actor) {
         requireMutationAccess(run.getId(), actor);
-        UUID teamId = requireActiveProjectTeam(run);
+        UUID teamId = assignees.requireActiveProjectTeam(run);
         if (authorization.isPlatformOperator(actor)) return;
         if (!actor.isTeamUser() || !actor.belongsToTeam(teamId) || actor.getId() == null) {
             throw new ForbiddenException("Discussion requires current project team membership");
         }
-        var node = assigneeNode(gate, run);
+        var node = assignees.assigneeNode(gate, run);
         if (HumanApprovalContract.assigneeRoles(node).stream().anyMatch(actor::hasTeamRole)
                 || slots.stream().anyMatch(slot -> actor.getId().equals(slot.getReviewerUserId()))) return;
         if (HumanApprovalContract.reviewers(node).stream()
@@ -265,20 +231,5 @@ public class GateReviewPolicyService {
                 || run.getClearedAt() != null) {
             throw new ConflictException("Approval gate is not the current available run gate");
         }
-    }
-
-    private UUID requireActiveProjectTeam(RunEntity run) {
-        Project project = projects.findById(run.getProjectId())
-                .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
-        UUID teamId = project.getTeamId();
-        if (teamId == null) {
-            throw new ForbiddenException("Gate review requires an active project team");
-        }
-        Team team = teams.findById(teamId)
-                .orElseThrow(() -> new NotFoundException("Team not found: " + teamId));
-        if (team.getStatus() != TeamStatus.ACTIVE) {
-            throw new ForbiddenException("Gate review requires an active project team");
-        }
-        return teamId;
     }
 }

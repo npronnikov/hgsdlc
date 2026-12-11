@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,11 +45,14 @@ class GateReviewPolicyServiceTest {
     void setUp() {
         run = RunEntity.builder().id(runId).projectId(projectId).build();
         team = Team.builder().id(teamId).status(TeamStatus.ACTIVE).build();
-        policy = new GateReviewPolicyService(new AuthorizationService(projects, runs, audits, gates, schedules, teams), projects, teams, runs,
-                mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class),
-                new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(jdbc),
-                new GateDecisionPolicyService(new com.fasterxml.jackson.databind.ObjectMapper(),
-                        mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
+        var authorization = new AuthorizationService(projects, runs, audits, gates, schedules, teams);
+        var benchmark = new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(jdbc);
+        var executions = mock(ExecutionNodeExecutionRepository.class);
+        var mapper = new ObjectMapper();
+        policy = new GateReviewPolicyService(authorization,
+                new GateAssigneePolicy(authorization, benchmark, projects, teams, mapper), runs, executions,
+                benchmark, new GateDecisionPolicyService(mapper, executions),
+                new HumanApprovalContract(new JsonPayloads(mapper)));
     }
 
     @Test
@@ -57,7 +61,8 @@ class GateReviewPolicyServiceTest {
         var decisions = mock(GateDecisionPolicyService.class);
         var benchmark = mock(ru.hgd.sdlc.application.benchmark.BenchGatePolicyService.class);
         var contract = mock(HumanApprovalContract.class);
-        var inputPolicy = new GateReviewPolicyService(authorization, projects, teams, runs,
+        var inputPolicy = new GateReviewPolicyService(authorization,
+                new GateAssigneePolicy(authorization, benchmark, projects, teams, new ObjectMapper()), runs,
                 mock(ExecutionNodeExecutionRepository.class), benchmark, decisions, contract);
         var gate = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder().id(UUID.randomUUID())
                 .runId(runId).nodeId("input").gateKind(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_INPUT)
@@ -80,7 +85,8 @@ class GateReviewPolicyServiceTest {
         var authorization = mock(ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase.class);
         var decisions = mock(GateDecisionPolicyService.class);
         var benchmark = mock(ru.hgd.sdlc.application.benchmark.BenchGatePolicyService.class);
-        var inputPolicy = new GateReviewPolicyService(authorization, projects, teams, runs,
+        var inputPolicy = new GateReviewPolicyService(authorization,
+                new GateAssigneePolicy(authorization, benchmark, projects, teams, new ObjectMapper()), runs,
                 mock(ExecutionNodeExecutionRepository.class), benchmark, decisions, mock(HumanApprovalContract.class));
         var gate = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder().id(UUID.randomUUID())
                 .runId(runId).nodeId("input").gateKind(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_INPUT)

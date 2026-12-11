@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
+import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
@@ -89,16 +89,13 @@ public class RuntimeCommandService implements
     }
 
     private final AuthorizationService authorizationService;
-    private final RunCodeEditService runCodeEditService;
-    private RunOwnerWorkspaceWriter ownerWorkspaceWriter;
+    private final RunFileEditUseCase fileEdits;
     private RunOwnerLifecycle ownerLifecycle;
     private RunOwnerTakeover ownerTakeover;
     private TakeoverReplyRecovery takeoverReplyRecovery;
     private RunModelPreflightUseCase runModelPreflightUseCase;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
-    private ru.hgd.sdlc.application.execution.support.GateReviewPolicyService reviewPolicy;
-    private ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates;
     private DebugWorkerEpochService workerEpochs;
     private RunWorkflowLockService workflowLocks;
     private ExecutionRunRepository runs;
@@ -115,7 +112,7 @@ public class RuntimeCommandService implements
             RunCleanupService runCleanupService,
             TaskExecutor taskExecutor,
             AuthorizationService authorizationService,
-            RunCodeEditService runCodeEditService
+            RunFileEditUseCase fileEdits
     ) {
         this.runLifecycleService = runLifecycleService;
         this.runStepService = runStepService;
@@ -125,7 +122,7 @@ public class RuntimeCommandService implements
         this.runCleanupService = runCleanupService;
         this.taskExecutor = taskExecutor;
         this.authorizationService = authorizationService;
-        this.runCodeEditService = runCodeEditService;
+        this.fileEdits = fileEdits;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -140,13 +137,6 @@ public class RuntimeCommandService implements
 
     @org.springframework.beans.factory.annotation.Autowired
     void setGateFinalizationService(GateReviewFinalizationService service) { this.gateFinalizationService = service; }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setApprovalMutationPolicy(ru.hgd.sdlc.application.execution.support.GateReviewPolicyService policy,
-            ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates) {
-        this.reviewPolicy = policy;
-        this.gates = gates;
-    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setEpochCoordination(DebugWorkerEpochService workerEpochs, RunWorkflowLockService workflowLocks) {
@@ -702,33 +692,12 @@ public class RuntimeCommandService implements
 
     @Override
     public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user) {
-        requireFileEditAccess(runId, user);
-        return runCodeEditService.saveFile(runId, path, content, baseHash);
+        return fileEdits.saveRunFile(runId, path, content, baseHash, user);
     }
 
     @Override
     public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user,
             String authorization) {
-        if (ownerWorkspaceWriter == null) {
-            return saveRunFile(runId, path, content, baseHash, user);
-        }
-        requireFileEditAccess(runId, user);
-        return ownerWorkspaceWriter.saveFile(runId, path, content, baseHash, authorization);
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwnerWorkspaceWriter(RunOwnerWorkspaceWriter writer) {
-        this.ownerWorkspaceWriter = writer;
-    }
-
-    private void requireFileEditAccess(UUID runId, User user) {
-        authorizationService.requireRunOperate(runId, user);
-        gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(
-                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION,
-                ru.hgd.sdlc.domain.execution.GateStatus.REVIEW_IN_PROGRESS,
-                ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION,
-                ru.hgd.sdlc.domain.execution.GateStatus.TAKEOVER_IN_PROGRESS))
-                .filter(gate -> gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL)
-                .ifPresent(gate -> reviewPolicy.requireAssignee(gate, user));
+        return fileEdits.saveRunFile(runId, path, content, baseHash, user, authorization);
     }
 }

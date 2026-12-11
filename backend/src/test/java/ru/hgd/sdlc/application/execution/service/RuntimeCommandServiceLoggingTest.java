@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SyncTaskExecutor;
+import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 
 import java.util.UUID;
 
@@ -32,7 +33,7 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunCleanupService.class),
                 new SyncTaskExecutor(),
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
-                mock(RunCodeEditService.class)
+                mock(RunFileEditUseCase.class)
         );
         ListAppender<ILoggingEvent> appender = attachAppender(RuntimeCommandService.class);
 
@@ -59,7 +60,7 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunCleanupService.class),
                 new SyncTaskExecutor(),
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
-                mock(RunCodeEditService.class)
+                mock(RunFileEditUseCase.class)
         );
         ListAppender<ILoggingEvent> appender = attachAppender(RuntimeCommandService.class);
 
@@ -85,7 +86,7 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunCleanupService.class),
                 task -> { throw new java.util.concurrent.RejectedExecutionException(secret); },
                 mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
-                mock(RunCodeEditService.class)
+                mock(RunFileEditUseCase.class)
         );
         ListAppender<ILoggingEvent> appender = attachAppender(RuntimeCommandService.class);
 

@@ -12,12 +12,14 @@ import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.RoleCatalogService;
@@ -41,8 +43,9 @@ import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
                         ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
                         AuthRestMapper.class, RoleCatalogService.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
-                        RunWorkspaceReadController.class,
+                        RunWorkspaceReadController.class, RunWorkspaceWriteController.class,
                         WorkerRunWorkspaceConfiguration.class, WorkerRunWorkspaceReadController.class,
+                        WorkerRunWorkspaceWriteController.class,
                         WorkerRunAccess.class, RunCodeViewService.class
                 })
 })

@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
+import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -32,7 +33,8 @@ class RunCodeEditServiceTest {
     private final RunCodeEditService service = new RunCodeEditService(
             runRepository, runWorkspacePaths, workspacePort, gitReviewCore,
             new ru.hgd.sdlc.application.execution.support.RunWorkflowLockService(),
-            Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository.class), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
+            Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository.class), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
+            Mockito.mock(DebugContinuationGuard.class));
 
     @Test
     void saveFileRejectsHiddenRunScopePathsInTakeoverMode() throws Exception {

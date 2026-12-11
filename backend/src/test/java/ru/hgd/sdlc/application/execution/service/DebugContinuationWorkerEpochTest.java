@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
@@ -35,7 +36,7 @@ class DebugContinuationWorkerEpochTest {
         RuntimeCommandService runtime = new RuntimeCommandService(mock(RunLifecycleService.class), steps,
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
                 mock(RunCleanupService.class), executor, mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
-                mock(RunCodeEditService.class));
+                mock(RunFileEditUseCase.class));
         runtime.setEpochCoordination(epochs, new RunWorkflowLockService());
 
         assertFalse(runtime.tryDispatchContinuationStep(runId, 1));
@@ -65,7 +66,7 @@ class DebugContinuationWorkerEpochTest {
         RuntimeCommandService runtime = new RuntimeCommandService(mock(RunLifecycleService.class), steps,
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
                 mock(RunCleanupService.class), executor, mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
-                mock(RunCodeEditService.class));
+                mock(RunFileEditUseCase.class));
         runtime.setEpochCoordination(epochs, new RunWorkflowLockService());
 
         runtime.dispatchProcessRunStep(runId);
@@ -89,7 +90,7 @@ class DebugContinuationWorkerEpochTest {
         RuntimeCommandService runtime = new RuntimeCommandService(lifecycle, mock(RunStepService.class),
                 mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
                 mock(RunCleanupService.class), queue::add,
-                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class), mock(RunCodeEditService.class));
+                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class), mock(RunFileEditUseCase.class));
         runtime.setEpochCoordination(epochs, new RunWorkflowLockService());
 
         runtime.dispatchStartRun(runId);
@@ -112,7 +113,7 @@ class DebugContinuationWorkerEpochTest {
         RuntimeCommandService runtime = new RuntimeCommandService(mock(RunLifecycleService.class),
                 mock(RunStepService.class), mock(GateDecisionService.class), mock(RunPublishService.class),
                 mock(GateAskService.class), mock(RunCleanupService.class), queue::add,
-                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class), mock(RunCodeEditService.class));
+                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class), mock(RunFileEditUseCase.class));
         runtime.setEpochCoordination(epochs, new RunWorkflowLockService());
 
         runtime.onGateFinalized(new GateReviewFinalizationService.Finalized(runId, 0));

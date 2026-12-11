@@ -906,22 +906,6 @@ public class RuntimeController {
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
 
-    @PutMapping("/runs/{runId}/file")
-    public SaveFileResponse saveRunFile(
-            @PathVariable UUID runId,
-            @RequestParam("path") String path,
-            @RequestBody SaveFileRequest request,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        if (request == null || request.content() == null) {
-            throw new ValidationException("content is required");
-        }
-        SaveRunFileResult result = executionCommandUseCase.saveRunFile(
-                runId, path, request.content(), request.baseHash(), user, authorization);
-        return new SaveFileResponse(result.contentHash());
-    }
-
     public record RunCreateRequest(
             @JsonProperty("project_id") UUID projectId,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
@@ -1826,15 +1810,6 @@ public class RuntimeController {
             @JsonProperty("head_sha") String headSha,
             @JsonProperty("is_working_tree") boolean workingTree,
             @JsonProperty("artifact_context") ArtifactContextResponse artifactContext
-    ) {}
-
-    public record SaveFileRequest(
-            @JsonProperty("content") String content,
-            @JsonProperty("base_hash") String baseHash
-    ) {}
-
-    public record SaveFileResponse(
-            @JsonProperty("hash") String hash
     ) {}
 
     public record ChatMessageResponse(

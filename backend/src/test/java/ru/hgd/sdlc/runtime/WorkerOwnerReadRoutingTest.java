@@ -21,9 +21,11 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
@@ -38,6 +40,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
@@ -56,6 +59,8 @@ import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
+import ru.hgd.sdlc.application.execution.service.RunFileEditService;
+import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -67,9 +72,11 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -104,6 +111,7 @@ class WorkerOwnerReadRoutingTest {
     @Mock ExecutionRunRepository runs;
     @Mock RunPrStateService localPrStates;
     @Mock RunCodeEditService localEdits;
+    @Mock GateAssigneePolicy assignees;
     @Mock ExecutionGateInstanceRepository gates;
     @Mock GateReviewCommentService gateComments;
     @Mock OwnedRunCrashRecovery crashRecovery;
@@ -334,12 +342,12 @@ class WorkerOwnerReadRoutingTest {
                     mapper, null, null, null, null, null);
             var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
             ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", client);
-            ReflectionTestUtils.setField(commands, "ownerWorkspaceWriter", client);
             ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
-            ReflectionTestUtils.setField(commands, "gates", gates);
             var workspaceReadController = new RunWorkspaceReadController(new RunWorkspaceQueryService(
                     authorization, Optional.of(localFiles), Optional.of(client), "api"));
-            var mvc = MockMvcBuilders.standaloneSetup(controller, workspaceReadController,
+            var workspaceWriteController = new RunWorkspaceWriteController(new RunFileEditService(
+                    authorization, gates, assignees, Optional.of(localEdits), Optional.of(client), "api"));
+            var mvc = MockMvcBuilders.standaloneSetup(controller, workspaceReadController, workspaceWriteController,
                             new GateReviewController(reviews, new GateReviewRestMapper(mapper)))
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
@@ -545,6 +553,45 @@ class WorkerOwnerReadRoutingTest {
     }
 
     @Test
+    void apiWithNoRemoteWorkspaceWriterReturnsUnavailableWithoutWritingLocalFiles() {
+        var edits = new RunFileEditService(authorization, gates, assignees,
+                Optional.of(localEdits), Optional.empty(), "api");
+        var actor = mock(User.class);
+        var runId = UUID.randomUUID();
+
+        assertThrows(RunWorkerUnavailableException.class,
+                () -> edits.saveRunFile(runId, "file.txt", "update", "old", actor, "Bearer token"));
+
+        verify(authorization).requireRunOperate(runId, actor);
+        verifyNoInteractions(localEdits);
+    }
+
+    @Test
+    void apiChecksApprovalAssigneeBeforeContactingWorker() {
+        var owner = mock(RunOwnerWorkspaceWriter.class);
+        var edits = new RunFileEditService(authorization, gates, assignees,
+                Optional.of(localEdits), Optional.of(owner), "api");
+        var actor = mock(User.class);
+        var runId = UUID.randomUUID();
+        var gate = GateInstanceEntity.builder().runId(runId).gateKind(GateKind.HUMAN_APPROVAL).build();
+        when(gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(
+                GateStatus.AWAITING_ASSIGNEE_DECISION,
+                GateStatus.REVIEW_IN_PROGRESS,
+                GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION,
+                GateStatus.TAKEOVER_IN_PROGRESS))).thenReturn(Optional.of(gate));
+        doThrow(new ForbiddenException("Actor role is not allowed as gate assignee"))
+                .when(assignees).requireAssignee(gate, actor);
+
+        assertThrows(ForbiddenException.class,
+                () -> edits.saveRunFile(runId, "file.txt", "update", "old", actor, "Bearer token"));
+
+        var calls = inOrder(authorization, assignees);
+        calls.verify(authorization).requireRunOperate(runId, actor);
+        calls.verify(assignees).requireAssignee(gate, actor);
+        verifyNoInteractions(owner, localEdits);
+    }
+
+    @Test
     void workerFileEditHoldsAWriterPermitUntilTheLocalWriteExits() throws Exception {
         var queue = mock(RunWorkerQueueRepository.class);
         var session = mock(WorkerRegistrationSession.class);
@@ -556,11 +603,10 @@ class WorkerOwnerReadRoutingTest {
         var fence = new RunWork(runId, owner.workerId(), owner.incarnationId(), 1L, "prepare", null);
         when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.WAITING_GATE)));
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
-        ReflectionTestUtils.setField(commands, "gates", gates);
         var access = new WorkerRunAccess(registry.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
-        var endpoint = new WorkerRunWorkspaceController(access, queries, commands,
-                registry.getBeanProvider(RunActivityRegistry.class), reviews,
-                registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
+        var edits = new RunFileEditService(authorization, gates, assignees, Optional.of(localEdits), Optional.empty(), "worker");
+        var endpoint = new WorkerRunWorkspaceWriteController(access, edits,
+                registry.getBeanProvider(RunActivityRegistry.class));
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
