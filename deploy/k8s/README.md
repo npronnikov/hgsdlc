@@ -1,21 +1,24 @@
 # Kubernetes для разработки
 
-Штатный набор `deploy/k8s` запускает frontend, API, один worker и PostgreSQL. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Worker использует headless Service `hgsdlc-workers` и стабильный ID StatefulSet. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
+Штатный набор `deploy/k8s` запускает frontend, две реплики API, два worker и PostgreSQL. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Worker использует headless Service `hgsdlc-workers` и стабильный ID StatefulSet. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
 
 ## Образы
 
-Из одной ревизии соберите три образа. Для frontend используйте образ с непривилегированным Nginx.
+Из чистого checkout соберите API и worker с одной ревизией. Для frontend используйте образ с непривилегированным Nginx из того же checkout. Тег `dev` соответствует штатным манифестам для разработки.
 
 ```bash
-docker build --target api-runtime -f deploy/backend.Dockerfile -t hgsdlc-worker-v2/api-runtime:dev .
-docker build --target worker-runtime --build-arg QWEN_CLI_VERSION=0.20.1 \
-  -f deploy/backend.Dockerfile -t hgsdlc-worker-v2/worker-runtime:dev .
+revision=$(git rev-parse HEAD)
+bash deploy/tests/verify-backend-images.sh
+docker build --target api-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/api-runtime:dev .
+docker build --target worker-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/worker-runtime:dev .
 docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-v2/frontend:dev .
 ```
 
-Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. Для неизменяемых тегов подставьте конкретную сборку через `images` в overlay. Пример импорта на Docker Desktop есть в [описании D4](../k8s-split/README.md#публичный-frontend).
+Для приёмки или выпуска используйте неизменяемые теги и подставьте их через `images` в overlay для `deploy/k8s-bootstrap` и `deploy/k8s`. Можно использовать ту же проверенную пару API и worker, что в [раздельном Compose](../../docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker). Frontend для Kubernetes соберите с отдельным тегом. Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. После запуска сравните `imageID` Pod с импортированным образом его роли. Пример импорта на Docker Desktop есть в [описании D4](../k8s-split/README.md#публичный-frontend).
 
-Образ worker включает Qwen. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
+Образ API содержит `hgsdlc-api.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.20.1 и нативный supervisor. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
 
 ## PostgreSQL, workspace и Secret
 
@@ -65,13 +68,15 @@ kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-initial-admin \
 
 Файлы имён пользователей и паролей передаются побайтно. Подготовьте их без завершающего перевода строки. Укажите доступную модель и доверенный CA в служебном Qwen-профиле.
 
+В `split-runtime` параметр `execution-model-profiles` задаёт начальные метаданные каталога для новой БД. Штатный набор задаёт Qwen, профиль `default`, область учётных данных `default` и обе ревизии `1`. Для своей конфигурации измените параметры в overlay до первого bootstrap и согласуйте их с worker. API читает метаданные из `HGSDLC_WORKER_MODEL_CATALOG_PROFILES_JSON`. Учётные данные остаются в `hgsdlc-qwen` у worker. При повторном запуске API сохраняет имеющиеся в БД профили и ревизии.
+
 ## Переход на схему v2
 
 API и worker применяют миграции Liquibase при старте. На общей PostgreSQL блокировка Liquibase пропускает по одному процессу. При переходе со старой версии остановите прежний Deployment `backend` и дождитесь завершения его писателей до запуска новых ролей. Прежний Deployment нужно остановить отдельно от применения новых манифестов. [Порядок перехода существующей базы](../../docs/user-guide/operations/upgrading.md#обновление)
 
 ## Развернуть роли
 
-На пустой БД примените `deploy/k8s-bootstrap`. API создаёт схему, затем первоначального администратора. Overlay держит worker в нуле реплик.
+На пустой БД примените `deploy/k8s-bootstrap`. Его единственный API создаёт схему, затем первоначального администратора. Overlay держит worker в нуле реплик. В командах ниже используйте свой overlay вместо штатного пути, если вы подставили теги выпуска.
 
 ```bash
 kubectl --context "$ctx" apply -k deploy/k8s-bootstrap
@@ -88,8 +93,12 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --tim
 kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=120s
 ```
 
-После удаления bootstrap-монтажа из API первоначальный Secret можно вывести из использования. В Headlamp доступны состояния `hgsdlc-api`, `hgsdlc-worker-0`, PVC и события readiness. При выводе worker из работы сначала используйте операторский drain. Подробности есть в [описании D4](../k8s-split/README.md#наблюдение).
+После удаления bootstrap-монтажа из API первоначальный Secret можно вывести из использования. Проверьте готовность двух API и двух Pod worker и две записи `READY` с разными адресами в `run_workers`. В Headlamp доступны состояния `hgsdlc-api`, `hgsdlc-worker-0`, `hgsdlc-worker-1`, PVC и события readiness. При выводе worker из работы сначала используйте операторский drain. Подробности есть в [описании D4](../k8s-split/README.md#наблюдение).
 
 Qwen пишет сессии в `/tmp/workspace/.qwen-runtime/<pod-name>` на постоянном workspace PVC. При замене Pod с тем же именем используйте прежний том, каталог и абсолютный cwd. Для других агентов путь задаётся отдельно. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
 
-[Запуск на хосте](../../docs/user-guide/getting-started/local-installation.md) · [План профилей Compose и Kubernetes 2×2](../../docs/superpowers/plans/2026-12-11-local-deployment-profiles.md)
+## Откат
+
+После drain и остановки текущих писателей примените overlay с предыдущей согласованной парой образов, совместимой с текущей схемой PostgreSQL. Для базы v2 нужна версия с поддержкой v2. Сохраните claims, PostgreSQL, workspace и записи владельцев. [Порядок обновления и отката](../../docs/user-guide/operations/upgrading.md)
+
+[Запуск на хосте](../../docs/user-guide/getting-started/local-installation.md) · [Docker Compose](../../docs/user-guide/getting-started/docker-installation.md)

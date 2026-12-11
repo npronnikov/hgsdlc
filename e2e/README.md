@@ -334,7 +334,7 @@ Playwright и `e2e/.run/inst-N/backend.log`, где также сохраняе�
   mkdir "$HGSDLC_E2E_WORKSPACE_ROOT"
   printf '%s\n' "$HGSDLC_WORKER_WORKSPACE_VOLUME_ID" > "$HGSDLC_E2E_WORKSPACE_ROOT/.hgsdlc-volume-id"
   cd backend
-  ./gradlew bootRun
+  ./gradlew :bootRun
 )
 ```
 

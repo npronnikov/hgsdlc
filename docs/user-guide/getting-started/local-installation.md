@@ -1,6 +1,6 @@
 # Локальная установка из исходников
 
-При разработке из исходников backend, frontend и coding agent запускаются на хосте. PostgreSQL можно подключить по `DB_URL` или запустить в Docker через `deploy/compose.dev.yaml`. [Kubernetes для разработки](../../../deploy/k8s/README.md) · [План локальных профилей v2](../../superpowers/plans/2026-12-11-local-deployment-profiles.md)
+При разработке из исходников backend, frontend и coding agent запускаются на хосте. PostgreSQL можно подключить по `DB_URL` или запустить в Docker через `deploy/compose.dev.yaml`. [Docker Compose](docker-installation.md) · [Kubernetes для разработки](../../../deploy/k8s/README.md)
 
 ## Оглавление
 
@@ -9,6 +9,7 @@
 - [Настроить External Gates](#настроить-external-gates)
 - [Запустить backend](#запустить-backend)
 - [Запустить frontend](#запустить-frontend)
+- [Собрать исполняемые JAR](#собрать-исполняемые-jar)
 - [Проверить установку](#проверить-установку)
 - [Остановить систему](#остановить-систему)
 
@@ -57,7 +58,7 @@ docker compose -f deploy/compose.dev.yaml ps
 на одном компьютере, используйте `http://127.0.0.1:8080`. Адрес `localhost` не подойдёт,
 если внешняя система работает на другом компьютере или в контейнере.
 
-Перед запуском `./gradlew bootRun` установите переменные в терминале либо в Run Configuration IDE:
+Перед запуском `./gradlew :bootRun` установите переменные в терминале либо в Run Configuration IDE:
 
 ```bash
 export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
@@ -87,10 +88,10 @@ cd backend
 Для существующей БД сначала остановите прежние процессы приложения. Запустите backend обычной командой.
 
 ```bash
-./gradlew bootRun
+./gradlew :bootRun
 ```
 
-`bootRun` по умолчанию использует роль `standalone` и профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске Liquibase создаёт или обновляет схему, затем backend регистрирует встроенного воркера. Backend доступен на `http://localhost:8080`. [Переход существующей базы](../operations/upgrading.md#обновление)
+`:bootRun` по умолчанию использует роль `standalone` и профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске Liquibase создаёт или обновляет схему, затем backend регистрирует встроенного воркера. Backend доступен на `http://localhost:8080`. [Переход существующей базы](../operations/upgrading.md#обновление)
 
 Если Java 21 не выбрана автоматически, сначала настройте `JAVA_HOME` способом вашей ОС.
 
@@ -105,6 +106,22 @@ npm run dev
 ```
 
 Если терминал уже находится в корне репозитория, используйте `cd frontend`. Vite покажет фактический адрес; по умолчанию это `http://localhost:5173`.
+
+## Собрать исполняемые JAR
+
+Для запуска приложения на хосте, npm CLI и сервера дистрибуции используйте standalone JAR со встроенным frontend. Соберите его из каталога `backend` с Java 21 и Node.js.
+
+```bash
+./gradlew :bootJar
+```
+
+Файл называется `build/libs/human-guided-sdlc-<версия Gradle>.jar`. Для запуска этого файла в том же окружении PostgreSQL, workspace и агента укажите собранную версию Gradle в `HGSDLC_VERSION`.
+
+```bash
+java -jar "build/libs/human-guided-sdlc-${HGSDLC_VERSION}.jar"
+```
+
+Встроенный интерфейс доступен на порту backend. Для раздельных ролей `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` создаёт `api/build/libs/hgsdlc-api.jar` и `worker/build/libs/hgsdlc-worker.jar`. Настройки PostgreSQL, адреса worker, общая область workspace и отдельный frontend описаны в инструкциях [Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) и [Kubernetes](../../../deploy/k8s/README.md).
 
 ## Проверить установку
 

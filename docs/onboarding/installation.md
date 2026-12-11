@@ -7,7 +7,7 @@
 - macOS/Linux (или Windows с совместимым shell)
 - Git
 - Java 21
-- Node.js 18+
+- Node.js 22
 - Docker Desktop (рекомендуется для локального PostgreSQL)
 
 Проверка версий:
@@ -23,7 +23,7 @@ docker compose version
 ## 2. Подготовка проекта
 
 ```bash
-cd /Users/nick/IdeaProjects/human-guided-development
+cd /path/to/hgsdlc
 ```
 
 ## 3. Поднять PostgreSQL (рекомендуемый путь)
@@ -31,7 +31,6 @@ cd /Users/nick/IdeaProjects/human-guided-development
 Для локальной разработки используйте `deploy/compose.dev.yaml`:
 
 ```bash
-cd /Users/nick/IdeaProjects/human-guided-development
 docker compose -f deploy/compose.dev.yaml up -d
 ```
 
@@ -52,11 +51,9 @@ docker compose -f deploy/compose.dev.yaml ps
 ## 4. Запуск backend с PostgreSQL
 
 ```bash
-cd /Users/nick/IdeaProjects/human-guided-development/backend
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
-export PATH="$JAVA_HOME/bin:$PATH"
+cd backend
 export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
-SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
+./gradlew :bootRun
 ```
 
 Что важно:
@@ -67,13 +64,15 @@ SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
 - Эти учётные данные предназначены только для локальной разработки и тестов.
 - Если `8080` занят, остановите процесс или задайте `SERVER_PORT`.
 
+Для своей PostgreSQL задайте `DB_URL`, `DB_USERNAME` и `DB_PASSWORD`. На Linux подготовьте нативный supervisor. [Настройка локального backend](../user-guide/getting-started/local-installation.md#запустить-backend)
+
 ## 5. Запуск frontend
 
 В отдельном терминале:
 
 ```bash
-cd /Users/nick/IdeaProjects/human-guided-development/frontend
-npm install
+cd /path/to/hgsdlc/frontend
+npm ci
 npm run dev
 ```
 
@@ -107,24 +106,20 @@ docker compose -f deploy/compose.dev.yaml down
 docker compose -f deploy/compose.dev.yaml down -v
 ```
 
-## 8. Альтернатива: запуск без PostgreSQL (H2)
+## 8. Тесты и артефакт
 
-Если переменные `DB_URL/DB_USERNAME/DB_PASSWORD` не заданы, backend стартует с in-memory H2:
+Из каталога `backend` выполните тесты всех модулей. Для отдельной миграционной задачи нужен работающий Docker.
 
 ```bash
-cd /Users/nick/IdeaProjects/human-guided-development/backend
-export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
-./gradlew bootRun
+./gradlew test
+./gradlew :postgresMigrationTest
 ```
 
-`bootRun` автоматически включает профиль `local`, если `SPRING_PROFILES_ACTIVE` не задан,
-поэтому development seed-пользователи доступны и в этом варианте.
-
-Для рабочей разработки рекомендуется PostgreSQL, так как часть миграций и поведения ориентирована на него.
+Сборка `./gradlew :bootJar` создаёт standalone со SPA. Тестовый H2 запускается в изолированном E2E-профиле. [Артефакты приложения](../user-guide/getting-started/local-installation.md#собрать-исполняемые-jar) · [Запуск E2E](../../e2e/README.md)
 
 ## 9. Частые проблемы
 
-- `Connection refused` к БД: проверить, что `sdlc-postgres` запущен и порт `5432` свободен.
+- При `Connection refused` проверьте состояние сервиса `postgres` и его опубликованный порт через `docker compose -f deploy/compose.dev.yaml ps`.
 - Ошибки аутентификации БД: проверить `DB_USERNAME/DB_PASSWORD`.
 - Ошибки Java: убедиться, что активна Java 21.
 - Frontend не видит backend: проверить, что backend доступен на `http://localhost:8080`.

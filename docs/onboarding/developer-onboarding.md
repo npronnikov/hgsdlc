@@ -1129,7 +1129,7 @@ AiNodeExecutionService.execute()
           audit: artifact_recorded
 ```
 
-**Что меняет промпт глобально:** `backend/src/main/resources/runtime/prompt-template.md` задаёт порядок секций, а `prompt-texts.ru.yaml` — системный текст, заголовки, structured output и шаблоны inputs. Изменение этих файлов влияет на все AI-ноды без правки flow YAML.
+`backend/worker/src/main/resources/runtime/prompt-template.md` задаёт порядок секций, а `prompt-texts.ru.yaml` в том же каталоге — системный текст, заголовки, structured output и шаблоны inputs. Изменение этих файлов влияет на все AI-ноды без правки flow YAML.
 
 ### Checkpoint и git-флоу
 
@@ -1698,35 +1698,50 @@ Run и node execution сохраняют ACP session/model metadata и provider-
 
 ## Быстрый старт
 
+Подготовьте PostgreSQL и окружение standalone. Выполняйте следующие команды из корня репозитория в разных терминалах. [Локальная установка](../user-guide/getting-started/local-installation.md)
+
 ```bash
 # Backend
-cd backend && HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>' ./gradlew bootRun
+cd backend && ./gradlew :bootRun
 
 # Frontend
-cd frontend && npm install && npm run dev
+cd frontend && npm ci && npm run dev
 # → http://localhost:5173   (admin / admin)
 ```
+
+Общие модели и контракты лежат в `:core`, публичное API — в `:api`, исполнение и workspace — в `:worker`. Корневой проект собирает обе роли для standalone. Выполняйте эти команды из каталога `backend`.
+
+| Команда | Назначение |
+| --- | --- |
+| `./gradlew test` | Тесты всех проектов |
+| `./gradlew :test --tests '*ArchitectureTest'` | Выборка в корне. Для тестов модуля укажите его задачу `:api:test`, `:worker:test` или `:core:test` |
+| `./gradlew :verifyBackendModuleGraph` | Проверка зависимостей core, API и worker |
+| `./gradlew :postgresMigrationTest` | Корневые миграционные тесты на PostgreSQL через Docker |
+| `./gradlew :bootJar` | Standalone JAR со SPA для хоста и CLI |
+| `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
+
+Для проверок образов и миграций в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. [CI](../../.gitverse/workflows/ci.yml)
 
 ### Ключевые файлы для изучения
 
 | Что изучить | Файл |
 |-------------|------|
 | Lifecycle Run | [RunLifecycleService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java) |
-| Tick-loop | [RunStepService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
-| Транзакционная фиксация попытки ноды | [NodeExecutionTxService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java) |
-| AI node orchestration | [AiNodeExecutionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) |
-| Сборка промпта | [AgentPromptBuilder.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
-| Provider conventions агента (пример) | [ClaudeCodingAgentStrategy.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
-| ACP protocol adapter | [AcpRuntimeAdapter.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpRuntimeAdapter.java) |
-| ACP process lifecycle/capacity | [AcpProcessManager.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java) |
-| MCP snapshot и materialization | [McpRunSnapshotService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpRunSnapshotService.java), [McpWorkspaceMaterializer.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpWorkspaceMaterializer.java) |
+| Tick-loop | [RunStepService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
+| Транзакционная фиксация попытки ноды | [NodeExecutionTxService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java) |
+| AI node orchestration | [AiNodeExecutionService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) |
+| Сборка промпта | [AgentPromptBuilder.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
+| Provider conventions агента (пример) | [ClaudeCodingAgentStrategy.java](../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
+| ACP protocol adapter | [AcpRuntimeAdapter.java](../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpRuntimeAdapter.java) |
+| ACP process lifecycle/capacity | [AcpProcessManager.java](../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java) |
+| MCP snapshot и materialization | [McpRunSnapshotService.java](../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpRunSnapshotService.java), [McpWorkspaceMaterializer.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpWorkspaceMaterializer.java) |
 | Multirepository workspace | [RunRepositoryWorkspaceService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/support/RunRepositoryWorkspaceService.java) |
-| Исполнители нод | [adapters/plugin/executor/](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
+| Исполнители нод прежнего runtime | [adapters/plugin/executor/](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
 | Gate decisions | [GateDecisionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
 | Gate chat / Ask Agent | [GateAskService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateAskService.java) |
 | Human Takeover | [HumanTakeoverService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java) |
 | Browser code view/edit | [RunCodeViewService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeViewService.java), [RunCodeEditService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeEditService.java) |
-| Publish pipeline | [RunPublishService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
+| Publish pipeline | [RunPublishService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
 | Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
 | External run launch | [ExternalRuntimeController.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
 | Реальный flow | [restore-architecture-flow/FLOW.yaml](../aidlc/flows/restore-architecture-flow/1.0/FLOW.yaml) |

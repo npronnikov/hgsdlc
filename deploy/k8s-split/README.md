@@ -4,14 +4,18 @@
 
 ## Образы и входные данные
 
-Из одной ревизии собрать `api-runtime` и `worker-runtime`. Использовать согласованную для стенда версию Qwen. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.
+Из чистого checkout собрать `api-runtime` и `worker-runtime` с одной ревизией. Worker включает Qwen Code 0.20.1. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.
 
 ```sh
+revision=$(git rev-parse HEAD)
+bash deploy/tests/verify-backend-images.sh
 docker build --target api-runtime -f deploy/backend.Dockerfile \
-  -t hgsdlc-worker-v2/api-runtime:d4-local .
-docker build --target worker-runtime --build-arg QWEN_CLI_VERSION=0.20.1 \
-  -f deploy/backend.Dockerfile -t hgsdlc-worker-v2/worker-runtime:d4-local .
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/api-runtime:d4-local .
+docker build --target worker-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/worker-runtime:d4-local .
 ```
+
+Для приёмки подставить неизменяемые теги из одной ревизии через `images` в overlay. Сверить ID образов и SHA-256 JAR из Pod с проверенной парой перед повторным использованием в D5.
 
 Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-qwen` читает только worker, а bootstrap-пароль монтируется только в API при отдельном применении `smoke/`.
 

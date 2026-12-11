@@ -1,9 +1,8 @@
 # Установка через Docker Compose
 
-Текущий deployment рассчитан на одну Linux VM и три сервиса: PostgreSQL, backend и frontend.
+На одной Linux VM можно запустить standalone с PostgreSQL и frontend или раздельный набор с двумя API и двумя worker.
 
-> [!IMPORTANT]
-> Backend image устанавливает только Qwen CLI и при старте требует Qwen `settings.json`. Для Claude, GigaCode, Codex и OpenCode готовых images в текущем репозитории нет.
+Образы `runtime` и `worker-runtime` включают Qwen Code 0.20.1. Подготовьте для них служебный `settings.json`. Образ `api-runtime` обслуживает HTTP и работает без Qwen и workspace.
 
 ## Оглавление
 
@@ -14,6 +13,7 @@
 - [Первый запуск](#первый-запуск)
 - [Проверка](#проверка)
 - [Остановка](#остановка)
+- [Раздельный запуск двух API и двух worker](#раздельный-запуск-двух-api-и-двух-worker)
 
 ## Подготовка VM
 
@@ -30,11 +30,13 @@ sudo mkdir -p /opt/hgsdlc/backups/postgres
 
 ## Images и env
 
-Compose не собирает приложение автоматически. Укажите заранее собранные images в `.env.prod`. При ручной сборке из корня репозитория:
+Для `compose.prod.yml` укажите заранее собранные образы в `.env.prod`. Соберите standalone target `runtime` и frontend из чистого checkout. Замените `ghcr.io/your-org` на адрес своего реестра.
 
 ```bash
-docker build -f deploy/backend.Dockerfile -t ghcr.io/your-org/hgsdlc-backend:1.0.0 .
-docker build -f deploy/frontend.Dockerfile -t ghcr.io/your-org/hgsdlc-frontend:1.0.0 .
+revision=$(git rev-parse HEAD)
+docker build -f deploy/backend.Dockerfile --target runtime \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t "ghcr.io/your-org/hgsdlc-backend:$revision" .
+docker build -f deploy/frontend.Dockerfile -t "ghcr.io/your-org/hgsdlc-frontend:$revision" .
 ```
 
 На VM:
@@ -46,8 +48,8 @@ cp .env.prod.example .env.prod
 
 Задайте как минимум:
 
-- `BACKEND_IMAGE_REPO` и `BACKEND_TAG`;
-- `FRONTEND_IMAGE_REPO` и `FRONTEND_TAG`;
+- `BACKEND_IMAGE_REPO` и `BACKEND_TAG` для standalone;
+- `FRONTEND_IMAGE_REPO` и `FRONTEND_TAG` для frontend из той же ревизии;
 - сильный `POSTGRES_PASSWORD`;
 - `QWEN_SETTINGS_FILE=/opt/hgsdlc/secrets/qwen-settings.json`;
 - `INITIAL_ADMIN_USERNAME`;
@@ -147,5 +149,41 @@ docker compose --env-file .env.prod -f compose.prod.yml down
 ```
 
 Не добавляйте `-v`, если требуется сохранить базу. Обновление, rollback и backup описаны в [эксплуатационном руководстве](../operations/README.md).
+
+## Раздельный запуск двух API и двух worker
+
+В этом варианте отдельный frontend направляет запросы в сервис `backend` с двумя API. Два worker используют одну PostgreSQL и общий workspace с отдельными каталогами сессий Qwen. Для штатного drain нужен Docker Compose с поддержкой `pre_stop`. [Lifecycle hooks в Docker Compose](https://docs.docker.com/compose/how-tos/lifecycle/)
+
+В чистом checkout скопируйте `deploy/.env.split.example` в отдельный файл вне репозитория и укажите абсолютный путь к нему в `compose_env_file`. В этом файле задайте `HGSDLC_BUILD_COMMIT` и `HGSDLC_IMAGE_TAG` равными результату `git rev-parse HEAD`. Заполните настройки PostgreSQL, постоянный ключ `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, постоянный UUID `HGSDLC_WORKER_WORKSPACE_VOLUME_ID` и `QWEN_SETTINGS_FILE`. Используйте служебный Qwen-профиль, читаемый UID `10001`.
+
+Для новой БД API инициализирует каталог моделей из `HGSDLC_WORKER_MODEL_CATALOG_PROFILES_JSON`. Пример задаёт Qwen, профиль `default`, область учётных данных `default` и обе ревизии `1`. При необходимости поменяйте эти параметры до первого запуска, согласовав их с настройками worker. В JSON передаются метаданные профиля. Учётные данные хранятся в служебном Qwen-профиле worker. При повторном запуске API сохраняет уже записанные профили и их ревизии.
+
+Из корня репозитория выполните проверку, затем соберите теги набора. Проверка образов извлекает фактические JAR, записывает их SHA-256 и сверяет версии сборки и Qwen.
+
+```bash
+bash deploy/tests/verify-backend-images.sh
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml config --quiet
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml build backend worker-1 frontend
+```
+
+Для первой установки подготовьте имя администратора и одноразовый файл пароля, как в [первом запуске](#первый-запуск), и укажите их в `INITIAL_ADMIN_USERNAME` и `INITIAL_ADMIN_PASSWORD_FILE`. На новой БД запустите PostgreSQL, один API с bootstrap-секретом и frontend.
+
+```bash
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml -f deploy/compose.bootstrap.yml \
+  up -d --wait --no-build --scale backend=1 postgres backend frontend
+```
+
+Войдите через frontend на порту `FRONTEND_PORT` (по умолчанию `8080`). Затем примените штатный набор. Он снимает bootstrap-монтаж и запускает обе реплики API и оба worker. На инициализированной БД начните с этой команды.
+
+```bash
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml up -d --wait --no-build
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml ps --filter status=running
+```
+
+Проверьте шесть работающих контейнеров и две записи `READY` с разными адресами в `run_workers`. После пересоздания API удалите файл одноразового пароля. Сессии Qwen сохраняются на workspace в `.qwen-runtime/worker-1` и `.qwen-runtime/worker-2`.
+
+Перед переносом пары в Kubernetes запишите SHA-256 JAR из запущенных контейнеров и OCI revision обоих образов. В Kubernetes используйте эти же теги API и worker.
+
+При обновлении со старого backend дождитесь выхода его писателей до запуска новой пары. При откате остановите новые роли и верните прежние согласованные API и worker либо прежний совместимый standalone. Для уже переведённой БД используйте версию с поддержкой схемы v2. Сохраните PostgreSQL, workspace, идентификаторы тома и worker. [Порядок обновления](../operations/upgrading.md#обновление)
 
 [Назад: пользовательский CLI](cli-installation.md) · [Далее: coding agents](coding-agents.md)
