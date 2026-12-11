@@ -420,6 +420,7 @@ public class AuthorizationService implements AuthorizeUseCase {
         return isActive(user) && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR));
     }
 
+    @Override
     public boolean canViewAnalytics(User user) {
         return isActive(user) && (isPlatformOperator(user) || user.isTeamUser());
     }

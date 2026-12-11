@@ -25,7 +25,7 @@ import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration
@@ -53,7 +53,7 @@ public class SecurityConfig {
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
                                                    ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
                                                    JsonAuthErrorHandler jsonAuthErrorHandler,
-                                                   AuthorizationService authorization) throws Exception {
+                                                   AuthorizeUseCase authorization) throws Exception {
         // Бин появляется только при настроенном auth.oidc.jwk-set-uri (OidcAuthConfig):
         // без OIDC цепочка остаётся прежней — ApiKey + opaque-сессии.
         JwtAuthFilter jwtAuthFilter = jwtAuthFilterProvider.getIfAvailable();

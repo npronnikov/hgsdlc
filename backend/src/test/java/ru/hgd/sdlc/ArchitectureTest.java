@@ -87,6 +87,15 @@ class ArchitectureTest {
     }
 
     @Test
+    void securityConfigurationUsesTheAuthorizationPort() {
+        noClasses()
+                .that().haveFullyQualifiedName("ru.hgd.sdlc.bootstrap.SecurityConfig")
+                .should().dependOnClassesThat()
+                .haveFullyQualifiedName("ru.hgd.sdlc.application.authz.AuthorizationService")
+                .check(CLASSES);
+    }
+
+    @Test
     void globalHttpErrorHandlingMustNotDependOnAssistantExecution() {
         noClasses()
                 .that().haveSimpleName("GlobalExceptionHandler")

@@ -25,6 +25,8 @@ public interface AuthorizeUseCase {
 
     boolean isPlatformOperator(User user);
 
+    boolean canViewAnalytics(User user);
+
     List<Project> listAccessibleProjects(User user);
 
     List<RunScheduleEntity> listAccessibleSchedules(User user, UUID projectId);
