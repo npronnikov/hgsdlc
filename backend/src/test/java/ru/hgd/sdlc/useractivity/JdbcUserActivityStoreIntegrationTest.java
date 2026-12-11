@@ -23,7 +23,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Адаптер записи событий в базу на настоящей схеме журнала (H2, Liquibase): событие контракта,
@@ -111,6 +117,27 @@ class JdbcUserActivityStoreIntegrationTest {
 
         assertThat(repository.findById(first.id()).orElseThrow().getUserId()).isEqualTo("alice");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM user_activity_events", Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void rejectedBatchIsReportedWithoutTheSqlCommand() {
+        // пустая база: таблицы журнала в ней нет
+        EmbeddedDatabase empty = new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2)
+                .build();
+        try {
+            JdbcUserActivityStore unreachable =
+                    new JdbcUserActivityStore(new JdbcTemplate(empty), new DataSourceTransactionManager(empty));
+
+            assertThatThrownBy(() -> unreachable.append(List.of(event("alice", "auth.login"))))
+                    .isInstanceOf(IllegalStateException.class)
+                    .satisfies(failure -> {
+                        // текст ошибки хранилища нужен в отчёте о доставке, команда INSERT — нет
+                        assertThat(failure.getMessage()).doesNotContain("INSERT INTO").doesNotContain("VALUES (?");
+                        assertThat(failure.getMessage()).contains("USER_ACTIVITY_EVENTS");
+                    });
+        } finally {
+            empty.shutdown();
+        }
     }
 
     @Test

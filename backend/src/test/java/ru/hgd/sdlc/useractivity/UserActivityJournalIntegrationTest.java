@@ -13,7 +13,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
+import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
+import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -32,11 +35,13 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -65,6 +70,8 @@ class UserActivityJournalIntegrationTest {
     private ApplicationEventPublisher eventPublisher;
     @Autowired
     private ProjectRepository projectRepository;
+    @Autowired
+    private AuditUserActivityProperties properties;
 
     @BeforeEach
     void resetJournal() {
@@ -564,6 +571,227 @@ class UserActivityJournalIntegrationTest {
                 .header("Authorization", "Bearer " + adminToken())).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/user-activity").param("from", "yesterday")
                 .header("Authorization", "Bearer " + adminToken())).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void streamingAssistantRequestIsRecordedLikeTheNonStreamingOne() throws Exception {
+        String token = login("admin", "admin");
+        String conversationId = createConversation(token);
+        awaitEvent(UserActivityType.USER_MUTATION, "assistant.conversations.create", 1);
+
+        MvcResult opened = mockMvc.perform(post("/api/assistant/conversations/" + conversationId + "/chat/stream")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"message\":\"hello\"}"))
+                .andExpect(request().asyncStarted()).andReturn();
+        // ход завершается ошибкой запуска агента: запрос всё равно записывается
+        mockMvc.perform(asyncDispatch(opened)).andExpect(status().isOk());
+
+        awaitEvent(UserActivityType.ASSISTANT_REQUEST, "assistant.request", 1);
+        UserActivityEventEntity streamed = eventsOf(UserActivityType.ASSISTANT_REQUEST).get(0);
+        assertThat(streamed.getUserId()).isEqualTo("admin");
+        assertThat(streamed.getHttpPath()).isEqualTo("/api/assistant/conversations/" + conversationId + "/chat/stream");
+        assertThat(streamed.getHttpMethod()).isEqualTo("POST");
+        JsonNode details = objectMapper.readTree(streamed.getDetailsJson());
+        assertThat(details.get("stream").asBoolean()).isTrue();
+        // текст запроса в журнале нет
+        assertThat(streamed.getDetailsJson()).doesNotContain("hello");
+    }
+
+    @Test
+    void rejectedAttemptToDisableAMandatoryCategoryStaysInTheJournal() throws Exception {
+        properties.setMandatoryCategories(List.of(ActivityCategory.AUTH));
+        try {
+            mockMvc.perform(patch("/api/settings/user-activity/auth")
+                            .header("Authorization", "Bearer " + adminToken())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}"))
+                    .andExpect(status().isBadRequest());
+        } finally {
+            // контекст общий с другими тестами: политика развёртывания возвращается как была
+            properties.setMandatoryCategories(List.of());
+            eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
+        }
+
+        awaitEvent(UserActivityType.ADMIN_AUDIT_TOGGLED, "audit.category.rejected", 1);
+        UserActivityEventEntity rejected = eventsOf(UserActivityType.ADMIN_AUDIT_TOGGLED).get(0);
+        JsonNode details = objectMapper.readTree(rejected.getDetailsJson());
+        assertThat(rejected.getUserId()).isEqualTo("admin");
+        assertThat(rejected.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(rejected.getErrorCode()).isEqualTo("policy_violation");
+        assertThat(details.get("category").asText()).isEqualTo("auth");
+        assertThat(details.get("requested").get("enabled").asText()).isEqualTo("false");
+        // настройка не изменилась, и категория продолжает писаться
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM system_settings WHERE setting_key = 'audit.user_activity.events.auth.enabled'",
+                Integer.class)).isZero();
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(LOGIN_BODY.formatted("admin", "admin"))).andExpect(status().isOk());
+        awaitEvent(UserActivityType.LOGIN, "auth.login", 1);
+    }
+
+    @Test
+    void rejectedChangeOfRetentionOutsideTheAllowedRangeIsJournaled() throws Exception {
+        mockMvc.perform(patch("/api/settings/user-activity/assistant")
+                        .header("Authorization", "Bearer " + adminToken())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"retention_days\":3651}"))
+                .andExpect(status().isBadRequest());
+
+        awaitEvent(UserActivityType.ADMIN_AUDIT_TOGGLED, "audit.category.rejected", 1);
+        UserActivityEventEntity rejected = eventsOf(UserActivityType.ADMIN_AUDIT_TOGGLED).get(0);
+        JsonNode details = objectMapper.readTree(rejected.getDetailsJson());
+        assertThat(rejected.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(rejected.getErrorCode()).isEqualTo("invalid_value");
+        assertThat(details.get("category").asText()).isEqualTo("assistant");
+        assertThat(details.get("requested").get("retention_days").asText()).isEqualTo("3651");
+    }
+
+    @Test
+    void journalEventsAboutItselfAreNotSwitchedOffByTheCategorySwitches() throws Exception {
+        String token = adminToken();
+        for (String category : List.of("export", "admin")) {
+            mockMvc.perform(patch("/api/settings/user-activity/" + category)
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}"))
+                    .andExpect(status().isOk());
+        }
+        awaitEvent(UserActivityType.ADMIN_AUDIT_TOGGLED, "audit.category.updated", 2);
+
+        mockMvc.perform(get("/api/user-activity").param("types", "LOGIN")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/user-activity/export").param("types", "LOGIN")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        // переключение самого журнала записывается и при выключенной категории admin
+        mockMvc.perform(patch("/api/settings/user-activity/assistant")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"retention_days\":100}"))
+                .andExpect(status().isOk());
+
+        awaitEvent(UserActivityType.JOURNAL_ACCESSED, "user_activity.list", 1);
+        awaitEvent(UserActivityType.EXPORT, "user_activity.export.csv", 1);
+        awaitEvent(UserActivityType.ADMIN_AUDIT_TOGGLED, "audit.category.updated", 3);
+    }
+
+    @Test
+    void exportEventNamesTheFiltersAndTheRestItemCarriesTheRequestId() throws Exception {
+        String token = adminToken();
+        awaitEvent(UserActivityType.LOGIN, "auth.login", 1);
+        Instant from = Instant.parse("2020-01-01T00:00:00Z");
+
+        mockMvc.perform(get("/api/user-activity/export").param("types", "LOGIN").param("q", "secret-value-123")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        MvcResult exported = mockMvc.perform(get("/api/user-activity/export").param("types", "LOGIN")
+                        .param("user", "admin").param("from", from.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn();
+        String csv = exported.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(csv).startsWith("\uFEFFoccurred_at;seq;user_id;username_snapshot;event_type");
+        assertThat(csv.split("\r\n")[0]).contains(";request_id;session_id;");
+        assertThat(csv).doesNotContain("secret-value-123");
+
+        awaitEvent(UserActivityType.EXPORT, "user_activity.export.csv", 2);
+        // новое событие выгрузки — первое в списке
+        UserActivityEventEntity export = eventsOf(UserActivityType.EXPORT).get(0);
+        JsonNode details = objectMapper.readTree(export.getDetailsJson());
+        assertThat(details.get("rows").asInt()).isEqualTo(1);
+        assertThat(details.get("truncated").asBoolean()).isFalse();
+        assertThat(details.get("filters").path("types").asText()).isEqualTo("LOGIN");
+        assertThat(details.get("filters").path("user").asText()).isEqualTo("admin");
+        assertThat(details.get("filters").path("from").asText()).isEqualTo(from.toString());
+
+        // поисковую строку журнал не хранит — только её длину
+        UserActivityEventEntity searched = eventsOf(UserActivityType.EXPORT).get(1);
+        JsonNode searchedDetails = objectMapper.readTree(searched.getDetailsJson());
+        assertThat(searchedDetails.get("rows").asInt()).isZero();
+        assertThat(searchedDetails.get("filters").path("q_length").asInt()).isEqualTo(16);
+        assertThat(searched.getDetailsJson()).doesNotContain("secret-value-123");
+        assertThat(eventsOf(UserActivityType.EXPORT)).hasSize(2);
+
+        JsonNode login = data(mockMvc.perform(get("/api/user-activity").param("types", "LOGIN")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk())).get("items").get(0);
+        assertThat(login.get("request_id").asText()).isNotBlank();
+        assertThat(login.get("request_id").asText()).hasSize(36);
+    }
+
+    @Test
+    void readingTheSummaryIsJournaledAndTheSearchStringStaysOutOfTheJournal() throws Exception {
+        JsonNode summary = data(mockMvc.perform(get("/api/user-activity/summary")
+                .header("Authorization", "Bearer " + adminToken())).andExpect(status().isOk()));
+        // потери и дописанные повтором разведены: карточка не смешивает их
+        assertThat(summary.get("failed_writes").asInt()).isZero();
+        assertThat(summary.get("lost_writes").asInt()).isZero();
+        mockMvc.perform(get("/api/user-activity").param("q", "secret-value-123")
+                .header("Authorization", "Bearer " + adminToken())).andExpect(status().isOk());
+
+        awaitEvent(UserActivityType.JOURNAL_ACCESSED, "user_activity.summary", 1);
+        awaitEvent(UserActivityType.JOURNAL_ACCESSED, "user_activity.list", 1);
+        UserActivityEventEntity access = eventsOf(UserActivityType.JOURNAL_ACCESSED).stream()
+                .filter(event -> "user_activity.list".equals(event.getAction())).findFirst().orElseThrow();
+        JsonNode details = objectMapper.readTree(access.getDetailsJson());
+        assertThat(details.get("q_length").asInt()).isEqualTo(16);
+        assertThat(details.has("q")).isFalse();
+        assertThat(eventsOf(UserActivityType.JOURNAL_ACCESSED).toString()).doesNotContain("secret-value-123");
+    }
+
+    @Test
+    void rejectedApiKeyCreationIsJournaled() throws Exception {
+        String keyName = "rejected-" + UUID.randomUUID().toString().substring(0, 6);
+        mockMvc.perform(post("/api/settings/api-keys")
+                        .header("Authorization", "Bearer " + adminToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", keyName,
+                                // срок в прошлом: проверка отклоняет запрос
+                                "expires_at", Instant.now().minusSeconds(3600).toString(),
+                                "allowed_project_ids", List.of(PROJECT_ID)))))
+                .andExpect(status().isBadRequest());
+
+        awaitEvent(UserActivityType.SECRET_VIEW, "api_key.create_failed", 1);
+        UserActivityEventEntity rejected = eventsOf(UserActivityType.SECRET_VIEW).get(0);
+        assertThat(rejected.getUserId()).isEqualTo("admin");
+        assertThat(rejected.getResult()).isEqualTo(ActivityResult.DENIED);
+        assertThat(rejected.getEntityTitleSnapshot()).isEqualTo(keyName);
+        assertThat(rejected.getErrorMessage()).isEqualTo("expires_at must be a future timestamp");
+        assertThat(eventsOf(UserActivityType.SECRET_VIEW)).hasSize(1);
+    }
+
+    @Test
+    void blockingAUserAndChangingPasswordSayHowManySessionsWereTerminated() throws Exception {
+        String username = newUser("FLOW_CONFIGURATOR", null);
+        login(username, PASSWORD);
+        login(username, PASSWORD);
+        JsonNode user = findUser(username);
+
+        mockMvc.perform(patch("/api/admin/users/" + user.path("id").asText())
+                        .header("Authorization", "Bearer " + adminToken())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}"))
+                .andExpect(status().isOk());
+
+        awaitEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.blocked", 1);
+        UserActivityEventEntity blocked = eventsOf(UserActivityType.ADMIN_USER_CHANGED).stream()
+                .filter(event -> "admin.user.blocked".equals(event.getAction())).findFirst().orElseThrow();
+        JsonNode changes = objectMapper.readTree(blocked.getDetailsJson());
+        assertThat(changes.path("enabled").path("new").asBoolean()).isFalse();
+        // блокировка прервала оба входа пользователя
+        assertThat(changes.path("sessions_terminated").asInt()).isEqualTo(2);
+        // вход заблокированной учётной записи не даёт сессии
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(LOGIN_BODY.formatted(username, PASSWORD))).andExpect(status().isUnauthorized());
+        mockMvc.perform(patch("/api/admin/users/" + user.path("id").asText())
+                        .header("Authorization", "Bearer " + adminToken())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":true}"))
+                .andExpect(status().isOk());
+        login(username, PASSWORD);
+        awaitEvent(UserActivityType.LOGIN, "auth.login", 3);
+        mockMvc.perform(put("/api/admin/users/" + user.path("id").asText() + "/password")
+                        .header("Authorization", "Bearer " + adminToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"" + PASSWORD + "x\"}"))
+                .andExpect(status().isNoContent());
+
+        awaitEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.password_changed", 1);
+        UserActivityEventEntity changed = eventsOf(UserActivityType.ADMIN_USER_CHANGED).stream()
+                .filter(event -> "admin.user.password_changed".equals(event.getAction())).findFirst().orElseThrow();
+        assertThat(objectMapper.readTree(changed.getDetailsJson()).path("sessions_terminated").asInt()).isEqualTo(1);
+        assertThat(changed.getDetailsJson()).doesNotContain("password123x");
     }
 
     // ---------- helpers ----------
