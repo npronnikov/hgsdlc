@@ -17,8 +17,10 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
@@ -43,6 +45,7 @@ import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 
@@ -63,6 +66,9 @@ import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
         OwnedExternalGateCallbackRepositoryImpl.class,
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
+        RunWorkerApplicationService.class,
+        OwnedRunStartupRecovery.class,
+        WorkerOwnedDispatchConfiguration.class,
         DebugContinuationTxService.class,
         PublishPipelineTxService.class,
         WebhookPersistenceConfiguration.class,

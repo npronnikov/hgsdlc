@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.convert.DurationStyle;
@@ -11,19 +10,18 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
-import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
-import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatchStages;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -36,20 +34,14 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
-@Import({OwnedRunStopService.class, WorkerSettingsConfiguration.class})
+@Import({OwnedRunStopService.class, WorkerSettingsConfiguration.class, WorkerOwnedDispatchConfiguration.class})
 class WorkerRuntimeConfiguration {
     @Value("${runtime.external-gate.dispatch-interval-ms:5000}")
     private String externalGateDispatchInterval = "5000";
@@ -58,31 +50,26 @@ class WorkerRuntimeConfiguration {
     private String externalGatePollInterval = "5000";
 
     @Bean
-    WorkerControlExecutor workerControlExecutor() {
-        return new WorkerControlExecutor(new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(100), Thread.ofPlatform().name("owned-run-control-", 0).factory()));
-    }
-
-    @Bean
-    OwnedRunDispatcher ownedRunDispatcher(WorkerRegistrationSession session, RunWorkerQueueRepository queue,
-            @Qualifier("applicationTaskExecutor") Executor executor, WorkerRunProcesses processes,
-            OwnedRunWorkspacePreparation workspace, RunStepService steps, OwnedAcpAttemptStart acpStart,
-            OwnedAcpClarification clarification, RunPublishService publish, AcpProcessLifecyclePort acp,
-            OwnedRunStopFinalizer stops, WorkerControlExecutor controls, RunActivityRegistry activities,
+    OwnedRunDispatchStages ownedRunDispatchStages(OwnedRunWorkspacePreparation workspace, RunStepService steps,
+            OwnedAcpAttemptStart acpStart, OwnedAcpClarification clarification, RunPublishService publish,
             ObjectProvider<OwnedExternalGateWorker> externalGates) {
-        var stop = new OwnedRunStopHandler(controls.executor(), processes, acp, stops,
-                WorkerRuntimeLifecycle.PROCESS_STOP_TIMEOUT,
-                work -> queue.findOwnedRun(session.identity(), work.runId())
-                        .filter(current -> current.status() == RunStatus.STOPPING && current.fence().equals(work)).isPresent());
-        return new OwnedRunDispatcher(session.identity(), queue, session::acceptsWork, executor, next -> {
-            switch (next.stage()) {
-                case CREATED -> workspace.prepare(next.fence());
-                case QUEUED -> steps.processOwnedExecutionStep(next.fence(), acpStart, clarification);
-                case WAITING_PUBLISH -> publish.publishOwned(next.fence());
-                case WAITING_EXTERNAL_GATE -> externalGates.getObject().process(next.fence());
-                case STOPPING -> throw new IllegalStateException("Stop must use the control executor");
+        return new OwnedRunDispatchStages() {
+            @Override
+            public void advance(DispatchableRun next) {
+                switch (next.stage()) {
+                    case CREATED -> workspace.prepare(next.fence());
+                    case QUEUED -> steps.processOwnedExecutionStep(next.fence(), acpStart, clarification);
+                    case WAITING_PUBLISH -> publish.publishOwned(next.fence());
+                    case WAITING_EXTERNAL_GATE -> externalGates.getObject().process(next.fence());
+                    case STOPPING -> throw new IllegalStateException("Stop must use the control executor");
+                }
             }
-        }, stop, activities, steps::continuesOwnedAiSection);
+
+            @Override
+            public boolean continuesOwnedAiSection(RunWork previous, RunWork next) {
+                return steps.continuesOwnedAiSection(previous, next);
+            }
+        };
     }
 
     @Bean
@@ -114,12 +101,5 @@ class WorkerRuntimeConfiguration {
         return new WorkerRuntimeSchedule(settings::findSetting, registry, routes).createTasks(session, dispatcher,
                 lifecycle::pollOperatorShutdown, snapshots::recover, dispatchDelay.compareTo(pollDelay) <= 0
                         ? dispatchDelay : pollDelay);
-    }
-
-    record WorkerControlExecutor(ExecutorService executor) implements AutoCloseable {
-        @Override
-        public void close() {
-            executor.shutdownNow();
-        }
     }
 }

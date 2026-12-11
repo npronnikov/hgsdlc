@@ -29,6 +29,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+import ru.hgd.sdlc.bootstrap.CombinedWorkerRecoveryConfiguration;
 import ru.hgd.sdlc.domain.execution.ActorType;
 
 import javax.sql.DataSource;
@@ -223,7 +224,7 @@ class ExternalGateOwnershipPostgresTest {
 
     @Configuration(proxyBeanMethods = false)
     @Import({OwnedRunStartupRecovery.class, WorkerRegistryRepositoryImpl.class, RunWorkerQueueRepositoryImpl.class,
-            ExternalGateDispatchRecovery.class})
+            ExternalGateDispatchRecovery.class, CombinedWorkerRecoveryConfiguration.class})
     static class Config {
         @Bean DataSource dataSource() {
             return new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());

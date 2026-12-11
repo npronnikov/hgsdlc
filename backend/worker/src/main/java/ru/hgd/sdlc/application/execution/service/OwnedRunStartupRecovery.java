@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
@@ -16,7 +15,7 @@ public class OwnedRunStartupRecovery implements WorkerRunRecovery {
     private static final int PAGE_SIZE = 100;
 
     private final RunWorkerQueueRepository queue;
-    private final RunStateTxService state;
+    private final OwnedRunRecoveryState state;
     private final PublishPipelineTxService publish;
     private final OwnedRunStopFinalizer stops;
     private final DebugContinuationTxService debugContinuations;

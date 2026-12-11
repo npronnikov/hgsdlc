@@ -177,8 +177,9 @@ class WorkerRuntimeCompositionTest {
         var applied = new AtomicLong(-1);
         when(registry.findByWorkerId(identity.workerId())).thenAnswer(call -> Optional.of(
                 new Entry(registration, State.STARTING, Instant.now(), applied.get(), false, false, null)));
+        var dispatchWiring = new WorkerOwnedDispatchConfiguration();
         try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, identity.workerId());
-                var controls = new WorkerRuntimeConfiguration().workerControlExecutor()) {
+                var controls = dispatchWiring.workerControlExecutor()) {
             var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, identity.workerId(), new ObjectMapper());
             var previous = new LaunchTicket(volumeId, identity.workerId(), UUID.randomUUID(), UUID.randomUUID(),
                     UUID.randomUUID(), volume.toRealPath(), null, null);
@@ -206,8 +207,10 @@ class WorkerRuntimeCompositionTest {
             var callbacksProvider = runtimeBeans.getBeanProvider(OwnedExternalGateWorker.class);
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
-            var dispatcher = wiring.ownedRunDispatcher(session, queue, tasks::add, processes, workspace, steps,
-                    acpStart, clarification, publish, acp, stops, controls, activities, callbacksProvider);
+            var stages = wiring.ownedRunDispatchStages(workspace, steps, acpStart, clarification, publish,
+                    callbacksProvider);
+            var dispatcher = dispatchWiring.ownedRunDispatcher(session, queue, tasks::add, processes,
+                    stages, acp, stops, controls, activities);
             var created = dispatch(identity, queue, Stage.CREATED);
 
             lifecycle.run(null);
