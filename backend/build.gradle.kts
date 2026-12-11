@@ -200,6 +200,9 @@ tasks.named<Test>("test") {
     exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
     exclude("**/RunExecutionColumnCleanupPostgresTest.class")
     exclude("**/WorkerExecutionV2MigrationPostgresTest.class")
+    doFirst {
+        systemProperty("hgsdlc.test.workspace.launch-worker.classpath", classpath.asPath)
+    }
 }
 
 tasks.register<Test>("postgresMigrationTest") {
