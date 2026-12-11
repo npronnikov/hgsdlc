@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -58,11 +58,7 @@ class CheckpointServiceMultirepoTest {
 
         NodeExecutionTxService tx = Mockito.mock(NodeExecutionTxService.class);
         AuditTxService audit = Mockito.mock(AuditTxService.class);
-        SettingsService settings = Mockito.mock(SettingsService.class);
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settings.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");
+        RunGitIdentitySettings identity = () -> new RunGitIdentitySettings.Identity("bot", "bot@example.com");
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
         RunRepositoryWorkspaceService repositoryService = Mockito.mock(RunRepositoryWorkspaceService.class);
         Mockito.when(repositoryService.repositoriesForRun(run)).thenReturn(repositories);
@@ -83,7 +79,7 @@ class CheckpointServiceMultirepoTest {
             return new ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionResult(
                     exitCode, stdout, stderr, request.stdoutPath().toString(), request.stderrPath().toString());
         }, properties);
-        CheckpointService service = new CheckpointService(runner, tx, audit, paths, settings, properties,
+        CheckpointService service = new CheckpointService(runner, tx, audit, paths, identity, properties,
                 () -> Instant.parse("2026-07-11T12:00:00Z"), new JsonPayloads(new ObjectMapper()), repositoryService);
 
         NodeExecutionEntity first = execution(run, 1);
@@ -156,8 +152,7 @@ class CheckpointServiceMultirepoTest {
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         NodeExecutionTxService nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
         AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
+        RunGitIdentitySettings identity = () -> new RunGitIdentitySettings.Identity("bot", "bot@example.com");
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         JsonPayloads jsonPayloads = new JsonPayloads(new ObjectMapper());
@@ -166,7 +161,7 @@ class CheckpointServiceMultirepoTest {
                 nodeExecutionTxService,
                 auditTxService,
                 runWorkspacePaths,
-                settingsService,
+                identity,
                 gitProperties(30),
                 () -> Instant.parse("2026-07-11T12:00:00Z"),
                 jsonPayloads,
@@ -191,9 +186,6 @@ class CheckpointServiceMultirepoTest {
         RunRepositoryWorkspace main = repository(run, "main");
         RunRepositoryWorkspace frontend = repository(run, "frontend");
 
-        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/run/.hgsdlc/nodes/draft/attempt-1"));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(main, frontend));
         Mockito.when(gitCommandRunner.runGitCommand(

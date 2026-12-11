@@ -156,6 +156,13 @@ public class RevisitWorkspaceService {
         return frozen;
     }
 
+    /** Verifies and restores the retry checkpoint while the caller owns the Run's writer registration. */
+    public RevisitCheckpoint restoreOwnedRetry(RunEntity run, UUID attemptId) {
+        var checkpoint = verifyCheckpoint(run, attemptId);
+        restoreCheckpoint(run, checkpoint);
+        return checkpoint;
+    }
+
     /** Restore only the frozen checkpoint. The caller owns the durable intent and DB transition. */
     public List<java.util.Map<String, Object>> restoreCheckpoint(RunEntity run, RevisitCheckpoint frozen) {
         if (!run.usesPerAttemptCheckpoints()) {

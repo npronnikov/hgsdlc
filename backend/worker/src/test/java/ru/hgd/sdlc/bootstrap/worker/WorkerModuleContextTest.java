@@ -22,6 +22,12 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void checkpointServiceIsOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/support/CheckpointService.class")).isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();

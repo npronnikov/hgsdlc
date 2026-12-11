@@ -7,7 +7,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -30,7 +30,7 @@ public class CheckpointService {
     private final NodeExecutionTxService nodeExecutionTxService;
     private final AuditTxService auditTxService;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final SettingsService settingsService;
+    private final RunGitIdentitySettings gitIdentitySettings;
     private final GitOperationProperties gitOperationProperties;
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
@@ -42,7 +42,7 @@ public class CheckpointService {
             NodeExecutionTxService nodeExecutionTxService,
             AuditTxService auditTxService,
             RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService,
+            RunGitIdentitySettings gitIdentitySettings,
             GitOperationProperties gitOperationProperties,
             ClockPort clockPort,
             JsonPayloads jsonPayloads,
@@ -52,7 +52,7 @@ public class CheckpointService {
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.auditTxService = auditTxService;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
+        this.gitIdentitySettings = gitIdentitySettings;
         this.gitOperationProperties = gitOperationProperties;
         this.clockPort = clockPort;
         this.jsonPayloads = jsonPayloads;
@@ -330,9 +330,9 @@ public class CheckpointService {
             Path workingDirectory,
             Path operationRoot
     ) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = TextUtil.trimToNull(settings.localGitUsername());
-        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
+        var identity = gitIdentitySettings.runtimeGitIdentity();
+        String localUser = TextUtil.trimToNull(identity.username());
+        String localEmail = TextUtil.trimToNull(identity.email());
         if (localUser == null || localEmail == null) {
             throw new NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",

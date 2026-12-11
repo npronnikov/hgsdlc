@@ -152,9 +152,7 @@ public class RevisitOrchestrationService {
     }
 
     public RevisitCheckpoint restoreOwnedRetry(RunEntity run, UUID attemptId) {
-        var checkpoint = revisitWorkspaceService.verifyCheckpoint(run, attemptId);
-        revisitWorkspaceService.restoreCheckpoint(run, checkpoint);
-        return checkpoint;
+        return revisitWorkspaceService.restoreOwnedRetry(run, attemptId);
     }
 
     public void retryFailedExecution(RunEntity run, UUID failedExecutionId) {
