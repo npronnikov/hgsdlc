@@ -7,11 +7,11 @@ import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateOpenTxService;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
@@ -53,7 +53,7 @@ class ExternalGateExecutionGuardAndRecoveryTest {
                 auditTxService,
                 mock(AfterCommitHookDispatcher.class),
                 new ObjectMapper(),
-                new ExternalGateProperties(), mock(ExternalGateExchangeJournal.class));
+                mock(ExternalGateOpenTxService.class), mock(ExternalGateExchangeJournal.class));
     }
 
     private ExternalGateExecutionEntity execution(ExternalGateExecutionStatus status) {

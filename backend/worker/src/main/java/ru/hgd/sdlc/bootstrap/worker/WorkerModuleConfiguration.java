@@ -65,6 +65,7 @@ import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterRuntimeAccess;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateOpenTxService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunPreparation;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTerminalDecisionService;
@@ -122,6 +123,7 @@ import java.util.stream.Collectors;
         ExternalGateCallbackConfiguration.class,
         ExternalGateRequestParameterService.class,
         ExternalGateRunPreparation.class,
+        ExternalGateOpenTxService.class,
         OwnedExternalGateWorker.class,
         OwnedExternalGateWork.class,
         OwnedExternalGateCallbackResolver.class,

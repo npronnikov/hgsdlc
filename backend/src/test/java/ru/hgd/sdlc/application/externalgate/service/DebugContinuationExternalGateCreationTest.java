@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -26,10 +25,10 @@ class DebugContinuationExternalGateCreationTest {
     void openedGatePersistsRunEpochBeforeCallbackRegistration() {
         ExternalGateExecutionRepository gates = mock(ExternalGateExecutionRepository.class);
         when(gates.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        ExternalGateTxService tx = new ExternalGateTxService(gates, null,
-                mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class),
+        ExternalGateOpenTxService tx = new ExternalGateOpenTxService(gates,
+                mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class), null, null,
                 mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class),
-                new ObjectMapper(), mock(ExternalGateProperties.class), mock(ExternalGateExchangeJournal.class));
+                mock(ExternalGateProperties.class));
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).debugContinuationEpoch(2).build();
         NodeExecutionEntity node = NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate").build();
         RunExternalGateBindingEntity binding = RunExternalGateBindingEntity.builder().id(UUID.randomUUID())
@@ -37,7 +36,7 @@ class DebugContinuationExternalGateCreationTest {
         ExternalAdapterConfigEntity adapter = ExternalAdapterConfigEntity.builder()
                 .completionTimeoutSeconds(60).completionMode(ExternalGateCompletionMode.POLLING).build();
 
-        ExternalGateExecutionEntity opened = tx.openExternalGate(run, node, binding, adapter).execution();
+        ExternalGateExecutionEntity opened = tx.openLegacyExternalGate(run, node, binding, adapter);
 
         assertEquals(2, opened.getDebugContinuationEpoch());
         verify(gates).save(argThat(gate -> gate.getDebugContinuationEpoch() == 2));

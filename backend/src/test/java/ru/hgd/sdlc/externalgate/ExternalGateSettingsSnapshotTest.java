@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.externalgate;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -21,16 +20,16 @@ class ExternalGateSettingsSnapshotTest {
     void openingAfterAdapterEditUsesBindingAndStartsTimeoutAtOpening() {
         var executions = mock(ExternalGateExecutionRepository.class);
         when(executions.save(any())).thenAnswer(call -> call.getArgument(0));
-        var tx = new ExternalGateTxService(executions, mock(ExternalGateExchangeRepository.class),
-                mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class),
+        var tx = new ExternalGateOpenTxService(executions,
+                mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class), null, null,
                 mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class),
-                new ObjectMapper(), new ExternalGateProperties(), mock(ExternalGateExchangeJournal.class));
+                new ExternalGateProperties());
         var binding = binding();
         var adapter = ExternalAdapterConfigEntity.builder().completionMode(ExternalGateCompletionMode.POLLING)
                 .completionTimeoutSeconds(3600).pollIntervalSeconds(60).build();
         var openedAt = Instant.now();
-        var execution = tx.openExternalGate(RunEntity.builder().id(UUID.randomUUID()).build(),
-                NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate").build(), binding, adapter).execution();
+        var execution = tx.openLegacyExternalGate(RunEntity.builder().id(UUID.randomUUID()).build(),
+                NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate").build(), binding, adapter);
         assertThat(execution.getCompletionMode()).isEqualTo(ExternalGateCompletionMode.CALLBACK);
         assertThat(execution.getPollIntervalSeconds()).isEqualTo(10);
         assertThat(execution.getDeadlineAt()).isBetween(openedAt.plusSeconds(1800), Instant.now().plusSeconds(1800));
