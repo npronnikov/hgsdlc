@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
@@ -42,6 +43,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,7 +67,11 @@ class ApiModuleContextTest {
                 "--auth.seed-users[0].username=role_test_admin",
                 "--auth.seed-users[0].display-name=Role test admin",
                 "--auth.seed-users[0].password=role-test-password",
-                "--auth.seed-users[0].global-role=ADMIN");
+                "--auth.seed-users[0].global-role=ADMIN",
+                "--auth.seed-users[1].username=role_test_member",
+                "--auth.seed-users[1].display-name=Role test member",
+                "--auth.seed-users[1].password=role-test-password",
+                "--auth.seed-users[1].team-role=TEAM_MEMBER");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
@@ -229,7 +235,58 @@ class ApiModuleContextTest {
                     .isEqualTo(HttpStatus.CONFLICT);
             assertThat(mapper.readTree(publishingCancel.getBody()).at("/error/message").asText())
                     .isEqualTo("PUBLISH_ALREADY_STARTED");
+
+            assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers);
         }
+    }
+
+    private static void assertWorkerShutdownAndDrain(WorkerRegistryRepository workers, TestRestTemplate http,
+            ObjectMapper mapper, String base, HttpHeaders admin) throws Exception {
+        var draining = new Identity("drain-target", UUID.randomUUID());
+        var stopping = new Identity("shutdown-target", UUID.randomUUID());
+        for (var worker : List.of(draining, stopping)) {
+            var registration = new Registration(worker, URI.create("http://worker.test"),
+                    "/tmp/" + worker.workerId(), "api-context", 1);
+            assertThat(workers.insertStarting(registration)).isTrue();
+            assertThat(workers.recordSettingsApplied(worker, 0, 1)).isTrue();
+            assertThat(workers.markReady(worker, 0)).isTrue();
+        }
+
+        var member = new HttpHeaders();
+        member.setContentType(MediaType.APPLICATION_JSON);
+        var memberSession = http.postForEntity(base + "/api/auth/login", new HttpEntity<>(
+                """
+                {"username":"role_test_member","password":"role-test-password"}
+                """, member), String.class);
+        assertThat(memberSession.getStatusCode()).isEqualTo(HttpStatus.OK);
+        member.setBearerAuth(mapper.readTree(memberSession.getBody()).at("/data/token").asText());
+
+        String workersUrl = base + "/api/runtime/server-state/workers";
+        var stop = Map.of("worker_id", stopping.workerId(), "incarnation_id", stopping.incarnationId());
+        var forbidden = http.postForEntity(workersUrl + "/shutdown", new HttpEntity<>(stop, member), String.class);
+        assertThat(forbidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        var stale = Map.of("worker_id", stopping.workerId(), "incarnation_id", UUID.randomUUID());
+        var rejected = http.postForEntity(workersUrl + "/shutdown", new HttpEntity<>(stale, admin), String.class);
+        assertThat(rejected.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(workers.findOperatorShutdown(stopping)).isEmpty();
+
+        var accepted = http.postForEntity(workersUrl + "/shutdown", new HttpEntity<>(stop, admin), String.class);
+        assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        var pending = workers.findOperatorShutdown(stopping).orElseThrow();
+        assertThat(pending.requestedBy()).isEqualTo("role_test_admin");
+        assertThat(pending.completed()).isFalse();
+        assertThat(workers.findByWorkerId(stopping.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
+        assertThat(workers.findByWorkerId(draining.workerId()).orElseThrow().state()).isEqualTo(State.READY);
+
+        var repeated = http.postForEntity(workersUrl + "/shutdown", new HttpEntity<>(stop, admin), String.class);
+        assertThat(repeated.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(workers.findOperatorShutdown(stopping)).contains(pending);
+
+        var drain = Map.of("worker_id", draining.workerId(), "incarnation_id", draining.incarnationId());
+        var drained = http.postForEntity(workersUrl + "/drain", new HttpEntity<>(drain, admin), String.class);
+        assertThat(drained.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(workers.findByWorkerId(draining.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
+        assertThat(workers.findOperatorShutdown(draining)).isEmpty();
     }
 
     private static UUID createLaunchInputs(ApplicationContext context) {
