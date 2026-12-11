@@ -334,13 +334,13 @@ class RuntimeRestMapperTest {
                 .triggeredBy("admin")
                 .build();
 
-        LegacyRuntimeController.WorkspaceCleanupStatusResponse response = mapper.toWorkspaceCleanupStatusResponse(
+        RuntimeMonitoringController.WorkspaceCleanupStatusResponse response = RuntimeMonitoringRestMapper.toWorkspaceCleanupStatusResponse(
                 List.of(entry),
                 new DiskSpaceInfo(512L, 1024L),
                 null
         );
 
-        LegacyRuntimeController.WorkspaceCleanupLogEntryResponse mapped = response.log().get(0);
+        RuntimeMonitoringController.WorkspaceCleanupLogEntryResponse mapped = response.log().get(0);
         Assertions.assertEquals(runId, mapped.runId());
         Assertions.assertEquals("completed", mapped.runStatus());
         Assertions.assertEquals(256L, mapped.sizeBytes());

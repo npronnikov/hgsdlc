@@ -39,6 +39,8 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeMonitoringController;
+import ru.hgd.sdlc.adapters.rest.settings.AppLogsController;
 import ru.hgd.sdlc.adapters.rest.runtime.ServerStateController;
 import ru.hgd.sdlc.adapters.rest.runtime.WorkerDrainController;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
@@ -115,7 +117,8 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class,
                         RunContinuationController.class, WorkerRunLifecycleController.class,
                         WorkerRunLifecycleConfiguration.class,
-                        ApiServerStateConfiguration.class, ServerStateController.class,
+                        ApiServerStateConfiguration.class, ServerStateController.class, RuntimeMonitoringController.class,
+                        AppLogsController.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
                         WorkerRunWorkspaceConfiguration.class, WorkerWakeConfiguration.class,

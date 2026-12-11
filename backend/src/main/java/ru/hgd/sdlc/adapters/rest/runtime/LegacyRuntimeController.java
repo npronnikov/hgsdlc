@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -10,7 +9,6 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.GateSummaryResponse;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunResponse;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -25,13 +23,11 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCa
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
-import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -55,12 +51,6 @@ public class LegacyRuntimeController {
     private final ExecutionGateReviewUseCase gateReviews;
     private final ExecutionDebugContinuationUseCase debugContinuations;
     private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
-    private WorkerLiveObservability workerLive;
-
-    @Autowired(required = false)
-    void setWorkerLive(WorkerLiveObservability workerLive) {
-        this.workerLive = workerLive;
-    }
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
     public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
@@ -209,36 +199,6 @@ public class LegacyRuntimeController {
                         mapper.toPurgeRunsBeforeCommand(request, user == null ? "system" : user.getUsername())
                 )
         );
-    }
-
-    @GetMapping("/runtime/acp/processes")
-    public AcpRuntimeStatusResponse getAcpProcessesStatus(
-            @RequestParam(name = "worker_id", required = false) String workerId,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user) {
-        authorizationService.requirePlatformOperator(user, "ACP runtime status is available only to platform operators");
-        if (workerLive == null) {
-            return mapper.toAcpRuntimeStatusResponse(executionQueryUseCase.getAcpProcessesStatus(), null);
-        }
-        var observation = workerLive.acp(workerId, authorization);
-        return mapper.toAcpRuntimeStatusResponse(observation.value(), WorkerMeasurement.from(observation));
-    }
-
-    @GetMapping("/runtime/workspace-cleanup")
-    public WorkspaceCleanupStatusResponse getWorkspaceCleanupStatus(
-            @RequestParam(name = "worker_id", required = false) String workerId,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user) {
-        authorizationService.requireSettingsView(user);
-        var log = executionQueryUseCase.findWorkspaceCleanupLog();
-        if (workerLive == null) {
-            return mapper.toWorkspaceCleanupStatusResponse(log, executionQueryUseCase.getWorkspaceDiskSpace(), null);
-        }
-        if (workerId == null) {
-            return mapper.toWorkspaceCleanupStatusResponse(log, null, null);
-        }
-        var observation = workerLive.disk(workerId, authorization);
-        return mapper.toWorkspaceCleanupStatusResponse(log, observation.value(), WorkerMeasurement.from(observation));
     }
 
     @PostMapping("/runs/{runId}/failure-snapshots")
@@ -521,70 +481,6 @@ public class LegacyRuntimeController {
             @JsonProperty("candidate_run_count") int candidateRunCount,
             @JsonProperty("workspace_directory_count") int workspaceDirectoryCount,
             @JsonProperty("protected_run_count") int protectedRunCount
-    ) {}
-
-    public record AcpRuntimeStatusResponse(
-            @JsonProperty("max_live_processes") int maxLiveProcesses,
-            @JsonProperty("live_processes") int liveProcesses,
-            @JsonProperty("by_agent") Map<String, Integer> byAgent,
-            @JsonProperty("processes") List<AcpRuntimeProcessResponse> processes,
-            @JsonProperty("assistant_live_sessions") int assistantLiveSessions,
-            @JsonProperty("benchmark_live_sessions") int benchmarkLiveSessions,
-            @JsonProperty("configured_threads") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredThreads,
-            @JsonProperty("pool") @JsonInclude(JsonInclude.Include.NON_NULL) AcpPoolResponse pool,
-            @JsonUnwrapped WorkerMeasurement measurement
-    ) {}
-
-    public record AcpPoolResponse(
-            @JsonProperty("occupied") int occupied,
-            @JsonProperty("run_slots") int runSlots,
-            @JsonProperty("assistant_slots") int assistantSlots,
-            @JsonProperty("assistant_limit") int assistantLimit,
-            @JsonProperty("benchmark_slots") int benchmarkSlots,
-            @JsonProperty("benchmark_limit") int benchmarkLimit,
-            @JsonProperty("model_probe_slots") int modelProbeSlots
-    ) {
-        static AcpPoolResponse from(AcpRuntimeStatusSnapshot.Pool pool) {
-            return pool == null ? null : new AcpPoolResponse(pool.occupied(), pool.runSlots(), pool.assistantSlots(),
-                    pool.assistantLimit(), pool.benchmarkSlots(), pool.benchmarkLimit(), pool.modelProbeSlots());
-        }
-    }
-
-    public record AcpRuntimeProcessResponse(
-            @JsonProperty("run_id") UUID runId,
-            @JsonProperty("coding_agent") String codingAgent,
-            @JsonProperty("command") String command,
-            @JsonProperty("status") String status
-    ) {}
-
-    public record WorkspaceCleanupStatusResponse(
-            @JsonProperty("log") List<WorkspaceCleanupLogEntryResponse> log,
-            @JsonProperty("disk") DiskSpaceResponse disk,
-            @JsonUnwrapped WorkerMeasurement measurement
-    ) {}
-
-    public record WorkerMeasurement(
-            @JsonProperty("worker_id") String workerId,
-            @JsonProperty("incarnation_id") UUID incarnationId,
-            @JsonProperty("captured_at") Instant capturedAt
-    ) {
-        private static WorkerMeasurement from(WorkerObservation<?> observation) {
-            return new WorkerMeasurement(observation.workerId(), observation.incarnationId(), observation.capturedAt());
-        }
-    }
-
-    public record WorkspaceCleanupLogEntryResponse(
-            @JsonProperty("run_id") UUID runId,
-            @JsonProperty("run_status") String runStatus,
-            @JsonProperty("size_bytes") long sizeBytes,
-            @JsonProperty("reason") String reason,
-            @JsonProperty("cleaned_at") Instant cleanedAt,
-            @JsonProperty("triggered_by") String triggeredBy
-    ) {}
-
-    public record DiskSpaceResponse(
-            @JsonProperty("free_bytes") long freeBytes,
-            @JsonProperty("total_bytes") long totalBytes
     ) {}
 
     public record SubmittedArtifactRequest(

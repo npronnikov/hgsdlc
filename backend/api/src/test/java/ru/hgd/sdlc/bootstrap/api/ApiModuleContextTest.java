@@ -108,6 +108,21 @@ class ApiModuleContextTest {
             assertThat(body.path("selection_required").asBoolean()).isTrue();
             assertThat(body.path("workers").isEmpty()).isTrue();
 
+            var unavailableLogs = http.exchange(base + "/api/app-logs/stream?worker_id=offline-worker",
+                    HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(unavailableLogs.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+            var acp = http.exchange(base + "/api/runtime/acp/processes?worker_id=offline-worker",
+                    HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(acp.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+            var cleanup = http.exchange(base + "/api/runtime/workspace-cleanup",
+                    HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(cleanup.getStatusCode()).isEqualTo(HttpStatus.OK);
+            var cleanupData = mapper.readTree(cleanup.getBody()).path("data");
+            assertThat(cleanupData.path("log").isArray()).isTrue();
+            assertThat(cleanupData.path("disk").isNull()).isTrue();
+
             var version = http.exchange(base + "/api/system/version", HttpMethod.GET,
                     new HttpEntity<>(headers), String.class);
             assertThat(version.getStatusCode()).isEqualTo(HttpStatus.OK);

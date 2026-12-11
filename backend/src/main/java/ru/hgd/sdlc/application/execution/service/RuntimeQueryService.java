@@ -8,6 +8,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.serverstate.port.in.LegacyRuntimeMonitoring;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -15,7 +16,6 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.in.RunWorkspaceQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
@@ -39,14 +39,13 @@ import static ru.hgd.sdlc.application.execution.service.RunReadQueryService.OPEN
 
 @Service
 @RequiredArgsConstructor
-public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSnapshotAvailability {
+public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSnapshotAvailability, LegacyRuntimeMonitoring {
     private final ExecutionRunRepository runRepository;
     private final RunReadQueryService runReads;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final RunOwnerDataQueryService ownerData;
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
-    private final RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository;
     private final SystemSettingStore settingStore;
     private final DiskSpacePort diskSpacePort;
     private final GateChatStore gateChatStore;
@@ -80,12 +79,6 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSna
     @Transactional(readOnly = true)
     public AcpRuntimeStatusSnapshot getAcpProcessesStatus() {
         return acpRuntimeStatusPort.snapshot();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<RunWorkspaceCleanupLogEntity> findWorkspaceCleanupLog() {
-        return runWorkspaceCleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc();
     }
 
     @Override

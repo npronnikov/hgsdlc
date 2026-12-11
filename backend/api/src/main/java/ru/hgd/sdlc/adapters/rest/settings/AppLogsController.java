@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -19,11 +18,17 @@ import ru.hgd.sdlc.domain.auth.User;
 
 @RestController
 @RequestMapping("/api/app-logs")
-@RequiredArgsConstructor
 public class AppLogsController {
     private final AuthorizationService authorizationService;
     private final AppLogEventStream logs;
     private final ObjectProvider<WorkerLiveObservability> live;
+
+    public AppLogsController(AuthorizationService authorizationService, AppLogEventStream logs,
+            ObjectProvider<WorkerLiveObservability> live) {
+        this.authorizationService = authorizationService;
+        this.logs = logs;
+        this.live = live;
+    }
 
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> stream(@RequestParam(name = "worker_id", required = false) String workerId,

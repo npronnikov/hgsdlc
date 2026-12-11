@@ -45,8 +45,6 @@ public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionLi
 
     AcpRuntimeStatusSnapshot getAcpProcessesStatus();
 
-    List<RunWorkspaceCleanupLogEntity> findWorkspaceCleanupLog();
-
     DiskSpaceInfo getWorkspaceDiskSpace();
 
     RunLaunchParams findRunLaunchParams(UUID runId);
