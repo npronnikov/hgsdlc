@@ -2,6 +2,8 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -262,16 +264,19 @@ class WorkerSettingsPostgresTest {
         }
     }
 
-    @Test
-    void snapshotReadFailureRecordsTheDesiredRevision() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"runtime.acp_max_live_processes", "runtime.ai_timeout_seconds"})
+    void snapshotReadFailureRecordsTheDesiredRevision(String key) throws Exception {
         var session = registerWorker("bad-values", "/bad-values");
         long desired = revision();
+        var previous = jdbc.queryForList("SELECT setting_value FROM system_settings WHERE setting_key = ?",
+                String.class, key);
         new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
             jdbc.update("""
                     INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
-                    VALUES ('runtime.acp_max_live_processes', 'broken', CURRENT_TIMESTAMP, 'test')
+                    VALUES (?, 'broken', CURRENT_TIMESTAMP, 'test')
                     ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value
-                    """);
+                    """, key);
         });
         try {
             new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
@@ -281,7 +286,11 @@ class WorkerSettingsPostgresTest {
             assertThat(new ObjectMapper().readTree(current.settingsApplyJson()).path("revision").asLong(-1))
                     .isEqualTo(desired);
         } finally {
-            jdbc.update("DELETE FROM system_settings WHERE setting_key = 'runtime.acp_max_live_processes'");
+            if (previous.isEmpty()) {
+                jdbc.update("DELETE FROM system_settings WHERE setting_key = ?", key);
+            } else {
+                jdbc.update("UPDATE system_settings SET setting_value = ? WHERE setting_key = ?", previous.getFirst(), key);
+            }
         }
     }
 

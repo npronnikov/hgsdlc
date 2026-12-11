@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.application.settings;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,12 +8,22 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-@Service
-@RequiredArgsConstructor
 public class ExecutionSettingsRevisions implements ExecutionSettingsSnapshotReader {
     private final SettingsRepository settings;
+    private final Supplier<AcpCapacityLimits> capacitySnapshot;
+
+    public ExecutionSettingsRevisions(SettingsRepository settings) {
+        this(settings, () -> AcpCapacityLimits.from(settings.findAll().stream()
+                .collect(Collectors.toMap(SystemSetting::getSettingKey, Function.identity()))));
+    }
+
+    public ExecutionSettingsRevisions(SettingsRepository settings, Supplier<AcpCapacityLimits> capacitySnapshot) {
+        this.settings = settings;
+        this.capacitySnapshot = capacitySnapshot;
+    }
 
     @Override
     @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true, propagation = Propagation.REQUIRES_NEW)
@@ -27,10 +35,9 @@ public class ExecutionSettingsRevisions implements ExecutionSettingsSnapshotRead
             return Optional.empty();
         }
         try {
+            var limits = capacitySnapshot.get();
             var profiles = settings.findById(WorkerExecutionSettings.PROFILES_KEY)
                     .map(SystemSetting::getSettingValue).orElse(null);
-            var limits = AcpCapacityLimits.from(settings.findAll().stream()
-                    .collect(Collectors.toMap(SystemSetting::getSettingKey, Function.identity())));
             return Optional.of(new ExecutionSettingsSnapshot(revision, limits, profiles));
         } catch (RuntimeException failure) {
             throw new UnreadableSnapshot(revision, failure);
