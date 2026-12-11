@@ -52,6 +52,13 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void gateReworkWorkspacePreparationIsOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/support/GateReworkWorkspacePreparation.class"))
+                .isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();

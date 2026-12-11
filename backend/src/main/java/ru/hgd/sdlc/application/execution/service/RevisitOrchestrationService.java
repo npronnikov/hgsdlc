@@ -1,15 +1,12 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateReworkWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
@@ -25,20 +22,20 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 @Service
 public class RevisitOrchestrationService {
 
-    private final ObjectMapper objectMapper;
+    private final GateReworkWorkspacePreparation gateReworkWorkspace;
     private final RevisitWorkspaceService revisitWorkspaceService;
     private final RunStateTxService runStateTxService;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
 
     public RevisitOrchestrationService(
-            ObjectMapper objectMapper,
+            GateReworkWorkspacePreparation gateReworkWorkspace,
             RevisitWorkspaceService revisitWorkspaceService,
             RunStateTxService runStateTxService,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads
     ) {
-        this.objectMapper = objectMapper;
+        this.gateReworkWorkspace = gateReworkWorkspace;
         this.revisitWorkspaceService = revisitWorkspaceService;
         this.runStateTxService = runStateTxService;
         this.auditTxService = auditTxService;
@@ -50,11 +47,7 @@ public class RevisitOrchestrationService {
         if (targetNodeId == null) {
             throw new ValidationException("target_node_id is required for revisit");
         }
-        NodeModel targetNode = requireTargetNode(run, targetNodeId);
-        String targetNodeKind = normalizeNodeKind(targetNode);
-        if (!NodeKind.AI.equals(targetNodeKind) && !NodeKind.COMMAND.equals(targetNodeKind)) {
-            throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
-        }
+        String targetNodeKind = gateReworkWorkspace.requireExecutableTargetKind(run, targetNodeId);
 
         RunEntity transitionRun = run.usesPerAttemptCheckpoints()
                 ? runStateTxService.preparePerAttemptRevisit(run.getId(), nodeExecutionId) : run;
@@ -225,27 +218,11 @@ public class RevisitOrchestrationService {
             GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
             long expectedNodeExecutionVersion, String expectedNodeKind,
             RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
-        String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
-        if (targetNodeId == null) {
-            throw new ValidationException("target_node_id is required for revisit");
-        }
-        NodeModel targetNode = requireTargetNode(run, targetNodeId);
-        String targetNodeKind = normalizeNodeKind(targetNode);
-        if (!NodeKind.AI.equals(targetNodeKind) && !NodeKind.COMMAND.equals(targetNodeKind)) {
-            throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
-        }
-
-        RevisitWorkspaceService.PreparedRevisit preparedRevisit;
-        if (progress != null) {
-            preparedRevisit = revisitWorkspaceService.prepareOwnedRevisit(run, nodeExecutionId, targetNodeId,
-                    decision.keepChanges(), checkpoint, progress);
-        } else if (expectedGateKind == GateKind.HUMAN_INPUT) {
-            preparedRevisit = revisitWorkspaceService.prepareInputGateRework(run, nodeExecutionId, targetNodeId,
-                    decision.keepChanges());
-        } else {
-            preparedRevisit = revisitWorkspaceService.prepareRevisit(run, nodeExecutionId, targetNodeId,
-                    decision.keepChanges(), checkpoint);
-        }
+        var preparation = gateReworkWorkspace.prepare(run, nodeExecutionId, decision, expectedGateKind,
+                checkpoint, progress);
+        var preparedRevisit = preparation.workspace();
+        String targetNodeId = preparation.targetNodeId();
+        String targetNodeKind = preparation.targetNodeKind();
         return new RunStateTxService.GateReworkTransitionCommand(
                         run.getId(),
                         gateId,
@@ -283,39 +260,5 @@ public class RevisitOrchestrationService {
         } else {
             runStateTxService.commitGateReworkTransition(transition, actor);
         }
-    }
-
-    private NodeModel requireTargetNode(RunEntity run, String nodeId) {
-        FlowModel flowModel;
-        try {
-            flowModel = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Invalid run flow_snapshot_json");
-        }
-        if (flowModel.getNodes() == null || flowModel.getNodes().isEmpty()) {
-            throw new ValidationException("Flow nodes are empty");
-        }
-        return flowModel.getNodes().stream()
-                .filter(candidate -> nodeId.equals(candidate.getId()))
-                .findFirst()
-                .orElseThrow(() -> new ValidationException("Node not found in flow: " + nodeId));
-    }
-
-    private String normalizeNodeKind(NodeModel node) {
-        String kind = TextUtil.trimToNull(node.getNodeKind());
-        if (kind == null) {
-            kind = TextUtil.trimToNull(node.getType());
-        }
-        if (kind == null && node.getGateKind() != null) {
-            kind = node.getGateKind();
-        }
-        if (kind == null) {
-            return "";
-        }
-        String normalized = TextUtil.normalize(kind);
-        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
-            return NodeKind.COMMAND;
-        }
-        return normalized;
     }
 }

@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.GateReworkWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -237,7 +238,8 @@ class PerAttemptReworkIntegrationTest {
                 org.mockito.Mockito.eq(checkpointRef), org.mockito.Mockito.any(), org.mockito.Mockito.anyMap()))
                 .thenThrow(new ConflictException("DB version changed after Git restore")).thenReturn(run);
         RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
-                new com.fasterxml.jackson.databind.ObjectMapper(), service, state, mock(AuditTxService.class),
+                new GateReworkWorkspacePreparation(new com.fasterxml.jackson.databind.ObjectMapper(), service),
+                service, state, mock(AuditTxService.class),
                 new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()));
         RevisitDecision decision = new RevisitDecision("source", "on_rework", "2", false,
                 ReworkSessionPolicy.NEW_SESSION, "redo", null);
@@ -299,7 +301,8 @@ class PerAttemptReworkIntegrationTest {
         AuditTxService audit = mock(AuditTxService.class);
         JsonPayloads payloads = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper());
         RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
-                new com.fasterxml.jackson.databind.ObjectMapper(), workspace, state, audit, payloads);
+                new GateReworkWorkspacePreparation(new com.fasterxml.jackson.databind.ObjectMapper(), workspace),
+                workspace, state, audit, payloads);
         run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"2\",\"node_kind\":\"command\"}]}");
         UUID sourceId = UUID.randomUUID();
         UUID targetId = UUID.randomUUID();

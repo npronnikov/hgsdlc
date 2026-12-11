@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.GateReworkWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
@@ -95,8 +96,8 @@ class PerAttemptRetryIntegrationTest {
         RevisitWorkspaceService workspace = mock(RevisitWorkspaceService.class);
         RunStateTxService stateService = mock(RunStateTxService.class);
         AuditTxService auditService = mock(AuditTxService.class);
-        RevisitOrchestrationService orchestration = new RevisitOrchestrationService(new ObjectMapper(),
-                workspace, stateService, auditService, new JsonPayloads(new ObjectMapper()));
+        RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
+                new GateReworkWorkspacePreparation(new ObjectMapper(), workspace), workspace, stateService, auditService, new JsonPayloads(new ObjectMapper()));
         when(stateService.preparePerAttemptRetry(runId, failedId)).thenReturn(fresh);
         when(workspace.rollbackFailedExecution(fresh, failedId)).thenReturn(
                 new RevisitWorkspaceService.RevisitWorkspaceResult("failed-sha", "failed-ref", List.of(), List.of()));
