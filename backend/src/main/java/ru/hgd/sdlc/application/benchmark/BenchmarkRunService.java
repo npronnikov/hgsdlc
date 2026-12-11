@@ -344,7 +344,7 @@ public class BenchmarkRunService {
     }
 
     private void requireUnchangedManifest(BenchmarkBasketService.BasketCase item, String original,
-            BenchmarkBasketService.Health health) {
+            BenchmarkSourceHealth health) {
         String changeReason = baskets.manifestChangeReason(original, health);
         if (changeReason != null) {
             throw new ConflictException("Source Run health changed: " + item.sourceRunId() + ": " + changeReason);

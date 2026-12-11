@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -84,7 +85,7 @@ public class BenchmarkBasketController {
     }
 
     @GetMapping("/baskets/{id}/cases/{sourceRunId}/health")
-    public BenchmarkBasketService.Health health(@PathVariable UUID id, @PathVariable UUID sourceRunId,
+    public BenchmarkSourceHealth health(@PathVariable UUID id, @PathVariable UUID sourceRunId,
             @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String callerCredential) {
         var basket = get(id, user);

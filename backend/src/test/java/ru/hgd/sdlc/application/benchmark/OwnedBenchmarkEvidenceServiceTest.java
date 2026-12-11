@@ -169,7 +169,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         when(queue.findOwner(candidateId)).thenReturn(Optional.of(owner.workerId()));
         when(baskets.inspect(source, List.of("app", "tests"), owner)).thenAnswer(call -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of("repositories", frozen));
+            return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of("repositories", frozen));
         });
         var processAdapter = new DefaultProcessExecutionAdapter(runs);
         ProcessExecutionPort processes = request -> {

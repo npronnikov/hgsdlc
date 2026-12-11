@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogChunk;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -51,7 +52,7 @@ public class BenchmarkReportController {
     }
 
     @GetMapping("/runs/{id}/cases/{caseId}/evaluations/{evaluationId}/log")
-    public BenchmarkJudgeLogService.LogChunk judgeLog(@PathVariable UUID id, @PathVariable UUID caseId,
+    public BenchmarkJudgeLogChunk judgeLog(@PathVariable UUID id, @PathVariable UUID caseId,
             @PathVariable UUID evaluationId, @RequestParam(defaultValue = "stdout") String source,
             @RequestParam(defaultValue = "0") long offset, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String callerCredential) {

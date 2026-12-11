@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
-import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService.Health;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
@@ -32,7 +32,7 @@ public class WorkerBenchmarkSourceController {
     }
 
     @PostMapping(WorkerBenchmarkSourceRequest.PATH)
-    public ResponseEntity<Health> inspect(@PathVariable UUID runId, @RequestBody WorkerBenchmarkSourceRequest request,
+    public ResponseEntity<BenchmarkSourceHealth> inspect(@PathVariable UUID runId, @RequestBody WorkerBenchmarkSourceRequest request,
             @AuthenticationPrincipal User actor) {
         var identity = request.requireIdentity();
         long sourceVersion = request.requireSourceVersion();
@@ -47,7 +47,7 @@ public class WorkerBenchmarkSourceController {
         }
     }
 
-    private static ResponseEntity<Health> staleOwner() {
+    private static ResponseEntity<BenchmarkSourceHealth> staleOwner() {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE)
                 .build();

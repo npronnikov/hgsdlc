@@ -109,7 +109,7 @@ class BenchmarkDispatcherLifecycleTest {
         when(paths.resolveRunWorkspaceRoot(candidate)).thenReturn(root.resolve("candidate"));
         baskets = mock(BenchmarkBasketService.class);
         when(baskets.health(sourceId, List.of("code"))).thenReturn(
-                new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+                new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of()));
         execution = mock(ExecutionStartUseCase.class);
         when(execution.createRun(any(), isNull())).thenReturn(candidate);
         dispatcher = new BenchmarkDispatcher(jdbc, baskets, runs, repositories, paths, state,

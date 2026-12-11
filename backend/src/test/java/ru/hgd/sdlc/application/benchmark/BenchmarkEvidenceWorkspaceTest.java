@@ -84,7 +84,7 @@ class BenchmarkEvidenceWorkspaceTest {
         when(settings.getWorkspaceRoot()).thenReturn(workspace.toString());
         BenchmarkBasketService baskets = mock(BenchmarkBasketService.class);
         when(baskets.health(source.getId(), List.of("app")))
-                .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+                .thenReturn(new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of()));
 
         new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json,
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource())).collectPending();

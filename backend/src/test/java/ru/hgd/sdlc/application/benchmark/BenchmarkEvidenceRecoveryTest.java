@@ -93,7 +93,7 @@ class BenchmarkEvidenceRecoveryTest {
         when(settings.getWorkspaceRoot()).thenReturn(workspace.toString());
         baskets = mock(BenchmarkBasketService.class);
         when(baskets.health(source.getId(), List.of("app")))
-                .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+                .thenReturn(new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of()));
 
         evidence = new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json,
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
@@ -123,7 +123,7 @@ class BenchmarkEvidenceRecoveryTest {
     @Test
     void retriesTransientCollectionFailureFromPreparationThroughEvaluation() {
         when(baskets.health(source.getId(), List.of("app"))).thenThrow(new IllegalStateException("temporary fsck failure"))
-                .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+                .thenReturn(new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of()));
         evidence.collectPending();
         assertEquals("EVIDENCE_FAILED", status());
         assertEquals("EVIDENCE_FAILED", jdbc.queryForObject("SELECT error_code FROM benchmark_run_cases", String.class));
@@ -178,7 +178,7 @@ class BenchmarkEvidenceRecoveryTest {
         Files.writeString(judge.resolve("attempt-1.stdout.log"), "previous attempt log");
         retry();
         when(baskets.health(source.getId(), List.of("app"))).thenThrow(new IllegalStateException("temporary availability failure"))
-                .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+                .thenReturn(new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of()));
         judges.judgePending();
         assertEquals("EVIDENCE_FAILED", status());
         assertEquals("EVIDENCE_FAILED", jdbc.queryForObject("SELECT error_code FROM benchmark_run_cases", String.class));
@@ -222,7 +222,7 @@ class BenchmarkEvidenceRecoveryTest {
         when(baskets.health(source.getId(), List.of("app"))).thenAnswer(ignored -> {
             jdbc.update("UPDATE benchmark_run_cases SET dispatch_token=?, status='EVIDENCE_PENDING', error_message=NULL", UUID.randomUUID());
             if (failOldWorker) throw new IllegalStateException("stale error");
-            return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
+            return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of());
         });
 
         evidence.collectPending();

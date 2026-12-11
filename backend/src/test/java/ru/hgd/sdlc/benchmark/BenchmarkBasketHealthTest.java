@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -33,7 +34,7 @@ class BenchmarkBasketHealthTest {
     void comparesManifestContentsAcrossDifferentJsonKeyOrders() {
         BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null,
                 null, null, new ObjectMapper());
-        var health = new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null,
+        var health = new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null,
                 Map.of("repositories", Map.of("api", Map.of("base_sha", "base", "head_sha", "head")),
                         "source_run_uuid", "source"));
 
@@ -46,7 +47,7 @@ class BenchmarkBasketHealthTest {
                         """, health));
         assertEquals("Stored Source Run manifest is invalid", service.manifestChangeReason("{", health));
         assertEquals("Source Run .hgsdlc directory is missing", service.manifestChangeReason("{}",
-                new BenchmarkBasketService.Health(Instant.now(), "UNAVAILABLE",
+                new BenchmarkSourceHealth(Instant.now(), "UNAVAILABLE",
                         "Source Run .hgsdlc directory is missing", Map.of())));
     }
 

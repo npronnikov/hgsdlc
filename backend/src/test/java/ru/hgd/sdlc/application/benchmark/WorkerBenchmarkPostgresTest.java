@@ -252,7 +252,7 @@ class WorkerBenchmarkPostgresTest {
                     .thenAnswer(call -> {
                         assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                         setProjectStatus(ProjectStatus.ARCHIVED);
-                        return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
+                        return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of());
                     });
         }
 
@@ -980,7 +980,7 @@ class WorkerBenchmarkPostgresTest {
                 .thenAnswer(call -> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                     assertThat(call.<RunEntity>getArgument(0).getId()).isEqualTo(runId);
-                    return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
+                    return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of());
                 });
     }
 

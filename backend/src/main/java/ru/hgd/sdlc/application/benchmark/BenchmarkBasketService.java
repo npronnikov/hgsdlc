@@ -91,7 +91,6 @@ public class BenchmarkBasketService {
 
     public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
                                List<String> aliases, boolean protectedRun) {}
-    public record Health(Instant checkedAt, String status, String reason, Map<String, Object> manifest) {}
     public record Basket(UUID id, UUID projectId, String referenceFlow, List<String> aliases,
                          long resourceVersion, List<BasketCase> cases) {}
     public record BasketCase(UUID id, UUID sourceRunId, String featureRequest, String healthStatus,
@@ -137,7 +136,7 @@ public class BenchmarkBasketService {
         return new Basket(basket.id(), basket.projectId(), basket.referenceFlow(), basket.aliases(), basket.resourceVersion(), cases);
     }
 
-    private record PreparedSource(long basketVersion, long runVersion, Identity owner, Health health) {}
+    private record PreparedSource(long basketVersion, long runVersion, Identity owner, BenchmarkSourceHealth health) {}
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Basket addCase(UUID basketId, UUID sourceRunId, User actor, String callerCredential) {
@@ -166,7 +165,7 @@ public class BenchmarkBasketService {
         RunEntity run = runs.findByIdForUpdate(sourceRunId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
         requireEligible(run, basket);
-        Health health;
+        BenchmarkSourceHealth health;
         if (prepared == null) {
             health = requireHealthy(inspect(run, basket.aliases(), null));
         } else {
@@ -197,7 +196,7 @@ public class BenchmarkBasketService {
         }
     }
 
-    private Health requireHealthy(Health health) {
+    private BenchmarkSourceHealth requireHealthy(BenchmarkSourceHealth health) {
         if (!"HEALTHY".equals(health.status())) {
             throw new ValidationException(health.reason());
         }
@@ -214,26 +213,26 @@ public class BenchmarkBasketService {
         return get(basketId);
     }
 
-    public Health health(UUID sourceRunId, List<String> aliases) {
+    public BenchmarkSourceHealth health(UUID sourceRunId, List<String> aliases) {
         return health(sourceRunId, aliases, null);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Health health(UUID sourceRunId, List<String> aliases, String callerCredential) {
+    public BenchmarkSourceHealth health(UUID sourceRunId, List<String> aliases, String callerCredential) {
         RunEntity run = runs.findById(sourceRunId).orElse(null);
-        if (run == null) return new Health(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
+        if (run == null) return new BenchmarkSourceHealth(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
         List<String> normalized = normalizeAliases(aliases);
         return ownership == null ? inspect(run, normalized, null)
                 : checkSource(run, normalized, ownership.sourceOwner(sourceRunId), callerCredential);
     }
 
-    Health checkSource(RunEntity run, List<String> aliases, Identity owner, String callerCredential) {
+    BenchmarkSourceHealth checkSource(RunEntity run, List<String> aliases, Identity owner, String callerCredential) {
         return sourceReader == null ? inspect(run, aliases, owner)
                 : sourceReader.inspectSource(run.getId(), owner, run.getResourceVersion(), aliases, callerCredential);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Health inspectOwnedSource(UUID runId, Identity owner, long sourceVersion, List<String> aliases, User actor) {
+    public BenchmarkSourceHealth inspectOwnedSource(UUID runId, Identity owner, long sourceVersion, List<String> aliases, User actor) {
         if (ownership == null) {
             throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
         }
@@ -257,7 +256,7 @@ public class BenchmarkBasketService {
         authorization.requireProjectView(projectId, actor);
     }
 
-    public String manifestChangeReason(String savedManifestJson, Health health) {
+    public String manifestChangeReason(String savedManifestJson, BenchmarkSourceHealth health) {
         if (!"HEALTHY".equals(health.status())) {
             return health.reason() == null ? "Source Run is unavailable" : health.reason();
         }
@@ -322,7 +321,7 @@ public class BenchmarkBasketService {
         return actual.equals(aliases);
     }
 
-    Health inspect(RunEntity run, List<String> aliases, Identity owner) {
+    BenchmarkSourceHealth inspect(RunEntity run, List<String> aliases, Identity owner) {
         Instant checkedAt = Instant.now();
         try {
             if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
@@ -373,11 +372,11 @@ public class BenchmarkBasketService {
             manifest.put("flow_snapshot_sha256", sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)));
             manifest.put("repositories", repositoryManifest);
             manifest.put("runtime_artifacts_sha256", checksumTree(runtime));
-            return new Health(checkedAt, "HEALTHY", null, manifest);
+            return new BenchmarkSourceHealth(checkedAt, "HEALTHY", null, manifest);
         } catch (RunWorkerUnavailableException unavailable) {
             throw unavailable;
         } catch (IOException | RuntimeException ex) {
-            return new Health(checkedAt, "UNAVAILABLE", ex.getMessage(), Map.of());
+            return new BenchmarkSourceHealth(checkedAt, "UNAVAILABLE", ex.getMessage(), Map.of());
         }
     }
 

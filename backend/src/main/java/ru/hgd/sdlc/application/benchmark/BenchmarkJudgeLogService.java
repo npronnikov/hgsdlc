@@ -55,14 +55,14 @@ public class BenchmarkJudgeLogService {
         this(jdbc, null, null, null, null);
     }
 
-    public record LogChunk(String content, long offset, long size, boolean running) {}
     private record Location(String root, int attempt, String status, String workerId, int ordinal, UUID projectId) {}
 
-    public LogChunk read(UUID runId, UUID caseId, UUID evaluationId, String source, long offset) {
+    public BenchmarkJudgeLogChunk read(UUID runId, UUID caseId, UUID evaluationId, String source, long offset) {
         return read(runId, caseId, evaluationId, source, offset, null);
     }
 
-    public LogChunk read(UUID runId, UUID caseId, UUID evaluationId, String source, long offset, String callerCredential) {
+    public BenchmarkJudgeLogChunk read(UUID runId, UUID caseId, UUID evaluationId, String source, long offset,
+            String callerCredential) {
         validate(source, offset);
         var location = locate(runId, caseId, evaluationId);
         if (!ownerSchemaEnabled) {
@@ -79,15 +79,15 @@ public class BenchmarkJudgeLogService {
         return readOwnedFile(runId, local.identity(), location, source, offset);
     }
 
-    public LogChunk readOwned(UUID runId, UUID caseId, UUID evaluationId, String source, long offset,
-                              Identity expectedOwner, User actor) {
+    public BenchmarkJudgeLogChunk readOwned(UUID runId, UUID caseId, UUID evaluationId, String source, long offset,
+            Identity expectedOwner, User actor) {
         validate(source, offset);
         var location = locate(runId, caseId, evaluationId);
         authorization.requireProjectView(location.projectId(), actor);
         return readOwnedFile(runId, expectedOwner, location, source, offset);
     }
 
-    private LogChunk readOwnedFile(UUID runId, Identity identity, Location location, String source, long offset) {
+    private BenchmarkJudgeLogChunk readOwnedFile(UUID runId, Identity identity, Location location, String source, long offset) {
         var local = localWorkers.getIfAvailable();
         if (local == null || !identity.equals(local.identity()) || !identity.workerId().equals(location.workerId())
                 || !local.canAccessOwnedWorkspace()) {
@@ -138,21 +138,21 @@ public class BenchmarkJudgeLogService {
         return new RunWorkerUnavailableException("The assigned benchmark case worker is unavailable");
     }
 
-    private LogChunk readFile(Path root, Location location, String source, long offset) {
+    private BenchmarkJudgeLogChunk readFile(Path root, Location location, String source, long offset) {
         boolean running = "RUNNING".equals(location.status());
         Path judge = root.resolve("judge");
         Path log = judge.resolve("attempt-" + location.attempt() + "." + source + ".log");
         if (Files.isSymbolicLink(root) || Files.isSymbolicLink(judge) || Files.isSymbolicLink(log)) {
             throw new ValidationException("Judge log path contains a symbolic link");
         }
-        if (!Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) return new LogChunk("", 0, 0, running);
+        if (!Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) return new BenchmarkJudgeLogChunk("", 0, 0, running);
         try (FileChannel channel = FileChannel.open(log, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = channel.size();
             long start = Math.min(offset, size);
             ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(CHUNK_SIZE, size - start));
             channel.position(start);
             int read = channel.read(buffer);
-            if (read <= 0) return new LogChunk("", start, size, running);
+            if (read <= 0) return new BenchmarkJudgeLogChunk("", start, size, running);
             byte[] bytes = buffer.array();
             int consumed = completeUtf8Length(bytes, read);
             if ("stdout".equals(source)) {
@@ -163,7 +163,7 @@ public class BenchmarkJudgeLogService {
                     }
                 }
             }
-            return new LogChunk(new String(bytes, 0, consumed, StandardCharsets.UTF_8), start + consumed, size, running);
+            return new BenchmarkJudgeLogChunk(new String(bytes, 0, consumed, StandardCharsets.UTF_8), start + consumed, size, running);
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to read Judge log", ex);
         }

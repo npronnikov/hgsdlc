@@ -24,6 +24,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -98,7 +99,7 @@ class WorkerBenchmarkSourceControllerTest {
                             new RunWork(runId, identity.workerId(), incarnation, 0, "done", null), RunStatus.COMPLETED)));
             var baskets = context.getBean(BenchmarkBasketService.class);
             when(baskets.inspectOwnedSource(runId, identity, 0, List.of("api"), actor))
-                    .thenReturn(new BenchmarkBasketService.Health(Instant.EPOCH, "HEALTHY", null, Map.of()));
+                    .thenReturn(new BenchmarkSourceHealth(Instant.EPOCH, "HEALTHY", null, Map.of()));
 
             MockMvcBuilders.webAppContextSetup(context).build().perform(post(PATH, runId)
                             .contentType(MediaType.APPLICATION_JSON).content(validBody()))

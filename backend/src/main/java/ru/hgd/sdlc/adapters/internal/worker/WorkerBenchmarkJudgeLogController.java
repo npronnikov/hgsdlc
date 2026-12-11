@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
-import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService.LogChunk;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogChunk;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
@@ -31,7 +31,7 @@ public class WorkerBenchmarkJudgeLogController {
     }
 
     @PostMapping(WorkerBenchmarkJudgeLogRequest.PATH)
-    public ResponseEntity<LogChunk> read(@PathVariable UUID runId, @PathVariable UUID caseId,
+    public ResponseEntity<BenchmarkJudgeLogChunk> read(@PathVariable UUID runId, @PathVariable UUID caseId,
             @PathVariable UUID evaluationId, @RequestBody WorkerBenchmarkJudgeLogRequest request,
             @AuthenticationPrincipal User actor) {
         var identity = request.requireIdentity();

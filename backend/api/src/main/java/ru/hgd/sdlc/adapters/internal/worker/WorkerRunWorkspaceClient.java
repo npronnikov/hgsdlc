@@ -8,10 +8,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
-import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService.Health;
-import ru.hgd.sdlc.application.benchmark.BenchmarkSourceReader;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogChunk;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogReader;
-import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService.LogChunk;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceReader;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -175,26 +175,27 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     }
 
     @Override
-    public Health inspectSource(UUID runId, Identity expectedOwner, long sourceVersion, List<String> aliases,
+    public BenchmarkSourceHealth inspectSource(UUID runId, Identity expectedOwner, long sourceVersion, List<String> aliases,
             String authorization) {
-        return exchange(runId, WorkerBenchmarkSourceRequest.OPERATION_PATH, authorization, Health.class, identity -> {
-            if (!expectedOwner.equals(identity)) {
-                if (expectedOwner.workerId().equals(identity.workerId())) {
-                    routes.refreshAfterMismatch(identity);
-                }
-                throw unavailable();
-            }
-            return new WorkerBenchmarkSourceRequest(identity, sourceVersion, aliases);
-        });
+        return exchange(runId, WorkerBenchmarkSourceRequest.OPERATION_PATH, authorization,
+                BenchmarkSourceHealth.class, identity -> {
+                    if (!expectedOwner.equals(identity)) {
+                        if (expectedOwner.workerId().equals(identity.workerId())) {
+                            routes.refreshAfterMismatch(identity);
+                        }
+                        throw unavailable();
+                    }
+                    return new WorkerBenchmarkSourceRequest(identity, sourceVersion, aliases);
+                });
     }
 
     @Override
-    public LogChunk readLog(String workerId, UUID benchmarkId, UUID caseId, UUID evaluationId,
-                            String source, long offset, String authorization) {
+    public BenchmarkJudgeLogChunk readLog(String workerId, UUID benchmarkId, UUID caseId, UUID evaluationId,
+            String source, long offset, String authorization) {
         String path = WorkerBenchmarkJudgeLogRequest.PATH.replace("{runId}", benchmarkId.toString())
                 .replace("{caseId}", caseId.toString()).replace("{evaluationId}", evaluationId.toString());
         String credential = authorization == null ? requestAuthorization() : authorization;
-        return exchangeOnRoute(routes.lookup(workerId), path, credential, null, LogChunk.class,
+        return exchangeOnRoute(routes.lookup(workerId), path, credential, null, BenchmarkJudgeLogChunk.class,
                 identity -> new WorkerBenchmarkJudgeLogRequest(
                         identity.workerId(), identity.incarnationId(), source, offset));
     }

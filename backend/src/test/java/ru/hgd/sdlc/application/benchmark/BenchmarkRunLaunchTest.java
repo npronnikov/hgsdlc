@@ -77,7 +77,7 @@ class BenchmarkRunLaunchTest {
         BenchmarkBasketService baskets = mock(BenchmarkBasketService.class);
         when(baskets.get(basketId)).thenReturn(basket);
         when(baskets.health(sourceId, List.of("api"))).thenReturn(
-                new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+                new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of()));
         ExecutionRunRepository sourceRuns = mock(ExecutionRunRepository.class);
         when(sourceRuns.findByIdForUpdate(sourceId)).thenReturn(Optional.of(RunEntity.builder().id(sourceId).build()));
         WorkflowRepository flows = mock(WorkflowRepository.class);
