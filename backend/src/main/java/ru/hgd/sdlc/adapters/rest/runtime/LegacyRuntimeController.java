@@ -241,16 +241,6 @@ public class LegacyRuntimeController {
         return mapper.toWorkspaceCleanupStatusResponse(log, observation.value(), WorkerMeasurement.from(observation));
     }
 
-    @PostMapping("/runs/{runId}/publish/retry")
-    public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        RunEntity run = executionCommandUseCase.retryPublish(runId, user, authorization);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
-    }
-
     @PostMapping("/runs/{runId}/failure-snapshots")
     public CaptureFailureSnapshotResponse createFailureSnapshot(@PathVariable UUID runId,
             @RequestHeader("Idempotency-Key") String requestKey, @AuthenticationPrincipal User user,

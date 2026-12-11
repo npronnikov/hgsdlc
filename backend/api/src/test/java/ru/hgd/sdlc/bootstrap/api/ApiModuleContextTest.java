@@ -253,6 +253,8 @@ class ApiModuleContextTest {
         UUID resumable = UUID.randomUUID();
         UUID crashed = UUID.randomUUID();
         UUID failed = UUID.randomUUID();
+        UUID publishFailed = UUID.randomUUID();
+        UUID completed = UUID.randomUUID();
         var owner = new Identity("lifecycle-worker", UUID.randomUUID());
         var requests = new LinkedBlockingQueue<JsonNode>();
         var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -263,12 +265,17 @@ class ApiModuleContextTest {
                 request.put("authorization", exchange.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
                 request.set("body", mapper.readTree(exchange.getRequestBody()));
                 var path = exchange.getRequestURI().getPath();
-                boolean recovery = path.endsWith("/recover");
-                if (recovery || path.endsWith("/retry")) {
+                var destination = switch (path.substring(path.lastIndexOf('/') + 1)) {
+                    case "recover" -> crashed;
+                    case "retry" -> failed;
+                    case "retry-publish" -> publishFailed;
+                    default -> null;
+                };
+                if (destination != null) {
                     var database = context.getBean(ExecutionRunRepository.class);
                     transactions.executeWithoutResult(status -> {
-                        var run = database.findById(recovery ? crashed : failed).orElseThrow();
-                        run.setStatus(RunStatus.QUEUED);
+                        var run = database.findById(destination).orElseThrow();
+                        run.setStatus(destination.equals(publishFailed) ? RunStatus.WAITING_PUBLISH : RunStatus.QUEUED);
                         database.save(run);
                     });
                 }
@@ -285,7 +292,8 @@ class ApiModuleContextTest {
             assertThat(registry.recordSettingsApplied(owner, 0, 1)).isTrue();
             assertThat(registry.markReady(owner, 0)).isTrue();
             var creation = context.getBean(OwnedRunCreationRepository.class);
-            transactions.executeWithoutResult(status -> Map.of(resumable, RunStatus.CREATED, crashed, RunStatus.CRASHED, failed, RunStatus.FAILED)
+            transactions.executeWithoutResult(status -> Map.of(resumable, RunStatus.CREATED, crashed, RunStatus.CRASHED,
+                            failed, RunStatus.FAILED, publishFailed, RunStatus.PUBLISH_FAILED, completed, RunStatus.COMPLETED)
                     .forEach((id, state) -> creation.insertRun(RunEntity.builder().id(id).projectId(projectId)
                             .status(state).flowCanonicalName("flow@1.0").targetBranch("main")
                             .flowSnapshotJson("{}").currentNodeId("complete").featureRequest("Run continuation")
@@ -309,7 +317,15 @@ class ApiModuleContextTest {
                     String.class);
             assertThat(retry.getStatusCode()).as("Retry response %s", retry.getBody()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(retry.getBody()).at("/data/status").asText()).isEqualTo("queued");
-            assertThat(requests).hasSize(3).allSatisfy(request -> {
+            var publish = http.postForEntity(base + "/api/runs/" + publishFailed + "/publish/retry",
+                    new HttpEntity<>(headers), String.class);
+            assertThat(publish.getStatusCode()).as("Publication retry response %s", publish.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(publish.getBody()).at("/data/status").asText()).isEqualTo("waiting_publish");
+            var terminal = http.postForEntity(base + "/api/runs/" + completed + "/publish/retry",
+                    new HttpEntity<>(headers), String.class);
+            assertThat(terminal.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(terminal.getBody()).at("/data/status").asText()).isEqualTo("completed");
+            assertThat(requests).hasSize(4).allSatisfy(request -> {
                 assertThat(request.path("authorization").asText()).isEqualTo(headers.getFirst(HttpHeaders.AUTHORIZATION));
                 assertThat(request.at("/body/worker_id").asText()).isEqualTo(owner.workerId());
                 assertThat(request.at("/body/incarnation_id").asText()).isEqualTo(owner.incarnationId().toString());
@@ -317,7 +333,7 @@ class ApiModuleContextTest {
             });
             assertThat(requests).extracting(request -> request.path("path").asText()).containsExactly(
                     "/internal/worker/runs/" + resumable + "/resume", "/internal/worker/runs/" + crashed + "/recover",
-                    "/internal/worker/runs/" + failed + "/retry");
+                    "/internal/worker/runs/" + failed + "/retry", "/internal/worker/runs/" + publishFailed + "/retry-publish");
         } finally {
             worker.stop(0);
         }

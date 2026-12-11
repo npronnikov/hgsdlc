@@ -11,4 +11,6 @@ public interface RunContinuationUseCase {
     RunEntity retryRunAndDispatch(UUID runId, User user, String authorization);
 
     RunEntity recoverCrashedRun(UUID runId, User user, String authorization);
+
+    RunEntity retryPublish(UUID runId, User user, String authorization);
 }

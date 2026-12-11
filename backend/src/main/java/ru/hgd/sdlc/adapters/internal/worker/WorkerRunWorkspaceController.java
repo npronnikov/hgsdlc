@@ -8,12 +8,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -57,17 +55,6 @@ public class WorkerRunWorkspaceController {
                 reviews.confirmCommentContext(gateId, request.selection(), actor)));
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry-publish")
-    ResponseEntity<Void> retryPublish(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
-            @AuthenticationPrincipal User actor) {
-        var owned = access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
-        if (owned.isEmpty()) return staleOwner();
-        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
-        commands.retryOwnedPublish(work, actor);
-        dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
-        return ResponseEntity.noContent().build();
-    }
-
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "takeover-start")
     ResponseEntity<TakeoverResult> startTakeover(@PathVariable UUID runId, @RequestBody WorkerTakeoverRequest.Start request,
             @AuthenticationPrincipal User actor) {
@@ -90,16 +77,6 @@ public class WorkerRunWorkspaceController {
             dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
         }
         return ResponseEntity.ok(TakeoverResult.from(result));
-    }
-
-    private RunWork requireExpectedRun(OwnedRun row, Long version) {
-        if (version == null) {
-            throw new ValidationException("The expected Run version is required");
-        }
-        if (row.fence().resourceVersion() != version) {
-            throw new ConflictException("Run changed before the request was applied");
-        }
-        return row.fence();
     }
 
     private RunActivityRegistry requireWriters() {

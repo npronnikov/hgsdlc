@@ -49,7 +49,18 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
                 () -> owner.retry(runId, before.getResourceVersion(), authorization));
     }
 
-    RunEntity observeOwnerTransition(RunEntity before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {
+    @Override
+    public RunEntity retryPublish(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperate(runId, user);
+        if (before.getStatus() == RunStatus.COMPLETED) {
+            return before;
+        }
+        return observeOwnerTransition(before, user,
+                Set.of(RunStatus.WAITING_PUBLISH, RunStatus.AWAITING_MERGE, RunStatus.COMPLETED),
+                () -> owner.retryPublish(runId, before.getResourceVersion(), authorization));
+    }
+
+    private RunEntity observeOwnerTransition(RunEntity before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {
         UUID runId = before.getId();
         try {
             send.run();

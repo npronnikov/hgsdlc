@@ -12,11 +12,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -85,15 +82,12 @@ class WorkerOwnerRetryRoutingTest {
         when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
         ReflectionTestUtils.invokeMethod(commands, "setOwnerLifecycle", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
-        var queries = mock(ExecutionQueryUseCase.class);
         when(authorization.requireRunOperate(runId, actor)).thenAnswer(invocation -> stored.get());
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {
-            var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
-                    mapper, null, null, null);
             var continuation = new RunContinuationController(commands, mock(ExecutionRunReadUseCase.class),
                     mapper, authorization, mock(RunFailureSnapshotAvailability.class));
-            var mvc = MockMvcBuilders.standaloneSetup(controller, continuation)
+            var mvc = MockMvcBuilders.standaloneSetup(continuation)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));

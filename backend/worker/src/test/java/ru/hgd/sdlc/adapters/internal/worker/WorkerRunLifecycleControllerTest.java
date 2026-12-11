@@ -17,12 +17,15 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
+import ru.hgd.sdlc.application.execution.service.OwnedRunPublicationRetry;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.time.Instant;
 import java.util.List;
@@ -31,6 +34,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -45,6 +50,7 @@ class WorkerRunLifecycleControllerTest {
         var runId = UUID.randomUUID();
         var work = new RunWork(runId, owner.workerId(), owner.incarnationId(), 5L, "next", null);
         var actor = mock(User.class);
+        when(actor.getUsername()).thenReturn("operator");
         var session = mock(WorkerRegistrationSession.class);
         when(session.identity()).thenReturn(owner);
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
@@ -53,12 +59,13 @@ class WorkerRunLifecycleControllerTest {
         var recovery = mock(OwnedRunCrashRecovery.class);
         var manualRetry = mock(OwnedRunManualRetry.class);
         var dispatcher = mock(OwnedRunDispatcher.class);
+        var publication = mock(RunPublishService.class);
         var activities = new RunActivityRegistry();
         var beans = new StaticListableBeanFactory(Map.of("session", session, "dispatcher", dispatcher, "writers", activities));
         var access = new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue,
                 mock(ExecutionGateInstanceRepository.class));
         var controller = new WorkerRunLifecycleController(access, new RunResumePolicy(authorization), beans.getBeanProvider(RunActivityRegistry.class),
-                beans.getBeanProvider(OwnedRunDispatcher.class), recovery, manualRetry);
+                beans.getBeanProvider(OwnedRunDispatcher.class), recovery, manualRetry, new OwnedRunPublicationRetry(authorization, publication));
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -110,6 +117,22 @@ class WorkerRunLifecycleControllerTest {
             mvc.perform(post(retry).contentType(MediaType.APPLICATION_JSON).content(body.formatted(owner.incarnationId(), 5)))
                     .andExpect(status().isNoContent());
             verify(manualRetry).retry(work, actor);
+
+            var retryPublish = "/internal/worker/runs/" + runId + "/retry-publish";
+            when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(new OwnedRun(work, RunStatus.PUBLISH_FAILED)));
+            mvc.perform(post(retryPublish).contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(owner.incarnationId(), 4)))
+                    .andExpect(status().isConflict());
+            doThrow(new ForbiddenException("Run operation is forbidden")).when(authorization).requireRunOperate(runId, actor);
+            mvc.perform(post(retryPublish).contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(owner.incarnationId(), 5)))
+                    .andExpect(status().isForbidden());
+            verifyNoInteractions(publication);
+            doReturn(RunEntity.builder().id(runId).resourceVersion(5L).build()).when(authorization).requireRunOperate(runId, actor);
+            mvc.perform(post(retryPublish).contentType(MediaType.APPLICATION_JSON)
+                            .content(body.formatted(owner.incarnationId(), 5)))
+                    .andExpect(status().isNoContent());
+            verify(publication).retryOwnedPublish(work, "operator");
         } finally {
             SecurityContextHolder.clearContext();
         }

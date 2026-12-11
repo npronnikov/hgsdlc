@@ -47,7 +47,6 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -86,9 +85,9 @@ public class RuntimeCommandService implements
 
     private final AuthorizationService authorizationService;
     private final RunFileEditUseCase fileEdits;
-    private RunOwnerLifecycle ownerLifecycle;
     private RoutedRunContinuation routedContinuation;
     private OwnedRunManualRetry ownedManualRetry;
+    private OwnedRunPublicationRetry ownedPublicationRetry;
     private RunOwnerTakeover ownerTakeover;
     private TakeoverReplyRecovery takeoverReplyRecovery;
     private FailureSnapshotService failureSnapshotService;
@@ -393,13 +392,13 @@ public class RuntimeCommandService implements
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    void setOwnedManualRetry(OwnedRunManualRetry ownedManualRetry) {
+    void setOwnedRetries(OwnedRunManualRetry ownedManualRetry, OwnedRunPublicationRetry ownedPublicationRetry) {
         this.ownedManualRetry = ownedManualRetry;
+        this.ownedPublicationRetry = ownedPublicationRetry;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnerLifecycle(RunOwnerLifecycle ownerLifecycle) {
-        this.ownerLifecycle = ownerLifecycle;
         this.routedContinuation = new RoutedRunContinuation(authorizationService, ownerLifecycle);
     }
 
@@ -409,21 +408,16 @@ public class RuntimeCommandService implements
 
     @Override
     public RunEntity retryPublish(UUID runId, User user, String authorization) {
-        var before = authorizationService.requireRunOperate(runId, user);
-        if (ownerLifecycle == null) {
-            return retryPublish(runId, user);
+        if (routedContinuation != null) {
+            return routedContinuation.retryPublish(runId, user, authorization);
         }
-        if (before.getStatus() == RunStatus.COMPLETED) {
-            return before;
-        }
-        return routedContinuation.observeOwnerTransition(before, user, Set.of(RunStatus.WAITING_PUBLISH, RunStatus.AWAITING_MERGE, RunStatus.COMPLETED),
-                () -> ownerLifecycle.retryPublish(runId, before.getResourceVersion(), authorization));
+        authorizationService.requireRunOperate(runId, user);
+        return retryPublish(runId, user);
     }
 
     @Override
     public RunEntity retryOwnedPublish(RunWork work, User user) {
-        authorizationService.requireRunOperate(work.runId(), user);
-        return runPublishService.retryOwnedPublish(work, user.getUsername());
+        return ownedPublicationRetry.retry(work, user);
     }
 
     @Override

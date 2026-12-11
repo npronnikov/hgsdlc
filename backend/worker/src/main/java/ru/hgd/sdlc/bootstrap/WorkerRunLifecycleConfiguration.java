@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.RunManualRetryTxService;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
+import ru.hgd.sdlc.application.execution.service.OwnedRunPublicationRetry;
 import ru.hgd.sdlc.application.execution.service.RunCreationGuard;
 import ru.hgd.sdlc.application.execution.service.RunManualRetryPreparation;
 import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
@@ -18,6 +19,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 @Import({WorkerRunLifecycleController.class, OwnedRunCrashRecovery.class, OwnedRunCrashRecoveryTxService.class,
         RunCreationGuard.class, ExternalGateBindingService.class, RunResumePolicy.class,
-        OwnedRunManualRetry.class, RunManualRetryPreparation.class, RunManualRetryTxService.class, RuntimeRetryProperties.class})
+        OwnedRunManualRetry.class, RunManualRetryPreparation.class, RunManualRetryTxService.class, RuntimeRetryProperties.class,
+        OwnedRunPublicationRetry.class})
 public class WorkerRunLifecycleConfiguration {
 }

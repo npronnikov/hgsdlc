@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
+import ru.hgd.sdlc.application.execution.service.OwnedRunPublicationRetry;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
 import ru.hgd.sdlc.domain.auth.User;
@@ -33,16 +34,19 @@ public class WorkerRunLifecycleController {
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
     private final OwnedRunCrashRecovery crashRecovery;
     private final OwnedRunManualRetry manualRetry;
+    private final OwnedRunPublicationRetry publicationRetry;
 
     public WorkerRunLifecycleController(WorkerRunAccess access, RunResumePolicy resumePolicy,
             ObjectProvider<RunActivityRegistry> activities, ObjectProvider<OwnedRunDispatcher> dispatcher,
-            OwnedRunCrashRecovery crashRecovery, OwnedRunManualRetry manualRetry) {
+            OwnedRunCrashRecovery crashRecovery, OwnedRunManualRetry manualRetry,
+            OwnedRunPublicationRetry publicationRetry) {
         this.access = access;
         this.resumePolicy = resumePolicy;
         this.activities = activities;
         this.dispatcher = dispatcher;
         this.crashRecovery = crashRecovery;
         this.manualRetry = manualRetry;
+        this.publicationRetry = publicationRetry;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "recover")
@@ -91,6 +95,17 @@ public class WorkerRunLifecycleController {
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             throw new ConflictException("workspace_busy: Run is stopping");
         }
+        dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry-publish")
+    ResponseEntity<Void> retryPublish(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
+            @AuthenticationPrincipal User actor) {
+        var owned = access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
+        if (owned.isEmpty()) return staleOwner();
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
+        publicationRetry.retry(work, actor);
         dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
         return ResponseEntity.noContent().build();
     }
