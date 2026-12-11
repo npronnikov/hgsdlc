@@ -59,6 +59,13 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void ownedApprovalApplierIsOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/OwnedGateApprovalApplier.class"))
+                .isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
