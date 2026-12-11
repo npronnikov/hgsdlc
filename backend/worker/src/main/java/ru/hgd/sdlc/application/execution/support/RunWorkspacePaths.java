@@ -24,7 +24,7 @@ public class RunWorkspacePaths {
     }
 
     public Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
+        return RunWorkspaceRoot.resolve(workspaceRoot, runId);
     }
 
     public Path resolveRunWorkspaceRoot(RunEntity run) {
@@ -32,11 +32,7 @@ public class RunWorkspacePaths {
     }
 
     public Path resolveRunRoot(String storedWorkspaceRoot, UUID runId) {
-        String storedRoot = TextUtil.trimToNull(storedWorkspaceRoot);
-        if (storedRoot != null) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return resolveRunWorkspaceRoot(workspaceRootProvider.getWorkspaceRoot(), runId);
+        return RunWorkspaceRoot.resolveRunRoot(storedWorkspaceRoot, runId, workspaceRootProvider);
     }
 
     public Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
