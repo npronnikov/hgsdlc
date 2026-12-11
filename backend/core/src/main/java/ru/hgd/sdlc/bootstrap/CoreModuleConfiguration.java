@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
@@ -20,6 +21,7 @@ import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
         OidcUserResolver.class,
         AuthorizationService.class,
         BenchGatePolicyService.class,
+        RunWorkspaceQueryService.class,
         GlobalExceptionHandler.class,
         ApiResponseBodyAdvice.class
 })

@@ -19,12 +19,12 @@ import java.util.UUID;
 
 @Component
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-final class WorkerRunAccess {
+public final class WorkerRunAccess {
     private final ObjectProvider<WorkerRegistrationSession> registration;
     private final RunWorkerQueueRepository queue;
     private final ExecutionGateInstanceRepository gates;
 
-    WorkerRunAccess(ObjectProvider<WorkerRegistrationSession> registration, RunWorkerQueueRepository queue,
+    public WorkerRunAccess(ObjectProvider<WorkerRegistrationSession> registration, RunWorkerQueueRepository queue,
             ExecutionGateInstanceRepository gates) {
         this.registration = registration;
         this.queue = queue;

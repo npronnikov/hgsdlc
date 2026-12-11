@@ -11,6 +11,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
@@ -72,6 +73,8 @@ class WorkerRoleContextTest {
         assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();
         assertThat(context.getBeansOfType(CatalogSettingsSeedInitializer.class)).isEmpty();
         assertThat(context.getBeansOfType(StaticFrontendController.class)).isEmpty();
+        assertThat(mappings.getHandlerMethods().values())
+                .anyMatch(handler -> handler.getBeanType().equals(WorkerRunWorkspaceReadController.class));
         assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
                 handler.getBeanType().getPackageName().startsWith("ru.hgd.sdlc.adapters.rest."));
     }

@@ -69,6 +69,7 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
                         && ("ExecutionCommandUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName)
+                        || "RunWorkspaceQueryUseCase".equals(simpleName)
                         || "ExecutionGateReviewUseCase".equals(simpleName)
                         || "ExecutionClarificationUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")
@@ -132,7 +133,7 @@ class RuntimeArchitectureTest {
     @Test
     void runtimeQueriesDoNotDependOnLocalRunCodeImplementation() {
         noClasses()
-                .that().haveSimpleName("RuntimeQueryService")
+                .that().haveSimpleName("RuntimeQueryService").or().haveSimpleName("RunWorkspaceQueryService")
                 .should().dependOnClassesThat().haveSimpleName("RunCodeViewService")
                 .check(RUNTIME_CLASSES);
     }
@@ -212,6 +213,8 @@ class RuntimeArchitectureTest {
                 .that()
                 .haveSimpleName("RuntimeQueryService")
                 .or()
+                .haveSimpleName("RunWorkspaceQueryService")
+                .or()
                 .haveSimpleName("GitReviewService")
                 .or()
                 .haveSimpleName("NodeLogService")
@@ -235,6 +238,9 @@ class RuntimeArchitectureTest {
                 .should()
                 .dependOnClassesThat()
                 .haveSimpleName("RuntimeQueryService")
+                .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("RunWorkspaceQueryService")
                 .orShould()
                 .dependOnClassesThat()
                 .haveSimpleName("GitReviewService")

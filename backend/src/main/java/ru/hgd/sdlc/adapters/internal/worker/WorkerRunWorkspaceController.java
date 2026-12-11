@@ -14,16 +14,13 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -43,11 +40,11 @@ public class WorkerRunWorkspaceController {
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
     private final OwnedRunCrashRecovery crashRecovery;
 
-    public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
-            RunWorkerQueueRepository queue, ExecutionQueryUseCase queries, ExecutionCommandUseCase commands,
-            ObjectProvider<RunActivityRegistry> activities, ExecutionGateInstanceRepository gates,
-            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher, OwnedRunCrashRecovery crashRecovery) {
-        this.access = new WorkerRunAccess(registration, queue, gates);
+    public WorkerRunWorkspaceController(WorkerRunAccess access, ExecutionQueryUseCase queries,
+            ExecutionCommandUseCase commands, ObjectProvider<RunActivityRegistry> activities,
+            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher,
+            OwnedRunCrashRecovery crashRecovery) {
+        this.access = access;
         this.queries = queries;
         this.commands = commands;
         this.activities = activities;
@@ -56,18 +53,13 @@ public class WorkerRunWorkspaceController {
         this.crashRecovery = crashRecovery;
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff|pr-states}")
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:artifact|node-log|gate-changes|gate-diff|pr-states}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
         if (access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
             return staleOwner();
         }
         return ResponseEntity.ok(switch (operation) {
-            case "tree" -> queries.findRunCodeTree(runId, request.path(), actor);
-            case "changes" -> queries.findRunCodeChanges(runId, actor);
-            case "diff" -> queries.findRunFileDiff(runId, request.path(), actor);
-            case "file" -> queries.findRunFileContent(runId, request.path(), actor);
-            case "file-raw" -> queries.findRunRawFile(runId, request.path(), actor);
             case "gate-changes" -> queries.findGateChanges(access.requireOwnedGate(runId, request.requireItemId()), actor, null);
             case "gate-diff" -> queries.findGateDiff(access.requireOwnedGate(runId, request.requireItemId()), request.path(),
                     request.reviewHeadSha(), actor, null);

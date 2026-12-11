@@ -353,7 +353,7 @@ public class RuntimeRestMapper {
                         .map(this::toGitChangeResponse)
                         .toList(),
                 result.repositories().stream()
-                        .map(repository -> new RuntimeController.RepositoryChangesResponse(
+                        .map(repository -> new RunWorkspaceReadController.RepositoryChangesResponse(
                                 repository.alias(),
                                 repository.changes().stream().map(this::toGitChangeResponse).toList(),
                                 repository.filesChanged(),
@@ -381,8 +381,8 @@ public class RuntimeRestMapper {
         );
     }
 
-    public RuntimeController.GitChangeResponse toGitChangeResponse(GitChangeEntry item) {
-        return new RuntimeController.GitChangeResponse(
+    public RunWorkspaceReadController.GitChangeResponse toGitChangeResponse(GitChangeEntry item) {
+        return new RunWorkspaceReadController.GitChangeResponse(
                 item.repoAlias(),
                 item.path(),
                 item.workspacePath(),

@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
-import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
@@ -99,7 +98,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             return true;
         }
         if (role == ApplicationRole.API) {
-            return RUNTIME_BACKGROUND_COMPONENTS.contains(name) || name.equals(RunCodeViewService.class.getName());
+            return RUNTIME_BACKGROUND_COMPONENTS.contains(name);
         }
         return GLOBAL_RUN_JOBS.contains(name) || PUBLIC_INITIALIZERS.contains(name)
                 || (name.startsWith(PUBLIC_REST_PACKAGE)

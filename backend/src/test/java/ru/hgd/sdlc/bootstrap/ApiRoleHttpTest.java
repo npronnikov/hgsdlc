@@ -14,6 +14,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 
@@ -53,6 +55,14 @@ class ApiRoleHttpTest {
     @Test
     void apiDoesNotRegisterTheLocalRunCodeReader() {
         assertThat(context.getBeansOfType(RunCodeViewService.class)).isEmpty();
+    }
+
+    @Test
+    void apiRegistersThePublicWorkspaceReadController() {
+        var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+        assertThat(mappings.getHandlerMethods().values())
+                .filteredOn(handler -> handler.getBeanType().equals(RunWorkspaceReadController.class))
+                .hasSize(5);
     }
 
     @Test

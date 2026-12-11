@@ -3,7 +3,6 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -19,9 +18,12 @@ import org.springframework.security.web.method.annotation.AuthenticationPrincipa
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
@@ -48,6 +50,7 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -109,11 +112,6 @@ class WorkerOwnerReadRoutingTest {
     @InjectMocks RuntimeCommandService commands;
     @InjectMocks GateReviewQueryService reviews;
 
-    @BeforeEach
-    void setLocalRunCodeReader() {
-        ReflectionTestUtils.setField(queries, "localRunCodeReader", localFiles);
-    }
-
     @AfterEach
     void clearAuthentication() {
         SecurityContextHolder.clearContext();
@@ -125,24 +123,17 @@ class WorkerOwnerReadRoutingTest {
         var actor = mock(User.class);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
         lenient().when(localFiles.listTree(runId, "main")).thenReturn(new RunCodeTreeResult(true, "main", List.of()));
-        var mapper = new ObjectMapper();
+        var controller = new RunWorkspaceReadController(new RunWorkspaceQueryService(
+                authorization, Optional.of(localFiles), Optional.empty(), "api"));
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
 
-        try (var context = new AnnotationConfigApplicationContext()) {
-            TestPropertyValues.of("hgsdlc.application.role=api").applyTo(context);
-            context.refresh();
-            context.getAutowireCapableBeanFactory().autowireBean(queries);
-            var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
-                    mapper, null, null, null, null, null);
-            var mvc = MockMvcBuilders.standaloneSetup(controller)
-                    .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
-                    .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
-
-            mvc.perform(get("/api/runs/{runId}/tree", runId).param("path", "main"))
-                    .andExpect(status().isServiceUnavailable())
-                    .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
-            verify(authorization).requireRunView(runId, actor);
-            verifyNoInteractions(localFiles);
-        }
+        mvc.perform(get("/api/runs/{runId}/tree", runId).param("path", "main"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
+        verify(authorization).requireRunView(runId, actor);
+        verifyNoInteractions(localFiles);
     }
 
     @Test
@@ -223,9 +214,9 @@ class WorkerOwnerReadRoutingTest {
         var fence = new RunWork(runId, identity.workerId(), identity.incarnationId(), 1L, "prepare", null);
         when(queue.findOwnedRun(identity, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.AWAITING_MERGE)));
         var beans = new StaticListableBeanFactory(Map.of("registration", session));
-        var workerController = new WorkerRunWorkspaceController(beans.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, beans.getBeanProvider(RunActivityRegistry.class), gates, reviews,
-                beans.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
+        var access = new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
+        var workerController = new WorkerRunWorkspaceController(access, queries, commands,
+                beans.getBeanProvider(RunActivityRegistry.class), reviews, beans.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
         var workerMvc = MockMvcBuilders.standaloneSetup(workerController)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -346,7 +337,10 @@ class WorkerOwnerReadRoutingTest {
             ReflectionTestUtils.setField(commands, "ownerWorkspaceWriter", client);
             ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
             ReflectionTestUtils.setField(commands, "gates", gates);
-            var mvc = MockMvcBuilders.standaloneSetup(controller, new GateReviewController(reviews, new GateReviewRestMapper(mapper)))
+            var workspaceReadController = new RunWorkspaceReadController(new RunWorkspaceQueryService(
+                    authorization, Optional.of(localFiles), Optional.of(client), "api"));
+            var mvc = MockMvcBuilders.standaloneSetup(controller, workspaceReadController,
+                            new GateReviewController(reviews, new GateReviewRestMapper(mapper)))
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
             var actor = mock(User.class);
@@ -417,10 +411,13 @@ class WorkerOwnerReadRoutingTest {
         var writers = new RunActivityRegistry();
         var dispatcher = mock(OwnedRunDispatcher.class);
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers, "dispatcher", dispatcher));
-        var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
+        var access = new WorkerRunAccess(registry.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
+        var endpoint = new WorkerRunWorkspaceController(access, queries, commands,
+                registry.getBeanProvider(RunActivityRegistry.class), reviews,
                 registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+        var workspaceReadController = new WorkerRunWorkspaceReadController(access, new RunWorkspaceQueryService(
+                authorization, Optional.of(localFiles), Optional.empty(), "worker"));
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint, workspaceReadController)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         UUID runId = UUID.randomUUID();
@@ -560,8 +557,9 @@ class WorkerOwnerReadRoutingTest {
         when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.WAITING_GATE)));
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
         ReflectionTestUtils.setField(commands, "gates", gates);
-        var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
+        var access = new WorkerRunAccess(registry.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
+        var endpoint = new WorkerRunWorkspaceController(access, queries, commands,
+                registry.getBeanProvider(RunActivityRegistry.class), reviews,
                 registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

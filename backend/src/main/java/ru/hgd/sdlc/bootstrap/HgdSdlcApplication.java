@@ -10,17 +10,21 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.RoleCatalogService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 
 @SpringBootApplication
 @ComponentScan(basePackages = "ru.hgd.sdlc", excludeFilters = {
@@ -34,10 +38,15 @@ import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
                         OidcUserResolver.class, AuthorizationService.class, BenchGatePolicyService.class,
                         GlobalExceptionHandler.class, ApiResponseBodyAdvice.class,
                         ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
-                        AuthRestMapper.class, RoleCatalogService.class
+                        AuthRestMapper.class, RoleCatalogService.class,
+                        ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
+                        RunWorkspaceReadController.class,
+                        WorkerRunWorkspaceConfiguration.class, WorkerRunWorkspaceReadController.class,
+                        WorkerRunAccess.class, RunCodeViewService.class
                 })
 })
-@Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class})
+@Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class,
+        WorkerRunWorkspaceConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var arguments = new DefaultApplicationArguments(args);

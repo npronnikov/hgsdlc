@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunWorkspaceQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
@@ -80,18 +81,13 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final HumanApprovalContract approvalContract;
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
-    private LocalRunCodeReader localRunCodeReader;
+    private final RunWorkspaceQueryUseCase workspaceQueries;
     private RunOwnerWorkspaceReader ownerWorkspaceReader;
     private RunWorkerQueueRepository workerQueue;
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean workerSchemaV2;
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
-
-    @Autowired(required = false)
-    void setLocalRunCodeReader(LocalRunCodeReader localRunCodeReader) {
-        this.localRunCodeReader = localRunCodeReader;
-    }
 
     @Autowired(required = false)
     void setOwnerWorkspaceReader(RunOwnerWorkspaceReader ownerWorkspaceReader) {
@@ -478,91 +474,53 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
-    @Transactional(readOnly = true)
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user) {
-        authorizationService.requireRunView(runId, user);
-        return requireLocalRunCodeReader().listTree(runId, path);
+        return workspaceQueries.findRunCodeTree(runId, path, user);
     }
 
     @Override
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user, String authorization) {
-        if (ownerWorkspaceReader == null) {
-            return findRunCodeTree(runId, path, user);
-        }
-        authorizationService.requireRunView(runId, user);
-        return ownerWorkspaceReader.readTree(runId, path, authorization);
+        return workspaceQueries.findRunCodeTree(runId, path, user, authorization);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public RunCodeChangesResult findRunCodeChanges(UUID runId, User user) {
-        authorizationService.requireRunView(runId, user);
-        return requireLocalRunCodeReader().listChanges(runId);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user) {
-        authorizationService.requireRunView(runId, user);
-        return requireLocalRunCodeReader().buildFileDiff(runId, path);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public RunFileContentResult findRunFileContent(UUID runId, String path, User user) {
-        authorizationService.requireRunView(runId, user);
-        return requireLocalRunCodeReader().readFile(runId, path);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public RunRawFileResult findRunRawFile(UUID runId, String path, User user) {
-        authorizationService.requireRunView(runId, user);
-        return requireLocalRunCodeReader().readRawFile(runId, path);
+        return workspaceQueries.findRunCodeChanges(runId, user);
     }
 
     @Override
     public RunCodeChangesResult findRunCodeChanges(UUID runId, User user, String authorization) {
-        if (ownerWorkspaceReader == null) {
-            return findRunCodeChanges(runId, user);
-        }
-        authorizationService.requireRunView(runId, user);
-        return ownerWorkspaceReader.readChanges(runId, authorization);
+        return workspaceQueries.findRunCodeChanges(runId, user, authorization);
+    }
+
+    @Override
+    public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user) {
+        return workspaceQueries.findRunFileDiff(runId, path, user);
     }
 
     @Override
     public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user, String authorization) {
-        if (ownerWorkspaceReader == null) {
-            return findRunFileDiff(runId, path, user);
-        }
-        authorizationService.requireRunView(runId, user);
-        return ownerWorkspaceReader.readDiff(runId, path, authorization);
+        return workspaceQueries.findRunFileDiff(runId, path, user, authorization);
+    }
+
+    @Override
+    public RunFileContentResult findRunFileContent(UUID runId, String path, User user) {
+        return workspaceQueries.findRunFileContent(runId, path, user);
     }
 
     @Override
     public RunFileContentResult findRunFileContent(UUID runId, String path, User user, String authorization) {
-        if (ownerWorkspaceReader == null) {
-            return findRunFileContent(runId, path, user);
-        }
-        authorizationService.requireRunView(runId, user);
-        return ownerWorkspaceReader.readFile(runId, path, authorization);
+        return workspaceQueries.findRunFileContent(runId, path, user, authorization);
+    }
+
+    @Override
+    public RunRawFileResult findRunRawFile(UUID runId, String path, User user) {
+        return workspaceQueries.findRunRawFile(runId, path, user);
     }
 
     @Override
     public RunRawFileResult findRunRawFile(UUID runId, String path, User user, String authorization) {
-        if (ownerWorkspaceReader == null) {
-            return findRunRawFile(runId, path, user);
-        }
-        authorizationService.requireRunView(runId, user);
-        return ownerWorkspaceReader.readRawFile(runId, path, authorization);
-    }
-
-    private LocalRunCodeReader requireLocalRunCodeReader() {
-        requireLocalWorkspaceRead();
-        if (localRunCodeReader == null) {
-            throw new RunWorkerUnavailableException("Worker workspace is unavailable");
-        }
-        return localRunCodeReader;
+        return workspaceQueries.findRunRawFile(runId, path, user, authorization);
     }
 
     private void requireLocalWorkspaceRead() {
