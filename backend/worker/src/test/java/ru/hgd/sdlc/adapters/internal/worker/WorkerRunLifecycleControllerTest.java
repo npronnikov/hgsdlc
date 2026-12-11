@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.Owned
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
@@ -50,13 +51,14 @@ class WorkerRunLifecycleControllerTest {
         var queue = mock(RunWorkerQueueRepository.class);
         var authorization = mock(AuthorizationService.class);
         var recovery = mock(OwnedRunCrashRecovery.class);
+        var manualRetry = mock(OwnedRunManualRetry.class);
         var dispatcher = mock(OwnedRunDispatcher.class);
         var activities = new RunActivityRegistry();
         var beans = new StaticListableBeanFactory(Map.of("session", session, "dispatcher", dispatcher, "writers", activities));
         var access = new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue,
                 mock(ExecutionGateInstanceRepository.class));
         var controller = new WorkerRunLifecycleController(access, new RunResumePolicy(authorization), beans.getBeanProvider(RunActivityRegistry.class),
-                beans.getBeanProvider(OwnedRunDispatcher.class), recovery);
+                beans.getBeanProvider(OwnedRunDispatcher.class), recovery, manualRetry);
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -66,6 +68,7 @@ class WorkerRunLifecycleControllerTest {
         try {
             var resume = "/internal/worker/runs/" + runId + "/resume";
             var recover = "/internal/worker/runs/" + runId + "/recover";
+            var retry = "/internal/worker/runs/" + runId + "/retry";
             String body = """
                     {"worker_id":"worker","incarnation_id":"%s","expected_run_version":%d}
                     """;
@@ -83,7 +86,9 @@ class WorkerRunLifecycleControllerTest {
                     RunEntity.builder().id(runId).resourceVersion(5L).clearedAt(Instant.now()).build());
             mvc.perform(post(resume).contentType(MediaType.APPLICATION_JSON).content(body.formatted(owner.incarnationId(), 5)))
                     .andExpect(status().isConflict());
-            verifyNoInteractions(recovery, dispatcher);
+            mvc.perform(post(retry).contentType(MediaType.APPLICATION_JSON).content(body.formatted(owner.incarnationId(), 5)))
+                    .andExpect(status().isConflict());
+            verifyNoInteractions(recovery, manualRetry, dispatcher);
 
             when(authorization.requireRunOperate(runId, actor)).thenReturn(
                     RunEntity.builder().id(runId).resourceVersion(5L).build());
@@ -97,6 +102,14 @@ class WorkerRunLifecycleControllerTest {
             mvc.perform(post(recover).contentType(MediaType.APPLICATION_JSON).content(body.formatted(owner.incarnationId(), 5)))
                     .andExpect(status().isNoContent());
             verify(recovery).recover(work, actor, activities);
+
+            when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(new OwnedRun(work, RunStatus.FAILED)));
+            mvc.perform(post(retry).contentType(MediaType.APPLICATION_JSON).content(body.formatted(owner.incarnationId(), 4)))
+                    .andExpect(status().isConflict());
+            verifyNoInteractions(manualRetry);
+            mvc.perform(post(retry).contentType(MediaType.APPLICATION_JSON).content(body.formatted(owner.incarnationId(), 5)))
+                    .andExpect(status().isNoContent());
+            verify(manualRetry).retry(work, actor);
         } finally {
             SecurityContextHolder.clearContext();
         }

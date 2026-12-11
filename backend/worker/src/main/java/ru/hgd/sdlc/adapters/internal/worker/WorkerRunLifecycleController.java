@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.Owned
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
 import ru.hgd.sdlc.domain.auth.User;
@@ -31,15 +32,17 @@ public class WorkerRunLifecycleController {
     private final ObjectProvider<RunActivityRegistry> activities;
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
     private final OwnedRunCrashRecovery crashRecovery;
+    private final OwnedRunManualRetry manualRetry;
 
     public WorkerRunLifecycleController(WorkerRunAccess access, RunResumePolicy resumePolicy,
             ObjectProvider<RunActivityRegistry> activities, ObjectProvider<OwnedRunDispatcher> dispatcher,
-            OwnedRunCrashRecovery crashRecovery) {
+            OwnedRunCrashRecovery crashRecovery, OwnedRunManualRetry manualRetry) {
         this.access = access;
         this.resumePolicy = resumePolicy;
         this.activities = activities;
         this.dispatcher = dispatcher;
         this.crashRecovery = crashRecovery;
+        this.manualRetry = manualRetry;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "recover")
@@ -51,11 +54,7 @@ public class WorkerRunLifecycleController {
         if (owned.get().status() != RunStatus.CRASHED) {
             throw new ConflictException("Recovery is allowed only for crashed runs");
         }
-        var writers = activities.getIfAvailable();
-        if (writers == null) {
-            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
-        }
-        if (!crashRecovery.recover(work, actor, writers)) {
+        if (!crashRecovery.recover(work, actor, requireWriters())) {
             throw new ConflictException("Run changed during recovery");
         }
         return ResponseEntity.noContent().build();
@@ -78,6 +77,24 @@ public class WorkerRunLifecycleController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry")
+    ResponseEntity<Void> retry(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
+            @AuthenticationPrincipal User actor) {
+        var owned = access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
+        if (owned.isEmpty()) return staleOwner();
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
+        if (owned.get().status() != RunStatus.FAILED) {
+            throw new ConflictException("Retry is allowed only for failed runs");
+        }
+        try (var writer = requireWriters().enterWriter(runId)) {
+            manualRetry.retry(work, actor);
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ConflictException("workspace_busy: Run is stopping");
+        }
+        dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
+        return ResponseEntity.noContent().build();
+    }
+
     private RunWork requireExpectedRun(OwnedRun row, Long version) {
         if (version == null) {
             throw new ValidationException("The expected Run version is required");
@@ -86,6 +103,14 @@ public class WorkerRunLifecycleController {
             throw new ConflictException("Run changed before the request was applied");
         }
         return row.fence();
+    }
+
+    private RunActivityRegistry requireWriters() {
+        var writers = activities.getIfAvailable();
+        if (writers == null) {
+            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+        }
+        return writers;
     }
 
     private <T> ResponseEntity<T> staleOwner() {

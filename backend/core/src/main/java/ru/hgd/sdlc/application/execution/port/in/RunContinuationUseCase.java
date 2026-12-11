@@ -8,5 +8,7 @@ import java.util.UUID;
 public interface RunContinuationUseCase {
     RunEntity resumeRun(UUID runId, User user, String authorization);
 
+    RunEntity retryRunAndDispatch(UUID runId, User user, String authorization);
+
     RunEntity recoverCrashedRun(UUID runId, User user, String authorization);
 }

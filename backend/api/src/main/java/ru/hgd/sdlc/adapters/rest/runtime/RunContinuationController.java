@@ -45,6 +45,12 @@ public class RunContinuationController {
         return response(continuation.recoverCrashedRun(runId, user, authorizationHeader), user);
     }
 
+    @PostMapping("/api/runs/{runId}/retry")
+    public RuntimeController.RunResponse retry(@PathVariable UUID runId, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader) {
+        return response(continuation.retryRunAndDispatch(runId, user, authorizationHeader), user);
+    }
+
     private RuntimeController.RunResponse response(RunEntity run, User user) {
         var gate = runs.findCurrentGate(run.getId()).orElse(null);
         var team = authorization.resolveProjectTeamRef(run.getProjectId());

@@ -42,7 +42,6 @@ import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
@@ -89,6 +88,7 @@ public class RuntimeCommandService implements
     private final RunFileEditUseCase fileEdits;
     private RunOwnerLifecycle ownerLifecycle;
     private RoutedRunContinuation routedContinuation;
+    private OwnedRunManualRetry ownedManualRetry;
     private RunOwnerTakeover ownerTakeover;
     private TakeoverReplyRecovery takeoverReplyRecovery;
     private FailureSnapshotService failureSnapshotService;
@@ -378,23 +378,23 @@ public class RuntimeCommandService implements
 
     @Override
     public RunEntity retryRunAndDispatch(UUID runId, User user, String authorization) {
-        var before = authorizationService.requireRunOperate(runId, user);
-        if (ownerLifecycle == null) {
-            var run = retryRun(runId, user);
-            dispatchProcessRunStep(runId);
-            return run;
+        if (routedContinuation != null) {
+            return routedContinuation.retryRunAndDispatch(runId, user, authorization);
         }
-        if (before.getStatus() != RunStatus.FAILED) {
-            throw new ConflictException("Retry is allowed only for failed runs");
-        }
-        return routedContinuation.observeOwnerTransition(before, user, Set.of(RunStatus.QUEUED, RunStatus.RUNNING),
-                () -> ownerLifecycle.retry(runId, before.getResourceVersion(), authorization));
+        authorizationService.requireRunOperate(runId, user);
+        var run = retryRun(runId, user);
+        dispatchProcessRunStep(runId);
+        return run;
     }
 
     @Override
     public RunEntity retryOwnedRun(RunWork work, User user) {
-        authorizationService.requireRunOperate(work.runId(), user);
-        return runLifecycleService.retryOwnedRun(work, user);
+        return ownedManualRetry.retry(work, user);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOwnedManualRetry(OwnedRunManualRetry ownedManualRetry) {
+        this.ownedManualRetry = ownedManualRetry;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

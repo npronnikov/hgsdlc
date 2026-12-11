@@ -250,6 +250,7 @@ class ApiModuleContextTest {
             String base, HttpHeaders headers, UUID projectId, TransactionTemplate transactions) throws Exception {
         UUID resumable = UUID.randomUUID();
         UUID crashed = UUID.randomUUID();
+        UUID failed = UUID.randomUUID();
         var owner = new Identity("lifecycle-worker", UUID.randomUUID());
         var requests = new LinkedBlockingQueue<JsonNode>();
         var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -259,10 +260,12 @@ class ApiModuleContextTest {
                 request.put("path", exchange.getRequestURI().getPath());
                 request.put("authorization", exchange.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
                 request.set("body", mapper.readTree(exchange.getRequestBody()));
-                if (exchange.getRequestURI().getPath().endsWith("/recover")) {
+                var path = exchange.getRequestURI().getPath();
+                boolean recovery = path.endsWith("/recover");
+                if (recovery || path.endsWith("/retry")) {
                     var database = context.getBean(ExecutionRunRepository.class);
                     transactions.executeWithoutResult(status -> {
-                        var run = database.findById(crashed).orElseThrow();
+                        var run = database.findById(recovery ? crashed : failed).orElseThrow();
                         run.setStatus(RunStatus.QUEUED);
                         database.save(run);
                     });
@@ -280,7 +283,7 @@ class ApiModuleContextTest {
             assertThat(registry.recordSettingsApplied(owner, 0, 1)).isTrue();
             assertThat(registry.markReady(owner, 0)).isTrue();
             var creation = context.getBean(OwnedRunCreationRepository.class);
-            transactions.executeWithoutResult(status -> Map.of(resumable, RunStatus.CREATED, crashed, RunStatus.CRASHED)
+            transactions.executeWithoutResult(status -> Map.of(resumable, RunStatus.CREATED, crashed, RunStatus.CRASHED, failed, RunStatus.FAILED)
                     .forEach((id, state) -> creation.insertRun(RunEntity.builder().id(id).projectId(projectId)
                             .status(state).flowCanonicalName("flow@1.0").targetBranch("main")
                             .flowSnapshotJson("{}").currentNodeId("complete").featureRequest("Run continuation")
@@ -288,6 +291,9 @@ class ApiModuleContextTest {
             var invalid = http.postForEntity(base + "/api/runs/" + resumable + "/recover", new HttpEntity<>(headers),
                     String.class);
             assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            var invalidRetry = http.postForEntity(base + "/api/runs/" + resumable + "/retry",
+                    new HttpEntity<>(headers), String.class);
+            assertThat(invalidRetry.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(requests).isEmpty();
 
             var resume = http.postForEntity(base + "/api/runs/" + resumable + "/resume", new HttpEntity<>(headers),
@@ -297,14 +303,19 @@ class ApiModuleContextTest {
                     String.class);
             assertThat(recover.getStatusCode()).as("Recovery response %s", recover.getBody()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(recover.getBody()).at("/data/status").asText()).isEqualTo("queued");
-            assertThat(requests).hasSize(2).allSatisfy(request -> {
+            var retry = http.postForEntity(base + "/api/runs/" + failed + "/retry", new HttpEntity<>(headers),
+                    String.class);
+            assertThat(retry.getStatusCode()).as("Retry response %s", retry.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(retry.getBody()).at("/data/status").asText()).isEqualTo("queued");
+            assertThat(requests).hasSize(3).allSatisfy(request -> {
                 assertThat(request.path("authorization").asText()).isEqualTo(headers.getFirst(HttpHeaders.AUTHORIZATION));
                 assertThat(request.at("/body/worker_id").asText()).isEqualTo(owner.workerId());
                 assertThat(request.at("/body/incarnation_id").asText()).isEqualTo(owner.incarnationId().toString());
                 assertThat(request.at("/body/expected_run_version").asLong(-1L)).isZero();
             });
             assertThat(requests).extracting(request -> request.path("path").asText()).containsExactly(
-                    "/internal/worker/runs/" + resumable + "/resume", "/internal/worker/runs/" + crashed + "/recover");
+                    "/internal/worker/runs/" + resumable + "/resume", "/internal/worker/runs/" + crashed + "/recover",
+                    "/internal/worker/runs/" + failed + "/retry");
         } finally {
             worker.stop(0);
         }

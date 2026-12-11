@@ -73,6 +73,7 @@ import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
 import ru.hgd.sdlc.application.execution.service.GateReviewCommentService;
 import ru.hgd.sdlc.application.execution.service.GateReviewQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -439,7 +440,7 @@ class WorkerOwnerReadRoutingTest {
                 registry.getBeanProvider(OwnedRunDispatcher.class));
         var lifecycleEndpoint = new WorkerRunLifecycleController(access, new RunResumePolicy(authorization),
                 registry.getBeanProvider(RunActivityRegistry.class),
-                registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
+                registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery, mock(OwnedRunManualRetry.class));
         var workspaceReadController = new WorkerRunWorkspaceReadController(access, new RunWorkspaceQueryService(
                 authorization, Optional.of(localFiles), Optional.empty(), "worker"));
         var ownerDataController = new WorkerRunOwnerDataController(access, ownerDataQueries(Optional.empty(), "worker"));

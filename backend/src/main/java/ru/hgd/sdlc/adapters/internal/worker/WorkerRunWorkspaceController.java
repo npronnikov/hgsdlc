@@ -57,20 +57,6 @@ public class WorkerRunWorkspaceController {
                 reviews.confirmCommentContext(gateId, request.selection(), actor)));
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry")
-    ResponseEntity<Void> retry(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
-            @AuthenticationPrincipal User actor) {
-        var owned = access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
-        if (owned.isEmpty()) return staleOwner();
-        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
-        if (owned.get().status() != RunStatus.FAILED) {
-            throw new ConflictException("Retry is allowed only for failed runs");
-        }
-        withWriter(runId, () -> commands.retryOwnedRun(work, actor));
-        dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
-        return ResponseEntity.noContent().build();
-    }
-
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry-publish")
     ResponseEntity<Void> retryPublish(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
             @AuthenticationPrincipal User actor) {

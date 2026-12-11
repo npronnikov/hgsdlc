@@ -39,6 +39,16 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
                 () -> owner.recover(runId, before.getResourceVersion(), authorization));
     }
 
+    @Override
+    public RunEntity retryRunAndDispatch(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperate(runId, user);
+        if (before.getStatus() != RunStatus.FAILED) {
+            throw new ConflictException("Retry is allowed only for failed runs");
+        }
+        return observeOwnerTransition(before, user, CONTINUED,
+                () -> owner.retry(runId, before.getResourceVersion(), authorization));
+    }
+
     RunEntity observeOwnerTransition(RunEntity before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {
         UUID runId = before.getId();
         try {
