@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationDispatch;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
@@ -25,9 +25,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.util.List;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -41,21 +39,21 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     private final RevisitWorkspaceService workspace;
     private final RunWorkflowLockService locks;
     private final DebugWorkerEpochService workers;
-    private final RuntimeCommandService runtime;
+    private final DebugContinuationDispatch runtime;
     private final JsonPayloads json;
     private final ObjectMapper mapper;
-    private RunOwnerDebugContinuation owner;
+    private RoutedDebugContinuation owner;
 
     @Autowired(required = false)
-    void configureOwner(RunOwnerDebugContinuation owner) {
-        this.owner = owner;
+    void configureOwner(RunOwnerDebugContinuation owner, DebugContinuationReceipts receipts) {
+        this.owner = new RoutedDebugContinuation(authorization, continuations, json, owner, receipts);
     }
 
     public DebugContinuationService(AuthorizationService authorization, ExecutionRunRepository runs,
             DebugContinuationRepository continuations, DebugContinuationTxService tx,
             DebugContinuationOptionsService options, DebugFlowCompatibilityService compatibility,
             RevisitWorkspaceService workspace, RunWorkflowLockService locks,
-            DebugWorkerEpochService workers, RuntimeCommandService runtime, JsonPayloads json, ObjectMapper mapper) {
+            DebugWorkerEpochService workers, DebugContinuationDispatch runtime, JsonPayloads json, ObjectMapper mapper) {
         this.authorization = authorization;
         this.runs = runs;
         this.continuations = continuations;
@@ -80,31 +78,9 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DebugContinuationOperation continueRun(UUID runId, String requestKey, UUID checkpointExecutionId,
             long expectedDraftVersion, long expectedRunVersion, User user, String authorization) {
-        if (owner == null) {
-            return DebugContinuationOperation.from(continueRun(runId, requestKey, checkpointExecutionId,
-                    expectedDraftVersion, expectedRunVersion, user));
-        }
-        requireRights(runId, user);
-        validateRequest(requestKey, checkpointExecutionId);
-        String body = requestBody(checkpointExecutionId, expectedDraftVersion, expectedRunVersion);
-        var saved = continuations.findByRunIdAndRequestKey(runId, requestKey).orElse(null);
-        if (saved != null) {
-            requireMatchingRequest(saved, body);
-            if (saved.getStatus() == DebugContinuationStatus.COMMITTED) {
-                return DebugContinuationOperation.from(saved);
-            }
-        }
-        try {
-            return owner.continueRun(runId, requestKey, checkpointExecutionId, expectedDraftVersion,
-                    expectedRunVersion, authorization);
-        } catch (RunWorkerUnavailableException unavailable) {
-            var accepted = tx.readRequest(runId, requestKey).orElse(null);
-            if (accepted == null || sameProgress(saved, accepted)) {
-                throw unavailable;
-            }
-            requireMatchingRequest(accepted, body);
-            return DebugContinuationOperation.from(accepted);
-        }
+        return owner == null ? DebugContinuationOperation.from(continueRun(runId, requestKey, checkpointExecutionId,
+                expectedDraftVersion, expectedRunVersion, user)) : owner.continueRun(runId, requestKey,
+                        checkpointExecutionId, expectedDraftVersion, expectedRunVersion, user, authorization);
     }
 
     @Override
@@ -118,12 +94,12 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     private DebugContinuationEntity continueRun(RunWork work, RunStatus status, UUID runId, String requestKey,
             UUID checkpointExecutionId, long expectedDraftVersion, long expectedRunVersion, User user) {
         requireRights(runId, user);
-        validateRequest(requestKey, checkpointExecutionId);
+        DebugContinuationRequest.validate(requestKey, checkpointExecutionId);
         return locks.withLock(runId, () -> {
-            String requestBody = requestBody(checkpointExecutionId, expectedDraftVersion, expectedRunVersion);
+            String requestBody = DebugContinuationRequest.body(json, checkpointExecutionId, expectedDraftVersion, expectedRunVersion);
             var existing = continuations.findByRunIdAndRequestKey(runId, requestKey);
             if (existing.isPresent()) {
-                requireMatchingRequest(existing.get(), requestBody);
+                DebugContinuationRequest.requireMatch(json, existing.get(), requestBody);
                 return finish(existing.get(), user, work, status);
             }
             tx.requireNoPendingIntent(runId);
@@ -151,23 +127,8 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DebugContinuationOperation retryRestore(UUID runId, UUID operationId, User user, String authorization) {
-        if (owner == null) {
-            return DebugContinuationOperation.from(retryRestore(runId, operationId, user));
-        }
-        requireRights(runId, user);
-        var saved = requireOperation(runId, operationId);
-        if (saved.getStatus() == DebugContinuationStatus.COMMITTED) {
-            return DebugContinuationOperation.from(saved);
-        }
-        try {
-            return owner.retryRestore(runId, operationId, authorization);
-        } catch (RunWorkerUnavailableException unavailable) {
-            var latest = tx.readOperation(runId, operationId);
-            if (sameProgress(saved, latest)) {
-                throw unavailable;
-            }
-            return DebugContinuationOperation.from(latest);
-        }
+        return owner == null ? DebugContinuationOperation.from(retryRestore(runId, operationId, user))
+                : owner.retryRestore(runId, operationId, user, authorization);
     }
 
     @Override
@@ -266,31 +227,6 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     private void requireRights(UUID runId, User user) {
         authorization.requireRunOperate(runId, user);
         authorization.requireCatalogEdit(user);
-    }
-
-    private void validateRequest(String requestKey, UUID checkpointExecutionId) {
-        if (requestKey == null || requestKey.isBlank() || requestKey.length() > 128 || checkpointExecutionId == null) {
-            throw new ConflictException("INVALID_CONTINUATION_REQUEST");
-        }
-    }
-
-    private String requestBody(UUID checkpointExecutionId, long draftVersion, long runVersion) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("checkpoint_node_execution_id", checkpointExecutionId.toString());
-        fields.put("expected_draft_resource_version", draftVersion);
-        fields.put("expected_run_resource_version", runVersion);
-        return json.toJson(fields);
-    }
-
-    private void requireMatchingRequest(DebugContinuationEntity operation, String requestBody) {
-        if (!json.parseMap(requestBody).equals(json.parseMap(frozen(operation).requestBodyJson()))) {
-            throw new ConflictException("IDEMPOTENCY_KEY_REUSED");
-        }
-    }
-
-    private static boolean sameProgress(DebugContinuationEntity before, DebugContinuationEntity latest) {
-        return before != null && before.getStatus() == latest.getStatus()
-                && Objects.equals(before.getUpdatedAt(), latest.getUpdatedAt());
     }
 
     private DebugContinuationEntity requireOperation(UUID runId, UUID operationId) {

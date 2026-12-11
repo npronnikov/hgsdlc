@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Objects;
-import java.util.Optional;
 
 @Service
 public class DebugContinuationTxService {
@@ -230,11 +229,6 @@ public class DebugContinuationTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public DebugContinuationEntity readOperation(UUID runId, UUID operationId) {
         return requireOperation(runId, operationId);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
-    public Optional<DebugContinuationEntity> readRequest(UUID runId, String requestKey) {
-        return continuations.findByRunIdAndRequestKey(runId, requestKey);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

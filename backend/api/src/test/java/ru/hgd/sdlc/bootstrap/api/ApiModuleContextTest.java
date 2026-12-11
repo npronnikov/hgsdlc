@@ -17,6 +17,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
@@ -24,6 +25,9 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationRequest;
+import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
@@ -31,6 +35,8 @@ import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
+import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -284,8 +290,43 @@ class ApiModuleContextTest {
 
             assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers);
             assertFailureSnapshotReceipts(context, http, mapper, base, headers, runId);
+            assertDebugContinuationReceipts(context, http, mapper, base, headers, runId);
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
         }
+    }
+
+    private static void assertDebugContinuationReceipts(ApplicationContext context, TestRestTemplate http,
+            ObjectMapper mapper, String base, HttpHeaders headers, UUID runId) throws Exception {
+        String run = base + "/api/runs/" + runId;
+        var unavailable = http.exchange(run + "/debug-continuation/options", HttpMethod.GET,
+                new HttpEntity<>(headers), String.class);
+        assertThat(unavailable.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(mapper.readTree(unavailable.getBody()).at("/error/code").asText()).isEqualTo("run_worker_unavailable");
+
+        String url = run + "/debug-continuations";
+        UUID operation = UUID.randomUUID();
+        UUID checkpoint = UUID.randomUUID();
+        String key = UUID.randomUUID().toString();
+        var json = context.getBean(JsonPayloads.class);
+        String body = DebugContinuationRequest.body(json, checkpoint, 12, 6);
+        Instant now = Instant.now();
+        context.getBean(DebugContinuationRepository.class).save(DebugContinuationEntity.builder().id(operation)
+                .runId(runId).requestKey(key).checkpointNodeExecutionId(checkpoint).draftResourceVersion(12)
+                .frozenPayloadJson(json.toJson(new FrozenDebugContinuation(null, "{}", body)))
+                .status(DebugContinuationStatus.COMMITTED).createdAt(now).updatedAt(now).build());
+
+        headers.set("Idempotency-Key", key);
+        var current = http.exchange(url + "/current", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        var replay = http.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+        var retry = http.postForEntity(url + "/" + operation + "/retry", new HttpEntity<>(headers), String.class);
+        for (var response : List.of(current, replay, retry)) {
+            assertThat(response.getStatusCode()).as("Debug continuation response %s", response.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(response.getBody()).at("/data/operation_id").asText()).isEqualTo(operation.toString());
+            assertThat(mapper.readTree(response.getBody()).at("/data/status").asText()).isEqualTo("COMMITTED");
+        }
+        var changed = http.postForEntity(url, new HttpEntity<>(DebugContinuationRequest.body(json, checkpoint, 13, 6), headers), String.class);
+        assertThat(changed.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(mapper.readTree(changed.getBody()).at("/error/message").asText()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
     }
 
     private static void assertFailureSnapshotReceipts(ApplicationContext context, TestRestTemplate http,

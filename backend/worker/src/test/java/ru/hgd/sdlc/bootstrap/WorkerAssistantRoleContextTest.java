@@ -6,6 +6,7 @@ import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -57,6 +58,7 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(AssistantAcpPort.class)).isInstanceOf(AssistantAcpAdapter.class);
             assertThat(context.getBean(WorkerAssistantConversationController.class)).isNotNull();
             assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
+            assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();
 
             var jdbc = context.getBean(JdbcTemplate.class);
             var queue = context.getBean(WorkspaceCleanupQueue.class);

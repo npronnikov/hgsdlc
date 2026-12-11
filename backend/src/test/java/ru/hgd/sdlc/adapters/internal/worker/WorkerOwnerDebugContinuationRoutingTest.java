@@ -7,17 +7,16 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.DebugContinuationController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
@@ -27,11 +26,15 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOptionsResult;
-import ru.hgd.sdlc.application.execution.service.DebugContinuationQueryService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationReceipts;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationRequest;
+import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.RoutedDebugContinuation;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
@@ -133,18 +136,16 @@ class WorkerOwnerDebugContinuationRoutingTest {
             when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
             var client = new WorkerDebugContinuationClient(new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
-            var apiQueries = new DebugContinuationQueryService(null, null, null, null);
-            ReflectionTestUtils.invokeMethod(apiQueries, "setOwnerRouting", client);
-            var apiActions = mock(ExecutionDebugContinuationUseCase.class);
-            when(apiActions.continueRun(runId, requestKey, checkpoint, 12, 6, actor, AUTHORIZATION))
-                    .thenAnswer(invocation -> client.continueRun(runId, requestKey, checkpoint, 12, 6, AUTHORIZATION));
-            when(apiActions.retryRestore(runId, operationId, actor, AUTHORIZATION))
-                    .thenAnswer(invocation -> client.retryRestore(runId, operationId, AUTHORIZATION));
-            when(apiActions.current(runId, actor)).thenReturn(persisted);
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunOperate(runId, actor)).thenReturn(run);
-            var api = mvc(new LegacyRuntimeController(null, null, new RuntimeRestMapper(mapper), apiAuthorization,
-                    mapper, null, apiActions, apiQueries));
+            var repository = mock(DebugContinuationRepository.class);
+            when(repository.findByIdAndRunId(operationId, runId)).thenReturn(Optional.of(persisted));
+            when(repository.findLatestByRunId(runId)).thenReturn(Optional.of(persisted));
+            var json = new JsonPayloads(mapper);
+            var apiActions = new RoutedDebugContinuation(apiAuthorization, repository, json, client,
+                    new DebugContinuationReceipts(repository));
+            var api = mvc(new DebugContinuationController(apiAuthorization, apiActions,
+                    (selected, nodeId, credential) -> client.options(selected.getId(), nodeId, credential)));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(OPTIONS, runId).param("node_id", "ai").header("Authorization", AUTHORIZATION))
@@ -183,6 +184,21 @@ class WorkerOwnerDebugContinuationRoutingTest {
                     .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
             api.perform(get(PUBLIC_OPERATION + "/current", runId).header("Authorization", AUTHORIZATION))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
+
+            persisted.setFrozenPayloadJson(json.toJson(new FrozenDebugContinuation(null, null,
+                    DebugContinuationRequest.body(json, checkpoint, 12, 6))));
+            when(repository.findByRunIdAndRequestKey(runId, requestKey)).thenReturn(Optional.empty(), Optional.of(persisted));
+            api.perform(post(PUBLIC_OPERATION, runId).header("Authorization", AUTHORIZATION).header("Idempotency-Key", requestKey)
+                    .contentType("application/json").content("""
+                            {"checkpoint_node_execution_id":"%s","expected_draft_resource_version":12,"expected_run_resource_version":6}
+                            """.formatted(checkpoint)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
+
+            var committed = DebugContinuationEntity.builder().id(operationId).runId(runId).checkpointNodeExecutionId(checkpoint)
+                    .status(DebugContinuationStatus.COMMITTED).build();
+            when(repository.findByIdAndRunId(operationId, runId)).thenReturn(Optional.of(persisted), Optional.of(committed));
+            api.perform(post(PUBLIC_OPERATION + "/{operationId}/retry", runId, operationId).header("Authorization", AUTHORIZATION))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("COMMITTED"));
         } finally {
             SecurityContextHolder.clearContext();
             server.stop(0);

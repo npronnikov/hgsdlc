@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationDispatch;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
@@ -58,7 +59,8 @@ public class RuntimeCommandService implements
         ExecutionCancelUseCase,
         ExecutionInputUseCase,
         ExecutionApproveUseCase,
-        ExecutionReworkUseCase {
+        ExecutionReworkUseCase,
+        DebugContinuationDispatch {
     private static final Logger log = LoggerFactory.getLogger(RuntimeCommandService.class);
 
     private final RunLifecycleService runLifecycleService;
@@ -514,6 +516,7 @@ public class RuntimeCommandService implements
     }
 
     /** Reports executor acceptance for a committed continuation without scheduling a second live worker. */
+    @Override
     public boolean tryDispatchContinuationStep(UUID runId, long capturedEpoch) {
         return workflowLocks.withLock(runId, () -> {
             if (!workerEpochs.isCurrent(runId, capturedEpoch) || !workerEpochs.isQuiescent(runId)) return false;

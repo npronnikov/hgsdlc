@@ -158,7 +158,7 @@ class GateAskProcessOwnershipTest {
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))
                 .thenReturn(GateInstanceEntity.builder().id(historicalGateId).runId(run.getId()).build());
         var controller = new LegacyRuntimeController(runtime, null, null, authorization, mapper,
-                mock(ExecutionGateReviewUseCase.class), null, null);
+                mock(ExecutionGateReviewUseCase.class));
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
         String gatePath = "/api/gates/" + historicalGateId;
         when(continuation.prompt(eq(attempt.getAgentSessionId()), eq(REPLY), eq(AcpTurnPolicy.AI_NODE), any(), any()))
