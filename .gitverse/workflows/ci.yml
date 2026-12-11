@@ -89,7 +89,7 @@ jobs:
         run: bash deploy/tests/verify-backend-images.sh
 
   backend-postgres-migration:
-    name: Backend (PostgreSQL migrations)
+    name: Backend (PostgreSQL migrations and roles)
     runs-on: docker
     timeout-minutes: 30
     defaults:
@@ -101,24 +101,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Docker-backed PostgreSQL migration tests
+      - name: Run Docker-backed PostgreSQL migration and role tests
         run: |
           docker version --format '{{.Server.Version}}'
-          ./gradlew :postgresMigrationTest --rerun --no-daemon --stacktrace --build-cache
+          ./gradlew --no-daemon --stacktrace --build-cache \
+            :postgresMigrationTest --rerun \
+            :api:test --rerun --tests '*.ApiV2ModuleContextPostgresTest' \
+            :worker:test --rerun --tests '*.WorkerV2ModuleContextPostgresTest'
 
           python3 - <<'PY'
           from pathlib import Path
           from xml.etree import ElementTree
 
-          results = Path('build/test-results/postgresMigrationTest')
+          migrations = 'build/test-results/postgresMigrationTest'
           suites = (
-              'ExternalAdapterProjectMigrationPostgresTest',
-              'AiClarificationMigrationPostgresTest',
-              'RunExecutionColumnCleanupPostgresTest',
-              'WorkerExecutionV2MigrationPostgresTest',
+              (migrations, 'ExternalAdapterProjectMigrationPostgresTest'),
+              (migrations, 'AiClarificationMigrationPostgresTest'),
+              (migrations, 'RunExecutionColumnCleanupPostgresTest'),
+              (migrations, 'WorkerExecutionV2MigrationPostgresTest'),
+              ('api/build/test-results/test', 'ApiV2ModuleContextPostgresTest'),
+              ('worker/build/test-results/test', 'WorkerV2ModuleContextPostgresTest'),
           )
           executed = 0
-          for name in suites:
+          for directory, name in suites:
+              results = Path(directory)
               reports = list(results.glob(f'TEST-*.{name}.xml'))
               if len(reports) != 1:
                   raise SystemExit(f'Expected one report for {name} in {results}, found {len(reports)}')
@@ -128,7 +134,7 @@ jobs:
               if tests == 0 or skipped:
                   raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
               executed += tests
-          print(f'PostgreSQL migration gate: {executed} tests, 0 skipped')
+          print(f'PostgreSQL gate: {executed} tests, 0 skipped')
           PY
 
   process-supervisor-linux:

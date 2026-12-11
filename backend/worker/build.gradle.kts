@@ -23,6 +23,8 @@ dependencies {
     runtimeOnly("com.h2database:h2")
 
     testImplementation("org.assertj:assertj-core")
+    testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:postgresql")
     testImplementation("org.mockito:mockito-core")
     testImplementation("org.springframework:spring-test")
 
