@@ -9,12 +9,17 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
+import ru.hgd.sdlc.adapters.rest.auth.UserManagementController;
+import ru.hgd.sdlc.adapters.rest.auth.UserManagementRestMapper;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.WorkflowRestMapper;
 import ru.hgd.sdlc.adapters.rest.project.ProjectController;
 import ru.hgd.sdlc.adapters.rest.project.ProjectRestMapper;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
+import ru.hgd.sdlc.adapters.rest.team.AdminTeamController;
+import ru.hgd.sdlc.adapters.rest.team.TeamController;
 import ru.hgd.sdlc.application.auth.UserAccountPolicy;
+import ru.hgd.sdlc.application.auth.UserManagementService;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapService;
 import ru.hgd.sdlc.application.auth.initialize.PasswordSecretReader;
@@ -35,6 +40,7 @@ import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
 import ru.hgd.sdlc.application.project.ProjectScmProviderValidator;
 import ru.hgd.sdlc.application.project.ProjectService;
 import ru.hgd.sdlc.application.system.AppVersionService;
+import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiExternalGateCallbackConfiguration;
@@ -57,6 +63,8 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiAuthConfiguration.class,
         UserAccountPolicy.class, InitialAdminBootstrap.class, InitialAdminBootstrapService.class,
         PasswordSecretReader.class, SeedUserInitializer.class,
+        UserManagementController.class, UserManagementRestMapper.class, UserManagementService.class,
+        AdminTeamController.class, TeamController.class, TeamService.class,
         ApiRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class, ApiBenchmarkReadConfiguration.class,
         ApiExternalGateCallbackConfiguration.class,
         ApiServerStateConfiguration.class,

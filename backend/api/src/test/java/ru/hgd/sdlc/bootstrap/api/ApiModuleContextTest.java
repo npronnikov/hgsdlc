@@ -113,6 +113,8 @@ class ApiModuleContextTest {
             assertThat(version.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(version.getBody()).at("/data/version").asText()).isEqualTo("99.1.0");
 
+            assertTeamAndUserManagement(http, mapper, base, headers);
+
             UUID projectId = createLaunchInputs(context);
             var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -368,6 +370,36 @@ class ApiModuleContextTest {
         assertThat(drained.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
         assertThat(workers.findByWorkerId(draining.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
         assertThat(workers.findOperatorShutdown(draining)).isEmpty();
+    }
+
+    private static void assertTeamAndUserManagement(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin) throws Exception {
+        var team = http.postForEntity(base + "/api/admin/teams",
+                new HttpEntity<>("""
+                        {"name":"Role HTTP team"}
+                        """, admin), String.class);
+        assertThat(team.getStatusCode()).as("Create team %s", team.getBody()).isEqualTo(HttpStatus.CREATED);
+        String teamId = mapper.readTree(team.getBody()).at("/data/id").asText();
+
+        var created = http.postForEntity(base + "/api/admin/users", new HttpEntity<>("""
+                {"username":"role_http_dev","display_name":"Role HTTP developer","password":"role-user-password",
+                 "team_role":"DEV","team_id":"%s"}
+                """.formatted(teamId), admin), String.class);
+        assertThat(created.getStatusCode()).as("Create member %s", created.getBody()).isEqualTo(HttpStatus.CREATED);
+        assertThat(mapper.readTree(created.getBody()).at("/data/team_id").asText()).isEqualTo(teamId);
+
+        var member = new HttpHeaders();
+        member.setContentType(MediaType.APPLICATION_JSON);
+        var login = http.postForEntity(base + "/api/auth/login", new HttpEntity<>("""
+                {"username":"role_http_dev","password":"role-user-password"}
+                """, member), String.class);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        member.setBearerAuth(mapper.readTree(login.getBody()).at("/data/token").asText());
+        var teams = http.exchange(base + "/api/teams", HttpMethod.GET, new HttpEntity<>(member), String.class);
+        assertThat(teams.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(teams.getBody()).at("/data/0/id").asText()).isEqualTo(teamId);
+        assertThat(http.exchange(base + "/api/admin/users", HttpMethod.GET, new HttpEntity<>(member), String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     private static UUID createLaunchInputs(ApplicationContext context) {
