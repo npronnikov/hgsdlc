@@ -289,8 +289,14 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         UUID artifactId;
         String logPath;
         String artifactPath;
+        String gateChangesPath;
+        String gateDiffPath;
+        String prStatesPath;
         JsonNode log;
         JsonNode artifact;
+        JsonNode gateChanges;
+        JsonNode gateDiff;
+        JsonNode prStates;
 
         try (var worker = startWorkspaceProcess("launch-worker", workerId, workspace, volumeId)) {
             var launch = request("POST", "/api/runs", token, Map.of(
@@ -319,6 +325,18 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(log.path("running").asBoolean()).isFalse();
             artifact = data(request("GET", artifactPath, token, null, null), 200);
             assertThat(artifact.path("content").asText()).contains("draft answer");
+
+            Files.writeString(runRoot.resolve("main/README.md"), "# Change at the Run owner\n");
+            UUID gateId = (UUID) gateSnapshot(runId).get("id");
+            gateChangesPath = "/api/gates/" + gateId + "/changes";
+            gateDiffPath = "/api/gates/" + gateId + "/diff?path=main/README.md";
+            prStatesPath = "/api/runs/" + runId + "/pr-states";
+            gateChanges = data(request("GET", gateChangesPath, token, null, null), 200);
+            assertThat(gateChanges.path("git_changes")).isNotEmpty();
+            gateDiff = data(request("GET", gateDiffPath, token, null, null), 200);
+            assertThat(gateDiff.path("modified_content").asText()).contains("# Change at the Run owner");
+            prStates = data(request("GET", prStatesPath, token, null, null), 200);
+            assertThat(prStates.isArray()).isTrue();
         }
 
         try (var worker = startWorkspaceProcess("worker", workerId, workspace, volumeId);
@@ -330,6 +348,9 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(finishedLog.path("content").asText()).isEmpty();
             assertThat(finishedLog.path("offset")).isEqualTo(log.path("offset"));
             assertThat(data(request(api.port(), "GET", artifactPath, token, null, null), 200)).isEqualTo(artifact);
+            assertThat(data(request(api.port(), "GET", gateChangesPath, token, null, null), 200)).isEqualTo(gateChanges);
+            assertThat(data(request(api.port(), "GET", gateDiffPath, token, null, null), 200)).isEqualTo(gateDiff);
+            assertThat(data(request(api.port(), "GET", prStatesPath, token, null, null), 200)).isEqualTo(prStates);
             assertThat(request(api.port(), "GET", artifactPath, outsiderToken, null, null).statusCode()).isEqualTo(404);
             var identity = registry.findByWorkerId(workerId).orElseThrow().registration().identity();
             String internalArtifactPath = "/internal/worker/runs/" + runId + "/artifact";
