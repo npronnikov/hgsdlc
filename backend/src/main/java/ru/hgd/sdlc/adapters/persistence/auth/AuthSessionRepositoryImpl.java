@@ -30,8 +30,8 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
         repository.delete(session);
     }
     @Override
-    public void deleteByUserId(UUID userId) {
-        repository.deleteByUserId(userId);
+    public long deleteByUserId(UUID userId) {
+        return repository.deleteByUserId(userId);
     }
     @Override
     public void deleteByExpiresAtBefore(Instant now) {

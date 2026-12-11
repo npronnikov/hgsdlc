@@ -14,6 +14,6 @@ public interface AuthSessionJpaRepository extends JpaRepository<AuthSession, UUI
 
     Optional<AuthSession> findByToken(String token);
     void deleteByToken(String token);
-    void deleteByUserId(UUID userId);
+    long deleteByUserId(UUID userId);
     void deleteByExpiresAtBefore(Instant now);
 }

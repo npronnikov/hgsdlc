@@ -324,16 +324,8 @@ public class SettingsController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireUsersManage(user);
-        if (request.name() == null || request.name().isBlank()) {
-            throw new ValidationException("name is required");
-        }
-        if (request.expiresAt() == null) {
-            throw new ValidationException("expires_at is required");
-        }
-        if (request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
-            throw new ValidationException("allowed_project_ids must contain at least one project id");
-        }
         String actor = user == null ? "system" : user.getUsername();
+        // проверки аргументов — в службе: отклонённая попытка она же записывает в журнал
         ApiKeyCommandUseCase.CreateApiKeyResult result = apiKeyCommandUseCase.createApiKey(
                 request.name(), request.expiresAt(), request.allowedProjectIds(), actor
         );

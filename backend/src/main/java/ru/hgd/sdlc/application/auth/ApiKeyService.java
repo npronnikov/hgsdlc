@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.security.SecureRandom;
@@ -46,13 +47,13 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     @Transactional
     public CreateApiKeyResult createApiKey(String name, Instant expiresAt, Set<String> allowedProjectIds, String createdBy) {
         if (name == null || name.isBlank()) {
-            throw new ValidationException("API key name is required");
+            throw rejected(name, createdBy, "API key name is required");
         }
         if (allowedProjectIds == null || allowedProjectIds.isEmpty()) {
-            throw new ValidationException("At least one allowed project must be specified");
+            throw rejected(name, createdBy, "At least one allowed project must be specified");
         }
         if (expiresAt == null || !expiresAt.isAfter(Instant.now())) {
-            throw new ValidationException("expires_at must be a future timestamp");
+            throw rejected(name, createdBy, "expires_at must be a future timestamp");
         }
 
         byte[] randomBytes = new byte[32];
@@ -85,6 +86,25 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
                 .details(Map.of("allowed_projects", allowedProjectIds.size(), "expires_at", String.valueOf(expiresAt)))
                 .build());
         return new CreateApiKeyResult(entity, plaintext);
+    }
+
+    /** Попытка завести ключ, отклонённая проверкой, — тоже событие о секрете: пишется независимо от отката. */
+    private ValidationException rejected(String name, String createdBy, String reason) {
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("name", name);
+        details.put("reason", reason);
+        activityRecorder.recordIndependent(UserActivityRecord.builder()
+                .type(UserActivityType.SECRET_VIEW)
+                .action("api_key.create_failed")
+                .userId(createdBy)
+                .entityType("api_key")
+                .entityTitle(name)
+                .result(ActivityResult.DENIED)
+                .errorCode("validation_error")
+                .errorMessage(reason)
+                .details(details)
+                .build());
+        return new ValidationException(reason);
     }
 
     @Override

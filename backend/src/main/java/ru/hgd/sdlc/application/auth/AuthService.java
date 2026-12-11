@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.AuthSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
+import ru.hgd.sdlc.domain.useractivity.JournalUnavailableException;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.time.Duration;
@@ -106,14 +107,20 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
 
         LoginResult result = new LoginResult(sessionRepository.save(session));
         // В той же транзакции, что и создание сессии: без записи в журнал входа нет
-        activityRecorder.record(UserActivityRecord.builder()
-                .type(UserActivityType.LOGIN)
-                .action("auth.login")
-                .userId(user.getUsername())
-                .displayName(user.getDisplayName())
-                .entityType("auth_session")
-                .entityId(session.getId().toString())
-                .build());
+        try {
+            activityRecorder.record(UserActivityRecord.builder()
+                    .type(UserActivityType.LOGIN)
+                    .action("auth.login")
+                    .userId(user.getUsername())
+                    .displayName(user.getDisplayName())
+                    .entityType("auth_session")
+                    .entityId(session.getId().toString())
+                    .build());
+        } catch (RuntimeException journalFailure) {
+            log.error("Login rejected: the activity journal did not accept the login event user={}",
+                    username, journalFailure);
+            throw new JournalUnavailableException();
+        }
         return result;
     }
 

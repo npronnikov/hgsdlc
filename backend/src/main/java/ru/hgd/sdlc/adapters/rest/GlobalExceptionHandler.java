@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.domain.shared.*;
+import ru.hgd.sdlc.domain.useractivity.JournalUnavailableException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -120,6 +121,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AuthException.class)
     public ResponseEntity<ApiError> handleAuth(AuthException ex) {
         return error(HttpStatus.UNAUTHORIZED, "unauthorized", ex.getMessage());
+    }
+
+    @ExceptionHandler(JournalUnavailableException.class)
+    public ResponseEntity<ApiError> handleJournalUnavailable(JournalUnavailableException ex) {
+        // причина уже записана в журнале приложения тем, кто отклонил операцию
+        return error(HttpStatus.SERVICE_UNAVAILABLE, JournalUnavailableException.ERROR_CODE, ex.getMessage());
     }
 
     @ExceptionHandler(AsyncRequestNotUsableException.class)

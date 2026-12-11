@@ -17,8 +17,8 @@ public interface AuthSessionRepository {
 
     void delete(AuthSession session);
 
-    /** Все сессии пользователя: disable/delete/смена пароля отзывают входы немедленно. */
-    void deleteByUserId(UUID userId);
+    /** Все сессии пользователя: disable/delete/смена пароля отзывают входы немедленно. Возвращает число отозванных. */
+    long deleteByUserId(UUID userId);
 
     void deleteByExpiresAtBefore(Instant now);
 }

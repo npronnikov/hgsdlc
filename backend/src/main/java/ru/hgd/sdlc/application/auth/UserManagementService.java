@@ -156,11 +156,12 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             user.setRole(assignment.primaryRole());
         }
 
+        long revokedSessions = 0;
         if (enabled != null) {
             user.setEnabled(enabled);
             // Отключение действует немедленно: все выданные сессии отзываем
             if (Boolean.FALSE.equals(enabled)) {
-                sessionRepository.deleteByUserId(user.getId());
+                revokedSessions = sessionRepository.deleteByUserId(user.getId());
             }
         }
 
@@ -186,6 +187,8 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             boolean blocked = !saved.isEnabled();
             accountChanges.put("enabled", change(enabledBefore, saved.isEnabled()));
             accountChanges.put("block_status", blocked ? "blocked" : "active");
+            // блокировка отзывает все входы пользователя: в журнале видно, сколько сессий прервано
+            accountChanges.put("sessions_terminated", revokedSessions);
             recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED,
                     blocked ? "admin.user.blocked" : "admin.user.unblocked", saved, accountChanges);
         } else if (!accountChanges.isEmpty()) {
@@ -206,9 +209,10 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
         // Смена пароля инвалидирует входы со старым паролем
-        sessionRepository.deleteByUserId(targetId);
+        long revokedSessions = sessionRepository.deleteByUserId(targetId);
         log.info("Password changed for user: id={}", targetId);
-        recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.password_changed", user, Map.of());
+        recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.password_changed", user,
+                Map.of("sessions_terminated", revokedSessions));
     }
 
     @Transactional
