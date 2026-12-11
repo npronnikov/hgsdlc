@@ -206,9 +206,6 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
 
     @Override public void requireAssistantMutationAccess(UUID gateId, User actor) {
         var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
-        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
-            policy.requireMutationAccess(gate.getRunId(), actor);
-            policy.requireAssignee(gate, actor);
-        }
+        policy.requireAssistantMutationAccess(gate, actor);
     }
 }

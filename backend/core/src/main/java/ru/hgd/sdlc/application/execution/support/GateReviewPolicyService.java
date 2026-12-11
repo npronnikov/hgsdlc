@@ -100,6 +100,13 @@ public class GateReviewPolicyService {
         }
     }
 
+    public void requireAssistantMutationAccess(GateInstanceEntity gate, User actor) {
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
+            requireMutationAccess(gate.getRunId(), actor);
+            requireAssignee(gate, actor);
+        }
+    }
+
     public void requireAssignee(UUID runId, TeamRole assignee, User actor) {
         assignees.requireAssignee(runId, assignee, actor);
     }

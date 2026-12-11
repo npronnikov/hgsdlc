@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-public interface ExecutionStartUseCase extends GateConversationUseCase, RunCreator, ScheduledRunPreparation {
+public interface ExecutionStartUseCase extends GateConversationUseCase, GateConversationActions, RunCreator, ScheduledRunPreparation {
     void dispatchStartRun(UUID runId);
 
     RunEntity resumeRun(UUID runId);

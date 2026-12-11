@@ -10,6 +10,7 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositor
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.assistant.GateChatStoreImpl;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
@@ -18,7 +19,8 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationOwnerStor
 import ru.hgd.sdlc.adapters.persistence.execution.WorkspaceCleanupQueueImpl;
 
 @Configuration(proxyBeanMethods = false)
-@Import({AssistantConversationOwnerStoreImpl.class, AssistantConversationCleanupImpl.class, WorkspaceCleanupQueueImpl.class})
+@Import({AssistantConversationOwnerStoreImpl.class, AssistantConversationCleanupImpl.class,
+        WorkspaceCleanupQueueImpl.class, GateChatStoreImpl.class})
 public class AssistantPersistenceConfiguration {
     @Bean
     public AssistantConversationRepository assistantConversationRepository(

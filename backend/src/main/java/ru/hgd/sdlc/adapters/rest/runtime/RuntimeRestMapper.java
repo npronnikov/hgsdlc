@@ -100,43 +100,6 @@ public class RuntimeRestMapper extends RuntimeReadMapper {
         return LegacyRuntimeController.GateActionResponse.from(result.gate(), result.run(), transition, completionMode);
     }
 
-    public LegacyRuntimeController.ChatMessageResponse toChatMessageResponse(GateChatMessageView msg) {
-        return new LegacyRuntimeController.ChatMessageResponse(msg.id(), msg.role(), msg.content(), msg.createdAt());
-    }
-
-    public LegacyRuntimeController.GateChatModelsResponse toGateChatModelsResponse(GateChatModelStateResult result) {
-        return new LegacyRuntimeController.GateChatModelsResponse(
-                result.availableModels().stream()
-                        .map(this::toModelResponse)
-                        .toList(),
-                result.currentModelId(),
-                result.availableSessions().stream()
-                        .map(this::toGateChatSessionResponse)
-                        .toList(),
-                result.currentSessionId(),
-                result.dedicatedSession()
-        );
-    }
-
-    private LegacyRuntimeController.GateChatSessionResponse toGateChatSessionResponse(GateChatSessionInfoResult session) {
-        return new LegacyRuntimeController.GateChatSessionResponse(
-                session.sessionId(),
-                session.nodeExecutionId(),
-                session.nodeId(),
-                session.attemptNo(),
-                session.startedAt(),
-                session.label()
-        );
-    }
-
-    private LegacyRuntimeController.ModelResponse toModelResponse(GateChatModelInfoResult model) {
-        return new LegacyRuntimeController.ModelResponse(model.modelId(), model.name(), model.description());
-    }
-
-    public LegacyRuntimeController.AskResponse toAskResponse(GateAskResult result) {
-        return new LegacyRuntimeController.AskResponse(result.answer());
-    }
-
     public LegacyRuntimeController.RunPurgeResponse toRunPurgeResponse(PurgeRunsBeforeResult result) {
         return new LegacyRuntimeController.RunPurgeResponse(
                 result.candidateRunCount(),

@@ -353,8 +353,7 @@ class WorkerOwnerReadRoutingTest {
             when(queue.findOwner(runId)).thenReturn(Optional.of(current.workerId()));
             when(registry.findRoutes()).thenReturn(List.of(new Route(current, endpoint, State.READY)))
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
-            var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
-                    mapper, null);
+            var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization, null);
             var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
             ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
             var workspaceReadController = new RunWorkspaceReadController(new RunWorkspaceQueryService(
@@ -559,8 +558,7 @@ class WorkerOwnerReadRoutingTest {
         ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover",
                 new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper),
                 new TakeoverReplyRecovery(authorization, new JsonPayloads(mapper)));
-        var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
-                mapper, null);
+        var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization, null);
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();

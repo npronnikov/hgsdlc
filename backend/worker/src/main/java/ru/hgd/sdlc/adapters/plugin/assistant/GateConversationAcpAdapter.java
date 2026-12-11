@@ -13,7 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
-class GateConversationAcpAdapter implements GateConversationAcp {
+public class GateConversationAcpAdapter implements GateConversationAcp {
     private final AssistantAcpPort assistant;
     private final Set<UUID> activeConversations = ConcurrentHashMap.newKeySet();
 

@@ -13,7 +13,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.GateConversationController;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -157,8 +157,8 @@ class GateAskProcessOwnershipTest {
         var authorization = mock(AuthorizationService.class);
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))
                 .thenReturn(GateInstanceEntity.builder().id(historicalGateId).runId(run.getId()).build());
-        var controller = new LegacyRuntimeController(runtime, null, null, authorization, mapper,
-                mock(ExecutionGateReviewUseCase.class));
+        var controller = new GateConversationController(runtime, gateId -> List.of(),
+                mock(ExecutionGateReviewUseCase.class), authorization, mapper);
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
         String gatePath = "/api/gates/" + historicalGateId;
         when(continuation.prompt(eq(attempt.getAgentSessionId()), eq(REPLY), eq(AcpTurnPolicy.AI_NODE), any(), any()))

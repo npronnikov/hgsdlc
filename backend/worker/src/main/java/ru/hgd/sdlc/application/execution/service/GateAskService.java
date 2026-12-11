@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -39,7 +39,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.port.out.GateAskSettings;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -84,7 +84,7 @@ public class GateAskService {
     private final AcpProcessLifecyclePort acpProcesses;
     private final AcpRuntimePort acpRuntimePort;
     private final WorkspacePort workspacePort;
-    private final SettingsService settingsService;
+    private final GateAskSettings settingsService;
     private final ObjectMapper objectMapper;
     private final RunWorkspacePaths runWorkspacePaths;
     private final String enTemplate;
@@ -100,12 +100,12 @@ public class GateAskService {
     private boolean ownedGateBinding;
     private ObjectProvider<WorkerRegistrationSession> registration;
     private AuthorizationService authorizationService;
-    private ExecutionGateReviewUseCase gateReviews;
+    private GateAssistantMutationAccess gateReviews;
 
     @Autowired
     void configureOwnedGateBinding(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean enabled,
             ObjectProvider<WorkerRegistrationSession> registration, AuthorizationService authorizationService,
-            @Lazy ExecutionGateReviewUseCase gateReviews) {
+            @Lazy GateAssistantMutationAccess gateReviews) {
         this.ownedGateBinding = enabled;
         this.registration = registration;
         this.authorizationService = authorizationService;
@@ -126,7 +126,7 @@ public class GateAskService {
             AcpProcessLifecyclePort acpProcesses,
             AcpRuntimePort acpRuntimePort,
             WorkspacePort workspacePort,
-            @Lazy SettingsService settingsService,
+            @Lazy GateAskSettings settingsService,
             ObjectMapper objectMapper,
             RunWorkspacePaths runWorkspacePaths,
             @Value("classpath:runtime/ask-prompt-template.en.md") Resource enTemplateResource,

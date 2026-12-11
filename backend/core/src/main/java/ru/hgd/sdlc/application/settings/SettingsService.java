@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.port.out.CatalogSourceSettings;
+import ru.hgd.sdlc.application.settings.port.out.GateAskSettings;
 import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -29,7 +30,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
-        GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings, PromptLanguageSettings,
+        GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings, PromptLanguageSettings, GateAskSettings,
         AiNodeExecutionSettings, CatalogSourceSettings, AssistantSessionSettings {
 
     public static final String WORKSPACE_ROOT_KEY = WorkerExecutionSettings.WORKSPACE_ROOT_KEY;

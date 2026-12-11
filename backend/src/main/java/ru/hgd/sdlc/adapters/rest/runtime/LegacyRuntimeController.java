@@ -1,22 +1,17 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.GateSummaryResponse;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunResponse;
 
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
-import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
@@ -43,7 +38,6 @@ public class LegacyRuntimeController {
     private final ExecutionQueryUseCase executionQueryUseCase;
     private final RuntimeRestMapper mapper;
     private final AuthorizationService authorizationService;
-    private final ObjectMapper objectMapper;
     private final ExecutionGateReviewUseCase gateReviews;
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
@@ -203,73 +197,6 @@ public class LegacyRuntimeController {
                 result.resourceVersion(), result.runStatus().name().toLowerCase(java.util.Locale.ROOT), transition, completionMode);
     }
 
-    @GetMapping("/gates/{gateId}/chat")
-    public List<ChatMessageResponse> getGateChat(
-            @PathVariable UUID gateId,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireGateRespond(gateId, user);
-        return executionCommandUseCase.getGateChatHistory(gateId).stream()
-                .map(mapper::toChatMessageResponse)
-                .toList();
-    }
-
-    @GetMapping("/gates/{gateId}/chat/models")
-    public GateChatModelsResponse getGateChatModels(
-            @PathVariable UUID gateId,
-            @RequestParam(name = "session_id", required = false) String sessionId,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        var gate = authorizationService.requireGateRespond(gateId, user);
-        GateChatModelStateResult result = executionCommandUseCase.getGateChatModelState(gate.getRunId(), gateId, sessionId, authorization);
-        return mapper.toGateChatModelsResponse(result);
-    }
-
-    @PostMapping("/gates/{gateId}/ask")
-    public AskResponse askGate(
-            @PathVariable UUID gateId,
-            @RequestBody GateAskRequest request,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        var gate = requireAssistantMutationAccess(gateId, user);
-        GateAskResult result = executionCommandUseCase.askGate(gate.getRunId(), gateId, toGateAskCommand(request), authorization, user);
-        return mapper.toAskResponse(result);
-    }
-
-    @PostMapping(value = "/gates/{gateId}/ask/stream", produces = "application/x-ndjson")
-    public ResponseEntity<StreamingResponseBody> askGateStream(
-            @PathVariable UUID gateId,
-            @RequestBody GateAskRequest request,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        var gate = requireAssistantMutationAccess(gateId, user);
-        var command = toGateAskCommand(request);
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(outputStream -> executionCommandUseCase.streamGateAsk(
-                gate.getRunId(), gateId, command, authorization, user,
-                event -> {
-                    try {
-                        outputStream.write(objectMapper.writeValueAsBytes(event));
-                        outputStream.write('\n');
-                        outputStream.flush();
-                    } catch (java.io.IOException ex) {
-                        throw new RuntimeException(ex);
-                    }
-                }
-        ));
-    }
-
-    private GateInstanceEntity requireAssistantMutationAccess(UUID gateId, User user) {
-        gateReviews.requireAssistantMutationAccess(gateId, user);
-        return authorizationService.requireGateRespond(gateId, user);
-    }
-
-    private GateAskCommand toGateAskCommand(GateAskRequest request) {
-        return new GateAskCommand(request.question(), request.selectedDiff(), request.model(), request.sessionId());
-    }
-
     public record RunPurgeRequest(
             @JsonProperty("delete_before") Instant deleteBefore,
             @JsonProperty("dry_run") Boolean dryRun,
@@ -361,45 +288,4 @@ public class LegacyRuntimeController {
         }
     }
 
-    public record ChatMessageResponse(
-            @JsonProperty("id") UUID id,
-            @JsonProperty("role") String role,
-            @JsonProperty("content") String content,
-            @JsonProperty("created_at") Instant createdAt
-    ) {}
-
-    public record GateChatModelsResponse(
-            @JsonProperty("available_models") List<ModelResponse> availableModels,
-            @JsonProperty("current_model_id") String currentModelId,
-            @JsonProperty("available_sessions") List<GateChatSessionResponse> availableSessions,
-            @JsonProperty("current_session_id") String currentSessionId,
-            @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-            @JsonProperty("dedicated_session") boolean dedicatedSession
-    ) {}
-
-    public record GateChatSessionResponse(
-            @JsonProperty("session_id") String sessionId,
-            @JsonProperty("node_execution_id") UUID nodeExecutionId,
-            @JsonProperty("node_id") String nodeId,
-            @JsonProperty("attempt_no") int attemptNo,
-            @JsonProperty("started_at") Instant startedAt,
-            @JsonProperty("label") String label
-    ) {}
-
-    public record ModelResponse(
-            @JsonProperty("model_id") String modelId,
-            @JsonProperty("name") String name,
-            @JsonProperty("description") String description
-    ) {}
-
-    public record GateAskRequest(
-            @JsonProperty("question") String question,
-            @JsonProperty("selected_diff") String selectedDiff,
-            @JsonProperty("model") String model,
-            @JsonProperty("session_id") String sessionId
-    ) {}
-
-    public record AskResponse(
-            @JsonProperty("answer") String answer
-    ) {}
 }

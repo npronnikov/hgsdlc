@@ -100,7 +100,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiBenchmarkReportReadConfiguration.class, BenchmarkRunQueries.class, BenchmarkReportQueries.class,
         BenchmarkJudgeDefaults.class,
         ApiExternalGateCallbackConfiguration.class, ApiExternalAdapterConfiguration.class,
-        ApiDebugContinuationConfiguration.class,
+        ApiDebugContinuationConfiguration.class, ApiGateConversationRoutesConfiguration.class,
         ApiServerStateConfiguration.class, ApiRuntimeSettingsConfiguration.class,
         WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,

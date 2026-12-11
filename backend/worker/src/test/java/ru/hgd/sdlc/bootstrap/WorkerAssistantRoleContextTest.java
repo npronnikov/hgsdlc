@@ -7,6 +7,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 
 import java.nio.file.Path;
@@ -59,6 +61,8 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(WorkerAssistantConversationController.class)).isNotNull();
             assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
             assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();
+            assertThat(context.getBean(WorkerGateConversationController.class)).isNotNull();
+            assertThat(context.getBean(GateAskService.class)).isNotNull();
 
             var jdbc = context.getBean(JdbcTemplate.class);
             var queue = context.getBean(WorkspaceCleanupQueue.class);

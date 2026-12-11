@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
@@ -18,9 +19,13 @@ import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
@@ -39,14 +44,99 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 
+import javax.sql.DataSource;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ApiGateCommandHttpTest {
     private static final String APPROVAL_MARKER = "{\"human_approval_contract\":\"role_review_v1\"}";
+
+    @Test
+    void gateHistoryRemainsReadableOfflineAndAskUsesTheAuthenticatedOwner() throws Exception {
+        try (var context = startApi("gate_conversation_http")) {
+            UUID runId = UUID.randomUUID();
+            UUID gateId = UUID.randomUUID();
+            createInputGate(context, runId, gateId);
+            UUID conversationId = addChat(context, gateId);
+            context.getBean(GateChatStore.class).writeMessage(conversationId, "agent", "Persisted owner reply");
+            var mapper = context.getBean(ObjectMapper.class);
+            var http = new TestRestTemplate();
+            String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+            String gate = base + "/api/gates/" + gateId;
+            var headers = login(http, mapper, base, "gate_test_admin", UUID.randomUUID().toString());
+            assertThat(http.getForEntity(gate + "/chat", String.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+            var history = get(http, mapper, gate + "/chat", headers);
+            assertThat(history.at("/0/content").asText()).isEqualTo("Persisted owner reply");
+
+            var workers = context.getBean(WorkerRegistryRepository.class);
+            var identity = workers.findByWorkerId("gate-test-worker").orElseThrow().registration().identity();
+            var requests = new LinkedBlockingQueue<JsonNode>();
+            var credentials = new LinkedBlockingQueue<String>();
+            String streamBody = """
+                    {"type":"message","data":"Owner streamed reply"}
+                    {"type":"done","data":{"stop_reason":"end_turn"}}
+                    """;
+            var owner = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            owner.createContext("/internal/worker/runs/" + runId + "/gates/" + gateId + "/", request -> {
+                try (request) {
+                    credentials.add(request.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+                    requests.add(mapper.readTree(request.getRequestBody()));
+                    String path = request.getRequestURI().getPath();
+                    byte[] body;
+                    String contentType;
+                    if (path.endsWith("/stream")) {
+                        body = streamBody.getBytes(StandardCharsets.UTF_8);
+                        contentType = MediaType.APPLICATION_NDJSON_VALUE;
+                    } else {
+                        body = mapper.writeValueAsBytes(path.endsWith("/models")
+                                ? new GateChatModelStateResult(List.of(), null, List.of(), null, true)
+                                : new GateAskResult("Owner answer"));
+                        contentType = MediaType.APPLICATION_JSON_VALUE;
+                    }
+                    request.getResponseHeaders().set(HttpHeaders.CONTENT_TYPE, contentType);
+                    request.sendResponseHeaders(200, body.length);
+                    request.getResponseBody().write(body);
+                }
+            });
+            owner.start();
+            try {
+                try (var connection = context.getBean(DataSource.class).getConnection();
+                        var update = connection.prepareStatement("UPDATE run_workers SET endpoint_uri = ? WHERE worker_id = ?")) {
+                    update.setString(1, "http://127.0.0.1:" + owner.getAddress().getPort());
+                    update.setString(2, identity.workerId());
+                    assertThat(update.executeUpdate()).isEqualTo(1);
+                }
+                assertThat(workers.recordSettingsApplied(identity, 0, 1)).isTrue();
+                assertThat(workers.markReady(identity, 0)).isTrue();
+                context.getBean(WorkerRouteDirectory.class).refresh();
+                assertThat(get(http, mapper, gate + "/chat/models", headers).path("dedicated_session").asBoolean()).isTrue();
+                var ask = new HttpEntity<>("{\"question\":\"Explain this gate\"}", headers);
+                var response = http.postForEntity(gate + "/ask", ask, String.class);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(mapper.readTree(response.getBody()).at("/data/answer").asText()).isEqualTo("Owner answer");
+                var stream = http.postForEntity(gate + "/ask/stream", ask, String.class);
+                assertThat(stream.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(stream.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_NDJSON);
+                assertThat(stream.getBody()).isEqualTo(streamBody);
+                assertThat(credentials).containsExactlyElementsOf(java.util.Collections.nCopies(3, headers.getFirst(HttpHeaders.AUTHORIZATION)));
+                assertThat(requests).hasSize(3).allSatisfy(payload -> {
+                    assertThat(payload.path("worker_id").asText()).isEqualTo(identity.workerId());
+                    assertThat(payload.path("incarnation_id").asText()).isEqualTo(identity.incarnationId().toString());
+                });
+                assertThat(requests.stream().filter(payload -> payload.has("question")))
+                        .allSatisfy(payload -> assertThat(payload.path("question").asText()).isEqualTo("Explain this gate"));
+            } finally {
+                owner.stop(0);
+            }
+        }
+    }
 
     @Test
     void submitInputChecksAccessAndReplaysOnePersistedCommand() throws Exception {
