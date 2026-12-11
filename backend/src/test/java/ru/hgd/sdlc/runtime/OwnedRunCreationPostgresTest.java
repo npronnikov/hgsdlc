@@ -2548,6 +2548,42 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void ownedInputDoesNotRepeatCommittedEffectsAfterLostResponse() throws Exception {
+        var fixture = prepareTwoOwnedInputFiles(false);
+        var runId = fixture.runId();
+        var gateId = fixture.gateId();
+        var work = queue.findOwnedRun(fixture.worker(), runId).orElseThrow().fence();
+        var disconnected = new IllegalStateException("Lost Human Input completion response");
+        OwnedGateInputRepository target = AopTestUtils.getUltimateTargetObject(gateInputFiles);
+        doAnswer(call -> {
+            boolean cleared = (boolean) call.callRealMethod();
+            assertTrue(cleared);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    throw disconnected;
+                }
+            });
+            return cleared;
+        }).when(target).clearPendingGate(runId, gateId);
+
+        assertSame(disconnected, assertThrows(IllegalStateException.class,
+                () -> steps.processOwnedExecutionStep(work, null, null)));
+        assertFalse(steps.processOwnedExecutionStep(work, null, null));
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals("APPLIED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
+        assertTrue(gateInputFiles.pendingGateId(runId).isEmpty());
+        assertEquals("received one", Files.readString(fixture.first()));
+        assertEquals("received two", Files.readString(fixture.second()));
+        assertEquals(2, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM artifact_versions WHERE run_id = ? AND kind = 'HUMAN_INPUT'
+                """, Integer.class, runId));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'gate_input_submitted'
+                """, Integer.class, runId));
+    }
+
+    @Test
     void ownedInputReplaysBothHistoricalWrapperOrdersAndRejectsChangedContent() throws Exception {
         var fixture = prepareTwoOwnedInputFiles(false);
         UUID gateId = fixture.gateId();
