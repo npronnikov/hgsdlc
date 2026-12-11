@@ -15,7 +15,12 @@ import ru.hgd.sdlc.application.catalog.workflow.command.SaveFlowCommand;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
+import ru.hgd.sdlc.application.catalog.workflow.FlowReferenceValidationService;
+import ru.hgd.sdlc.application.catalog.workflow.FlowValidationService;
+import ru.hgd.sdlc.application.publication.PublicationRequestService;
+import ru.hgd.sdlc.application.publication.DirectFlowPublicationService;
+import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -36,7 +41,8 @@ class FlowServiceTest {
     private WorkflowRepository repository;
     private FlowYamlParser mockFlowYamlParser;
     private FlowValidator mockFlowValidator;
-    private PublicationService mockPublicationService;
+    private DirectFlowPublicationService mockDirectPublisher;
+    private PublicationRequestService mockPublicationRequests;
     private ClockPort mockClock;
     private SkillRepository mockSkillRepository;
     private SubagentRepository mockSubagentRepository;
@@ -48,19 +54,22 @@ class FlowServiceTest {
         repository = Mockito.mock(WorkflowRepository.class);
         mockFlowYamlParser = Mockito.mock(FlowYamlParser.class);
         mockFlowValidator = Mockito.mock(FlowValidator.class);
-        mockPublicationService = Mockito.mock(PublicationService.class);
+        mockDirectPublisher = Mockito.mock(DirectFlowPublicationService.class);
+        mockPublicationRequests = Mockito.mock(PublicationRequestService.class);
         mockClock = Mockito.mock(ClockPort.class);
         mockSkillRepository = Mockito.mock(SkillRepository.class);
         mockSubagentRepository = Mockito.mock(SubagentRepository.class);
         mockMcpServerSettingsRepository = Mockito.mock(McpServerSettingsRepository.class);
         service = new FlowService(
                 repository,
-                mockSkillRepository,
-                mockSubagentRepository,
-                new McpFlowReferenceValidator(mockMcpServerSettingsRepository),
+                new FlowReadService(repository),
+                new FlowReferenceValidationService(mockSkillRepository, mockSubagentRepository,
+                        new McpFlowReferenceValidator(mockMcpServerSettingsRepository)),
                 mockFlowYamlParser,
                 mockFlowValidator,
-                mockPublicationService,
+                new FlowValidationService(mockFlowYamlParser, mockFlowValidator),
+                mockPublicationRequests,
+                mockDirectPublisher,
                 mockClock
         );
     }
@@ -71,11 +80,11 @@ class FlowServiceTest {
         Mockito.when(mockFlowYamlParser.parse("draft")).thenReturn(model);
         Mockito.when(mockFlowValidator.validate(model)).thenReturn(List.of());
         Assertions.assertTrue(service.validate("draft").valid());
-        Mockito.verifyNoInteractions(repository, mockPublicationService, mockClock,
+        Mockito.verifyNoInteractions(repository, mockDirectPublisher, mockPublicationRequests, mockClock,
                 mockSkillRepository, mockSubagentRepository, mockMcpServerSettingsRepository);
         Mockito.when(mockFlowValidator.validate(model)).thenReturn(List.of("invalid assignment"));
         Assertions.assertEquals(List.of("invalid assignment"), service.validate("draft").errors());
-        Mockito.verifyNoInteractions(repository, mockPublicationService, mockClock,
+        Mockito.verifyNoInteractions(repository, mockDirectPublisher, mockPublicationRequests, mockClock,
                 mockSkillRepository, mockSubagentRepository, mockMcpServerSettingsRepository);
     }
 
@@ -186,7 +195,7 @@ class FlowServiceTest {
                 .id(UUID.randomUUID()).flowId(flowId).version("0.1")
                 .status(FlowStatus.PUBLISHED).savedAt(Instant.now()).savedBy("fc-user")
                 .build();
-        Mockito.when(mockPublicationService.directPublishFlow(Mockito.any(), Mockito.any()))
+        Mockito.when(mockDirectPublisher.publishToDatabase(Mockito.any(), Mockito.any()))
                 .thenReturn(published);
 
         User user = buildUser(Role.FLOW_CONFIGURATOR);
@@ -199,14 +208,15 @@ class FlowServiceTest {
 
         service.save(command);
 
-        Mockito.verify(mockPublicationService).directPublishFlow(Mockito.any(), Mockito.eq("fc-user"));
-        Mockito.verify(mockPublicationService, Mockito.never()).upsertFlowRequest(Mockito.any(), Mockito.any());
+        Mockito.verify(mockDirectPublisher).publishToDatabase(Mockito.any(), Mockito.eq("fc-user"));
+        Mockito.verifyNoInteractions(mockPublicationRequests);
     }
 
     @Test
     void publishWithOrgScopeCallsUpsertRequest() {
         String flowId = "org-flow";
         setupValidFlowMocks(flowId);
+        Mockito.when(repository.save(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         User user = buildUser(Role.FLOW_CONFIGURATOR);
         SaveFlowCommand command = new SaveFlowCommand(
@@ -218,8 +228,8 @@ class FlowServiceTest {
 
         service.save(command);
 
-        Mockito.verify(mockPublicationService).upsertFlowRequest(Mockito.any(), Mockito.eq("fc-user"));
-        Mockito.verify(mockPublicationService, Mockito.never()).directPublishFlow(Mockito.any(), Mockito.any());
+        Mockito.verify(mockPublicationRequests).submit(PublicationEntityType.FLOW, "org-flow", "0.1", "org-flow@0.1", "fc-user");
+        Mockito.verify(mockDirectPublisher, Mockito.never()).publishToDatabase(Mockito.any(), Mockito.any());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

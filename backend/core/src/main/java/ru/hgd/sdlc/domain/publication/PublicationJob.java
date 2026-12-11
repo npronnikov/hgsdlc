@@ -14,11 +14,9 @@ import java.util.UUID;
 @Entity
 @Table(name = "publication_jobs")
 public class PublicationJob {
+    public static final String DB_SOURCE_REF = "db";
+    public static final String CATALOG_MIRROR_BINDING_PREFIX = "mirror-key:";
     public static final String CATALOG_PR_TARGET_PREFIX = "catalog-pr-target-v1:";
-
-    public static String catalogMirrorBinding(String repoKey) {
-        return "mirror-key:" + repoKey;
-    }
 
     public static final String PR_CLOSED_STEP = "pr_closed";
     public static final String PR_CLOSED_ERROR = "PR closed without merge";
@@ -76,4 +74,24 @@ public class PublicationJob {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    public static PublicationJob direct(PublicationEntityType type, String entityId, String version, Instant now) {
+        return PublicationJob.builder()
+                .id(UUID.randomUUID())
+                .requestId(null)
+                .entityType(type)
+                .entityId(entityId)
+                .version(version)
+                .status(PublicationJobStatus.RUNNING)
+                .step("prepare")
+                .attemptNo(1)
+                .startedAt(now)
+                .createdAt(now)
+                .build();
+    }
+
+    public void beginDatabaseFinalize() {
+        step = "db_finalize";
+        branchName = null;
+    }
 }

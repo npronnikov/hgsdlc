@@ -55,6 +55,8 @@ class PublicationServiceTest {
     private SettingsService settingsService;
     private CatalogScmProviderResolver catalogScmProviderResolver;
     private PublicationTxService publicationTxService;
+    private PublicationRequestService publicationRequests;
+    private DirectFlowPublicationService directFlowPublication;
     private FlowYamlParser flowYamlParser;
     private McpFlowReferenceValidator mcpFlowReferenceValidator;
     private PublicationService service;
@@ -69,7 +71,9 @@ class PublicationServiceTest {
         settingsService = Mockito.mock(SettingsService.class);
         catalogScmProviderResolver = Mockito.mock(CatalogScmProviderResolver.class);
         publicationTxService = Mockito.mock(PublicationTxService.class);
+        publicationRequests = new PublicationRequestService(publicationRepository, Mockito.mock(CatalogMirrorCleanupStore.class));
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
+        directFlowPublication = new DirectFlowPublicationService(publicationRepository, workflowRepository, flowYamlParser);
         mcpFlowReferenceValidator = Mockito.mock(McpFlowReferenceValidator.class);
         mirrorAccess = Mockito.mock(CatalogMirrorAccess.class);
         var mirror = Mockito.mock(CatalogMirrorAccess.Lease.class);
@@ -92,6 +96,8 @@ class PublicationServiceTest {
                 mcpFlowReferenceValidator,
                 publicationPipeline,
                 publicationTxService,
+                publicationRequests,
+                directFlowPublication,
                 Optional.empty()
         );
     }
@@ -183,7 +189,7 @@ class PublicationServiceTest {
         FlowVersion flow = teamScopeFlow("direct-flow", "1.0");
         var pipeline = Mockito.mock(PublicationPipeline.class);
         var directService = new PublicationService(publicationRepository, skillRepository, subagentRepository,
-                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, pipeline, publicationTxService, Optional.empty());
+                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, pipeline, publicationTxService, publicationRequests, directFlowPublication, Optional.empty());
         Mockito.when(flowYamlParser.parse(flow.getFlowYaml()))
                 .thenReturn(FlowModel.builder().id("direct-flow").nodes(List.of()).build());
         Mockito.when(mcpFlowReferenceValidator.validate(Mockito.any())).thenReturn(List.of());
@@ -471,7 +477,7 @@ class PublicationServiceTest {
         var pipeline = new PublicationPipeline(publicationRepository, Mockito.mock(CatalogYamlWriter.class), git,
                 scm, settingsService, catalogScmProviderResolver, mirrorAccess, tx);
         var retry = new PublicationService(publicationRepository, skillRepository, subagentRepository, workflowRepository,
-                flowYamlParser, mcpFlowReferenceValidator, pipeline, tx, Optional.empty());
+                flowYamlParser, mcpFlowReferenceValidator, pipeline, tx, publicationRequests, directFlowPublication, Optional.empty());
         var approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
 
         Assertions.assertThrows(ConflictException.class,

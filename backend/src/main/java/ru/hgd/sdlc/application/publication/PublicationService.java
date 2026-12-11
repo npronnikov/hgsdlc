@@ -58,6 +58,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     private final McpFlowReferenceValidator mcpFlowReferenceValidator;
     private final PublicationPipeline publicationPipeline;
     private final PublicationTxService publicationTxService;
+    private final PublicationRequestService publicationRequests;
+    private final DirectFlowPublicationService directFlowPublication;
     private final Optional<CatalogPublicationOwner> publicationOwner;
 
     public PublicationService(
@@ -69,6 +71,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
             McpFlowReferenceValidator mcpFlowReferenceValidator,
             PublicationPipeline publicationPipeline,
             PublicationTxService publicationTxService,
+            PublicationRequestService publicationRequests,
+            DirectFlowPublicationService directFlowPublication,
             Optional<CatalogPublicationOwner> publicationOwner
     ) {
         this.publicationRepository = publicationRepository;
@@ -79,6 +83,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
         this.publicationPipeline = publicationPipeline;
         this.publicationTxService = publicationTxService;
+        this.publicationRequests = publicationRequests;
+        this.directFlowPublication = directFlowPublication;
         this.publicationOwner = publicationOwner;
     }
 
@@ -86,51 +92,17 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     @Transactional
     public FlowVersion directPublishFlow(FlowVersion flow, String actorId) {
-        validateFlowMcpReferences(flow);
-        Instant now = Instant.now();
-        PublicationJob job = buildDirectJob(PublicationEntityType.FLOW, flow.getFlowId(), flow.getVersion(), now);
-        publicationRepository.saveJob(job);
-        try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishFlow(flow, job);
-            job.setStatus(PublicationJobStatus.COMPLETED);
-            job.setStep("completed");
-            job.setFinishedAt(Instant.now());
-            publicationRepository.saveJob(job);
-            flow.setPublishedCommitSha(result.commitSha());
-            flow.setPublishedPrUrl(result.prUrl());
-            flow.setLastPublishError(null);
-            flow.setSourceRef(result.sourceRef());
-            flow.setSourcePath("flows/" + flow.getFlowId() + "/" + flow.getVersion());
-            if (!result.awaitingMerge()) {
-                flow.setPublicationStatus(PublicationStatus.PUBLISHED);
-                flow.setStatus(FlowStatus.PUBLISHED);
-                flow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
-                PublicationTxService.recordFlowChecksum(flow);
-                if (flow.getApprovedBy() == null) flow.setApprovedBy(actorId);
-                if (flow.getApprovedAt() == null) flow.setApprovedAt(Instant.now());
-                if (flow.getPublishedAt() == null) flow.setPublishedAt(Instant.now());
-            }
-            flow.setSavedAt(Instant.now());
-            flow.setSavedBy(actorId);
-            return workflowRepository.save(flow);
-        } catch (Exception ex) {
-            String error = errorMessage(ex);
-            job.setStatus(PublicationJobStatus.FAILED);
-            job.setStep("failed");
-            job.setError(error);
-            job.setFinishedAt(Instant.now());
-            publicationRepository.saveJob(job);
-            flow.setPublicationStatus(PublicationStatus.FAILED);
-            flow.setLastPublishError(error);
-            workflowRepository.save(flow);
-            throw new ValidationException("Publish failed: " + error);
-        }
+        return directFlowPublication.publish(flow, actorId, job -> {
+            var result = publicationPipeline.publishFlow(flow, job);
+            return new DirectFlowPublicationService.Result(
+                    result.commitSha(), result.prUrl(), result.sourceRef(), result.awaitingMerge());
+        });
     }
 
     @Transactional
     public SkillVersion directPublishSkill(SkillVersion skill, String actorId) {
         Instant now = Instant.now();
-        PublicationJob job = buildDirectJob(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(), now);
+        PublicationJob job = PublicationJob.direct(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(), now);
         publicationRepository.saveJob(job);
         try {
             PublicationPipeline.PublishResult result = publicationPipeline.publishSkill(skill, job);
@@ -171,7 +143,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     @Transactional
     public SubagentVersion directPublishSubagent(SubagentVersion subagent, String actorId) {
         Instant now = Instant.now();
-        PublicationJob job = buildDirectJob(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(), now);
+        PublicationJob job = PublicationJob.direct(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(), now);
         publicationRepository.saveJob(job);
         try {
             PublicationPipeline.PublishResult result = publicationPipeline.publishSubagent(subagent, job);
@@ -212,33 +184,19 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     @Transactional
     public void upsertSkillRequest(SkillVersion skill, String actorId) {
-        upsertRequest(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(),
+        publicationRequests.submit(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(),
                 skill.getCanonicalName(), actorId);
     }
 
     @Transactional
     public void upsertSubagentRequest(SubagentVersion subagent, String actorId) {
-        upsertRequest(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(),
+        publicationRequests.submit(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(),
                 subagent.getCanonicalName(), actorId);
     }
 
     @Transactional
-    public void upsertFlowRequest(FlowVersion flow, String actorId) {
-        upsertRequest(PublicationEntityType.FLOW, flow.getFlowId(), flow.getVersion(),
-                flow.getCanonicalName(), actorId);
-    }
-
-    @Transactional
     public void requireEditableDraft(PublicationEntityType type, String entityId, String version) {
-        publicationRepository.lockRequest(type, entityId, version).ifPresent(request -> {
-            publicationTxService.requirePrResolved(request.getId());
-            if (request.getStatus() == PublicationStatus.PENDING_APPROVAL
-                    || request.getStatus() == PublicationStatus.APPROVED
-                    || request.getStatus() == PublicationStatus.PUBLISHING
-                    || request.getStatus() == PublicationStatus.PUBLISHED) {
-                throw new ConflictException("The publication request changed while editing the draft");
-            }
-        });
+        publicationRequests.requireEditableDraft(type, entityId, version);
     }
 
     // ── Approve ──────────────────────────────────────────────────────────────
@@ -563,32 +521,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     // ── Shared helpers ────────────────────────────────────────────────────────
 
-    private void upsertRequest(PublicationEntityType type, String entityId, String version,
-                               String canonicalName, String actorId) {
-        Instant now = Instant.now();
-        PublicationRequest request = publicationRepository
-                .lockRequest(type, entityId, version)
-                .map(existing -> {
-                    publicationTxService.prepareResubmission(existing);
-                    return existing;
-                })
-                .orElseGet(() -> PublicationRequest.builder()
-                        .id(UUID.randomUUID())
-                        .entityType(type)
-                        .entityId(entityId)
-                        .version(version)
-                        .author(actorId)
-                        .approvalCount(0)
-                        .requiredApprovals(1)
-                        .createdAt(now)
-                        .build());
-        request.setCanonicalName(canonicalName);
-        request.setStatus(PublicationStatus.PENDING_APPROVAL);
-        request.setLastError(null);
-        request.setUpdatedAt(now);
-        publicationRepository.saveRequest(request);
-    }
-
     private void validateFlowMcpReferences(FlowVersion flow) {
         // MCP availability depends on the project selected when the flow is launched.
         flowYamlParser.parse(flow.getFlowYaml());
@@ -691,21 +623,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .comment(reason)
                 .createdAt(now)
                 .build());
-    }
-
-    private PublicationJob buildDirectJob(PublicationEntityType type, String entityId, String version, Instant now) {
-        return PublicationJob.builder()
-                .id(UUID.randomUUID())
-                .requestId(null)
-                .entityType(type)
-                .entityId(entityId)
-                .version(version)
-                .status(PublicationJobStatus.RUNNING)
-                .step("prepare")
-                .attemptNo(1)
-                .startedAt(now)
-                .createdAt(now)
-                .build();
     }
 
     private void requireApprover(User user) {

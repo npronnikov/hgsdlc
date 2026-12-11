@@ -2,9 +2,8 @@ package ru.hgd.sdlc.application.catalog.workflow;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
-import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.publication.PublicationRequestService;
+import ru.hgd.sdlc.application.publication.DirectFlowPublicationService;
 import ru.hgd.sdlc.application.catalog.workflow.command.DeleteFlowDraftCommand;
 import ru.hgd.sdlc.application.catalog.workflow.command.RequestFlowDeprecationCommand;
 import ru.hgd.sdlc.application.catalog.workflow.command.SaveFlowCommand;
@@ -18,10 +17,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowValidationResult;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -48,37 +43,33 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
 
     private final WorkflowRepository repository;
     private final FlowReadService reads;
-    private final SkillRepository skillRepository;
-    private final SubagentRepository subagentRepository;
-    private final McpFlowReferenceValidator mcpFlowReferenceValidator;
     private final FlowReferenceValidationService referenceValidationService;
     private final FlowYamlParser flowYamlParser;
     private final FlowValidator flowValidator;
     private final FlowValidationService validation;
-    private final PublicationService publicationService;
+    private final PublicationRequestService publicationRequests;
+    private final DirectFlowPublicationService directPublication;
     private final ClockPort clockPort;
 
     public FlowService(
             WorkflowRepository repository,
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
-            McpFlowReferenceValidator mcpFlowReferenceValidator,
+            FlowReadService reads,
+            FlowReferenceValidationService referenceValidationService,
             FlowYamlParser flowYamlParser,
             FlowValidator flowValidator,
-            PublicationService publicationService,
+            FlowValidationService validation,
+            PublicationRequestService publicationRequests,
+            DirectFlowPublicationService directPublication,
             ClockPort clockPort
     ) {
         this.repository = repository;
-        this.reads = new FlowReadService(repository);
-        this.skillRepository = skillRepository;
-        this.subagentRepository = subagentRepository;
-        this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
-        this.referenceValidationService = new FlowReferenceValidationService(
-                skillRepository, subagentRepository, mcpFlowReferenceValidator);
+        this.reads = reads;
+        this.referenceValidationService = referenceValidationService;
         this.flowYamlParser = flowYamlParser;
         this.flowValidator = flowValidator;
-        this.validation = new FlowValidationService(flowYamlParser, flowValidator);
-        this.publicationService = publicationService;
+        this.validation = validation;
+        this.publicationRequests = publicationRequests;
+        this.directPublication = directPublication;
         this.clockPort = clockPort;
     }
 
@@ -351,11 +342,13 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         entity.setSavedBy(resolveSavedBy(command.user()));
         entity.setSavedAt(now);
 
-        FlowVersion saved = repository.save(entity);
         if (isPrivilegedTeamPublish) {
-            return publicationService.directPublishFlow(saved, resolveSavedBy(command.user()));
-        } else if (requestPublish) {
-            publicationService.upsertFlowRequest(saved, resolveSavedBy(command.user()));
+            return directPublication.publishToDatabase(repository.save(entity), entity.getSavedBy());
+        }
+        FlowVersion saved = repository.save(entity);
+        if (requestPublish) {
+            publicationRequests.submit(PublicationEntityType.FLOW, saved.getFlowId(), saved.getVersion(),
+                    saved.getCanonicalName(), entity.getSavedBy());
         }
 
         return saved;
@@ -507,7 +500,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                 || publicationStatus == PublicationStatus.PUBLISHED) {
             throw new ValidationException("Flow draft is locked after publication request");
         }
-        publicationService.requireEditableDraft(PublicationEntityType.FLOW, draft.getFlowId(), draft.getVersion());
+        publicationRequests.requireEditableDraft(PublicationEntityType.FLOW, draft.getFlowId(), draft.getVersion());
     }
 
     private int resolveBaseMajor(String baseVersion, List<FlowVersion> publishedVersions) {

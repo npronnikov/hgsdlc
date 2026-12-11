@@ -30,7 +30,6 @@ import java.util.UUID;
 public class PublicationPipeline {
 
     private static final String TEAM_SCOPE = "team";
-    private static final String DB_SOURCE_REF = "db";
     private static final String PUSH_BRANCH = "push_branch";
     static final String CREATE_PR = "create_pr";
     private static final String DESTINATION_PREFIX = "catalog-destination-v1:";
@@ -78,10 +77,9 @@ public class PublicationPipeline {
 
     public PublishResult publishSkill(SkillVersion skill, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(skill.getScope())) {
-            job.setStep("db_finalize");
-            job.setBranchName(null);
+            job.beginDatabaseFinalize();
             publicationRepository.saveJob(job);
-            return new PublishResult(null, null, null, DB_SOURCE_REF, false);
+            return new PublishResult(null, null, null, PublicationJob.DB_SOURCE_REF, false);
         }
         try (var mirror = requireMirror()) {
             CatalogGitSettings settings = loadCatalogGitSettings(mirror.workspaceRoot());
@@ -95,10 +93,9 @@ public class PublicationPipeline {
 
     public PublishResult publishSubagent(SubagentVersion subagent, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(subagent.getScope())) {
-            job.setStep("db_finalize");
-            job.setBranchName(null);
+            job.beginDatabaseFinalize();
             publicationRepository.saveJob(job);
-            return new PublishResult(null, null, null, DB_SOURCE_REF, false);
+            return new PublishResult(null, null, null, PublicationJob.DB_SOURCE_REF, false);
         }
         try (var mirror = requireMirror()) {
             CatalogGitSettings settings = loadCatalogGitSettings(mirror.workspaceRoot());
@@ -111,10 +108,9 @@ public class PublicationPipeline {
     }
     public PublishResult publishFlow(FlowVersion flow, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(flow.getScope())) {
-            job.setStep("db_finalize");
-            job.setBranchName(null);
+            job.beginDatabaseFinalize();
             publicationRepository.saveJob(job);
-            return new PublishResult(null, null, null, DB_SOURCE_REF, false);
+            return new PublishResult(null, null, null, PublicationJob.DB_SOURCE_REF, false);
         }
         try (var mirror = requireMirror()) {
             CatalogGitSettings settings = loadCatalogGitSettings(mirror.workspaceRoot());

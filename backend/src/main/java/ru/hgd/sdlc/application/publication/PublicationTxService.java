@@ -135,7 +135,7 @@ public class PublicationTxService {
                         if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
                             flow.setPublishedCommitSha(mergeCommitSha);
                         }
-                        recordFlowChecksum(flow);
+                        DirectFlowPublicationService.recordFlowChecksum(flow);
                         if (approval != null) {
                             if (flow.getApprovedBy() == null) flow.setApprovedBy(approverId);
                             if (flow.getApprovedAt() == null) flow.setApprovedAt(approvedAt);
@@ -296,9 +296,7 @@ public class PublicationTxService {
     }
 
     void requirePrResolved(UUID requestId) {
-        if (catalogPublications.hasUnresolvedCatalogPublicationForRequest(requestId)) {
-            throw new ConflictException("Wait for the catalog publication to finish or reconcile its pull request before submitting this version again");
-        }
+        PublicationRequestService.requirePrResolved(catalogPublications, requestId);
     }
 
     private PublicationRequest lockCurrentRequest(PublicationRequest snapshot) {
@@ -308,17 +306,7 @@ public class PublicationTxService {
     }
 
     void prepareResubmission(PublicationRequest request) {
-        requirePrResolved(request.getId());
-        if (request.getStatus() == PublicationStatus.FAILED && PR_CLOSED_ERROR.equals(request.getLastError())) {
-            // Older closures only recorded the outcome on the request. Retain it when the request is reused.
-            publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).stream().findFirst()
-                    .filter(job -> job.getStatus() == PublicationJobStatus.COMPLETED
-                            && !PR_CLOSED_STEP.equals(job.getStep()) && job.getPrUrl() != null && !job.getPrUrl().isBlank())
-                    .ifPresent(job -> {
-                        job.setStep(PR_CLOSED_STEP);
-                        publicationRepository.saveJob(job);
-                    });
-        }
+        PublicationRequestService.prepareResubmission(publicationRepository, catalogPublications, request);
     }
 
     /**
@@ -466,18 +454,12 @@ public class PublicationTxService {
             persistedFlow.setPublicationStatus(PublicationStatus.PUBLISHED);
             persistedFlow.setStatus(FlowStatus.PUBLISHED);
             persistedFlow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
-            recordFlowChecksum(persistedFlow);
+            DirectFlowPublicationService.recordFlowChecksum(persistedFlow);
             if (persistedFlow.getApprovedBy() == null) persistedFlow.setApprovedBy(approverId);
             if (persistedFlow.getApprovedAt() == null) persistedFlow.setApprovedAt(Instant.now());
             if (persistedFlow.getPublishedAt() == null) persistedFlow.setPublishedAt(Instant.now());
         }
         return workflowRepository.save(persistedFlow);
-    }
-
-    static void recordFlowChecksum(FlowVersion flow) {
-        if ((flow.getChecksum() == null || flow.getChecksum().isBlank()) && flow.getFlowYaml() != null) {
-            flow.setChecksum("sha256:" + ChecksumUtil.sha256(flow.getFlowYaml()));
-        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

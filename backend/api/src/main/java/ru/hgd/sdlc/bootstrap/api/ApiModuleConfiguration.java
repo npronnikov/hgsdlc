@@ -8,7 +8,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
-import ru.hgd.sdlc.adapters.persistence.execution.CatalogMirrorCleanupStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
@@ -104,7 +103,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         McpRendererConfiguration.class, McpSettingsService.class, McpSettingsNormalizer.class,
         McpSettingsValidator.class, McpSecretNameExtractor.class, McpServerPreviewService.class,
         McpServerSecretRepositoryImpl.class, ScmProviderSettingsController.class, ScmProviderConfigService.class,
-        CatalogDestinationChangeGuard.class, CatalogMirrorCleanupStoreImpl.class, SettingsWriteOperations.class,
+        CatalogDestinationChangeGuard.class, SettingsWriteOperations.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

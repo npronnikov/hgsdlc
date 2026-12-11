@@ -11,7 +11,10 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
 import ru.hgd.sdlc.application.publication.PublicationPipeline;
+import ru.hgd.sdlc.application.publication.DirectFlowPublicationService;
+import ru.hgd.sdlc.application.publication.PublicationRequestService;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 import ru.hgd.sdlc.application.publication.PublicationTxService;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -58,15 +61,18 @@ class PublicationServiceTest {
         mockSkillRepository = Mockito.mock(SkillRepository.class);
         mockSubagentRepository = Mockito.mock(SubagentRepository.class);
         mockPipeline = Mockito.mock(PublicationPipeline.class);
+        FlowYamlParser parser = Mockito.mock(FlowYamlParser.class);
         service = new PublicationService(
                 mockPublicationRepository,
                 mockSkillRepository,
                 mockSubagentRepository,
                 mockWorkflowRepository,
-                Mockito.mock(FlowYamlParser.class),
+                parser,
                 Mockito.mock(McpFlowReferenceValidator.class),
                 mockPipeline,
                 Mockito.mock(PublicationTxService.class),
+                new PublicationRequestService(mockPublicationRepository, Mockito.mock(CatalogMirrorCleanupStore.class)),
+                new DirectFlowPublicationService(mockPublicationRepository, mockWorkflowRepository, parser),
                 Optional.empty()
         );
     }

@@ -1,14 +1,12 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl.RegistryLock;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 
 import java.util.HashMap;
@@ -16,11 +14,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static ru.hgd.sdlc.domain.publication.PublicationJob.CATALOG_MIRROR_BINDING_PREFIX;
 import static ru.hgd.sdlc.domain.publication.PublicationJob.CATALOG_PR_TARGET_PREFIX;
 import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_ERROR;
 import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_STEP;
 
-@Repository
 public class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore {
     private static final String OWNER = """
             SELECT worker_id, incarnation_id, workspace_root, state FROM run_workers WHERE catalog_owner
@@ -53,7 +51,7 @@ public class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore 
                     OR split_part(j.log_excerpt, chr(10), 2) = :binding)
                 """;
         var args = repoKey == null ? Map.<String, String>of()
-                : Map.of("binding", PublicationJob.catalogMirrorBinding(repoKey));
+                : Map.of("binding", CATALOG_MIRROR_BINDING_PREFIX + repoKey);
         return hasUnresolvedPublication(binding, args, false);
     }
 

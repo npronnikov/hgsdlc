@@ -13,10 +13,6 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImp
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
@@ -28,23 +24,9 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
-import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 
 @Configuration
 public class PersistenceAdaptersConfig {
-    @Bean
-    public PublicationRepository publicationRepository(
-            PublicationRequestJpaRepository publicationRequestRepository,
-            PublicationApprovalJpaRepository publicationApprovalRepository,
-            PublicationJobJpaRepository publicationJobRepository
-    ) {
-        return new PublicationRepositoryImpl(
-                publicationRequestRepository,
-                publicationApprovalRepository,
-                publicationJobRepository
-        );
-    }
-
     @Bean
     public ProjectPublicationTemplatesRepository projectPublicationTemplatesRepository(
             ProjectPublicationTemplatesJpaRepository repository
