@@ -10,20 +10,20 @@ import java.util.UUID;
 @Service
 public class CatalogScmProviderResolver {
 
-    private final SettingsService settingsService;
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final RuntimeSettingsAssembler runtimeSettings;
+    private final ScmProviderConfigReader providers;
 
     public CatalogScmProviderResolver(
-            SettingsService settingsService,
-            ScmProviderConfigService scmProviderConfigService
+            RuntimeSettingsAssembler runtimeSettings,
+            ScmProviderConfigReader providers
     ) {
-        this.settingsService = settingsService;
-        this.scmProviderConfigService = scmProviderConfigService;
+        this.runtimeSettings = runtimeSettings;
+        this.providers = providers;
     }
 
     @Transactional(readOnly = true)
     public ScmProviderConfig resolveRequired() {
-        UUID providerId = settingsService.getRuntimeSettings().catalogScmProviderId();
+        UUID providerId = runtimeSettings.getRuntimeSettings().catalogScmProviderId();
         if (providerId == null) {
             throw new ValidationException("catalog_scm_provider_id is required for catalog publication");
         }
@@ -31,6 +31,6 @@ public class CatalogScmProviderResolver {
     }
 
     public ScmProviderConfig resolveRequired(UUID providerId) {
-        return scmProviderConfigService.getRequired(providerId);
+        return providers.getRequired(providerId);
     }
 }

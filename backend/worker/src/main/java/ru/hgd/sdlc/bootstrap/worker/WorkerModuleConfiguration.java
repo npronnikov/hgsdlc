@@ -115,6 +115,7 @@ import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
 import ru.hgd.sdlc.bootstrap.RunModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerAgentStrategyConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateDecisionPreparationConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerCatalogPublicationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateInputConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateContextConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateApprovalCommitConfiguration;
@@ -139,6 +140,7 @@ import java.util.stream.Collectors;
         WorkerScheduleDispatchConfiguration.class,
         WorkerBenchmarkJudgeConfiguration.class,
         WorkerHttpConfiguration.class,
+        WorkerCatalogPublicationConfiguration.class,
         WorkerNodeExecutionConfiguration.class,
         WorkerHumanGateOpeningConfiguration.class,
         WorkerMcpConfiguration.class,

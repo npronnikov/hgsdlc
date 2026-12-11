@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
+import ru.hgd.sdlc.application.settings.RuntimeSettingsAssembler;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
@@ -37,7 +38,7 @@ public class PublicationPipeline {
     private final CatalogYamlWriter catalogYamlWriter;
     private final CatalogGitClient catalogGitClient;
     private final ScmPrService scmPrService;
-    private final SettingsService settingsService;
+    private final RuntimeSettingsAssembler runtimeSettings;
     private final CatalogScmProviderResolver catalogScmProviderResolver;
     private final CatalogMirrorAccess mirrorAccess;
     private final PublicationTxService publicationTxService;
@@ -47,7 +48,7 @@ public class PublicationPipeline {
             CatalogYamlWriter catalogYamlWriter,
             CatalogGitClient catalogGitClient,
             ScmPrService scmPrService,
-            SettingsService settingsService,
+            RuntimeSettingsAssembler runtimeSettings,
             CatalogScmProviderResolver catalogScmProviderResolver,
             CatalogMirrorAccess mirrorAccess,
             PublicationTxService publicationTxService
@@ -56,7 +57,7 @@ public class PublicationPipeline {
         this.catalogYamlWriter = catalogYamlWriter;
         this.catalogGitClient = catalogGitClient;
         this.scmPrService = scmPrService;
-        this.settingsService = settingsService;
+        this.runtimeSettings = runtimeSettings;
         this.catalogScmProviderResolver = catalogScmProviderResolver;
         this.mirrorAccess = mirrorAccess;
         this.publicationTxService = publicationTxService;
@@ -250,7 +251,7 @@ public class PublicationPipeline {
     }
 
     private CatalogGitSettings loadCatalogGitSettings(String workspaceRoot) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
+        SettingsService.RuntimeSettings settings = runtimeSettings.getRuntimeSettings();
         String repoUrl = trimToEmpty(settings.catalogRepoUrl());
         String branch = trimToEmpty(settings.catalogDefaultBranch());
         ScmProviderConfig provider = catalogScmProviderResolver.resolveRequired();

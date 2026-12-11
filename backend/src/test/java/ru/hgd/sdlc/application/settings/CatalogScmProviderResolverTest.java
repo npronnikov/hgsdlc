@@ -13,9 +13,9 @@ class CatalogScmProviderResolverTest {
     @Test
     void resolvesOnlyProviderSelectedByCatalogProviderId() {
         UUID providerId = UUID.randomUUID();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RuntimeSettingsAssembler settingsService = Mockito.mock(RuntimeSettingsAssembler.class);
         SettingsService.RuntimeSettings settings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setId(providerId);
         Mockito.when(settingsService.getRuntimeSettings()).thenReturn(settings);
@@ -29,12 +29,12 @@ class CatalogScmProviderResolverTest {
 
     @Test
     void rejectsMissingCatalogProviderIdWithoutLegacyFallback() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RuntimeSettingsAssembler settingsService = Mockito.mock(RuntimeSettingsAssembler.class);
         SettingsService.RuntimeSettings settings = Mockito.mock(SettingsService.RuntimeSettings.class);
         Mockito.when(settingsService.getRuntimeSettings()).thenReturn(settings);
         CatalogScmProviderResolver resolver = new CatalogScmProviderResolver(
                 settingsService,
-                Mockito.mock(ScmProviderConfigService.class)
+                Mockito.mock(ScmProviderConfigReader.class)
         );
 
         ValidationException ex = Assertions.assertThrows(ValidationException.class, resolver::resolveRequired);

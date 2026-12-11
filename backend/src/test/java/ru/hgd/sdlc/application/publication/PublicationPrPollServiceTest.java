@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
+import ru.hgd.sdlc.application.settings.RuntimeSettingsAssembler;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
@@ -59,7 +60,7 @@ class PublicationPrPollServiceTest {
     void savedPrUsesItsOriginalProviderAndTargetAfterCatalogSettingsChange() throws Exception {
         var publications = mock(PublicationRepository.class);
         var settings = mock(SettingsRepository.class);
-        var serviceSettings = mock(SettingsService.class);
+        var serviceSettings = mock(RuntimeSettingsAssembler.class);
         var runtime = mock(SettingsService.RuntimeSettings.class);
         var resolver = mock(CatalogScmProviderResolver.class);
         var scm = mock(ScmPrService.class);

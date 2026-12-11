@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
+import ru.hgd.sdlc.application.settings.RuntimeSettingsAssembler;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -52,7 +53,7 @@ class PublicationServiceTest {
     private SkillRepository skillRepository;
     private SubagentRepository subagentRepository;
     private WorkflowRepository workflowRepository;
-    private SettingsService settingsService;
+    private RuntimeSettingsAssembler settingsService;
     private CatalogScmProviderResolver catalogScmProviderResolver;
     private PublicationTxService publicationTxService;
     private PublicationRequestService publicationRequests;
@@ -68,7 +69,7 @@ class PublicationServiceTest {
         skillRepository = Mockito.mock(SkillRepository.class);
         subagentRepository = Mockito.mock(SubagentRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
-        settingsService = Mockito.mock(SettingsService.class);
+        settingsService = Mockito.mock(RuntimeSettingsAssembler.class);
         catalogScmProviderResolver = Mockito.mock(CatalogScmProviderResolver.class);
         publicationTxService = Mockito.mock(PublicationTxService.class);
         publicationRequests = new PublicationRequestService(publicationRepository, Mockito.mock(CatalogMirrorCleanupStore.class));

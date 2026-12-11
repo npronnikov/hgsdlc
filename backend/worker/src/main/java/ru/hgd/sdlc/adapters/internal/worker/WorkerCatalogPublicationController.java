@@ -13,7 +13,7 @@ import ru.hgd.sdlc.domain.auth.User;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-class WorkerCatalogPublicationController {
+public class WorkerCatalogPublicationController {
     private final AuthorizationService authorization;
     private final PublicationService publication;
 

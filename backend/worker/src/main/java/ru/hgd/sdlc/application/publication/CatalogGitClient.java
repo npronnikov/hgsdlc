@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.settings.CatalogGitCommands;
+import ru.hgd.sdlc.application.settings.RuntimeSettingsAssembler;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -20,12 +21,12 @@ public class CatalogGitClient {
 
     private static final String DEFAULT_PUSH_USER = "x-access-token";
 
-    private final SettingsService settingsService;
+    private final RuntimeSettingsAssembler runtimeSettings;
 
     private final CatalogGitCommands commands;
 
-    public CatalogGitClient(SettingsService settingsService, CatalogGitCommands commands) {
-        this.settingsService = settingsService;
+    public CatalogGitClient(RuntimeSettingsAssembler runtimeSettings, CatalogGitCommands commands) {
+        this.runtimeSettings = runtimeSettings;
         this.commands = commands;
     }
 
@@ -48,7 +49,7 @@ public class CatalogGitClient {
     }
 
     public void configureGitIdentity(Path repoPath) throws IOException, InterruptedException {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
+        SettingsService.RuntimeSettings settings = runtimeSettings.getRuntimeSettings();
         String username = settings.localGitUsername();
         String email = settings.localGitEmail();
         if (username == null || username.isBlank()) {

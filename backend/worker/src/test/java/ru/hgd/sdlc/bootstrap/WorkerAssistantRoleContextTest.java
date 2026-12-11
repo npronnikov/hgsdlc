@@ -5,7 +5,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
@@ -20,6 +23,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 
 import java.nio.file.Path;
 import java.util.Base64;
@@ -63,6 +67,12 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();
             assertThat(context.getBean(WorkerGateConversationController.class)).isNotNull();
             assertThat(context.getBean(GateAskService.class)).isNotNull();
+            var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+            assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
+                    handler.getBeanType().equals(WorkerCatalogPublicationController.class));
+            assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
+                    .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
+                    .anyMatch(task -> task.toString().startsWith(PublicationPrPollService.class.getName() + "."));
 
             var jdbc = context.getBean(JdbcTemplate.class);
             var queue = context.getBean(WorkspaceCleanupQueue.class);
