@@ -8,15 +8,13 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.OwnedExternalGateAction;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
-import ru.hgd.sdlc.application.execution.service.OwnedRunDispatchStages;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
-import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
-import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
@@ -28,19 +26,12 @@ import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
         WorkerOwnedDispatchConfiguration.class, WorkerRuntimeTimersConfiguration.class})
 class WorkerRuntimeConfiguration {
     @Bean
-    OwnedRunDispatchStages ownedRunDispatchStages(OwnedRunWorkspacePreparation workspace, RunStepService steps,
-            OwnedAcpAttemptStart acpStart, OwnedAcpClarification clarification, RunPublishService publish,
-            ObjectProvider<OwnedExternalGateWorker> externalGates) {
-        return new OwnedRunDispatchStages() {
+    OwnedRunStepAction ownedRunStepAction(RunStepService steps, OwnedAcpAttemptStart acpStart,
+            OwnedAcpClarification clarification) {
+        return new OwnedRunStepAction() {
             @Override
-            public void advance(DispatchableRun next) {
-                switch (next.stage()) {
-                    case CREATED -> workspace.prepare(next.fence());
-                    case QUEUED -> steps.processOwnedExecutionStep(next.fence(), acpStart, clarification);
-                    case WAITING_PUBLISH -> publish.publishOwned(next.fence());
-                    case WAITING_EXTERNAL_GATE -> externalGates.getObject().process(next.fence());
-                    case STOPPING -> throw new IllegalStateException("Stop must use the control executor");
-                }
+            public void process(RunWork work) {
+                steps.processOwnedExecutionStep(work, acpStart, clarification);
             }
 
             @Override
@@ -48,6 +39,11 @@ class WorkerRuntimeConfiguration {
                 return steps.continuesOwnedAiSection(previous, next);
             }
         };
+    }
+
+    @Bean
+    OwnedExternalGateAction ownedExternalGateAction(ObjectProvider<OwnedExternalGateWorker> gates) {
+        return work -> gates.getObject().process(work);
     }
 
     @Bean

@@ -13,7 +13,6 @@ import ru.hgd.sdlc.application.execution.command.OwnedGateInputCommand;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.PendingInput;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer.FileObservation;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer.StoppedInput;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
@@ -48,7 +47,6 @@ public class OwnedGateInputTransitions {
     private final ExecutionAuditEventRepository audits;
     private final OwnedGateInputRepository inputs;
     private final OwnedGateInputState inputState;
-    private final OwnedGateStopFinalization stopFinalization;
     private final GateDecisionPolicyService gatePolicy;
     private final GateStepSummaryBuilder summaries;
     private final RunStateTxService state;
@@ -63,10 +61,6 @@ public class OwnedGateInputTransitions {
         }
         var gate = gates.findById(gateId).orElseThrow(() -> new ConflictException("The pending Gate is missing"));
         return Optional.of(inputState.loadPending(work, gate, RunStatus.QUEUED));
-    }
-
-    public void finishStoppedCommand(RunEntity run, StoppedInput observation) {
-        stopFinalization.finishStoppedCommand(run, observation);
     }
 
     public boolean isCurrent(RunWork work, UUID gateId) {

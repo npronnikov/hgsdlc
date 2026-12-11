@@ -6,12 +6,16 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.OwnedExternalGateAction;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatchStages;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -25,6 +29,12 @@ import java.util.concurrent.TimeUnit;
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
 public class WorkerOwnedDispatchConfiguration {
+    @Bean
+    OwnedRunDispatchStages ownedRunDispatchStages(OwnedRunWorkspacePreparation workspace, OwnedRunStepAction steps,
+            RunPublishService publish, OwnedExternalGateAction gates) {
+        return new OwnedRunDispatchStages(workspace, steps, publish, gates);
+    }
+
     @Bean
     WorkerControlExecutor workerControlExecutor() {
         return new WorkerControlExecutor(new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,

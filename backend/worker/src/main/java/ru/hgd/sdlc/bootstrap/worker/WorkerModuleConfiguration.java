@@ -63,12 +63,14 @@ import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunRecoveryConfiguration;
+import ru.hgd.sdlc.bootstrap.OwnedRunStopCompletionConfiguration;
 import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.util.stream.Collectors;
@@ -90,6 +92,7 @@ import java.util.stream.Collectors;
         OwnedExternalGateCallbackRepositoryImpl.class,
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
+        OwnedRunStopCompletionConfiguration.class,
         OwnedGateInputRepositoryImpl.class,
         OwnedGateInputState.class,
         OwnedGateInputFiles.class,
@@ -124,6 +127,7 @@ import java.util.stream.Collectors;
         RunWorkspacePaths.class,
         RunRepositoryWorkspaceService.class,
         RunWorkspaceBootstrap.class,
+        WorkerWorkspacePreparationConfiguration.class,
         WorkBranchService.class,
         RepositoryRulesBootstrapSection.class,
         SettingsNormalizer.class,

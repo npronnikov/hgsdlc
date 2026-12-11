@@ -11,7 +11,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedGateInputFiles.InputFile;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer.FileObservation;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.PendingInput;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer.StoppedInput;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
@@ -41,7 +40,6 @@ public class OwnedGateInputApplier {
     private final RunWorkflowLockService workflowLocks;
     private final RunWorkspacePaths workspacePaths;
     private final OwnedGateInputFiles inputFiles;
-    private final OwnedGateStopObservation stopObservation;
     private final HumanInputArtifactResolver editableArtifacts;
     private final GateSubmissionValidator validator;
     private final WorkspacePort workspace;
@@ -51,10 +49,6 @@ public class OwnedGateInputApplier {
     public Optional<Boolean> applyIfPending(RunWork work) {
         return inputs.pendingGateId(work.runId()).map(gateId ->
                 workflowLocks.withLock(work.runId(), () -> apply(work, gateId)));
-    }
-
-    public Optional<StoppedInput> observeForStop(RunWork work) {
-        return stopObservation.observeForStop(work);
     }
 
     private boolean apply(RunWork work, UUID gateId) {

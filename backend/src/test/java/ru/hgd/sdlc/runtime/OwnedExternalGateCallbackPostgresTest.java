@@ -37,7 +37,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions;
+import ru.hgd.sdlc.application.execution.service.OwnedGateStopFinalization;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -122,7 +122,7 @@ class OwnedExternalGateCallbackPostgresTest {
     @Autowired RunWorkerQueueRepository queue;
     @Autowired ExternalGateTxService gateTransactions;
     @Autowired ExternalGateDispatchRecovery recovery;
-    @Autowired OwnedGateInputTransitions stopTransitions;
+    @Autowired OwnedGateStopFinalization stopTransitions;
     @Autowired OwnedGateInputRepository gateInputs;
     @Autowired RunStateTxService runState;
     @SpyBean ExternalGateResolutionService resolution;

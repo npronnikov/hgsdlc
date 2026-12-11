@@ -206,8 +206,9 @@ class WorkerRuntimeCompositionTest {
             var callbacksProvider = runtimeBeans.getBeanProvider(OwnedExternalGateWorker.class);
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
-            var stages = wiring.ownedRunDispatchStages(workspace, steps, acpStart, clarification, publish,
-                    callbacksProvider);
+            var stages = dispatchWiring.ownedRunDispatchStages(workspace,
+                    wiring.ownedRunStepAction(steps, acpStart, clarification), publish,
+                    wiring.ownedExternalGateAction(callbacksProvider));
             var dispatcher = dispatchWiring.ownedRunDispatcher(session, queue, tasks::add, processes,
                     stages, acp, stops, controls, activities);
             var created = dispatch(identity, queue, Stage.CREATED);
