@@ -12,8 +12,9 @@ interface WorkerTabsProps {
 export function WorkerTabs({ selection, acpStatus, showPools = acpStatus != null }: WorkerTabsProps): JSX.Element {
   const { t } = useTranslation();
   const { workers, selectedWorker, workerSelectionRequired, workerDirectoryLoaded, workerDiscoveryFailed, selectWorker } = selection;
-  const state = selectedWorker?.online || selectedWorker?.state === 'STARTING'
-    ? selectedWorker.state : 'UNREACHABLE';
+  const state = selectedWorker?.shutdown_state ?? (selectedWorker?.online || selectedWorker?.state === 'STARTING'
+    ? selectedWorker.state : 'UNREACHABLE');
+  const stopUnconfirmed = state === 'STOPPING' && !selectedWorker?.online;
   const pool = acpStatus?.pool;
   return (
     <>
@@ -33,8 +34,9 @@ export function WorkerTabs({ selection, acpStatus, showPools = acpStatus != null
       )}
       {selectedWorker && state && (
         <Space size={12} wrap>
-          <Tag color={state === 'READY' ? 'success' : state === 'UNREACHABLE' ? 'error' : 'default'}>
-            {t(`settingsPage.serverState.workerStates.${state}`)}
+          <Tag color={stopUnconfirmed ? 'warning' : state === 'READY' ? 'success' : state === 'UNREACHABLE' ? 'error' : 'default'}>
+            {t(stopUnconfirmed ? 'settingsPage.serverState.workerStopUnconfirmed'
+              : `settingsPage.serverState.workerStates.${state}`)}
           </Tag>
           {selectedWorker.workspace_root && <Typography.Text code>{selectedWorker.workspace_root}</Typography.Text>}
         </Space>

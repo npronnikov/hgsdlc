@@ -289,6 +289,13 @@ export function getServerStateWorkers(signal?: AbortSignal): Promise<ServerState
   return apiRequest<ServerStateWorkers>('/runtime/server-state/workers', { signal });
 }
 
+export function shutdownWorker(workerId: string, incarnationId: string): Promise<void> {
+  return apiRequest<void>('/runtime/server-state/workers/shutdown', {
+    method: 'POST',
+    body: { worker_id: workerId, incarnation_id: incarnationId },
+  });
+}
+
 /** GET /runtime/server-state/metrics?from=&to=&worker_id= (спан ≤7 дней). */
 export function getServerStateMetrics(
   from: string,

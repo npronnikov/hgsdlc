@@ -87,6 +87,7 @@ class WorkerRegistryPostgresTest {
             new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
             new Liquibase(SCHEMA, resources, database).update(new Contexts(),
                     new LabelExpression("!run-owner and !run-input-files and !run-pending-gate and !run-push-intent"));
+            new Liquibase("db/changelog/144-worker-operator-shutdown.sql", resources, database).update(new Contexts());
         }
     }
 
@@ -102,7 +103,9 @@ class WorkerRegistryPostgresTest {
                 WHERE table_schema = 'public' AND table_name = 'run_workers'
                 """, String.class)).containsExactlyInAnyOrder("worker_id", "incarnation_id", "endpoint_uri",
                 "state", "last_heartbeat_at", "capacity", "workspace_root", "execution_profile_key",
-                "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json", "workspace_binding_id");
+                "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json", "workspace_binding_id",
+                "operator_shutdown_requested_at", "operator_shutdown_requested_by", "operator_shutdown_completed_at",
+                "platform_shutdown_started_at");
         assertThat(jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", String.class))
                 .containsExactlyInAnyOrder("run_workers", "idempotency_keys", "databasechangelog", "databasechangeloglock");
         assertThatThrownBy(() -> insert("wrong-state", "ONLINE", 1)).isInstanceOf(DataIntegrityViolationException.class);

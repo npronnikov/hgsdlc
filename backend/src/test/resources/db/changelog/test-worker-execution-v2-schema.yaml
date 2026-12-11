@@ -3,3 +3,5 @@ databaseChangeLog:
       file: db/changelog/db.changelog-master.yaml
   - include:
       file: db/changelog/138-worker-execution-v2-schema.sql
+  - include:
+      file: db/changelog/144-worker-operator-shutdown.sql

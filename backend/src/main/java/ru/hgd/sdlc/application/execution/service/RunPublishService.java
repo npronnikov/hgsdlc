@@ -354,11 +354,11 @@ public class RunPublishService {
                 execution.requireCurrent();
                 PrResult pr = previous != null && previous.reusable()
                         ? previous.pr() : createOrFindPullRequest(run, repository, templates);
+                markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
                 if (previous != null && previous.closedWithoutMerge()) {
                     execution.record(tx -> tx.appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
                             Map.of("stale_pr_url", previous.pr().url())));
                 }
-                markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
                 if (primaryPr == null) {
                     primaryPr = pr;
                 }
@@ -747,19 +747,27 @@ public class RunPublishService {
             Optional<RunRepositoryEntity> existing = Optional
                     .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
                     .flatMap((value) -> value);
-            execution.record(tx -> runRepositoryRepository.updatePublishState(
+            String commitSha = commitShas.getOrDefault(repository.alias(),
+                    existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null));
+            Consumer<PublishPipelineTxService> saveReceipt = tx -> runRepositoryRepository.updatePublishState(
                     runId,
                     repository.alias(),
                     RunPublishStatus.SUCCEEDED,
                     RunPublishStatus.SUCCEEDED,
                     prStatus,
-                    commitShas.getOrDefault(
-                            repository.alias(),
-                            existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null)
-                    ),
+                    commitSha,
                     pr == null ? existing.map(RunRepositoryEntity::getPrUrl).orElse(null) : pr.url(),
                     pr == null ? existing.map(RunRepositoryEntity::getPrNumber).orElse(null) : pr.number()
-            ));
+            );
+            try {
+                execution.record(saveReceipt);
+            } catch (ConflictException moved) {
+                if (execution.owned() && pr != null) {
+                    publishPipelineTxService.recordPrDuringOperatorStop(execution.fence, repository.alias(),
+                            commitSha, pr.url(), pr.number());
+                }
+                throw moved;
+            }
         }
     }
 

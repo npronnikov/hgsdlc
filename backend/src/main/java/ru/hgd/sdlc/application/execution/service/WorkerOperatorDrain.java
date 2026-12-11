@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -15,19 +16,38 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class WorkerOperatorDrain implements WorkerOperatorDrainUseCase {
     private final WorkerRegistryRepository registry;
+    private final SystemSettingStore settings;
 
     @Override
     public void request(String workerId, UUID incarnationId) {
-        if (incarnationId == null) {
-            throw new ValidationException("Worker incarnation is required");
-        }
-        var target = new Identity(workerId, incarnationId);
+        var target = target(workerId, incarnationId);
         if (registry.beginOperatorDrain(target)) {
             return;
         }
+        requireRegistered(target);
+        throw new ConflictException("The selected worker incarnation cannot enter operator drain");
+    }
+
+    @Override
+    public void requestShutdown(String workerId, UUID incarnationId, String actorId) {
+        var target = target(workerId, incarnationId);
+        if (registry.requestOperatorShutdown(target, actorId, WorkerRuntimeSchedule.heartbeatStaleAfter(settings))) {
+            return;
+        }
+        requireRegistered(target);
+        throw new ConflictException("The selected worker incarnation cannot be stopped");
+    }
+
+    private Identity target(String workerId, UUID incarnationId) {
+        if (incarnationId == null) {
+            throw new ValidationException("Worker incarnation is required");
+        }
+        return new Identity(workerId, incarnationId);
+    }
+
+    private void requireRegistered(Identity target) {
         if (registry.findByWorkerId(target.workerId()).isEmpty()) {
             throw new NotFoundException("Worker not found");
         }
-        throw new ConflictException("The selected worker incarnation cannot enter operator drain");
     }
 }

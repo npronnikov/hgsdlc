@@ -57,6 +57,14 @@ class BenchmarkCaseOwnership {
         }
     }
 
+    void lockReadyWorker(String workerId) {
+        var identity = registry.findByWorkerId(workerId)
+                .filter(row -> row.state() == State.READY)
+                .map(row -> row.registration().identity())
+                .orElseThrow(BenchmarkCaseOwnership::unavailable);
+        lockOwners(Set.of(identity));
+    }
+
     Path workspace(RunEntity source, Identity identity) throws IOException {
         var local = localWorkers.getIfAvailable();
         if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {

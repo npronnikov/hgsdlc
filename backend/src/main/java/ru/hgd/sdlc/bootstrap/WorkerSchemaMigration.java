@@ -63,7 +63,8 @@ class WorkerSchemaMigration {
             var set = change.getChangeSet();
             if (set.isRunInTransaction() && (set.getFilePath().endsWith("/138-worker-execution-v2-schema.sql")
                     || set.getFilePath().endsWith("/141-worker-execution-v2-compatibility.sql")
-                    || set.getFilePath().endsWith("/143-worker-execution-v2-preserve-history.sql"))) {
+                    || set.getFilePath().endsWith("/143-worker-execution-v2-preserve-history.sql")
+                    || set.getFilePath().endsWith("/144-worker-operator-shutdown.sql"))) {
                 awaitingReceipt = true;
             }
             // A pre-fix DB2 could commit its SQL and then lose the Liquibase history row.

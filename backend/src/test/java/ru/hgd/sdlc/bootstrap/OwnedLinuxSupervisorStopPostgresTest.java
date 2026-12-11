@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -8,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -44,8 +48,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=standalone", "hgsdlc.test.worker-fixture=foundation", "hgsdlc.worker.id=linux-supervisor-test",
+        "hgsdlc.application.role=standalone", "hgsdlc.test.worker-fixture=v2", "hgsdlc.worker.id=linux-supervisor-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
 })
 class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
@@ -61,11 +66,14 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), VOLUME_ID.toString());
-        registry.add("spring.datasource.url", () -> System.getProperty("hgsdlc.test.native-postgres.url"));
-        registry.add("spring.datasource.username", () -> System.getProperty("hgsdlc.test.native-postgres.username"));
-        registry.add("spring.datasource.password", () -> System.getProperty("hgsdlc.test.native-postgres.password",
-                System.getenv("HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD")));
-        registry.add("spring.liquibase.change-log", () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
+        String url = System.getProperty("hgsdlc.test.native-postgres.url");
+        String username = System.getProperty("hgsdlc.test.native-postgres.username");
+        String databasePassword = System.getProperty("hgsdlc.test.native-postgres.password",
+                System.getenv("HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD"));
+        WorkerSchemaTestDatabase.migrate(url, username, databasePassword);
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> username);
+        registry.add("spring.datasource.password", () -> databasePassword);
         registry.add("hgsdlc.worker.workspace-root", volume::toString);
         registry.add("hgsdlc.worker.workspace-volume-id", VOLUME_ID::toString);
         registry.add("hgsdlc.process-supervisor.control-root", controlRoot::toString);
@@ -266,6 +274,38 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
         } finally {
             stopIfRunning(token, runA);
         }
+    }
+
+    @Test
+    @Order(Integer.MAX_VALUE)
+    void operatorShutdownReapsTheDetachedTreeAndRetiresTheEmbeddedWorker() throws Exception {
+        var identity = resources.processes().identity();
+        Path launchDirectory = resources.lease().launchDirectory();
+        Path probe = Files.createDirectory(volume.resolve("operator-shutdown-probe"));
+        var remote = initGitRemoteRepoOnce().toUri().toString();
+        prepareWorker(remote);
+        var project = createProject(remote);
+        var flow = createPublishedFlow("linux-operator-shutdown",
+                runningCommandFlow("linux-operator-shutdown", launchDirectory, probe), "command");
+        String token = loginFresh("admin", "admin");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Exercise operator shutdown");
+        awaitWrites(probe.resolve("writer"));
+        long root = readPid(probe.resolve("root.pid"));
+        long child = readPid(probe.resolve("child.pid"));
+        assertThat(sessionId(child)).isEqualTo(child);
+
+        mockMvc.perform(post("/api/runtime/server-state/workers/shutdown")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("worker_id", identity.workerId(),
+                                "incarnation_id", identity.incarnationId()))))
+                .andExpect(status().isAccepted());
+        waitForRunStatus(runId, WAIT, RunStatus.CANCELLED);
+        await().atMost(WAIT).until(() -> registry.findOperatorShutdown(identity).orElseThrow().completed());
+
+        assertThat(runRepository.findById(runId).orElseThrow().getErrorCode()).isEqualTo("WORKER_OPERATOR_SHUTDOWN");
+        assertThat(processReaped(root) && processReaped(child)).isTrue();
+        assertThat(registry.heartbeat(identity, 1)).isFalse();
     }
 
     private void prepareWorker(String remote) {

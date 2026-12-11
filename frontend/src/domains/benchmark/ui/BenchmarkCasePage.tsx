@@ -47,7 +47,9 @@ export function BenchmarkCasePage(): JSX.Element {
   const item = detail.data;
   const viewingHistory = !!selected && selected.id !== latest?.id;
   const comparingPrevious = !viewingHistory && item.status === 'JUDGING';
-  const caseError = !viewingHistory ? item.errorMessage || item.healthReason : null;
+  const caseReason = item.errorCode === 'WORKER_OPERATOR_SHUTDOWN'
+    ? t('runInfo.workerOperatorShutdown') : item.errorMessage || item.healthReason;
+  const caseError = viewingHistory ? null : caseReason;
   const attemptError = selected?.status !== 'VALID' && selected?.errors.length ? selected.errors.join('; ') : null;
   const resultError = caseError || attemptError;
   const comparison = caseError ? undefined : selected?.status === 'VALID' ? selected

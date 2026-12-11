@@ -58,6 +58,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -247,6 +248,46 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(RunStatus.STOPPING, publishing.markPublishCompleted(run, "publish_pr_group_merged",
                 Map.of("repositories", 1)).getStatus());
         assertRunStillStopping(run, attempt);
+    }
+
+    @Test
+    void operatorStopKeepsObservedPrAndClosesAnUnconfirmedPush() {
+        var worker = registerWorker();
+        UUID run = UUID.randomUUID();
+        insertRun(worker, run, UUID.randomUUID(), RunStatus.WAITING_PUBLISH, "RUNNING");
+        jdbcTemplate.update("UPDATE runs SET publish_mode='PR', publish_status='RUNNING' WHERE id=?", run);
+        for (String alias : List.of("receipt", "unconfirmed", "confirmed-push")) {
+            jdbcTemplate.update("""
+                    INSERT INTO run_repositories(id, run_id, alias, repo_url, target_branch, work_branch,
+                        publish_status, push_status, pr_status, created_at, updated_at)
+                    VALUES (?, ?, ?, 'https://example.test/work.git', 'main', 'work', 'RUNNING', 'RUNNING',
+                        'PENDING', now(), now())
+                    """, UUID.randomUUID(), run, alias);
+        }
+        jdbcTemplate.update("UPDATE run_repositories SET push_status='PENDING' WHERE run_id=? AND alias='confirmed-push'", run);
+        var publish = queue.findOwnedRun(worker, run).orElseThrow().fence();
+        var push = publishing.reserveOwnedPush(publish, "confirmed-push", "a".repeat(40), "b".repeat(40)).orElseThrow();
+        assertTrue(registry.requestOperatorShutdown(worker, "operator", Duration.ofMinutes(2)));
+        stops.requestOperatorStop(worker, run, "operator");
+        var stopping = queue.findOwnedRun(worker, run).orElseThrow();
+        assertEquals(RunStatus.STOPPING, stopping.status());
+
+        String prUrl = "https://example.test/work/pull/42";
+        publishing.recordPrDuringOperatorStop(publish, "receipt", "a".repeat(40), prUrl, 42);
+        assertFalse(publishing.finishOwnedPush(publish, "confirmed-push", push, RunPublishStatus.SUCCEEDED));
+        assertEquals(RunStatus.STOPPING, runRepository.findStatusById(run).orElseThrow());
+        assertTrue(stops.finishStop(stopping.fence()));
+        assertEquals(RunStatus.CANCELLED, runRepository.findStatusById(run).orElseThrow());
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT push_status, pr_status, pr_url FROM run_repositories WHERE run_id=? AND alias='receipt'
+                """, run)).containsEntry("push_status", "SUCCEEDED").containsEntry("pr_status", "SUCCEEDED")
+                .containsEntry("pr_url", prUrl);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT push_status FROM run_repositories WHERE run_id=? AND alias='unconfirmed'
+                """, String.class, run)).isEqualTo("UNKNOWN");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT push_status FROM run_repositories WHERE run_id=? AND alias='confirmed-push'
+                """, String.class, run)).isEqualTo("SUCCEEDED");
     }
 
     @Test

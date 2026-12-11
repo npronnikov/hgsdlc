@@ -149,7 +149,11 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     }
 
     public boolean finishWorkerShutdown(Duration timeout) throws IOException, InterruptedException {
-        if (writerFence == null || !recovered || isQuarantined()) {
+        return writerFence != null && confirmWorkerShutdown(timeout);
+    }
+
+    public boolean confirmWorkerShutdown(Duration timeout) throws IOException, InterruptedException {
+        if (!recovered || isQuarantined()) {
             return false;
         }
         requireWorkspace();
@@ -168,7 +172,9 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             return false;
         }
         requireWorkspace();
-        writerFence.recordClean(worker.incarnationId());
+        if (writerFence != null) {
+            writerFence.recordClean(worker.incarnationId());
+        }
         return true;
     }
 

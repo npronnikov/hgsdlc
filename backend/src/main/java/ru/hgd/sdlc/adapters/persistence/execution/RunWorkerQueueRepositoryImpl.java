@@ -25,6 +25,10 @@ import java.util.stream.Collectors;
 
 @Repository
 public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
+    private static final String ACTIVE_RUNS = RunStatus.activeStatuses().stream()
+            .map(status -> "'" + status.name() + "'")
+            .collect(Collectors.joining(", ", "r.status IN (", ")"));
+
     private static final String READY = """
             cleared_at IS NULL
             AND ((status = 'CREATED' AND
@@ -101,7 +105,8 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.id = :runId AND r.worker_id = :workerId AND w.incarnation_id = :incarnationId
                     AND w.state IN ('READY', 'DRAINING')
-                    AND (NOT :dispatchOnly OR r.status = 'STOPPING' OR (%s))
+                    AND (NOT :dispatchOnly OR r.status = 'STOPPING'
+                        OR (w.operator_shutdown_requested_at IS NULL AND (%s)))
                 """.formatted(CURRENT_ATTEMPT, dispatchReady()),
                 Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId(),
                         "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", schemaV2Enabled),
@@ -178,6 +183,11 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     @Override
     public List<OwnedRun> findShutdownRuns(Identity owner, UUID afterRunId, int limit) {
         return findWorkerRuns(owner, State.DRAINING, afterRunId, limit, "r.status = 'RUNNING'");
+    }
+
+    @Override
+    public List<OwnedRun> findOperatorShutdownRuns(Identity owner, UUID afterRunId, int limit) {
+        return findWorkerRuns(owner, State.DRAINING, afterRunId, limit, ACTIVE_RUNS);
     }
 
     private List<OwnedRun> findWorkerRuns(Identity owner, State state, UUID afterRunId, int limit,

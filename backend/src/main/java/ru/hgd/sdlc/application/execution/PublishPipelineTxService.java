@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository.PushIntent;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
@@ -24,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunStopReason;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -291,13 +293,16 @@ public class PublishPipelineTxService {
         if (outcome != RunPublishStatus.SUCCEEDED && outcome != RunPublishStatus.UNKNOWN && outcome != RunPublishStatus.FAILED) {
             throw new IllegalArgumentException("Unsupported push outcome");
         }
-        if (!workerQueue.lockForTransition(work, RunStatus.WAITING_PUBLISH)
-                || !runRepositoryRepository.finishPush(work.runId(), alias, intent, outcome)) {
+        boolean publishing = workerQueue.lockForTransition(work, RunStatus.WAITING_PUBLISH);
+        if (!publishing && (outcome != RunPublishStatus.SUCCEEDED || lockOperatorStop(work).isEmpty())) {
+            return false;
+        }
+        if (!runRepositoryRepository.finishPush(work.runId(), alias, intent, outcome)) {
             return false;
         }
         appendAuditInternal(work.runId(), null, null, "publish_push_reconciled", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("alias", alias, "commit_sha", intent.commitSha(), "status", outcome.name()));
-        return true;
+        return publishing;
     }
 
     /** Commits a database-only publication step together with its owner guard. */
@@ -309,6 +314,33 @@ public class PublishPipelineTxService {
         update.accept(this);
         runRepository.flush();
         return runRepository.findById(work.runId()).orElseThrow(() -> new NotFoundException("Run not found: " + work.runId()));
+    }
+
+    /** Keeps a receipt returned by an already-started SCM request without advancing a stopping Run. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordPrDuringOperatorStop(RunWork publish, String alias, String commitSha, String prUrl, Integer prNumber) {
+        var run = lockOperatorStop(publish).orElse(null);
+        if (run == null) {
+            return;
+        }
+        runRepositoryRepository.updatePublishState(run.getId(), alias, RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.SUCCEEDED, commitSha, prUrl, prNumber);
+        appendAuditInternal(run.getId(), null, null, "publish_pr_observed_during_stop", ActorType.SYSTEM, publish.workerId(),
+                jsonPayloads.mapOf("alias", alias, "pr_url", prUrl, "pr_number", prNumber));
+    }
+
+    private Optional<RunEntity> lockOperatorStop(RunWork publish) {
+        var stopping = workerQueue.findOwnedRun(new Identity(publish.workerId(), publish.incarnationId()), publish.runId())
+                .filter(run -> run.status() == RunStatus.STOPPING)
+                .map(RunWorkerQueueRepository.OwnedRun::fence)
+                .filter(work -> work.resourceVersion() == publish.resourceVersion() + 1
+                        && Objects.equals(work.nodeId(), publish.nodeId())
+                        && Objects.equals(work.attemptId(), publish.attemptId()));
+        if (stopping.isEmpty() || !workerQueue.lockForTransition(stopping.orElseThrow(), RunStatus.STOPPING)) {
+            return Optional.empty();
+        }
+        return runRepository.findById(publish.runId())
+                .filter(run -> RunStopReason.WORKER_OPERATOR_SHUTDOWN.name().equals(run.getErrorCode()));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

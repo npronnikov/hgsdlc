@@ -75,7 +75,7 @@ class WorkerObservabilityPostgresTest {
         migrations.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2-cutover.yaml");
         migrations.setContexts("worker-v2-cutover");
         migrations.afterPropertiesSet();
-        migrations.setChangeLog("classpath:db/changelog/138-worker-execution-v2-schema.sql");
+        migrations.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2.yaml");
         migrations.setContexts("worker-v2-schema");
         migrations.afterPropertiesSet();
     }
@@ -139,9 +139,9 @@ class WorkerObservabilityPostgresTest {
         assertThat(reader.findHistory(second.workerId(), from.toInstant(), now.toInstant(), 5000).samples())
                 .extracting(Sample::cpuPercent).containsExactly(25.0);
         assertThat(reader.findWorkers()).containsExactly(
-                new Worker(first.workerId(), replacement.incarnationId(), false, "UNREACHABLE",
+                new Worker(first.workerId(), replacement.incarnationId(), false, "UNREACHABLE", null,
                         "/" + first.workerId(), -1),
-                new Worker(second.workerId(), second.incarnationId(), true, "READY",
+                new Worker(second.workerId(), second.incarnationId(), true, "READY", null,
                         "/" + second.workerId(), -1));
     }
 
@@ -258,9 +258,46 @@ class WorkerObservabilityPostgresTest {
                 .containsExactly(neighbor);
     }
 
+    @Test
+    @Timeout(75)
+    void operatorShutdownAcceptsOnlyTheCurrentWorkerAndStopsNewPlacement() throws Exception {
+        var target = new Identity("shutdown-target", UUID.randomUUID());
+        var neighbor = new Identity("shutdown-neighbor", UUID.randomUUID());
+        register(target);
+        register(neighbor);
+        assertThat(registry.recordSettingsApplied(target, 0, 1)).isTrue();
+        assertThat(registry.recordSettingsApplied(neighbor, 0, 1)).isTrue();
+
+        try (var api = startApi(); var client = HttpClient.newHttpClient()) {
+            var mapper = api.getBean(ObjectMapper.class);
+            String admin = login(client, api, mapper, "admin", "admin");
+            String member = createMember(client, api, mapper, admin);
+            assertThat(workerAction(client, api, mapper, target, member, "shutdown")).isEqualTo(403);
+            assertThat(workerAction(client, api, mapper,
+                    new Identity(target.workerId(), UUID.randomUUID()), admin, "shutdown")).isEqualTo(409);
+            assertThat(workerAction(client, api, mapper, target, admin, "shutdown")).isEqualTo(202);
+            assertThat(workerAction(client, api, mapper, target, admin, "shutdown")).isEqualTo(202);
+
+            var directory = get(client, api, "/api/runtime/server-state/workers", admin);
+            var workers = mapper.readTree(directory.body()).path("data").path("workers");
+            var stopped = workers.path(1);
+            assertThat(stopped.path("worker_id").asText()).isEqualTo(target.workerId());
+            assertThat(stopped.path("state").asText()).isEqualTo("DRAINING");
+            assertThat(stopped.path("shutdown_state").asText()).isEqualTo("STOPPING");
+            assertThat(workers.path(0).path("state").asText()).isEqualTo("READY");
+            assertThat(transaction.<List<Identity>>execute(status -> registry.lockAssignableWorkers("test", 0, TIMEOUT)))
+                    .containsExactly(neighbor);
+        }
+    }
+
     private static int drain(HttpClient client, ConfigurableApplicationContext api, ObjectMapper mapper,
             Identity target, String token) throws Exception {
-        var request = HttpRequest.newBuilder(apiUri(api, "/api/runtime/server-state/workers/drain"))
+        return workerAction(client, api, mapper, target, token, "drain");
+    }
+
+    private static int workerAction(HttpClient client, ConfigurableApplicationContext api, ObjectMapper mapper,
+            Identity target, String token, String action) throws Exception {
+        var request = HttpRequest.newBuilder(apiUri(api, "/api/runtime/server-state/workers/" + action))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(Map.of(
                         "worker_id", target.workerId(), "incarnation_id", target.incarnationId()))));

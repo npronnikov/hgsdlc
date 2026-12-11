@@ -299,6 +299,7 @@ export interface ServerStateWorker {
   workspace_root?: string;
   settings_applied_revision?: number;
   state?: 'STARTING' | 'READY' | 'DRAINING' | 'UNREACHABLE';
+  shutdown_state?: 'STOPPING' | 'STOPPED';
   queued_runs?: number;
   running_runs?: number;
   configured_capacity?: number;

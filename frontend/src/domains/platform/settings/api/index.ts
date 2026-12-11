@@ -27,4 +27,5 @@ export {
   updateServerStateSettings,
   getServerStateMetrics,
   getServerStateWorkers,
+  shutdownWorker,
 } from './settingsApi';

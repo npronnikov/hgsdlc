@@ -8,12 +8,15 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunStopReason;
 
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -29,6 +32,8 @@ public class OwnedRunStopService {
     private final RunWakeUseCase workers;
     private final OwnedGateInputApplier gateInputs;
     private final OwnedGateInputTransitions gateInputTransitions;
+    private final WorkerRegistryRepository registry;
+    private final RunWorkerQueueRepository queue;
 
     @Transactional
     public RunEntity requestStop(UUID runId, User user, Consumer<RunEntity> validate) {
@@ -51,5 +56,18 @@ public class OwnedRunStopService {
 
     public boolean finishStop(RunWork work) {
         return gateInputTransitions.finishStop(work, gateInputs.observeForStop(work));
+    }
+
+    @Transactional
+    public void requestOperatorStop(Identity owner, UUID runId, String actorId) {
+        if (!registry.lockOperatorShutdown(owner)) {
+            return;
+        }
+        var run = RunStatusChangeLock.lock(runs, schedules, runId);
+        if (queue.findOwner(runId).filter(owner.workerId()::equals).isEmpty() || !run.getStatus().isActive()
+                || run.getStatus().isStoppingOrCancelled()) {
+            return;
+        }
+        state.recordStopRequested(run, ActorType.HUMAN, actorId, RunStopReason.WORKER_OPERATOR_SHUTDOWN);
     }
 }

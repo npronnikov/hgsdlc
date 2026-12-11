@@ -52,6 +52,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunStopReason;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -337,12 +338,24 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordStopRequested(RunEntity run, ActorType actorType, String actorId) {
+        recordStopRequested(run, actorType, actorId, null);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordStopRequested(RunEntity run, ActorType actorType, String actorId, RunStopReason reason) {
         RunStatus previous = run.getStatus();
         run.setStatus(RunStatus.STOPPING);
+        if (reason != null) {
+            run.setErrorCode(reason.name());
+            run.setErrorMessage(reason.message());
+        }
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STOP_REQUESTED, actorType, actorId,
-                jsonPayloads.mapOf("from_status", previous.name().toLowerCase(Locale.ROOT)));
+        var details = jsonPayloads.mapOf("from_status", previous.name().toLowerCase(Locale.ROOT));
+        if (reason != null) {
+            details.put("reason", reason.name());
+        }
+        appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STOP_REQUESTED, actorType, actorId, details);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -385,7 +398,14 @@ public class RunStateTxService {
         run.setQueuedReason(null);
         Instant now = clockPort.now();
         run.setFinishedAt(now);
-        run.setPublishStatus(RunPublishStatus.SKIPPED);
+        boolean operatorStop = fromStatus == RunStatus.STOPPING
+                && RunStopReason.WORKER_OPERATOR_SHUTDOWN.name().equals(run.getErrorCode());
+        if (operatorStop && run.getPublishStatus() == RunPublishStatus.RUNNING) {
+            run.setPublishStatus(RunPublishStatus.UNKNOWN);
+            markUnconfirmedPublicationOutcomes(run);
+        } else if (!operatorStop || run.getPublishStatus() == RunPublishStatus.PENDING) {
+            run.setPublishStatus(RunPublishStatus.SKIPPED);
+        }
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         gateToClose.ifPresent(gate -> {
@@ -405,9 +425,29 @@ public class RunStateTxService {
             nodeExecutionRepository.save(execution);
         }
 
-        appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, actorType, actorId,
-                jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
+        var details = jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT));
+        if (operatorStop) {
+            details.put("reason", RunStopReason.WORKER_OPERATOR_SHUTDOWN.name());
+        }
+        appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, actorType, actorId, details);
         return run;
+    }
+
+    private void markUnconfirmedPublicationOutcomes(RunEntity run) {
+        for (var repository : runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId())) {
+            var push = repository.getPushStatus();
+            var pr = repository.getPrStatus();
+            boolean pushUnconfirmed = push == RunPublishStatus.RUNNING;
+            boolean prUnconfirmed = pr == RunPublishStatus.RUNNING
+                    || (run.getPublishMode() == RunPublishMode.PR && push == RunPublishStatus.SUCCEEDED
+                        && pr == RunPublishStatus.PENDING);
+            if (pushUnconfirmed || prUnconfirmed) {
+                runRepositoryRepository.updatePublishState(run.getId(), repository.getAlias(), RunPublishStatus.UNKNOWN,
+                        pushUnconfirmed ? RunPublishStatus.UNKNOWN : push,
+                        prUnconfirmed ? RunPublishStatus.UNKNOWN : pr,
+                        repository.getPublishCommitSha(), repository.getPrUrl(), repository.getPrNumber());
+            }
+        }
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

@@ -23,6 +23,7 @@ import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DueRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.OperatorShutdown;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
@@ -78,6 +79,45 @@ class WorkerRuntimeH2PersistenceTest {
             registry.claimCatalogOwner(worker);
         });
         assertThat(registry.findReadyCatalogOwner(FRESHNESS)).contains(registration);
+    }
+
+    @Test
+    void operatorShutdownResumesAcrossReplacementAndFencesTheStoppedGeneration() {
+        var registry = new WorkerRegistryRepositoryImpl(NAMED);
+        var original = new Identity("shutdown-recovery", UUID.randomUUID());
+        var replacement = new Identity(original.workerId(), UUID.randomUUID());
+        var restarted = new Identity(original.workerId(), UUID.randomUUID());
+        var endpoint = URI.create("http://localhost:18080");
+        UUID workspaceBinding = UUID.randomUUID();
+
+        assertThat(registry.insertStarting(new Registration(original, endpoint, "/workspace/shutdown", "default",
+                1, workspaceBinding))).isTrue();
+        assertThat(registry.recordSettingsApplied(original, 0, 1)).isTrue();
+        assertThat(registry.markReady(original, 0)).isTrue();
+        assertThat(registry.requestOperatorShutdown(original, "operator", FRESHNESS)).isTrue();
+        assertThat(registry.beginDrain(original)).isFalse();
+        assertThat(registry.requestOperatorShutdown(original, "duplicate", FRESHNESS)).isTrue();
+        assertThat(registry.replaceStarting(new Registration(replacement, endpoint, "/workspace/shutdown", "default",
+                1, workspaceBinding), original.incarnationId())).isTrue();
+        assertThat(registry.requestOperatorShutdown(original, "stale", FRESHNESS)).isFalse();
+        assertThat(registry.findOperatorShutdown(replacement)).get()
+                .extracting(OperatorShutdown::requestedBy).isEqualTo("operator");
+        assertThat(registry.recordSettingsApplied(replacement, 0, 1)).isTrue();
+        assertThat(registry.markReady(replacement, 0)).isFalse();
+        assertThat(registry.beginOperatorShutdown(replacement)).isTrue();
+        assertThat(registry.completeOperatorShutdown(replacement)).isTrue();
+        assertThat(registry.findOperatorShutdown(replacement)).get()
+                .extracting(OperatorShutdown::completed).isEqualTo(true);
+        assertThat(registry.heartbeat(replacement, 1)).isFalse();
+        assertThat(registry.requestOperatorShutdown(replacement, "duplicate", FRESHNESS)).isTrue();
+
+        assertThat(registry.replaceStarting(new Registration(restarted, endpoint, "/workspace/shutdown", "default",
+                1, workspaceBinding), replacement.incarnationId())).isTrue();
+        assertThat(registry.findOperatorShutdown(restarted)).isEmpty();
+        assertThat(registry.recordSettingsApplied(restarted, 0, 1)).isTrue();
+        assertThat(registry.markReady(restarted, 0)).isTrue();
+        assertThat(registry.beginDrain(restarted)).isTrue();
+        assertThat(registry.requestOperatorShutdown(restarted, "too late", FRESHNESS)).isFalse();
     }
 
     @Test

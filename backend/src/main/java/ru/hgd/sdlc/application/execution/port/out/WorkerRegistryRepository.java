@@ -57,6 +57,12 @@ public interface WorkerRegistryRepository {
 
     record Heartbeat(Identity identity, Instant observedAt) {}
 
+    record OperatorShutdown(String requestedBy, Instant requestedAt, Instant completedAt) {
+        public boolean completed() {
+            return completedAt != null;
+        }
+    }
+
     /** Snapshot for addressing existing workers; does not participate in placement or take row locks. */
     List<Route> findRoutes();
 
@@ -76,10 +82,23 @@ public interface WorkerRegistryRepository {
     /** Irreversibly fences this incarnation without changing the registered worker identity. */
     boolean quarantine(Identity identity);
 
+    /** Fences the ordinary JVM/Pod shutdown against a simultaneous operator request. */
     boolean beginDrain(Identity identity);
 
     /** Stops placement for the addressed ready incarnation while it continues serving owned work. */
     boolean beginOperatorDrain(Identity identity);
+
+    boolean requestOperatorShutdown(Identity identity, String actorId, Duration freshness);
+
+    Optional<OperatorShutdown> findOperatorShutdown(Identity identity);
+
+    /** Resumes a pending shutdown for a STARTING replacement after predecessor recovery. */
+    boolean beginOperatorShutdown(Identity identity);
+
+    /** Exclusively locks the draining incarnation with a pending operator request. */
+    boolean lockOperatorShutdown(Identity identity);
+
+    boolean completeOperatorShutdown(Identity identity);
 
     List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit);
 

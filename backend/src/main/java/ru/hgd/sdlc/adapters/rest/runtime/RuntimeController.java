@@ -1472,6 +1472,7 @@ public class RuntimeController {
             @JsonProperty("incarnation_id") UUID incarnationId,
             @JsonProperty("online") boolean online,
             @JsonProperty("state") String state,
+            @JsonProperty("shutdown_state") @JsonInclude(JsonInclude.Include.NON_NULL) String shutdownState,
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("settings_applied_revision") long settingsAppliedRevision,
             @JsonProperty("queued_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long queuedRuns,
@@ -1480,7 +1481,7 @@ public class RuntimeController {
     ) {
         private static ServerStateWorkerResponse from(Worker worker, WorkerLoad load) {
             return new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online(),
-                    worker.state(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
+                    worker.state(), worker.shutdownState(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
                     load == null ? null : load.queuedRuns(), load == null ? null : load.runningRuns(),
                     load == null ? null : load.configuredCapacity());
         }

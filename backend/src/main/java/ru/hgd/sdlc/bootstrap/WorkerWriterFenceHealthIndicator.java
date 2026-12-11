@@ -3,19 +3,24 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 @Component("workerWriterFence")
 final class WorkerWriterFenceHealthIndicator implements HealthIndicator {
     private final ObjectProvider<WorkerRuntimeLifecycle> worker;
+    private final ApplicationRole role;
 
-    WorkerWriterFenceHealthIndicator(ObjectProvider<WorkerRuntimeLifecycle> worker) {
+    WorkerWriterFenceHealthIndicator(ObjectProvider<WorkerRuntimeLifecycle> worker, Environment environment) {
         this.worker = worker;
+        this.role = ApplicationRole.read(environment);
     }
 
     @Override
     public Health health() {
         var runtime = worker.getIfAvailable();
-        return runtime == null || runtime.isReadyForTraffic() ? Health.up().build() : Health.outOfService().build();
+        boolean available = runtime == null || runtime.isReadyForTraffic()
+                || (role == ApplicationRole.STANDALONE && runtime.isOperatorStopping());
+        return available ? Health.up().build() : Health.outOfService().build();
     }
 }

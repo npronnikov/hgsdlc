@@ -7,6 +7,22 @@ const auth = vi.hoisted(() => ({
   user: { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } },
 }));
 
+const workerApi = vi.hoisted(() => ({
+  getServerStateWorkers: vi.fn().mockResolvedValue({
+    selection_required: true,
+    workers: [
+      { worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY' },
+      { worker_id: 'worker-b', incarnation_id: 'generation-b', online: true, state: 'READY' },
+    ],
+  }),
+  shutdownWorker: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('../api', async () => ({
+  ...await vi.importActual<typeof import('../api')>('../api'),
+  ...workerApi,
+}));
+
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return {
@@ -40,11 +56,13 @@ vi.mock('./AppLogsSection', () => ({
 }));
 
 describe('SettingsPage monitoring tabs', () => {
-  it('shows memory and cleanup to team members and loads the selected panel', () => {
+  it('shows read-only monitoring to team members and loads the selected panel', async () => {
     auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
     fireEvent.click(screen.getByText('Monitoring'));
+    await screen.findByRole('tab', { name: 'worker-a' });
+    expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Memory' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Cleanup' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Log' })).not.toBeInTheDocument();
@@ -61,5 +79,18 @@ describe('SettingsPage monitoring tabs', () => {
     fireEvent.click(screen.getByText('Monitoring'));
     fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
     expect(screen.getByTestId('app-log-panel')).toBeInTheDocument();
+  });
+
+  it('confirms the selected worker incarnation before requesting shutdown', async () => {
+    auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+
+    fireEvent.click(screen.getByText('Monitoring'));
+    fireEvent.click(await screen.findByRole('tab', { name: 'worker-b' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop worker' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('worker-b');
+    expect(workerApi.shutdownWorker).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm stop' }));
+    expect(workerApi.shutdownWorker).toHaveBeenCalledWith('worker-b', 'generation-b');
   });
 });

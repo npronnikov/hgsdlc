@@ -5,3 +5,5 @@ databaseChangeLog:
       file: db/changelog/142-worker-execution-v2-h2-runtime.sql
   - include:
       file: db/changelog/138-worker-execution-v2-schema.sql
+  - include:
+      file: db/changelog/144-worker-operator-shutdown.sql

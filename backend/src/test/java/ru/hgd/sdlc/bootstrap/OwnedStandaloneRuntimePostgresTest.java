@@ -35,7 +35,9 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @EnabledOnOs(OS.MAC)
@@ -99,7 +101,8 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                         .isEqualTo(desired));
         var project = createProject(remote);
         var flow = createPublishedFlow("owned-standalone", runningCommandFlow(), "command");
-        String token = "Bearer " + loginFresh("admin", "admin");
+        String credential = loginFresh("admin", "admin");
+        String token = "Bearer " + credential;
         String response = mockMvc.perform(post("/api/runs").header("Authorization", token)
                         .header("Idempotency-Key", UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -123,6 +126,27 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
             waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED);
         }
         assertThat(tickets.readAll()).noneMatch(ticket -> ticket.runId().equals(runId));
+
+        UUID shutdownRunId = createRunViaApi(credential, project.getId(), flow.getCanonicalName(),
+                "Exercise worker shutdown", "isolated_attempt_sessions", null);
+        waitForRunStatus(shutdownRunId, Duration.ofSeconds(15), RunStatus.RUNNING);
+        await().atMost(Duration.ofSeconds(15)).until(() -> tickets.readAll().stream()
+                .anyMatch(ticket -> ticket.runId().equals(shutdownRunId)));
+        mockMvc.perform(post("/api/runtime/server-state/workers/shutdown").header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("worker_id", identity.workerId(),
+                                "incarnation_id", identity.incarnationId()))))
+                .andExpect(status().isAccepted());
+        waitForRunStatus(shutdownRunId, Duration.ofSeconds(15), RunStatus.CANCELLED);
+        assertThat(runRepository.findById(shutdownRunId).orElseThrow().getErrorCode())
+                .isEqualTo("WORKER_OPERATOR_SHUTDOWN");
+        await().atMost(Duration.ofSeconds(15)).until(() ->
+                registry.findOperatorShutdown(identity).orElseThrow().completed());
+        assertThat(tickets.readAll()).isEmpty();
+        assertThat(registry.heartbeat(identity, 1)).isFalse();
+        mockMvc.perform(get("/api/runtime/server-state/workers").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.workers[0].shutdown_state").value("STOPPED"));
+        mockMvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
     }
 
     private String runningCommandFlow() {

@@ -27,6 +27,13 @@ public class WorkerDrainController {
         workerDrain.request(request.workerId(), request.incarnationId());
     }
 
+    @PostMapping("/api/runtime/server-state/workers/shutdown")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void shutdown(@RequestBody DrainRequest request, @AuthenticationPrincipal User user) {
+        authorization.requirePlatformOperator(user, "Worker shutdown requires platform operator access");
+        workerDrain.requestShutdown(request.workerId(), request.incarnationId(), user.getUsername());
+    }
+
     public record DrainRequest(@JsonProperty("worker_id") String workerId,
                                @JsonProperty("incarnation_id") UUID incarnationId) {}
 }

@@ -222,7 +222,7 @@ class WorkerSettingsPostgresTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store, registry,
                     session, mock(OwnedRunDispatcher.class), new WorkerRouteDirectory(registry),
-                    mock(FailureSnapshotOwnerRecovery.class)));
+                    mock(FailureSnapshotOwnerRecovery.class), lifecycle));
             context.registerBean(WorkerSettingsPolling.class,
                     () -> wiring.workerSettingsPolling(lifecycle, store, "60s"));
             context.refresh();

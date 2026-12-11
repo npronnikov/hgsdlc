@@ -34,12 +34,14 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
 
     private static final String WORKER_QUERY = """
             SELECT worker_id, incarnation_id, state, workspace_root, settings_applied_revision,
+                CASE WHEN operator_shutdown_completed_at IS NOT NULL THEN 'STOPPED'
+                     WHEN operator_shutdown_requested_at IS NOT NULL THEN 'STOPPING' END AS shutdown_state,
                 state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
             FROM run_workers
             """;
     private static final RowMapper<Worker> WORKER = (row, index) -> new Worker(row.getString("worker_id"),
             row.getObject("incarnation_id", UUID.class), row.getBoolean("online"),
-            row.getString("state"), row.getString("workspace_root"),
+            row.getString("state"), row.getString("shutdown_state"), row.getString("workspace_root"),
             row.getLong("settings_applied_revision"));
 
     private final JdbcTemplate jdbc;

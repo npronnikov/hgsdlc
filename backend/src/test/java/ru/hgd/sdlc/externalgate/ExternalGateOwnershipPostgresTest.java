@@ -75,7 +75,9 @@ class ExternalGateOwnershipPostgresTest {
                     state text NOT NULL, last_heartbeat_at timestamptz NOT NULL, capacity integer NOT NULL,
                     workspace_root text NOT NULL, execution_profile_key text NOT NULL,
                     settings_applied_revision bigint NOT NULL DEFAULT -1, schedule_leader boolean NOT NULL DEFAULT false,
-                    catalog_owner boolean NOT NULL DEFAULT false, settings_apply_json text, workspace_binding_id uuid
+                    catalog_owner boolean NOT NULL DEFAULT false, settings_apply_json text, workspace_binding_id uuid,
+                    operator_shutdown_requested_at timestamptz, operator_shutdown_requested_by varchar(128),
+                    operator_shutdown_completed_at timestamptz, platform_shutdown_started_at timestamptz
                 );
                 CREATE TABLE runs (
                     id uuid PRIMARY KEY, worker_id text NOT NULL REFERENCES run_workers(worker_id),

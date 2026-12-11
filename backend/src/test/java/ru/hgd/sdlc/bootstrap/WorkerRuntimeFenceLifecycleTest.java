@@ -28,6 +28,39 @@ import static org.mockito.Mockito.when;
 
 class WorkerRuntimeFenceLifecycleTest {
     @Test
+    void operatorShutdownKeepsControlUntilWorkAndProcessExitAreConfirmed() throws Exception {
+        var identity = new Identity("operator-target", UUID.randomUUID());
+        var registration = mock(WorkerRegistrationSession.class);
+        var processes = mock(WorkerRunProcesses.class);
+        var activities = new RunActivityRegistry();
+        var recovery = mock(OwnedRunStartupRecovery.class);
+        var registry = mock(WorkerRegistryRepository.class);
+        var work = mock(WorkerShutdownWork.class);
+        when(registration.identity()).thenReturn(identity);
+        when(registration.beginOperatorShutdown()).thenReturn(true);
+        when(processes.activities()).thenReturn(activities);
+        when(registry.findOperatorShutdown(identity)).thenReturn(Optional.of(
+                new WorkerRegistryRepository.OperatorShutdown("operator", java.time.Instant.now(), null)));
+        when(work.stopRemainingWork(eq(identity), eq("operator"), any())).thenReturn(false, true, true);
+        when(processes.confirmWorkerShutdown(any())).thenReturn(false, true);
+        when(work.completeWhenIdle(identity)).thenReturn(true);
+        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery, registry,
+                mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class), work);
+
+        lifecycle.run(null);
+        lifecycle.pollOperatorShutdown();
+        assertFalse(activities.admitsNewWork());
+        verify(processes, never()).confirmWorkerShutdown(any());
+        lifecycle.pollOperatorShutdown();
+        verify(work, never()).completeWhenIdle(identity);
+        lifecycle.pollOperatorShutdown();
+        verify(work).completeWhenIdle(identity);
+        verify(registration).finishOperatorShutdown();
+        verifyNoInteractions(recovery);
+        assertTrue(lifecycle.beginDrain(Duration.ofSeconds(1)));
+    }
+
+    @Test
     void localDrainAllowsAdmittedWritersToFinishBeforeTheForcedStop() throws Exception {
         var registration = mock(WorkerRegistrationSession.class);
         var processes = mock(WorkerRunProcesses.class);
@@ -35,9 +68,11 @@ class WorkerRuntimeFenceLifecycleTest {
         when(processes.activities()).thenReturn(activities);
         when(processes.previousWritersGone()).thenReturn(true);
         when(processes.finishWorkerShutdown(any())).thenReturn(true);
+        when(registration.beginShutdown()).thenReturn(true);
         var recovery = mock(OwnedRunStartupRecovery.class);
         var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery,
-                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class));
+                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class),
+                mock(WorkerShutdownWork.class));
 
         assertTrue(lifecycle.isReadyForTraffic());
         assertTrue(lifecycle.beginDrain(Duration.ofSeconds(120)));
@@ -46,8 +81,8 @@ class WorkerRuntimeFenceLifecycleTest {
         lifecycle.run(null);
 
         var stop = inOrder(processes, registration, activities, recovery);
-        stop.verify(activities).beginDrain();
         stop.verify(registration).beginShutdown();
+        stop.verify(activities).beginDrain();
         stop.verify(activities).awaitWorkerWriters(argThat(
                 budget -> budget.compareTo(Duration.ofSeconds(100)) >= 0
                         && budget.compareTo(Duration.ofSeconds(105)) <= 0));
@@ -66,7 +101,8 @@ class WorkerRuntimeFenceLifecycleTest {
         var recovery = mock(OwnedRunStartupRecovery.class);
         when(processes.activities()).thenReturn(new RunActivityRegistry());
         var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery,
-                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class));
+                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class),
+                mock(WorkerShutdownWork.class));
 
         assertFalse(lifecycle.beginDrain(Duration.ofSeconds(1)));
         assertFalse(lifecycle.isReadyForTraffic());
@@ -96,7 +132,8 @@ class WorkerRuntimeFenceLifecycleTest {
             return reconcile.test(identity);
         });
         when(recovery.reconcileBeforeReady(identity)).thenReturn(true);
-        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery, registry, settings, applier);
+        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery, registry, settings, applier,
+                mock(WorkerShutdownWork.class));
 
         lifecycle.run(null);
 

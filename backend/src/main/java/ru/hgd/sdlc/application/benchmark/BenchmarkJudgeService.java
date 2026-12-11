@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -71,6 +73,13 @@ public class BenchmarkJudgeService {
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean ownerSchemaEnabled;
 
+    private ObjectProvider<BenchmarkCaseOwnership> caseOwnership;
+
+    @Autowired
+    void setCaseOwnership(ObjectProvider<BenchmarkCaseOwnership> caseOwnership) {
+        this.caseOwnership = caseOwnership;
+    }
+
     @Scheduled(fixedDelayString = "${benchmark.judge-interval-ms:10000}",
             initialDelayString = "${benchmark.judge-initial-delay-ms:22000}")
     public void judgePending() {
@@ -126,6 +135,12 @@ public class BenchmarkJudgeService {
                 (rs, row) -> rs.getObject(1, UUID.class), caseId);
         if (benchmarkIds.isEmpty()) throw new ru.hgd.sdlc.domain.shared.NotFoundException("Benchmark case not found: " + caseId);
         UUID benchmarkId = benchmarkIds.getFirst();
+        if (ownerSchemaEnabled) {
+            String workerId = jdbc.queryForList("SELECT worker_id FROM benchmark_run_cases WHERE id=? AND worker_id IS NOT NULL",
+                    String.class, caseId).stream().findFirst()
+                    .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Benchmark case not found: " + caseId));
+            caseOwnership.getObject().lockReadyWorker(workerId);
+        }
         if (jdbc.queryForList("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, benchmarkId).isEmpty()) {
             throw new ru.hgd.sdlc.domain.shared.NotFoundException("Benchmark case not found: " + caseId);
         }

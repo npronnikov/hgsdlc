@@ -15,7 +15,7 @@ import java.util.function.Predicate;
 
 /** One JVM generation; the workspace callbacks are supplied by process and volume recovery. */
 public class WorkerRegistrationSession {
-    private enum Phase { NEW, STARTING, ACTIVE, SHUTTING_DOWN, LOST }
+    private enum Phase { NEW, STARTING, ACTIVE, SHUTTING_DOWN, STOPPED, LOST }
 
     private final Registration configuration;
     private final WorkerRegistryRepository registry;
@@ -119,7 +119,7 @@ public class WorkerRegistrationSession {
     }
 
     public synchronized boolean heartbeat() {
-        if (phase == Phase.NEW || phase == Phase.LOST || !checkWorkspace()) {
+        if (phase == Phase.NEW || phase == Phase.STOPPED || phase == Phase.LOST || !checkWorkspace()) {
             return false;
         }
         if (registry.heartbeat(identity(), appliedCapacity == null ? capacity.getAsInt() : appliedCapacity)) {
@@ -137,15 +137,35 @@ public class WorkerRegistrationSession {
         return (phase == Phase.ACTIVE || phase == Phase.SHUTTING_DOWN) && checkWorkspace();
     }
 
-    public synchronized void beginShutdown() {
+    public synchronized boolean beginShutdown() {
         if (phase == Phase.STARTING) {
+            if (registry.findOperatorShutdown(identity()).isPresent()) {
+                return false;
+            }
             phase = Phase.LOST;
-            return;
+            return true;
         }
-        if (phase == Phase.ACTIVE && checkWorkspace()) {
+        if (phase == Phase.ACTIVE) {
+            if (!checkWorkspace() || !registry.beginDrain(identity())) {
+                return false;
+            }
             phase = Phase.SHUTTING_DOWN;
-            registry.beginDrain(identity());
         }
+        return true;
+    }
+
+    public synchronized boolean beginOperatorShutdown() {
+        if ((phase != Phase.ACTIVE && phase != Phase.STARTING && phase != Phase.SHUTTING_DOWN)
+                || !checkWorkspace() || !previousWritersGone.getAsBoolean()
+                || !registry.beginOperatorShutdown(identity())) {
+            return false;
+        }
+        phase = Phase.SHUTTING_DOWN;
+        return true;
+    }
+
+    public synchronized void finishOperatorShutdown() {
+        phase = Phase.STOPPED;
     }
 
     private boolean checkWorkspace() {

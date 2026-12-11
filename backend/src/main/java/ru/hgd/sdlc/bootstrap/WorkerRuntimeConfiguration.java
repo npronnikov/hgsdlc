@@ -17,6 +17,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
+import org.springframework.transaction.PlatformTransactionManager;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
@@ -87,9 +89,16 @@ class WorkerRuntimeConfiguration {
     @Bean
     WorkerRuntimeLifecycle workerRuntimeLifecycle(WorkerRegistrationSession session, WorkerRunProcesses processes,
             OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, SystemSettingStore settings,
-            WorkerSettingsApplier applier) {
+            WorkerSettingsApplier applier, WorkerShutdownWork shutdownWork) {
         return new WorkerRuntimeLifecycle(session, processes, recovery, registry, new WorkerExecutionSettings(settings),
-                applier);
+                applier, shutdownWork);
+    }
+
+    @Bean
+    WorkerShutdownWork workerShutdownWork(RunWorkerQueueRepository queue, OwnedRunStopService stops,
+            OwnedRunDispatcher dispatcher, OwnedBenchmarkShutdownRepository benchmarks, WorkerRunProcesses processes,
+            AcpProcessLifecyclePort acp, WorkerRegistryRepository registry, PlatformTransactionManager transactions) {
+        return new WorkerShutdownWork(queue, stops, dispatcher, benchmarks, processes, acp, registry, transactions);
     }
 
     @Bean
@@ -149,10 +158,11 @@ class WorkerRuntimeConfiguration {
     @Bean
     ScheduledTaskRegistrar ownedWorkerTimers(SystemSettingStore settings, WorkerRegistryRepository registry,
             WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRouteDirectory routes,
-            FailureSnapshotOwnerRecovery snapshots) {
+            FailureSnapshotOwnerRecovery snapshots, WorkerRuntimeLifecycle lifecycle) {
         var tasks = new OwnedWorkerTimers();
         var schedule = new WorkerRuntimeSchedule(settings, registry, routes);
         schedule.registerWorkerTasks(tasks, session, dispatcher);
+        tasks.addFixedDelayTask(lifecycle::pollOperatorShutdown, Duration.ofSeconds(1));
         Duration dispatchDelay = DurationStyle.detectAndParse(externalGateDispatchInterval, ChronoUnit.MILLIS);
         Duration pollDelay = DurationStyle.detectAndParse(externalGatePollInterval, ChronoUnit.MILLIS);
         schedule.registerExternalGateTasks(tasks, dispatcher, dispatchDelay.compareTo(pollDelay) <= 0

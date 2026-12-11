@@ -62,7 +62,12 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
                     state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
                     execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL,
-                    schedule_leader = false
+                    schedule_leader = false,
+                    operator_shutdown_requested_at = CASE WHEN operator_shutdown_completed_at IS NULL
+                        THEN operator_shutdown_requested_at END,
+                    operator_shutdown_requested_by = CASE WHEN operator_shutdown_completed_at IS NULL
+                        THEN operator_shutdown_requested_by END,
+                    operator_shutdown_completed_at = NULL, platform_shutdown_started_at = NULL
                 WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
                     AND incarnation_id <> :incarnationId AND workspace_root = :workspaceRoot
                     AND workspace_binding_id IS NOT DISTINCT FROM :workspaceBindingId
@@ -114,6 +119,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return jdbc.update("""
                 UPDATE run_workers SET state = 'READY', last_heartbeat_at = clock_timestamp()
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'STARTING'
+                    AND operator_shutdown_requested_at IS NULL
                     AND settings_applied_revision = :revision AND settings_applied_revision >= 0
                 """, parameters(identity).addValue("revision", revision)) == 1;
     }
@@ -125,6 +131,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                     state = CASE WHEN state = 'UNREACHABLE' THEN 'READY' ELSE state END
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                    AND operator_shutdown_completed_at IS NULL
                 """, parameters(identity).addValue("capacity", capacity)) == 1;
     }
 
@@ -139,12 +146,84 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     @Override
     public boolean beginDrain(Identity identity) {
-        return drain(identity, List.of(State.READY.name(), State.UNREACHABLE.name()));
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'DRAINING', schedule_leader = false,
+                    platform_shutdown_started_at = COALESCE(platform_shutdown_started_at, clock_timestamp())
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND state IN ('READY', 'DRAINING', 'UNREACHABLE') AND operator_shutdown_requested_at IS NULL
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                """, parameters(identity)) == 1;
     }
 
     @Override
     public boolean beginOperatorDrain(Identity identity) {
         return drain(identity, List.of(State.READY.name(), State.DRAINING.name()));
+    }
+
+    @Override
+    public boolean requestOperatorShutdown(Identity identity, String actorId, Duration freshness) {
+        int updated = jdbc.update("""
+                UPDATE run_workers
+                SET state = 'DRAINING', schedule_leader = false,
+                    operator_shutdown_requested_at = clock_timestamp(), operator_shutdown_requested_by = :actorId
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND state IN ('READY', 'DRAINING') AND operator_shutdown_requested_at IS NULL
+                    AND platform_shutdown_started_at IS NULL
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                    AND last_heartbeat_at > %s
+                """.formatted(heartbeatCutoff("clock_timestamp()")),
+                parameters(identity).addValue("actorId", actorId).addValue("timeoutMillis", timeoutMillis(freshness)));
+        return updated == 1 || findOperatorShutdown(identity).isPresent();
+    }
+
+    @Override
+    public Optional<OperatorShutdown> findOperatorShutdown(Identity identity) {
+        return jdbc.query("""
+                SELECT operator_shutdown_requested_by, operator_shutdown_requested_at, operator_shutdown_completed_at
+                FROM run_workers WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND operator_shutdown_requested_at IS NOT NULL
+                """, parameters(identity), (row, index) -> {
+            var completed = row.getObject("operator_shutdown_completed_at", OffsetDateTime.class);
+            return new OperatorShutdown(row.getString("operator_shutdown_requested_by"),
+                    row.getObject("operator_shutdown_requested_at", OffsetDateTime.class).toInstant(),
+                    completed == null ? null : completed.toInstant());
+        }).stream().findFirst();
+    }
+
+    @Override
+    public boolean beginOperatorShutdown(Identity identity) {
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'DRAINING', schedule_leader = false
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND state IN ('STARTING', 'DRAINING')
+                    AND operator_shutdown_requested_at IS NOT NULL AND operator_shutdown_completed_at IS NULL
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                """, parameters(identity)) == 1;
+    }
+
+    @Override
+    public boolean lockOperatorShutdown(Identity identity) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Operator shutdown check requires a transaction");
+        }
+        return !jdbc.queryForList("""
+                SELECT worker_id FROM run_workers
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'DRAINING'
+                    AND operator_shutdown_requested_at IS NOT NULL AND operator_shutdown_completed_at IS NULL
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                FOR UPDATE
+                """, parameters(identity), String.class).isEmpty();
+    }
+
+    @Override
+    public boolean completeOperatorShutdown(Identity identity) {
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0, schedule_leader = false,
+                    operator_shutdown_completed_at = clock_timestamp()
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'DRAINING'
+                    AND operator_shutdown_requested_at IS NOT NULL AND operator_shutdown_completed_at IS NULL
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                """, parameters(identity)) == 1;
     }
 
     private boolean drain(Identity identity, List<String> eligibleStates) {
@@ -153,6 +232,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND state IN (:eligibleStates)
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                    AND operator_shutdown_completed_at IS NULL
                 """, parameters(identity).addValue("eligibleStates", eligibleStates)) == 1;
     }
 
@@ -202,6 +282,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT worker_id FROM run_workers
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                    AND operator_shutdown_completed_at IS NULL
                 %s
                 """.formatted(dialect.shareLock()), parameters(identity), String.class).isEmpty();
     }

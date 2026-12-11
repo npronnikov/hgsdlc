@@ -654,6 +654,69 @@ class WorkerBenchmarkPostgresTest {
                 .isEqualTo(expireLease ? "RUNNING" : "COMPLETED");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"PREPARING", "EVIDENCE_COLLECTING", "JUDGING"})
+    void operatorShutdownClosesOnlyOwnedCasesAfterTheirCandidateStops(String stage) {
+        var created = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var candidate = UUID.randomUUID();
+        var item = dispatch.pending(workerId).getFirst();
+        var claim = transaction.execute(ignored -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
+        var named = new NamedParameterJdbcTemplate(jdbc);
+        var registry = new WorkerRegistryRepositoryImpl(named);
+        var shutdown = new OwnedBenchmarkShutdownRepository(named, registry);
+        var other = new Identity("shutdown-sibling-" + incarnation, UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,capacity,
+                    workspace_root,execution_profile_key) VALUES (?,?,'http://other.invalid','READY',now(),4,
+                    '/another/workspace','local')
+                """, other.workerId(), other.incarnationId());
+        UUID sibling = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,source_manifest_json,
+                    feature_request,status,availability_status,worker_id)
+                VALUES (?,?,2,?,'{}','sibling','RUNNING','HEALTHY',?)
+                """, sibling, created.id(), UUID.randomUUID(), other.workerId());
+
+        assertThat(registry.requestOperatorShutdown(owner, "operator", java.time.Duration.ofMinutes(2))).isTrue();
+        assertThat(shutdown.findReadyToCancel(owner, 100)).isEmpty();
+        jdbc.update("UPDATE runs SET status=? WHERE id=?",
+                "PREPARING".equals(stage) ? "CANCELLED" : "COMPLETED", candidate);
+        jdbc.update("UPDATE benchmark_run_cases SET status=?, judge_status=? WHERE id=?",
+                stage, "JUDGING".equals(stage) ? "RUNNING" : null, claim.caseId());
+        if ("JUDGING".equals(stage)) {
+            jdbc.update("""
+                    INSERT INTO benchmark_evaluations(id, run_case_id, judge_config_id, attempt_no, status,
+                        schema_hash, model, instruction_hash, skills_json, subagents_json, created_at)
+                    SELECT ?, ?, b.judge_config_id, 1, 'RUNNING', repeat('a',64), 'test', repeat('b',64), '[]', '[]', now()
+                    FROM benchmark_runs b WHERE b.id=?
+                    """, UUID.randomUUID(), claim.caseId(), created.id());
+        }
+
+        var ready = shutdown.findReadyToCancel(owner, 100);
+        assertThat(ready).containsExactly(new OwnedBenchmarkShutdownRepository.Case(claim.caseId(), created.id()));
+        transaction.executeWithoutResult(ignored -> shutdown.cancel(new Identity(owner.workerId(), UUID.randomUUID()),
+                ready.getFirst()));
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases WHERE id=?", String.class, claim.caseId()))
+                .isEqualTo(stage);
+        transaction.executeWithoutResult(ignored -> shutdown.cancel(owner, ready.getFirst()));
+        assertThat(jdbc.queryForMap("""
+                SELECT status, error_code, dispatch_token, dispatch_lease_until FROM benchmark_run_cases WHERE id=?
+                """, claim.caseId())).containsEntry("status", "CANCELLED")
+                .containsEntry("error_code", "WORKER_OPERATOR_SHUTDOWN")
+                .containsEntry("dispatch_token", null).containsEntry("dispatch_lease_until", null);
+        if ("JUDGING".equals(stage)) {
+            assertThat(jdbc.queryForObject("SELECT status FROM benchmark_evaluations WHERE run_case_id=?",
+                    String.class, claim.caseId())).isEqualTo("INTERRUPTED");
+        }
+        assertThat(shutdown.hasActiveCases(owner)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases WHERE id=?", String.class, sibling))
+                .isEqualTo("RUNNING");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("RUNNING");
+    }
+
     @Test
     void removedRunsCloseTheirCasesAndParent() {
         var missingSource = launch(service());

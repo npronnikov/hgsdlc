@@ -170,6 +170,7 @@ class WorkerRuntimeCompositionTest {
         when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17"));
         when(registry.insertStarting(any())).thenReturn(true);
         when(registry.markReady(identity, 17)).thenReturn(true);
+        when(registry.beginDrain(identity)).thenReturn(true);
         when(startupRecovery.reconcileBeforeReady(identity)).thenReturn(true);
         var registration = new Registration(identity, ENDPOINT, volume.toRealPath().toString(), PROFILE, 0);
         var applied = new AtomicLong(-1);
@@ -186,7 +187,8 @@ class WorkerRuntimeCompositionTest {
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume.toRealPath(), lease, processes);
             var wiring = new WorkerRuntimeConfiguration();
             var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry, new MockEnvironment());
-            var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings, mock(WorkerSettingsApplier.class));
+            var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings,
+                    mock(WorkerSettingsApplier.class), mock(WorkerShutdownWork.class));
             var tasks = new ArrayDeque<Runnable>();
             var workspace = mock(OwnedRunWorkspacePreparation.class);
             var steps = mock(RunStepService.class);
@@ -251,14 +253,15 @@ class WorkerRuntimeCompositionTest {
     @Test
     void managedWorkerRegistersTheExternalGateCadenceSeparatelyFromTheRunQueue() {
         var dispatcher = mock(OwnedRunDispatcher.class);
+        var lifecycle = mock(WorkerRuntimeLifecycle.class);
         var timers = new WorkerRuntimeConfiguration().ownedWorkerTimers(mock(SystemSettingStore.class),
                 mock(WorkerRegistryRepository.class), mock(WorkerRegistrationSession.class), dispatcher,
-                mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class));
+                mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class), lifecycle);
         try {
-            assertThat(timers.getFixedDelayTaskList()).hasSize(1);
-            var timer = timers.getFixedDelayTaskList().getFirst();
-            assertThat(timer.getIntervalDuration()).isEqualTo(Duration.ofSeconds(5));
-            timer.getRunnable().run();
+            assertThat(timers.getFixedDelayTaskList()).extracting(task -> task.getIntervalDuration())
+                    .containsExactlyInAnyOrder(Duration.ofSeconds(1), Duration.ofSeconds(5));
+            timers.getFixedDelayTaskList().forEach(task -> task.getRunnable().run());
+            verify(lifecycle).pollOperatorShutdown();
             verify(dispatcher).pollExternalGates(100);
         } finally {
             timers.destroy();

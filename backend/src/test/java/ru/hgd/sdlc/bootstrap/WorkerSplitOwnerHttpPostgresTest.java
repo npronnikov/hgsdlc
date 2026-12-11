@@ -57,6 +57,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
@@ -181,6 +182,45 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 assertThat(file(replicaPort, adminToken, runB).path("content").asText()).isEqualTo("second worker only");
                 assertThat(Files.exists(apiWorkspace.resolve(runA.toString()))).isFalse();
                 assertThat(Files.exists(apiWorkspace.resolve(runB.toString()))).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void operatorShutdownRetiresOnlySelectedWorkerAndRoutesNewRunsToTheOther() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), remote);
+        setting("runtime.worker.queue-poll-interval", "100ms");
+        var firstProject = createProject(remote);
+        var secondProject = createProject(remote);
+        var flow = createPublishedFlow("split-shutdown", waitingInputFlow().replace("split-http", "split-shutdown"),
+                "prepare");
+        String token = loginOverHttp("admin", "admin");
+        String workersPath = "/api/runtime/server-state/workers";
+
+        try (var first = startWorker("shutdown-first", true)) {
+            var runA = launch(token, firstProject.getId(), flow.getCanonicalName());
+            awaitOwnedWorkspace(first, runA, "first worker only");
+
+            try (var second = startWorker("shutdown-second", true)) {
+                var target = first.identity();
+                assertThat(request("POST", workersPath + "/shutdown", token, Map.of(
+                        "worker_id", target.workerId(), "incarnation_id", target.incarnationId()), null).statusCode())
+                        .isEqualTo(202);
+
+                var runB = launch(token, secondProject.getId(), flow.getCanonicalName());
+                awaitOwnedWorkspace(second, runB, "second worker only");
+                await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+                    var directory = data(request("GET", workersPath, token, null, null), 200);
+                    assertThat(directory.path("workers")).anySatisfy(worker -> {
+                        assertThat(worker.path("worker_id").asText()).isEqualTo(target.workerId());
+                        assertThat(worker.path("shutdown_state").asText()).isEqualTo("STOPPED");
+                    });
+                });
+                var retiredRun = data(request("GET", "/api/runs/" + runA, token, null, null), 200);
+                assertThat(retiredRun.path("status").asText()).isEqualTo("cancelled");
+                assertThat(retiredRun.path("error_code").asText()).isEqualTo("WORKER_OPERATOR_SHUTDOWN");
+                assertThat(publicRunStatus(apiPort, token, runB)).isEqualTo("waiting_gate");
             }
         }
     }

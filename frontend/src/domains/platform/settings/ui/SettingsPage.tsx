@@ -26,6 +26,7 @@ import { AppLogsSection } from './AppLogsSection';
 import { useWorkerSelection } from '../hooks/useWorkerSelection';
 import { useWorkerAcpStatus } from '../hooks/useWorkerProbe';
 import { WorkerTabs } from './WorkerTabs';
+import { WorkerShutdownControl } from './WorkerShutdownControl';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
@@ -256,6 +257,12 @@ export function SettingsPage(): JSX.Element {
           {!isFormSection && !loading && activeSection === 'Monitoring' && (
             <>
               <WorkerTabs selection={workerSelection} acpStatus={acpStatus} showPools={canViewAppLogs} />
+              {!isReadOnlySettings && (
+                <WorkerShutdownControl
+                  worker={workerSelection.selectedWorker}
+                  refreshDirectory={workerSelection.refreshDirectory}
+                />
+              )}
               <Tabs
                 size="small"
                 tabBarGutter={12}
