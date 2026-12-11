@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
@@ -24,6 +25,10 @@ import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputFiles;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputState;
+import ru.hgd.sdlc.application.execution.service.OwnedGateStopFinalization;
+import ru.hgd.sdlc.application.execution.service.OwnedGateStopObservation;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
@@ -84,6 +89,11 @@ import java.util.stream.Collectors;
         OwnedExternalGateCallbackRepositoryImpl.class,
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
+        OwnedGateInputRepositoryImpl.class,
+        OwnedGateInputState.class,
+        OwnedGateInputFiles.class,
+        OwnedGateStopFinalization.class,
+        OwnedGateStopObservation.class,
         RunWorkerApplicationService.class,
         OwnedRunRecoveryConfiguration.class,
         OwnedRunStartupRecovery.class,

@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.command.OwnedGateReworkCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedGateApprovalTransitions.PendingDecision;
-import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.BlockedCommand;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.AcceptedReview;

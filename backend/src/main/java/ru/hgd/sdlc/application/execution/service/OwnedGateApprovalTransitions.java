@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.BlockedCommand;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
@@ -46,7 +46,6 @@ import java.util.function.Consumer;
 @Service
 @RequiredArgsConstructor
 public class OwnedGateApprovalTransitions {
-    static final String RESTORED_REPOSITORIES = "restored_repositories";
     private final RunWorkerQueueRepository queue;
     private final ExecutionRunRepository runs;
     private final ExecutionGateInstanceRepository gates;
@@ -91,7 +90,7 @@ public class OwnedGateApprovalTransitions {
                 || !isExpectedCheckpoint(current.entry(), alias, sha)) {
             throw new ConflictException("The restored repository does not match the accepted checkpoint");
         }
-        var restored = intent.withObjectProperty(RESTORED_REPOSITORIES);
+        var restored = intent.withObjectProperty(OwnedGateStopFinalization.RESTORED_REPOSITORIES);
         if (!restored.has(alias)) {
             restored.put(alias, sha);
             current.gate().setPayloadJson(json.toJson(current.payload()));
@@ -235,7 +234,7 @@ public class OwnedGateApprovalTransitions {
                     || !entry.path("checkpoint").equals(intent.path("checkpoint"))) {
                 throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
             }
-            var restored = intent.path(RESTORED_REPOSITORIES);
+            var restored = intent.path(OwnedGateStopFinalization.RESTORED_REPOSITORIES);
             if (!restored.isMissingNode() && !restored.isObject()) {
                 throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
             }
