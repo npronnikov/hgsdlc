@@ -4,6 +4,7 @@ use crate::protocol::{peer_credentials, Identity, MAX_FRAME, VERSION};
 use crate::supervisor::NONCE_ENV;
 use serde_json::{json, Value};
 use std::ffi::{CString, OsString};
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -300,10 +301,11 @@ fn probe_identity() -> io::Result<Identity> {
   let mut bytes = [0; 32];
   File::open("/dev/urandom")?.read_exact(&mut bytes)?;
   let hex = |bytes: &[u8]| {
-    bytes
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>()
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+      write!(encoded, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    encoded
   };
   let id = hex(&bytes[..16]);
   let ticket = format!(
