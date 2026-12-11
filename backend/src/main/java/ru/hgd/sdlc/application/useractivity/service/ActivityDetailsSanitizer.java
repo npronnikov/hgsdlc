@@ -23,7 +23,7 @@ public class ActivityDetailsSanitizer {
     static final int MAX_STRING_LENGTH = 500;
     static final int MAX_KEYS = 40;
     static final int MAX_LIST_ITEMS = 50;
-    static final int MAX_DEPTH = 4;
+    static final int MAX_DEPTH = 7;
     static final int MAX_JSON_LENGTH = 16_000;
 
     private static final Pattern SECRET_KEY = Pattern.compile(
@@ -75,7 +75,12 @@ public class ActivityDetailsSanitizer {
 
     /** true, если имя ключа похоже на секрет: значение в журнал не попадает никогда. */
     public boolean isSecretKey(String key) {
-        return key != null && SECRET_KEY.matcher(key.toLowerCase(Locale.ROOT)).find();
+        return key != null && SECRET_KEY.matcher(normalizeKey(key)).find();
+    }
+
+    /** {@code X-Api-Key} и {@code x.api.key} — тот же ключ, что {@code x_api_key}. */
+    private static String normalizeKey(String key) {
+        return key.toLowerCase(Locale.ROOT).replace('-', '_').replace('.', '_').replace(' ', '_');
     }
 
     private boolean isSecretEntry(String key, Object value) {
@@ -127,10 +132,34 @@ public class ActivityDetailsSanitizer {
         if (value.getClass().isArray()) {
             return sanitizeValue(java.util.Arrays.asList((Object[]) value), depth);
         }
-        String text = SecretRedactor.redact(String.valueOf(value));
+        String text = redactEmbeddedJson(String.valueOf(value), depth);
+        text = SecretRedactor.redact(text);
         text = NAMED_SECRET_ASSIGNMENT.matcher(text).replaceAll("[redacted]");
         text = URL_PASSWORD.matcher(text).replaceAll("$1[redacted]@");
         return cut(text, MAX_STRING_LENGTH);
+    }
+
+    /**
+     * JSON строкой — например, значение настройки {@code agent_settings_json}: ключи такой строки
+     * маскируются как ключи объекта, а не как текст. Строка остаётся строкой.
+     */
+    private String redactEmbeddedJson(String text, int depth) {
+        String trimmed = text.strip();
+        if (trimmed.length() < 2 || trimmed.charAt(0) != '{' && trimmed.charAt(0) != '[') {
+            return text;
+        }
+        try {
+            Object parsed = objectMapper.readValue(trimmed, Object.class);
+            if (!(parsed instanceof Map<?, ?>) && !(parsed instanceof List<?>)) {
+                return text;
+            }
+            Object sanitized = sanitizeValue(parsed, depth);
+            String leading = text.substring(0, text.indexOf(trimmed));
+            String trailing = text.substring(text.indexOf(trimmed) + trimmed.length());
+            return leading + objectMapper.writeValueAsString(sanitized) + trailing;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException notJson) {
+            return text;
+        }
     }
 
     private String cut(String value, int max) {

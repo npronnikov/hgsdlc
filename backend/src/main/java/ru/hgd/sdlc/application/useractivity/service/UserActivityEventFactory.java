@@ -58,7 +58,7 @@ final class UserActivityEventFactory {
                 .action(action)
                 .entityType(entityType)
                 .entityId(entityId)
-                .entityTitleSnapshot(cut(blankToNull(record.getEntityTitle()), 255))
+                .entityTitleSnapshot(cut(sanitized(sanitizer, record.getEntityTitle()), 255))
                 .projectId(record.getProjectId())
                 .result(record.getResult() == null ? ActivityResult.SUCCESS : record.getResult())
                 .errorCode(cut(blankToNull(record.getErrorCode()), 128))
@@ -67,9 +67,9 @@ final class UserActivityEventFactory {
                 .authMethod(cut(authMethod, 16))
                 .sourceNode(cut(blankToNull(sourceNode), 128))
                 .ip(context == null ? null : cut(blankToNull(context.ip()), 64))
-                .userAgent(context == null ? null : cut(blankToNull(context.userAgent()), 512))
+                .userAgent(context == null ? null : cut(sanitized(sanitizer, context.userAgent()), 512))
                 .httpMethod(context == null ? null : cut(blankToNull(context.httpMethod()), 8))
-                .httpPath(cut(blankToNull(path), 512))
+                .httpPath(cut(sanitized(sanitizer, path), 512))
                 .requestId(context == null ? null : cut(blankToNull(context.requestId()), 64))
                 .statusCode(context == null ? null : context.statusCode())
                 .onBehalfOf(cut(blankToNull(record.getOnBehalfOf()), 128))
@@ -77,6 +77,11 @@ final class UserActivityEventFactory {
                 .coalesceCount(Math.max(1, record.getCoalesceCount()))
                 .detailsJson(sanitizer.toJson(record.getDetails()))
                 .build();
+    }
+
+    /** Название сущности, путь запроса и агент клиента — маскируются до усечения. */
+    private static String sanitized(ActivityDetailsSanitizer sanitizer, String value) {
+        return value == null || value.isBlank() ? null : sanitizer.sanitizeValue(value);
     }
 
     private static String blankToNull(String value) {

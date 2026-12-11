@@ -124,4 +124,48 @@ class ActivityDetailsSanitizerTest {
         Map<String, Object> details = Map.of("error_message", "token limit reached");
         assertThat(sanitizer.toJson(details)).contains("token limit reached");
     }
+
+    @Test
+    void secretKeyNameIsRecognisedWhateverTheSeparator() throws Exception {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("x-api-key", "hgd_live_123");
+        details.put("private-key", "PEM");
+        details.put("X-Auth.Token", "abc");
+        details.put("x-request-id", "kept");
+
+        JsonNode json = objectMapper.readTree(sanitizer.toJson(details));
+
+        assertThat(json.get("x-api-key").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("private-key").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("X-Auth.Token").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("x-request-id").asText()).isEqualTo("kept");
+    }
+
+    @Test
+    void jsonPassedAsAStringIsMaskedByKeyLikeAnObject() {
+        String settings = "{\"tls\":{\"passphrase\":\"hunter2\",\"key_hash\":\"9f2c\"},"
+                + "\"url\":\"https://host/\"}";
+
+        String masked = sanitizer.sanitizeValue(settings);
+
+        assertThat(masked).doesNotContain("hunter2").doesNotContain("9f2c").contains("https://host/")
+                .contains("\"passphrase\":\"[redacted]\"").contains("\"key_hash\":\"[redacted]\"");
+    }
+
+    @Test
+    void configurationOfServerStaysReadableInsideListsAndNestedObjects() throws Exception {
+        Map<String, Object> header = Map.of("name", "X-Trace", "value", Map.of("kind", "PLAIN", "value", "on"));
+        Map<String, Object> config = Map.of("connection", Map.of("auth", Map.of("type", "BEARER")),
+                "headers", List.of(header, Map.of("name", "X-Other", "value", Map.of("kind", "PLAIN", "value", "off"))));
+
+        JsonNode created = objectMapper.readTree(sanitizer.toJson(Map.of("created", Map.of("config", config))));
+        JsonNode changes = objectMapper.readTree(sanitizer.toJson(Map.of("changes", Map.of("config", config))));
+
+        assertThat(created.toString()).doesNotContain("[truncated]");
+        assertThat(created.at("/created/config/connection/auth/type").asText()).isEqualTo("BEARER");
+        assertThat(created.at("/created/config/headers/0/value/value").asText()).isEqualTo("on");
+        // разница полей на уровень глубже состояния — тоже читается
+        assertThat(changes.toString()).doesNotContain("[truncated]");
+        assertThat(changes.at("/changes/config/headers/0/value/value").asText()).isEqualTo("on");
+    }
 }
