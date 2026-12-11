@@ -5,12 +5,31 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+
+import javax.sql.DataSource;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -69,7 +88,63 @@ class ApiModuleContextTest {
                     new HttpEntity<>(headers), String.class);
             assertThat(version.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(version.getBody()).at("/data/version").asText()).isEqualTo("99.1.0");
+
+            UUID projectId = createLaunchInputs(context);
+            headers.set("Idempotency-Key", UUID.randomUUID().toString());
+            var launch = http.postForEntity(base + "/api/runs", new HttpEntity<>("""
+                    {"project_id":"%s","flow_canonical_name":"flow@1.0","feature_request":"Run a check",
+                     "ai_session_mode":"isolated_attempt_sessions","publish_mode":"local"}
+                    """.formatted(projectId), headers), String.class);
+            assertThat(launch.getStatusCode()).as("Run launch response %s", launch.getBody())
+                    .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(mapper.readTree(launch.getBody()).at("/error/code").asText())
+                    .isEqualTo("run_worker_unavailable");
+
+            try (var connection = context.getBean(DataSource.class).getConnection();
+                    var statement = connection.createStatement();
+                    var counts = statement.executeQuery("""
+                            SELECT (SELECT COUNT(*) FROM runs), (SELECT COUNT(*) FROM idempotency_keys)
+                            """)) {
+                assertThat(counts.next()).isTrue();
+                assertThat(counts.getLong(1)).isZero();
+                assertThat(counts.getLong(2)).isZero();
+            }
         }
+    }
+
+    private static UUID createLaunchInputs(ApplicationContext context) {
+        UUID projectId = UUID.randomUUID();
+        Instant now = Instant.now();
+        var provider = context.getBean(ScmProviderConfigRepository.class).saveAndFlush(ScmProviderConfig.builder()
+                .id(UUID.randomUUID()).name("Module API SCM").scmProvider("github").createdAt(now).updatedAt(now).build());
+        context.getBean(ProjectRepository.class).save(Project.builder()
+                .id(projectId).name("Module API project").teamId(Project.DEFAULT_TEAM_ID).scmProviderId(provider.getId())
+                .status(ProjectStatus.ACTIVE).createdAt(now).updatedAt(now).build());
+        context.getBean(ProjectRepositoryRefRepository.class).saveAll(List.of(ProjectRepositoryEntity.builder()
+                .id(UUID.randomUUID()).projectId(projectId).alias("main").defaultBranch("main")
+                .repoUrl("file:///nonexistent/module-api.git").createdAt(now).updatedAt(now).build()));
+        String yaml = """
+                id: flow
+                version: "1.0"
+                canonical_name: flow@1.0
+                title: Module API flow
+                status: published
+                start_node_id: complete
+                failure_node_id: complete
+                nodes:
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+        context.getBean(WorkflowRepository.class).save(FlowVersion.builder()
+                .id(UUID.randomUUID()).flowId("flow").version("1.0").canonicalName("flow@1.0").title("Module API flow")
+                .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE).codingAgent("codex")
+                .startNodeId("complete").flowYaml(yaml).checksum(ChecksumUtil.sha256(yaml))
+                .savedBy("role_test_admin").savedAt(now).build());
+        return projectId;
     }
 
     @Test

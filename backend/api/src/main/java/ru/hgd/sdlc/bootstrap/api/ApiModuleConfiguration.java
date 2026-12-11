@@ -19,11 +19,14 @@ import ru.hgd.sdlc.application.system.AppVersionService;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiExternalGateCallbackConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiRunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunWorkspaceConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiWorkerModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
+import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 
 @Configuration(proxyBeanMethods = false)
@@ -37,7 +40,8 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiExternalGateCallbackConfiguration.class,
         ApiServerStateConfiguration.class,
         WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
-        OwnedRunAdmissionConfiguration.class, RunWorkerApplicationService.class, RuntimeStartupAdmission.class,
+        OwnedRunAdmissionConfiguration.class, RunWorkerApplicationService.class,
+        ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

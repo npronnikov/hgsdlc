@@ -13,19 +13,20 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 public class RunCreationFacade {
-    private final RunCreator creator;
+    private final Optional<RunCreator> legacyCreator;
     private final RunCreationMapper mapper;
     private final RunWakeUseCase runWorkers;
     private final RunCreationUseCase ownedCreation;
     private final AuthorizationService authorization;
 
-    public RunCreationFacade(RunCreator creator, RunCreationMapper mapper, RunWakeUseCase runWorkers,
+    public RunCreationFacade(Optional<RunCreator> legacyCreator, RunCreationMapper mapper, RunWakeUseCase runWorkers,
             RunCreationUseCase ownedCreation, AuthorizationService authorization) {
-        this.creator = creator;
+        this.legacyCreator = legacyCreator;
         this.mapper = mapper;
         this.runWorkers = runWorkers;
         this.ownedCreation = ownedCreation;
@@ -63,6 +64,7 @@ public class RunCreationFacade {
             return ownedCreation.createWithReceipt(receipt, projectId, actor, requireAccess,
                     prepareCommand, mapper::toRunCreateResponse);
         }
+        var creator = legacyCreator.orElseThrow(() -> new IllegalStateException("Local Run creation is not configured"));
         RunEntity run = creator.createRun(prepareCommand.get(), actor);
         RunCreateResponse created = mapper.toRunCreateResponse(run);
         runWorkers.wakeAfterCommit(run.getId());
