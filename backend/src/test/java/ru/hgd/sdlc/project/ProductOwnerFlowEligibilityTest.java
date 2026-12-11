@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.project.service.ProductOwnerFlowEligibility;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -24,13 +24,13 @@ import static org.mockito.Mockito.when;
 
 class ProductOwnerFlowEligibilityTest {
     private final WorkflowRepository workflows = mock(WorkflowRepository.class);
-    private final CatalogContentResolver content = mock(CatalogContentResolver.class);
+    private final LegacyRunPreparation content = mock(LegacyRunPreparation.class);
     private final FlowYamlParser parser = mock(FlowYamlParser.class);
     private final SettingsService settings = mock(SettingsService.class);
     private final AiInstructionEnvVarScanner scanner = mock(AiInstructionEnvVarScanner.class);
     private final FlowModel model = mock(FlowModel.class);
     private final ProductOwnerFlowEligibility eligibility = new ProductOwnerFlowEligibility(
-            workflows, content, parser, settings, scanner);
+            workflows, Optional.of(content), parser, settings, scanner);
 
     @BeforeEach
     void setUp() {

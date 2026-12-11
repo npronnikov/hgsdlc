@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -25,10 +24,13 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/projects/{projectId}/launch-profiles")
-@RequiredArgsConstructor
 public class ProjectLaunchProfileController {
 
     private final ProjectLaunchProfileService service;
+
+    public ProjectLaunchProfileController(ProjectLaunchProfileService service) {
+        this.service = service;
+    }
 
     public record UpsertRequest(
             String name,

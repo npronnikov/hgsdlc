@@ -4,7 +4,8 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.StoredCatalogContent;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -12,18 +13,20 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.util.Optional;
+
 @Service
 public class ProductOwnerFlowEligibility {
     private final WorkflowRepository workflows;
-    private final CatalogContentResolver contentResolver;
+    private final Optional<LegacyRunPreparation> legacy;
     private final FlowYamlParser parser;
     private final SettingsService settings;
     private final AiInstructionEnvVarScanner envScanner;
 
-    public ProductOwnerFlowEligibility(WorkflowRepository workflows, CatalogContentResolver contentResolver,
+    public ProductOwnerFlowEligibility(WorkflowRepository workflows, Optional<LegacyRunPreparation> legacy,
             FlowYamlParser parser, SettingsService settings, AiInstructionEnvVarScanner envScanner) {
         this.workflows = workflows;
-        this.contentResolver = contentResolver;
+        this.legacy = legacy;
         this.parser = parser;
         this.settings = settings;
         this.envScanner = envScanner;
@@ -42,7 +45,9 @@ public class ProductOwnerFlowEligibility {
         if (!TextUtil.normalize(flow.getCodingAgent()).equals(currentAgent)) {
             throw new ValidationException("Flow coding agent is incompatible with current runtime: " + canonicalName);
         }
-        FlowModel model = parser.parse(contentResolver.resolveFlowYaml(flow));
+        String yaml = legacy.map(preparation -> preparation.resolveFlowYaml(flow))
+                .orElseGet(() -> StoredCatalogContent.resolveFlowYaml(flow));
+        FlowModel model = parser.parse(yaml);
         if (model.isMultirepositoryEnabled()) {
             throw new ValidationException("Multirepository flow cannot be launched by product owner: " + canonicalName);
         }

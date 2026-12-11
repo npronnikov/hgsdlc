@@ -117,6 +117,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         RoutedRunFailureSnapshotAvailability.class, RoutedRunContinuation.class,
         ApiFlowAuthoringConfiguration.class, FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,
         ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,
+        ApiLaunchProfileConfiguration.class,
         ProjectCommitSettingsService.class, ProjectRulesTemplateService.class, ProjectPublicationTemplateService.class,
         ProjectPublicationTemplatesRepositoryImpl.class, InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
         CodingAgentModelsController.class, AgentWorkspaceSettings.class, AgentTemplateLoader.class, SettingsNormalizer.class,

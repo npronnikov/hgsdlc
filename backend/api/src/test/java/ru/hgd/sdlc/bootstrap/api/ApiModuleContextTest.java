@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
@@ -93,7 +94,11 @@ class ApiModuleContextTest {
                 "--auth.seed-users[1].username=role_test_member",
                 "--auth.seed-users[1].display-name=Role test member",
                 "--auth.seed-users[1].password=role-test-password",
-                "--auth.seed-users[1].team-role=TEAM_MEMBER");
+                "--auth.seed-users[1].team-role=TEAM_MEMBER",
+                "--auth.seed-users[2].username=role_test_po",
+                "--auth.seed-users[2].display-name=Role test product owner",
+                "--auth.seed-users[2].password=role-test-password",
+                "--auth.seed-users[2].team-role=PRODUCT_OWNER");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
@@ -177,6 +182,7 @@ class ApiModuleContextTest {
             assertThat(mapper.readTree(purgePreview.getBody()).at("/data/candidate_run_count").asInt(-1)).isZero();
 
             UUID projectId = createLaunchInputs(context);
+            assertLaunchProfiles(http, mapper, base, headers, projectId);
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
             assertMcpSettings(http, mapper, base, headers, projectId);
             var overview = http.exchange(base + "/api/overview", HttpMethod.GET, new HttpEntity<>(headers), String.class);
@@ -772,6 +778,62 @@ class ApiModuleContextTest {
         }
     }
 
+    private static void assertLaunchProfiles(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin, UUID projectId) throws Exception {
+        String path = base + "/api/projects/" + projectId + "/launch-profiles";
+        var owner = new HttpHeaders();
+        owner.setContentType(MediaType.APPLICATION_JSON);
+        var login = http.postForEntity(base + "/api/auth/login", new HttpEntity<>("""
+                {"username":"role_test_po","password":"role-test-password"}
+                """, owner), String.class);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        owner.setBearerAuth(mapper.readTree(login.getBody()).at("/data/token").asText());
+
+        String profile = """
+                {"name":"Product fixture","flow_canonical_name":"flow@1.0","publish_mode":"local",
+                 "gate_mode":"require_all_gates","external_gate_bindings":{}}
+                """;
+        var roleDenied = http.exchange(path, HttpMethod.PUT, new HttpEntity<>(profile, owner), String.class);
+        assertThat(roleDenied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        var saved = http.exchange(path, HttpMethod.PUT, new HttpEntity<>(profile, admin), String.class);
+        assertThat(saved.getStatusCode()).as("Profile save %s", saved.getBody()).isEqualTo(HttpStatus.OK);
+        var data = mapper.readTree(saved.getBody()).path("data");
+        String id = data.path("id").asText();
+        long version = data.path("resource_version").asLong();
+        String selected = path + "/" + id;
+        var privateProfile = http.exchange(selected, HttpMethod.GET, new HttpEntity<>(owner), String.class);
+        assertThat(privateProfile.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        var search = http.exchange(base + "/api/launch-profiles/search?q=product", HttpMethod.GET,
+                new HttpEntity<>(admin), String.class);
+        assertThat(search.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(search.getBody()).at("/data/0/id").asText()).isEqualTo(id);
+
+        var shared = http.exchange(selected + "/product-owner-access", HttpMethod.PUT, new HttpEntity<>("""
+                {"shared_with_product_owner":true,"product_owner_repository_alias":"main","expected_resource_version":%d}
+                """.formatted(version), admin), String.class);
+        assertThat(shared.getStatusCode()).as("Profile sharing %s", shared.getBody()).isEqualTo(HttpStatus.OK);
+        var sharedProfile = mapper.readTree(shared.getBody()).path("data");
+        assertThat(sharedProfile.path("product_owner_repository_alias").asText()).isEqualTo("main");
+        var listed = http.exchange(base + "/api/launch-profiles", HttpMethod.GET, new HttpEntity<>(owner), String.class);
+        assertThat(listed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(listed.getBody()).at("/data/0/id").asText()).isEqualTo(id);
+        var flows = http.exchange(base + "/api/product-pipeline/flows", HttpMethod.GET, new HttpEntity<>(owner), String.class);
+        assertThat(flows.getStatusCode()).as("Product Pipeline flows %s", flows.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(flows.getBody()).at("/data/0/canonical_name").asText()).isEqualTo("flow@1.0");
+
+        owner.set("Idempotency-Key", UUID.randomUUID().toString());
+        var launch = http.postForEntity(selected + "/runs", new HttpEntity<>("""
+                {"feature_request":"Launch the shared profile","expected_resource_version":%d}
+                """.formatted(sharedProfile.path("resource_version").asLong()), owner), String.class);
+        assertThat(launch.getStatusCode()).as("Product-owner profile launch %s", launch.getBody())
+                .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(mapper.readTree(launch.getBody()).at("/error/code").asText()).isEqualTo("run_worker_unavailable");
+        var deleted = http.exchange(selected, HttpMethod.DELETE, new HttpEntity<>(admin), String.class);
+        assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(http.exchange(selected, HttpMethod.GET, new HttpEntity<>(admin), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
     private static void assertSettingsCatalogAndApiKeys(TestRestTemplate http, ObjectMapper mapper, String base,
             HttpHeaders admin, UUID projectId) throws Exception {
         var unsupported = http.exchange(base + "/api/settings/coding-agent/models?coding_agent=unknown-agent",
@@ -907,7 +969,8 @@ class ApiModuleContextTest {
                 """;
         context.getBean(WorkflowRepository.class).save(FlowVersion.builder()
                 .id(UUID.randomUUID()).flowId("flow").version("1.0").canonicalName("flow@1.0").title("Module API flow")
-                .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE).codingAgent("codex")
+                .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent(context.getBean(SettingsService.class).getRuntimeCodingAgent())
                 .startNodeId("complete").flowYaml(yaml).checksum(ChecksumUtil.sha256(yaml))
                 .savedBy("role_test_admin").savedAt(now).build());
         return projectId;

@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,10 +23,14 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/projects/{projectId}/launch-profiles/{profileId}/runs")
-@RequiredArgsConstructor
 public class ProductOwnerProfileRunController {
     private final ProjectLaunchProfileService launchProfiles;
     private final RunCreationFacade runCreationFacade;
+
+    public ProductOwnerProfileRunController(ProjectLaunchProfileService launchProfiles, RunCreationFacade runCreationFacade) {
+        this.launchProfiles = launchProfiles;
+        this.runCreationFacade = runCreationFacade;
+    }
 
     public record Request(@JsonProperty("feature_request") String featureRequest,
             @JsonProperty("expected_resource_version") Long expectedResourceVersion) {

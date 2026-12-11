@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,10 +19,13 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/launch-profiles")
-@RequiredArgsConstructor
 public class LaunchProfileSearchController {
 
     private final ProjectLaunchProfileService service;
+
+    public LaunchProfileSearchController(ProjectLaunchProfileService service) {
+        this.service = service;
+    }
 
     @GetMapping
     public List<Map<String, Object>> list(@AuthenticationPrincipal User actor) {
