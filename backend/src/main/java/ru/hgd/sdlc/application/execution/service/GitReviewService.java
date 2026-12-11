@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -525,7 +526,7 @@ public class GitReviewService {
         ProjectWorkspacePathResolution resolution;
         try {
             resolution = projectWorkspacePathResolver.resolveProjectPath(run, path);
-        } catch (RunStepService.NodeFailureException ex) {
+        } catch (NodeFailureException ex) {
             throw new ValidationException(ex.getMessage());
         }
         RunRepositoryWorkspace repository = runRepositoryWorkspaceService.repositoriesForRun(run).stream()

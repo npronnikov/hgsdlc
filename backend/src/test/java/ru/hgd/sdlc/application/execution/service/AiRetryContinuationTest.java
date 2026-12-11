@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -219,8 +220,8 @@ class AiRetryContinuationTest {
         failValidationTimes(Integer.MAX_VALUE,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
@@ -237,8 +238,8 @@ class AiRetryContinuationTest {
         failValidationTimes(Integer.MAX_VALUE,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
@@ -257,8 +258,8 @@ class AiRetryContinuationTest {
         failValidationTimes(Integer.MAX_VALUE,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
@@ -301,8 +302,8 @@ class AiRetryContinuationTest {
                     AiRetryContinuationPrompts.SESSION_LOOKUP.equals(request.sessionLookup()) ? needsInput : "done");
         });
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         // исходная ошибка попытки сохраняется: по ней работают retry_policy и повтор ноды
@@ -353,8 +354,8 @@ class AiRetryContinuationTest {
     void validationFailureWithoutMissingProducedOutputsIsNotContinued() throws Exception {
         failValidationTimes(Integer.MAX_VALUE);
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
@@ -382,7 +383,7 @@ class AiRetryContinuationTest {
         AtomicInteger summaries = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
             if (summaries.incrementAndGet() == 1) {
-                throw new RunStepService.NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED",
+                throw new NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED",
                         "Step summary validation failed for node draft: $.actions: is missing but it is required", true);
             }
             return null;
@@ -436,8 +437,8 @@ class AiRetryContinuationTest {
         Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
                 .thenReturn(new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED));
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         // the agent keeps answering with the same undeclared route: the attempt fails with the original code
@@ -502,8 +503,8 @@ class AiRetryContinuationTest {
             throw new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out");
         });
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("ACP_TIMEOUT", failure.getErrorCode());
@@ -516,8 +517,8 @@ class AiRetryContinuationTest {
         Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
                 .thenThrow(new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out"));
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("ACP_TIMEOUT", failure.getErrorCode());
@@ -529,7 +530,7 @@ class AiRetryContinuationTest {
         AtomicInteger summaries = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
             if (summaries.incrementAndGet() == 1) {
-                throw new RunStepService.NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED", "$.actions: is missing", true);
+                throw new NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED", "$.actions: is missing", true);
             }
             return null;
         }).when(nodeExecutionSupportService).validateStepSummaryOrThrow(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyInt());
@@ -541,8 +542,8 @@ class AiRetryContinuationTest {
             throw new AcpRuntimeException("ACP_REQUEST_FAILED", "502 Decode server error");
         });
 
-        RunStepService.NodeFailureException failure = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException failure = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(stepService, run, node, execution));
 
         Assertions.assertEquals("NODE_SUMMARY_VALIDATION_FAILED", failure.getErrorCode());
@@ -580,7 +581,7 @@ class AiRetryContinuationTest {
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> sink = invocation.getArgument(7);
             sink.addAll(List.of(missing));
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "NODE_VALIDATION_FAILED",
                     missing.length == 0
                             ? "Required expected_mutation not detected: src/"

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
@@ -279,7 +280,7 @@ public class AiNodeExecutionService {
                 if (repair != null) {
                     return failOwnedRepair(steps, context, repair, error);
                 }
-                return steps.finishOwnedFailure(work, new RunStepService.NodeFailureException(error.getErrorCode(),
+                return steps.finishOwnedFailure(work, new NodeFailureException(error.getErrorCode(),
                         error.getMessage(), false, error.getDetails()));
             } catch (RuntimeException failure) {
                 if (repair != null) {
@@ -314,7 +315,7 @@ public class AiNodeExecutionService {
                     auditOwnedRepairSucceeded(context, repair);
                 }
                 return applied;
-            } catch (RunStepService.NodeFailureException ex) {
+            } catch (NodeFailureException ex) {
                 if (repair != null && "AI_CLARIFICATION_INVALID".equals(ex.getErrorCode())) {
                     return failOwnedRepair(steps, context, repair, ex);
                 }
@@ -335,7 +336,7 @@ public class AiNodeExecutionService {
 
     private Optional<OwnedRetry> planOwnedRepair(RunStepService steps, OwnedTurnContext context,
             AttemptState baseline, OwnedAcpAttemptStart.StartedTurn completed, NodeExecutionEntity execution,
-            TurnPreparation result, RunStepService.NodeFailureException failure, List<Map<String, Object>> unsatisfied,
+            TurnPreparation result, NodeFailureException failure, List<Map<String, Object>> unsatisfied,
             int repairs) {
         var work = completed.work();
         if (!completed.prepared().canFollowup()) {
@@ -377,7 +378,7 @@ public class AiNodeExecutionService {
                 repair.originalFailure(), failure);
         if (failure instanceof AcpRuntimeException acpFailure
                 && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())) {
-            return steps.finishOwnedFailure(repair.work(), new RunStepService.NodeFailureException(
+            return steps.finishOwnedFailure(repair.work(), new NodeFailureException(
                     acpFailure.getErrorCode(), acpFailure.getMessage(), false, acpFailure.getDetails()));
         }
         return steps.finishOwnedFailure(repair.work(), repair.originalFailure());
@@ -393,7 +394,7 @@ public class AiNodeExecutionService {
     private record OwnedRetry(OwnedTurnContext context, Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke,
                               OwnedRepair repair) {}
 
-    private record OwnedRepair(RunWork work, int number, RunStepService.NodeFailureException originalFailure,
+    private record OwnedRepair(RunWork work, int number, NodeFailureException originalFailure,
                                TurnPreparation previousSummary) {}
 
     private boolean completeOwnedTurn(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
@@ -475,7 +476,7 @@ public class AiNodeExecutionService {
     private AcpRuntimePort.TurnContinuation ownedContinuation(int turnNo, String reply, AttemptState baseline) {
         long remaining = Duration.ofSeconds(settingsService.getAiTimeoutSeconds()).toNanos() - baseline.activeNanos();
         if (remaining <= 0) {
-            throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
+            throw new NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
         }
         return new AcpRuntimePort.TurnContinuation(turnNo, System.nanoTime() + remaining, reply, ignored -> {});
     }
@@ -514,7 +515,7 @@ public class AiNodeExecutionService {
                     clarificationAvailable,
                     owned));
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
-            throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
+            throw new NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
         return new InitialTurn(flowModel, strategy.codingAgent(), runWorkspaceRoot, agentInvocationContext,
                 resolvedContext, agentSessionSelection, mcpConfig, attemptArtifactPolicy, clarificationAvailable);
@@ -630,7 +631,7 @@ public class AiNodeExecutionService {
         int continuations = 0;
         // Ошибка, которую агенту предложено устранить продолжением; если продолжение не помогло
         // или само упало, попытка падает именно ею — по ней работают retry_policy и повтор ноды
-        RunStepService.NodeFailureException pendingFailure = null;
+        NodeFailureException pendingFailure = null;
         JsonNode previousFileSummary = null;
         String previousStepSummaryJson = null;
 
@@ -654,7 +655,7 @@ public class AiNodeExecutionService {
                     auditContinuationFailed(run, execution, node, currentTurnNo, continuations, pendingFailure, ex);
                     throw pendingFailure;
                 }
-                if (!(ex instanceof RunStepService.NodeFailureException failure)) {
+                if (!(ex instanceof NodeFailureException failure)) {
                     throw ex;
                 }
                 // Сам turn упал (таймаут, неподтверждённое завершение): продолжаем ту же сессию
@@ -705,7 +706,7 @@ public class AiNodeExecutionService {
                         return false;
                     }
                     if (summary.path("clarification").has("form")) {
-                        RunStepService.NodeFailureException disabled =
+                        NodeFailureException disabled =
                                 clarificationFailure("Clarification is disabled for this node");
                         if (pendingFailure != null) {
                             auditContinuationFailed(run, execution, node, currentTurnNo, continuations,
@@ -720,7 +721,7 @@ public class AiNodeExecutionService {
                         run, node, execution, currentBaseline.mutations(), currentBaseline.globProduced(),
                         currentBaseline.explicitProduced(), currentBaseline.policy(), unsatisfied);
                 resolvedHandler = resolveRoute(run, node, execution, stepSummaryJson);
-            } catch (RunStepService.NodeFailureException ex) {
+            } catch (NodeFailureException ex) {
                 continuation = planContinuation(run, node, execution, agentSessionSelection.sessionMode(), ex,
                         agentResult.sessionId(), currentTurnNo, continuations, unsatisfied);
                 if (continuation == null) {
@@ -776,7 +777,7 @@ public class AiNodeExecutionService {
     }
 
     private record Continuation(
-            RunStepService.NodeFailureException failure,
+            NodeFailureException failure,
             AgentSessionSelection selection,
             String reply
     ) {
@@ -792,7 +793,7 @@ public class AiNodeExecutionService {
             NodeModel node,
             NodeExecutionEntity execution,
             AiSessionMode sessionMode,
-            RunStepService.NodeFailureException failure,
+            NodeFailureException failure,
             String sessionId,
             int turnNo,
             int continuations,
@@ -838,7 +839,7 @@ public class AiNodeExecutionService {
                 reply);
     }
     private String routePrompt(RunEntity run, NodeModel node, NodeExecutionEntity execution,
-                               RunStepService.NodeFailureException failure) {
+                               NodeFailureException failure) {
         String summaryPath = nodeExecutionSupportService.resolveStepSummaryPath(run, execution).toString();
         List<String> availableRoutes = new ArrayList<>(node.getHandlers() == null ? List.<String>of() : node.getHandlers().keySet());
         if (failure.getDetails() != null && failure.getDetails().get("requested_route") instanceof String requested) {
@@ -849,7 +850,7 @@ public class AiNodeExecutionService {
 
     private void auditContinuationFailed(
             RunEntity run, NodeExecutionEntity execution, NodeModel node, int turnNo, int continuations,
-            RunStepService.NodeFailureException pendingFailure, RuntimeException cause) {
+            NodeFailureException pendingFailure, RuntimeException cause) {
         // Продолжающий turn не удался (агент, сессия, таймаут): попытка падает исходной ошибкой
         log.warn("AI retry continuation failed for node {} turn {}", node.getId(), turnNo, cause);
         auditTxService.appendAudit(
@@ -894,7 +895,7 @@ public class AiNodeExecutionService {
             if (clarificationAvailable) {
                 long remaining = Duration.ofSeconds(timeoutSeconds).toNanos() - baseline.activeNanos();
                 if (remaining <= 0) {
-                    throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has exhausted its active timeout", false);
+                    throw new NodeFailureException("ACP_TIMEOUT", "The AI attempt has exhausted its active timeout", false);
                 }
                 deadlineNanos = startedNanos + remaining;
             }
@@ -935,7 +936,7 @@ public class AiNodeExecutionService {
             // На continuation-ходе нет пользовательского ввода, который стоило бы терять:
             // нехватка слота обрабатывается как на первом ходе — рун уходит в очередь
             if (resuming && !continuing) {
-                throw new RunStepService.NodeFailureException("ACP_CAPACITY_UNAVAILABLE", ex.getMessage(), false, ex.getDetails());
+                throw new NodeFailureException("ACP_CAPACITY_UNAVAILABLE", ex.getMessage(), false, ex.getDetails());
             }
             throw new CapacityUnavailableException(ex.getMessage(), ex.getDetails());
         } catch (AcpRuntimeException ex) {
@@ -949,7 +950,7 @@ public class AiNodeExecutionService {
             }
             if ("RUN_MODEL_UNAVAILABLE".equals(ex.getErrorCode())) {
                 runModelResolutionService.invalidateModels(codingAgent);
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         ex.getErrorCode(),
                         ex.getMessage(),
                         false,
@@ -957,7 +958,7 @@ public class AiNodeExecutionService {
                 );
             }
             if (ex.getErrorCode().startsWith("ACP_COMPLETION_")) {
-                throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
+                throw new NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
             }
             boolean replyTimeout = resuming && "ACP_TIMEOUT".equals(ex.getErrorCode());
             if (agentSessionSelection.operation() == AcpSessionOperation.LOAD_SESSION && !replyTimeout) {
@@ -976,9 +977,9 @@ public class AiNodeExecutionService {
                                 "reason", ex.getMessage()
                         )
                 );
-                throw new RunStepService.NodeFailureException("AGENT_SESSION_RESUME_FAILED", ex.getMessage(), false, ex.getDetails());
+                throw new NodeFailureException("AGENT_SESSION_RESUME_FAILED", ex.getMessage(), false, ex.getDetails());
             }
-            throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
+            throw new NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         } catch (RuntimeException ex) {
             if (!resuming) {
                 throw ex;
@@ -988,7 +989,7 @@ public class AiNodeExecutionService {
                 persistAttemptState(run, execution, baseline.withActiveNanos(
                         baseline.activeNanos() + (System.nanoTime() - startedNanos)));
             }
-            throw new RunStepService.NodeFailureException("AGENT_INVOCATION_FAILED", "Cannot execute the AI continuation", false);
+            throw new NodeFailureException("AGENT_INVOCATION_FAILED", "Cannot execute the AI continuation", false);
         }
         long activeNanos = baseline.activeNanos() + (System.nanoTime() - startedNanos);
         if (isRunCancelled(run.getId())) {
@@ -1078,7 +1079,7 @@ public class AiNodeExecutionService {
             }
         } else if (RoutingType.DYNAMIC.equals(routingType)) {
             if (route == null) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "TRANSITION_NOT_FOUND",
                         "step-summary route is required for AI dynamic node: " + node.getId(),
                         false,
@@ -1091,7 +1092,7 @@ public class AiNodeExecutionService {
             }
             handlerName = route;
         } else {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "INVALID_ROUTING_TYPE",
                     "Unsupported routing_type for AI node: " + node.getId(),
                     false,
@@ -1110,7 +1111,7 @@ public class AiNodeExecutionService {
                             "available_routes", availableRoutes
                     )
             );
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "TRANSITION_NOT_FOUND",
                     "Requested route not declared in flow: " + handlerName + " on node " + node.getId(),
                     false,
@@ -1151,9 +1152,9 @@ public class AiNodeExecutionService {
         try {
             runWorkspaceBootstrap.materializeAgentSettingsJson(run, projectRoot);
         } catch (ValidationException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+            throw new NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         } catch (RuntimeException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+            throw new NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         }
     }
 
@@ -1172,7 +1173,7 @@ public class AiNodeExecutionService {
                 "completed_count", completedCount, "max_loop_count", maxLoopCount);
         auditTxService.appendAudit(run.getId(), execution.getId(), null, "ai_rework_loop_exhausted",
                 ActorType.SYSTEM, "runtime", details);
-        throw new RunStepService.NodeFailureException("MAX_LOOP_COUNT_EXCEEDED",
+        throw new NodeFailureException("MAX_LOOP_COUNT_EXCEEDED",
                 "Max loop count exceeded for handler " + handlerName + " on node " + node.getId(), false, details);
     }
 
@@ -1194,7 +1195,7 @@ public class AiNodeExecutionService {
             clarificationPaths.prepareTurn(run, execution);
         } catch (ValidationException ex) {
             throw clarificationAvailable ? clarificationFailure(ex.getMessage())
-                    : new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+                    : new NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         }
     }
 
@@ -1203,7 +1204,7 @@ public class AiNodeExecutionService {
             return clarificationPaths.readSummaryIfPresent(run, execution);
         } catch (ValidationException ex) {
             throw clarificationAvailable ? clarificationFailure(ex.getMessage())
-                    : new RunStepService.NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED", ex.getMessage(), false);
+                    : new NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED", ex.getMessage(), false);
         }
     }
 
@@ -1251,8 +1252,8 @@ public class AiNodeExecutionService {
         }
     }
 
-    private RunStepService.NodeFailureException clarificationFailure(String reason) {
-        return new RunStepService.NodeFailureException("AI_CLARIFICATION_INVALID", reason, false);
+    private NodeFailureException clarificationFailure(String reason) {
+        return new NodeFailureException("AI_CLARIFICATION_INVALID", reason, false);
     }
 
     private void captureTurnUsage(
@@ -1292,7 +1293,7 @@ public class AiNodeExecutionService {
         try {
             return mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
         } catch (ValidationException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "MCP_CONFIG_MATERIALIZATION_FAILED",
                     ex.getMessage(),
                     false
@@ -1428,7 +1429,7 @@ public class AiNodeExecutionService {
                     .map(TextUtil::trimToNull)
                     .orElse(null);
             if (previousSessionId == null) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "AGENT_SESSION_RESUME_FAILED",
                         "Requested resume_previous_session, but previous agent session was not found for node: " + node.getId(),
                         false
@@ -1491,7 +1492,7 @@ public class AiNodeExecutionService {
         String flowCodingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
         String runtimeCodingAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
         if (!runtimeCodingAgent.equals(flowCodingAgent)) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "CODING_AGENT_MISMATCH",
                     "Flow coding_agent does not match runtime settings: flow=" + flowCodingAgent + ", runtime="
                             + runtimeCodingAgent,
@@ -1499,7 +1500,7 @@ public class AiNodeExecutionService {
         }
         CodingAgentPort strategy = codingAgentStrategiesByAgentId.get(runtimeCodingAgent);
         if (strategy == null) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "UNSUPPORTED_CODING_AGENT",
                     "Runtime coding_agent is not implemented: " + runtimeCodingAgent,
                     false);
@@ -1517,7 +1518,7 @@ public class AiNodeExecutionService {
             String renderedInstruction = instructionTemplateRenderer.renderInstruction(instruction, model);
             node.setInstruction(renderedInstruction);
         } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     ex.getErrorCode(),
                     ex.getMessage(),
                     false
@@ -1573,7 +1574,7 @@ public class AiNodeExecutionService {
         try {
             return ReworkSessionPolicy.fromApiValue(rawPolicy);
         } catch (IllegalArgumentException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "TRANSITION_NOT_FOUND",
                     "Invalid session_policy for handler " + handlerName + " on node " + nodeId + ": " + rawPolicy,
                     false

@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
 import ru.hgd.sdlc.application.execution.port.out.NodeExecutorPort;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
@@ -47,8 +48,8 @@ class NodeExecutionRouterTest {
     void throwsForUnknownNodeKind() {
         NodeExecutionRouter router = new NodeExecutionRouter(List.of());
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> router.execute(
                         null,
                         RunEntity.builder().id(UUID.randomUUID()).build(),

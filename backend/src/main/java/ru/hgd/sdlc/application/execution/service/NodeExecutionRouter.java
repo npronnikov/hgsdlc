@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.NodeExecutorPort;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -33,7 +34,7 @@ public class NodeExecutionRouter {
     ) {
         NodeExecutorPort executor = executorsByKind.get(nodeKind);
         if (executor == null) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "UNSUPPORTED_NODE_KIND",
                     "Unsupported node kind: " + nodeKind,
                     true

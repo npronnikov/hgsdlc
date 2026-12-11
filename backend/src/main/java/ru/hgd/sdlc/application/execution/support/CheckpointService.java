@@ -2,11 +2,11 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -137,7 +137,7 @@ public class CheckpointService {
         try {
             Files.createDirectories(operationRoot);
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Failed to prepare checkpoint operation directory",
                     false
@@ -165,7 +165,7 @@ public class CheckpointService {
         }
         String sha = parseCommitSha(resolveResult.stdout());
         if (sha == null) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Failed to resolve checkpoint ref SHA",
                     false
@@ -221,7 +221,7 @@ public class CheckpointService {
             ensureGitCommandSuccess("checkpoint write-tree", treeResult);
             String treeSha = parseCommitSha(treeResult.stdout());
             if (treeSha == null) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "CHECKPOINT_CREATION_FAILED",
                         "Failed to resolve checkpoint tree SHA",
                         false
@@ -250,7 +250,7 @@ public class CheckpointService {
             ensureGitCommandSuccess("checkpoint commit-tree", commitResult);
             String commitSha = parseCommitSha(commitResult.stdout());
             if (commitSha == null) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "CHECKPOINT_CREATION_FAILED",
                         "Failed to resolve checkpoint commit SHA",
                         false
@@ -268,7 +268,7 @@ public class CheckpointService {
             ensureGitCommandSuccess("checkpoint update-ref", updateRefResult);
             return commitSha;
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Failed to prepare temporary checkpoint index",
                     false
@@ -352,7 +352,7 @@ public class CheckpointService {
         String localUser = TextUtil.trimToNull(settings.localGitUsername());
         String localEmail = TextUtil.trimToNull(settings.localGitEmail());
         if (localUser == null || localEmail == null) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Runtime local git identity is empty",
                     false
@@ -425,7 +425,7 @@ public class CheckpointService {
                             "error", ex.getMessage()
                     )
             );
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Checkpoint command failed: " + operationName,
                     false
@@ -437,7 +437,7 @@ public class CheckpointService {
         if (result.exitCode() == 0) {
             return;
         }
-        throw new RunStepService.NodeFailureException(
+        throw new NodeFailureException(
                 "CHECKPOINT_CREATION_FAILED",
                 operation + " failed with exit code " + result.exitCode(),
                 false,
@@ -460,8 +460,8 @@ public class CheckpointService {
         return null;
     }
 
-    private RunStepService.NodeFailureException checkpointCreationFailure(String message, ValidationException cause) {
-        RunStepService.NodeFailureException failure = new RunStepService.NodeFailureException(
+    private NodeFailureException checkpointCreationFailure(String message, ValidationException cause) {
+        NodeFailureException failure = new NodeFailureException(
                 "CHECKPOINT_CREATION_FAILED",
                 message,
                 "checkpoint_creation_failed",

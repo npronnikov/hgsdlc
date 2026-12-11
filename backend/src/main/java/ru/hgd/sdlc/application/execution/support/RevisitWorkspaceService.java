@@ -2,11 +2,11 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -742,7 +742,7 @@ public class RevisitWorkspaceService {
         try {
             Files.createDirectories(operationRoot);
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "REVISIT_WORKSPACE_RESET_FAILED",
                     "Failed to prepare revisit operation directory",
                     false
@@ -847,7 +847,7 @@ public class RevisitWorkspaceService {
                     .orElseThrow(() -> new ConflictException("Revisit repository is no longer selected"));
         }
         if (!expectedBranch.equals(branchName)) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "REVISIT_WORKSPACE_RESET_FAILED",
                     "Rollback left work branch context: expected " + expectedBranch + ", actual " + branchName,
                     false,
@@ -929,7 +929,7 @@ public class RevisitWorkspaceService {
         try {
             return gitCommandRunner.runGitCommand(runId, command, workingDirectory, stdoutPath, stderrPath);
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "REVISIT_WORKSPACE_RESET_FAILED",
                     "Revisit workspace reset failed: " + ex.getMessage(),
                     false
@@ -950,7 +950,7 @@ public class RevisitWorkspaceService {
         if (detail == null) {
             detail = TextUtil.truncate(TextUtil.trimToNull(result.stdout()), 500);
         }
-        throw new RunStepService.NodeFailureException(
+        throw new NodeFailureException(
                 "REVISIT_WORKSPACE_RESET_FAILED",
                 operation + " failed for pre-attempt sha " + preAttemptSha
                         + (detail == null ? "" : ": " + detail),

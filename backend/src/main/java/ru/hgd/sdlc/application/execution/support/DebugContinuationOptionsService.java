@@ -4,10 +4,10 @@ import ru.hgd.sdlc.domain.execution.RunStartFailure;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -95,7 +95,7 @@ public class DebugContinuationOptionsService {
         } catch (ConflictException ex) {
             return ex.getMessage() != null && ex.getMessage().startsWith("WORKSPACE_MISSING")
                     ? "WORKSPACE_MISSING" : "CHECKPOINT_INVALID";
-        } catch (RunStepService.NodeFailureException ex) {
+        } catch (NodeFailureException ex) {
             return "CHECKPOINT_INVALID";
         } catch (ValidationException ex) {
             return "CHECKPOINT_INVALID";

@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -24,7 +25,6 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -69,7 +69,7 @@ class GatePayloadBuilderTest {
                 new DefaultWorkspaceAdapter(), run);
         NodeModel node = NodeModel.builder().id("gate").type("human_approval").inputArtifact("report").build();
 
-        RunStepService.NodeFailureException error = Assertions.assertThrows(RunStepService.NodeFailureException.class,
+        NodeFailureException error = Assertions.assertThrows(NodeFailureException.class,
                 () -> builder.buildGatePayload(run, node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
         Assertions.assertEquals("MISSING_EXECUTION_CONTEXT", error.getErrorCode());
     }
@@ -85,7 +85,7 @@ class GatePayloadBuilderTest {
                         .nodeId("producer").scope("project").path("report.md").required(true).build()))
                 .build();
 
-        RunStepService.NodeFailureException error = Assertions.assertThrows(RunStepService.NodeFailureException.class,
+        NodeFailureException error = Assertions.assertThrows(NodeFailureException.class,
                 () -> builder.buildGatePayload(run, node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
         Assertions.assertEquals("MISSING_EXECUTION_CONTEXT", error.getErrorCode());
     }

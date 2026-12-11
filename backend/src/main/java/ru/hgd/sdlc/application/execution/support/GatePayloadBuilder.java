@@ -4,13 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -153,7 +153,7 @@ public class GatePayloadBuilder {
             if (run.usesPerAttemptCheckpoints() && (inputArtifact == null
                     || !workspacePort.exists(Path.of(inputArtifact.getPath()))
                     || workspacePort.isDirectory(Path.of(inputArtifact.getPath())))) {
-                throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
                         "Active gate input artifact is missing: " + inputArtifactKey, false);
             }
             if (inputArtifact != null) {
@@ -267,7 +267,7 @@ public class GatePayloadBuilder {
             Path path = artifactPathResolver.resolveArtifactRefPath(run, entry.getNodeId(), entry.getScope(), fileName);
             if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {
                 if (run.usesPerAttemptCheckpoints() && Boolean.TRUE.equals(entry.getRequired())) {
-                    throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                    throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
                             "Required gate artifact_ref is missing: " + fileName, false);
                 }
                 continue;

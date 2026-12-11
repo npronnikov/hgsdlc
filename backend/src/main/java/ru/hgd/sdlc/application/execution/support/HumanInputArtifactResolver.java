@@ -7,8 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -101,7 +101,7 @@ public class HumanInputArtifactResolver {
             Path sourcePath = artifactPathResolver.resolveArtifactRefPath(run, sourceNodeId, scope, artifactPath);
             if (sourcePath == null || !workspacePort.exists(sourcePath) || workspacePort.isDirectory(sourcePath)) {
                 if (run.usesPerAttemptCheckpoints() && Boolean.TRUE.equals(entry.getRequired())) {
-                    throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                    throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
                             "Required human_input artifact_ref is missing: " + artifactPath, false);
                 }
                 continue;
@@ -113,7 +113,7 @@ public class HumanInputArtifactResolver {
                             artifactPathResolver.artifactKeyForPath(artifactPath))).orElse(null);
             if (run.usesPerAttemptCheckpoints() && sourceVersion == null) {
                 if (Boolean.TRUE.equals(entry.getRequired())) {
-                    throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                    throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
                             "Required human_input artifact version is missing: " + artifactPath, false);
                 }
                 continue;

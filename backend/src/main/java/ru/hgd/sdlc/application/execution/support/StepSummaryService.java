@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -14,6 +13,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -69,7 +69,7 @@ public class StepSummaryService {
             JsonNode root = objectMapper.readTree(stepSummaryJson);
             jsonSchemaValidator.validate(root, schemaPath);
         } catch (ValidationException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "NODE_SUMMARY_VALIDATION_FAILED",
                     "Step summary validation failed for node " + nodeId + ": " + ex.getMessage(),
                     false,
@@ -82,7 +82,7 @@ public class StepSummaryService {
                     )
             );
         } catch (Exception ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "NODE_SUMMARY_VALIDATION_FAILED",
                     "Step summary is not a valid JSON object for node " + nodeId,
                     false,

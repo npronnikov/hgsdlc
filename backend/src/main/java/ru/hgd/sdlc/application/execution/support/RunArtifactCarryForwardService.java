@@ -4,8 +4,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -63,7 +63,7 @@ public class RunArtifactCarryForwardService {
                                 && candidate.getStatus() == NodeExecutionStatus.SUCCEEDED)
                 : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
                         run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED))
-                .orElseThrow(() -> new RunStepService.NodeFailureException(
+                .orElseThrow(() -> new NodeFailureException(
                         "REWORK_BASELINE_MISSING",
                         "Previous successful attempt not found for keep rework: " + node.getId(),
                         false
@@ -97,14 +97,14 @@ public class RunArtifactCarryForwardService {
         try {
             matches = workspacePort.glob(previousBase, requirement.getPath());
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "REWORK_BASELINE_COPY_FAILED",
                     "Failed to evaluate run artifact baseline glob: " + requirement.getPath(),
                     false
             );
         }
         if (Boolean.TRUE.equals(requirement.getRequired()) && matches.isEmpty()) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "REWORK_BASELINE_MISSING",
                     "Required run-scoped produced artifact baseline missing for keep rework: " + requirement.getPath(),
                     false
@@ -134,7 +134,7 @@ public class RunArtifactCarryForwardService {
         );
         if (!workspacePort.exists(previousPath)) {
             if (Boolean.TRUE.equals(requirement.getRequired())) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "REWORK_BASELINE_MISSING",
                         "Required run-scoped produced artifact baseline missing for keep rework: " + requirement.getPath(),
                         false
@@ -158,7 +158,7 @@ public class RunArtifactCarryForwardService {
             }
             workspacePort.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "REWORK_BASELINE_COPY_FAILED",
                     "Failed to copy run-scoped produced artifact baseline: " + source,
                     false

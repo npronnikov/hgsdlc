@@ -2,10 +2,10 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
@@ -169,7 +169,7 @@ public class GateSubmissionValidator {
             if (workspacePort.exists(real) && !workspacePort.isDirectory(real)) {
                 return real;
             }
-        } catch (RunStepService.NodeFailureException ignored) {
+        } catch (NodeFailureException ignored) {
             // Run-scoped human_input artifacts may be bare paths even in multi-repo runs.
             // A failed project probe just means there is no unambiguous project file to edit.
         }

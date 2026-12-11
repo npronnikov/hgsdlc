@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
@@ -288,12 +289,12 @@ public class RunStepService {
             nodeExecutionTxService.markNodeExecutionFailed(
                     run.getId(),
                     execution.getId(),
-                    checkpointFailure.errorCode,
+                    checkpointFailure.getErrorCode(),
                     checkpointFailure.getMessage(),
-                    checkpointFailure.auditEventType,
+                    checkpointFailure.getAuditEventType(),
                     checkpointFailure.getDetails()
             );
-            failRun(run, checkpointFailure.errorCode, checkpointFailure.getMessage());
+            failRun(run, checkpointFailure.getErrorCode(), checkpointFailure.getMessage());
             return false;
         } catch (CapacityUnavailableException ex) {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "capacity_requeue");
@@ -308,31 +309,31 @@ public class RunStepService {
             RunEntity run, FlowModel flowModel, NodeModel node, NodeExecutionEntity execution,
             String nodeKind, NodeFailureException ex
     ) {
-        nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
-                ex.auditEventType, ex.getDetails());
+        nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.getErrorCode(), ex.getMessage(),
+                ex.getAuditEventType(), ex.getDetails());
         if (isRunCancelled(run.getId())) {
             return false;
         }
-        if ("ACP_COMPLETION_STOP_UNCONFIRMED".equals(ex.errorCode)) {
+        if ("ACP_COMPLETION_STOP_UNCONFIRMED".equals(ex.getErrorCode())) {
             // Do not retry, restore a checkpoint or enter another node while children may still write.
-            runStateTxService.failRun(run.getId(), ex.errorCode, ex.getMessage());
+            runStateTxService.failRun(run.getId(), ex.getErrorCode(), ex.getMessage());
             return false;
         }
         if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)
                 || NodeKind.EXTERNAL_GATE.equals(nodeKind)) {
             try {
-                if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+                if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.getErrorCode())) {
                     return true;
                 }
                 boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
                 if (!transitioned) {
-                    failRun(run, ex.errorCode, ex.getMessage());
+                    failRun(run, ex.getErrorCode(), ex.getMessage());
                     return false;
                 }
                 return true;
             } catch (NodeFailureException retryEx) {
                 log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
-                failRun(run, retryEx.errorCode, retryEx.getMessage());
+                failRun(run, retryEx.getErrorCode(), retryEx.getMessage());
                 return false;
             } catch (RuntimeException retryEx) {
                 log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
@@ -340,7 +341,7 @@ public class RunStepService {
                 return false;
             }
         }
-        failRun(run, ex.errorCode, ex.getMessage());
+        failRun(run, ex.getErrorCode(), ex.getMessage());
         return false;
     }
 
@@ -858,42 +859,5 @@ public class RunStepService {
     private record RetryPolicy(
             int attempts,
             Set<String> onErrors) {
-    }
-
-    public static class NodeFailureException extends RuntimeException {
-        private final String errorCode;
-        private final String auditEventType;
-        private final Map<String, Object> details;
-
-        public NodeFailureException(String errorCode, String message, boolean validationFailure) {
-            this(errorCode, message, validationFailure, Map.of());
-        }
-
-        public NodeFailureException(String errorCode, String message, boolean validationFailure,
-                                    Map<String, Object> details) {
-            this(errorCode, message,
-                    validationFailure ? AuditEvent.NODE_VALIDATION_FAILED : AuditEvent.NODE_EXECUTION_FAILED,
-                    details);
-        }
-
-        public NodeFailureException(String errorCode, String message, String auditEventType,
-                                    Map<String, Object> details) {
-            super(message);
-            this.errorCode = errorCode;
-            this.auditEventType = auditEventType;
-            this.details = details == null ? Map.of() : details;
-        }
-
-        public String getErrorCode() {
-            return errorCode;
-        }
-
-        public String getAuditEventType() {
-            return auditEventType;
-        }
-
-        public Map<String, Object> getDetails() {
-            return details;
-        }
     }
 }

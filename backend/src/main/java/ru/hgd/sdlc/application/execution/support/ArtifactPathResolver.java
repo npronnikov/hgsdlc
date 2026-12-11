@@ -4,9 +4,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
@@ -119,7 +119,7 @@ public class ArtifactPathResolver {
         Path nodeDir = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
         Path resolved = nodeDir.resolve(fileName).normalize();
         if (!resolved.startsWith(nodeDir)) {
-            throw new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes node dir: " + fileName, false);
+            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes node dir: " + fileName, false);
         }
         return resolved;
     }
@@ -154,7 +154,7 @@ public class ArtifactPathResolver {
             return resolved;
         }
         if (sourceNodeId == null || sourceNodeId.isBlank()) {
-            throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+            throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
                     "node_id is required for run-scoped artifact_ref", false);
         }
         NodeExecutionEntity sourceExecution = (run.usesPerAttemptCheckpoints()
@@ -188,7 +188,7 @@ public class ArtifactPathResolver {
                     .filter(path -> workspacePort.exists(path) && !workspacePort.isDirectory(path))
                     .distinct().sorted(Comparator.comparing(Path::toString)).toList();
             if (matches.size() > 1) {
-                throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
                         "artifact_ref glob is ambiguous: " + fileName + " (matches: " + matches.size() + ")", false);
             }
             return matches.isEmpty() ? null : matches.getFirst();
@@ -205,7 +205,7 @@ public class ArtifactPathResolver {
             return null;
         }
         if (matches.size() > 1) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "MISSING_EXECUTION_CONTEXT",
                     "artifact_ref glob is ambiguous: " + pattern + " (matches: " + matches.size() + ")",
                     false);
@@ -220,7 +220,7 @@ public class ArtifactPathResolver {
             return null;
         }
         if (matches.size() > 1) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "MISSING_EXECUTION_CONTEXT",
                     "artifact_ref glob matched multiple DB records for node " + nodeId
                             + ": " + relativeGlobPattern + " (matches: " + matches.size() + ")",
@@ -260,7 +260,7 @@ public class ArtifactPathResolver {
                     .sorted((left, right) -> left.toString().compareTo(right.toString()))
                     .toList();
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "MISSING_EXECUTION_CONTEXT",
                     "Failed to resolve artifact_ref glob: " + pattern,
                     false);

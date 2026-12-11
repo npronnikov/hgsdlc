@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
@@ -348,7 +349,7 @@ class RunStepServiceTest {
         )).thenReturn(current);
         Mockito.when(nodeExecutionRouter.execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
-        )).thenThrow(new RunStepService.NodeFailureException(
+        )).thenThrow(new NodeFailureException(
                 "AGENT_EXECUTION_FAILED",
                 "agent failed",
                 false
@@ -398,7 +399,7 @@ class RunStepServiceTest {
         Mockito.when(nodeExecutionTxService.createNodeExecution(
                 Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.anyInt())).thenReturn(current);
         Mockito.when(nodeExecutionRouter.execute(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
-                .thenThrow(new RunStepService.NodeFailureException(errorCode, "completion unconfirmed", false));
+                .thenThrow(new NodeFailureException(errorCode, "completion unconfirmed", false));
 
         service.processRunStep(runId);
 
@@ -430,7 +431,7 @@ class RunStepServiceTest {
                 Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.eq(3)))
                 .thenReturn(current);
         Mockito.when(nodeExecutionRouter.execute(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
-                .thenThrow(new RunStepService.NodeFailureException("AGENT_EXECUTION_FAILED", "agent failed", false));
+                .thenThrow(new NodeFailureException("AGENT_EXECUTION_FAILED", "agent failed", false));
         Mockito.when(nodeExecutionTxService.markNodeExecutionFailed(Mockito.eq(runId), Mockito.eq(current.getId()),
                 Mockito.eq("AGENT_EXECUTION_FAILED"), Mockito.eq("agent failed"),
                 Mockito.eq("node_execution_failed"), Mockito.anyMap())).thenAnswer(invocation -> {

@@ -10,6 +10,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.AiClarificationConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
@@ -132,8 +133,8 @@ class AiNodeExecutionServiceTest {
                 .build();
         NodeModel node = NodeModel.builder().id("draft").build();
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.selectAgentSession(
                         run,
                         node,
@@ -237,7 +238,7 @@ class AiNodeExecutionServiceTest {
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after request capture"));
 
         Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -302,8 +303,8 @@ class AiNodeExecutionServiceTest {
                         "MCP secret is unavailable for server 'github', binding 'auth:bearer'"
                 ));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -373,8 +374,8 @@ class AiNodeExecutionServiceTest {
         Mockito.when(openCodePort.materializeWorkspace(Mockito.any()))
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after strategy selection"));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> openCodeService.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -452,8 +453,8 @@ class AiNodeExecutionServiceTest {
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after quarantine"));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -624,8 +625,8 @@ class AiNodeExecutionServiceTest {
                 "Cannot continue the AI attempt"
         ));
 
-        RunStepService.NodeFailureException exception = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException exception = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -667,7 +668,7 @@ class AiNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.nodeExecutionRoot(run, attempt)).thenReturn(root.resolve("attempt"));
         Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(errorCode, "test"));
 
-        var failure = Assertions.assertThrows(RunStepService.NodeFailureException.class,
+        var failure = Assertions.assertThrows(NodeFailureException.class,
                 () -> service.continueClarification(Mockito.mock(RunStepService.class), run, node, attempt, 1, "Keep"));
 
         Assertions.assertEquals(expectedCode, failure.getErrorCode());

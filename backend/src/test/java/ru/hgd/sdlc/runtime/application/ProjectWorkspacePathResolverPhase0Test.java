@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -61,8 +61,8 @@ class ProjectWorkspacePathResolverPhase0Test {
     void pathEscapeIsRejectedAfterPrefixRemoval() {
         TestFixture fixture = fixture();
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> fixture.resolver.resolveProjectPath(fixture.run, "main/../secret.txt"));
 
         Assertions.assertEquals("PATH_POLICY_VIOLATION", ex.getErrorCode());

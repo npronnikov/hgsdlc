@@ -1,12 +1,12 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -102,7 +102,7 @@ public class ProducedArtifactValidationContext {
         try {
             List<Path> matches = workspacePort.glob(globBase, pattern);
             if (matches.size() > maxGlobMatchesPerPattern) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "GLOB_RESULT_TOO_LARGE",
                         "Glob pattern matched more than " + maxGlobMatchesPerPattern + " files: " + requirement.getPath(),
                         true
@@ -110,7 +110,7 @@ public class ProducedArtifactValidationContext {
             }
             return matches;
         } catch (IOException e) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "NODE_VALIDATION_FAILED",
                     "Glob evaluation failed for: " + requirement.getPath(),
                     true
@@ -162,7 +162,7 @@ public class ProducedArtifactValidationContext {
     }
 
     public void fail(String message) {
-        throw new RunStepService.NodeFailureException("NODE_VALIDATION_FAILED", message, true);
+        throw new NodeFailureException("NODE_VALIDATION_FAILED", message, true);
     }
 
     public void auditIgnored(String validationType, String message) {

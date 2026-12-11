@@ -5,8 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -34,8 +34,8 @@ class ArtifactMaterializerProducedFailuresTest {
         TestFixture fixture = new TestFixture(false);
         List<Map<String, Object>> failures = new ArrayList<>();
 
-        RunStepService.NodeFailureException error = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException error = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> fixture.materializer.validateNodeOutputs(
                         fixture.run, fixture.node, fixture.execution,
                         Map.of(), Map.of(), Map.of(), AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL),
@@ -57,7 +57,7 @@ class ArtifactMaterializerProducedFailuresTest {
         TestFixture fixture = new TestFixture(true);
         List<Map<String, Object>> failures = new ArrayList<>();
 
-        Assertions.assertThrows(RunStepService.NodeFailureException.class,
+        Assertions.assertThrows(NodeFailureException.class,
                 () -> fixture.materializer.validateNodeOutputs(
                         fixture.run, fixture.node, fixture.execution,
                         Map.of(), Map.of(), Map.of(), AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL),
@@ -76,8 +76,8 @@ class ArtifactMaterializerProducedFailuresTest {
     void defaultModeKeepsFailingOnTheFirstMissingArtifact() {
         TestFixture fixture = new TestFixture(false);
 
-        RunStepService.NodeFailureException error = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException error = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> fixture.materializer.validateNodeOutputs(
                         fixture.run, fixture.node, fixture.execution,
                         Map.of(), Map.of(), Map.of(), AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL),
@@ -101,8 +101,8 @@ class ArtifactMaterializerProducedFailuresTest {
                 .build();
         List<Map<String, Object>> failures = new ArrayList<>();
 
-        RunStepService.NodeFailureException error = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException error = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> fixture.materializer.validateNodeOutputs(
                         fixture.run, mutationNode, fixture.execution,
                         Map.of(), Map.of(), Map.of(), AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL),

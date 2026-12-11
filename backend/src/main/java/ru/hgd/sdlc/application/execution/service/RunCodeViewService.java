@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
@@ -535,7 +536,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
     ) {
         try {
             return projectWorkspacePathResolver.resolveProjectPath(run, sanitized);
-        } catch (RunStepService.NodeFailureException ex) {
+        } catch (NodeFailureException ex) {
             if (allowWorkspaceOnly) {
                 return null;
             }

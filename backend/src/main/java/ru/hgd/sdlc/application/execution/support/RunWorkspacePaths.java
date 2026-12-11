@@ -1,11 +1,11 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
 import java.nio.file.Path;
 import java.util.UUID;
@@ -81,10 +81,10 @@ public class RunWorkspacePaths {
 
     public Path resolvePath(RunEntity run, String scopeRaw, String value) {
         if (value == null || value.isBlank()) {
-            throw new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION", "Path is required", false);
+            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path is required", false);
         }
         if (Path.of(value).isAbsolute()) {
-            throw new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION", "Absolute path is forbidden: " + value, false);
+            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Absolute path is forbidden: " + value, false);
         }
         Path runWorkspaceRoot = resolveRunWorkspaceRoot(run);
         Path root = "project".equals(defaultScope(scopeRaw))
@@ -92,7 +92,7 @@ public class RunWorkspacePaths {
                 : resolveRunScopeRoot(runWorkspaceRoot);
         Path resolved = root.resolve(value).normalize();
         if (!resolved.startsWith(root)) {
-            throw new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes root: " + value, false);
+            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes root: " + value, false);
         }
         return resolved;
     }

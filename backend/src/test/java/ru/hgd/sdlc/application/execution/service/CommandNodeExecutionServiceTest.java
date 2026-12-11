@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -103,8 +104,8 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
                 .thenThrow(new IOException("stop after capture"));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -161,8 +162,8 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
                 .thenThrow(new IOException("stop after capture"));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -198,8 +199,8 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
                 .thenThrow(new IOException("stop after capture"));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
@@ -239,8 +240,8 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
                 .thenThrow(new IOException("stop after capture"));
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
+        NodeFailureException ex = Assertions.assertThrows(
+                NodeFailureException.class,
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 

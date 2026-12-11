@@ -1185,7 +1185,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var previous = ReflectionTestUtils.getField(steps, "ownedActivities");
         ReflectionTestUtils.setField(steps, "ownedActivities", activities);
         try {
-            var failure = new RunStepService.NodeFailureException("TRANSIENT_AGENT_ERROR", "Transient agent error", false);
+            var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                    "TRANSIENT_AGENT_ERROR", "Transient agent error", false);
             assertFalse(steps.finishOwnedFailure(running, failure));
             assertEquals(RunStatus.RUNNING, runRepository.findStatusById(runId).orElseThrow());
         } finally {
@@ -1199,7 +1200,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
-        var failure = new RunStepService.NodeFailureException("TRANSIENT_AGENT_ERROR", "Agent reported a transient error", false);
+        var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                "TRANSIENT_AGENT_ERROR", "Agent reported a transient error", false);
         for (int attemptNo = 1; attemptNo <= 2; attemptNo++) {
             var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals("build", queued.nodeId());

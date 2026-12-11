@@ -3,8 +3,8 @@ package ru.hgd.sdlc.application.execution.support;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -175,7 +175,7 @@ public class ArtifactMaterializer {
             );
             try {
                 strategy.validate(context);
-            } catch (RunStepService.NodeFailureException ex) {
+            } catch (NodeFailureException ex) {
                 if (!"NODE_VALIDATION_FAILED".equals(ex.getErrorCode())) {
                     throw ex;
                 }
@@ -205,7 +205,7 @@ public class ArtifactMaterializer {
             boolean changed = !changedPaths.isEmpty();
             if (failOnMissingExpectedMutation && Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
                 if (producedFailures == null) {
-                    throw new RunStepService.NodeFailureException(
+                    throw new NodeFailureException(
                             "NODE_VALIDATION_FAILED",
                             "Required expected_mutation not detected: " + mutation.getPath(),
                             true);
@@ -250,7 +250,7 @@ public class ArtifactMaterializer {
             }
         }
         if (producedFailures != null && !producedFailures.isEmpty()) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "NODE_VALIDATION_FAILED",
                     String.valueOf(producedFailures.get(0).get("message")),
                     true,

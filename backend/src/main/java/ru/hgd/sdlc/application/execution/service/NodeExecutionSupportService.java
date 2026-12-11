@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.execution.support.ArtifactMaterializer;
@@ -191,7 +192,7 @@ public class NodeExecutionSupportService {
                     Path path = artifactPathResolver.resolveArtifactRefPath(run, entry.getNodeId(), entry.getScope(), entry.getPath());
                     if (path == null || !workspacePort.exists(path)) {
                         if (required) {
-                            throw new RunStepService.NodeFailureException(
+                            throw new NodeFailureException(
                                     "MISSING_EXECUTION_CONTEXT",
                                     "Missing required artifact_ref: node_id=" + entry.getNodeId() + ", path="
                                             + entry.getPath(),

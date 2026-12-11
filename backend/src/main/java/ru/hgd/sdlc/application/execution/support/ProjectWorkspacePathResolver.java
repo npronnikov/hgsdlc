@@ -2,10 +2,10 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -177,7 +177,7 @@ public class ProjectWorkspacePathResolver {
         return LogicalPathUtil.normalizeRelative(value);
     }
 
-    private RunStepService.NodeFailureException violation(String message) {
-        return new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION", message, false);
+    private NodeFailureException violation(String message) {
+        return new NodeFailureException("PATH_POLICY_VIOLATION", message, false);
     }
 }

@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -151,7 +152,7 @@ public class CommandNodeExecutionService {
                 "completed_count", completedCount, "max_loop_count", maxLoopCount);
         auditTxService.appendAudit(run.getId(), execution.getId(), null, "rework_loop_exhausted",
                 ActorType.SYSTEM, "runtime", details);
-        throw new RunStepService.NodeFailureException("MAX_LOOP_COUNT_EXCEEDED",
+        throw new NodeFailureException("MAX_LOOP_COUNT_EXCEEDED",
                 "Max loop count exceeded for handler " + route + " on node " + node.getId(), false, details);
     }
 
@@ -183,7 +184,7 @@ public class CommandNodeExecutionService {
         try {
             acpProcesses.stop(work.runId(), "leave AI section for shell command");
         } catch (AcpRuntimeException failure) {
-            throw new RunStepService.NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED", failure.getMessage(),
+            throw new NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED", failure.getMessage(),
                     false, failure.getDetails());
         }
         if (!isCurrentOwnedAttempt(work)) {
@@ -268,7 +269,7 @@ public class CommandNodeExecutionService {
         }
         String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
         if (route == null) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "NODE_SUMMARY_VALIDATION_FAILED",
                     "step-summary route is required for command node: " + node.getId(),
                     false,
@@ -287,7 +288,7 @@ public class CommandNodeExecutionService {
                     "transition_not_found", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf("node_id", node.getId(), "requested_route", route, "available_routes", availableRoutes)
             );
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "TRANSITION_NOT_FOUND",
                     "Requested route not declared in flow: " + route + " on node " + node.getId(),
                     false,
@@ -346,7 +347,7 @@ public class CommandNodeExecutionService {
                     ? Set.of(0)
                     : Set.copyOf(node.getSuccessExitCodes());
             if (!successExitCodes.contains(exitCode)) {
-                throw new RunStepService.NodeFailureException(
+                throw new NodeFailureException(
                         "COMMAND_EXECUTION_FAILED",
                         "Command node failed with exit code " + exitCode,
                         false,
@@ -360,7 +361,7 @@ public class CommandNodeExecutionService {
         } catch (ProcessExecutionPort.ProcessCancelledException ex) {
             throw new RunCancelledException(ex.getMessage());
         } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException("COMMAND_EXECUTION_FAILED", ex.getMessage(), false);
+            throw new NodeFailureException("COMMAND_EXECUTION_FAILED", ex.getMessage(), false);
         }
     }
 
@@ -437,7 +438,7 @@ public class CommandNodeExecutionService {
             String renderedInstruction = instructionTemplateRenderer.renderInstruction(instruction, model);
             node.setInstruction(renderedInstruction);
         } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     ex.getErrorCode(),
                     ex.getMessage(),
                     false
@@ -453,7 +454,7 @@ public class CommandNodeExecutionService {
         try {
             return ReworkSessionPolicy.fromApiValue(rawPolicy);
         } catch (IllegalArgumentException ex) {
-            throw new RunStepService.NodeFailureException(
+            throw new NodeFailureException(
                     "TRANSITION_NOT_FOUND",
                     "Invalid session_policy for handler " + handlerName + " on node " + nodeId + ": " + rawPolicy,
                     false

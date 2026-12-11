@@ -125,6 +125,16 @@ class RuntimeArchitectureTest {
     }
 
     @Test
+    void workspacePathResolutionDoesNotDependOnRunStepService() {
+        noClasses()
+                .that().haveSimpleName("RunWorkspacePaths")
+                .or().haveSimpleName("ProjectWorkspacePathResolver")
+                .should().dependOnClassesThat()
+                .haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\.RunStepService(\\$.*)?")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
     void ownedGateAdmissionDoesNotDependOnBenchmarkCases() {
         noClasses()
                 .that().haveSimpleName("OwnedGateAdmission")
