@@ -43,6 +43,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
@@ -207,6 +208,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
     @SpyBean RunStateTxService state;
+    @SpyBean RunNodeTransitionTxService nodeTransitions;
     @SpyBean OwnedRunWorkspaceTxService workspaceState;
     @Autowired PublishPipelineTxService publication;
     @Autowired RunPublishService runPublication;
@@ -849,7 +851,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (outcome == StartOutcome.STOPPED_AFTER_PROMPT) {
                 mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
                         .andExpect(status().isAccepted());
-                assertFalse(state.completeOwnedNode(work, "on_success", "{}"));
+                assertFalse(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 assertEquals("RUNNING", jdbcTemplate.queryForObject(
                         "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
@@ -862,7 +864,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 assertTrue(registry.replaceStarting(new Registration(replacement, registered.endpoint(),
                         registered.workspaceRoot(), registered.executionProfileKey(), registered.capacity()),
                         worker.incarnationId()));
-                assertFalse(state.completeOwnedNode(work, "on_success", "{}"));
+                assertFalse(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 return;
             }
@@ -870,9 +872,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (outcome == StartOutcome.FAILED_WITH_ROUTE || outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS) {
                 String error = outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS
                         ? "ACP_COMPLETION_STOP_UNCONFIRMED" : "AGENT_OUTPUT_INVALID";
-                assertTrue(state.recordOwnedNodeFailure(work, error, "Agent could not complete its attempt",
+                assertTrue(nodeTransitions.recordOwnedNodeFailure(work, error, "Agent could not complete its attempt",
                         "node_execution_failed", Map.of()));
-                assertFalse(state.recordOwnedNodeFailure(work, error, "Duplicate result",
+                assertFalse(nodeTransitions.recordOwnedNodeFailure(work, error, "Duplicate result",
                         "node_execution_failed", Map.of()));
                 var failed = runRepository.findById(runId).orElseThrow();
                 assertEquals(error, failed.getErrorCode());
@@ -888,17 +890,17 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             }
 
             assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
-                    () -> state.completeOwnedNode(work, "unknown_route", "{}"));
+                    () -> nodeTransitions.completeOwnedNode(work, "unknown_route", "{}"));
             assertEquals("RUNNING", jdbcTemplate.queryForObject(
                     "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
             assertEquals("build", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
             if (outcome == StartOutcome.COMPLETION_ROLLED_BACK) {
-                RunStateTxService tx = AopTestUtils.getUltimateTargetObject(state);
+                RunNodeTransitionTxService tx = AopTestUtils.getUltimateTargetObject(nodeTransitions);
                 doAnswer(call -> {
                     assertTrue((boolean) call.callRealMethod());
                     throw new IllegalStateException("Completion transaction rolled back");
                 }).when(tx).completeOwnedNode(work, "on_success", "{}");
-                assertThrows(IllegalStateException.class, () -> state.completeOwnedNode(work, "on_success", "{}"));
+                assertThrows(IllegalStateException.class, () -> nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("RUNNING", jdbcTemplate.queryForObject(
                         "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
                 assertEquals("build", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
@@ -908,8 +910,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         """, Integer.class, runId, attemptId));
                 return;
             }
-            assertTrue(state.completeOwnedNode(work, "on_success", "{}"));
-            assertFalse(state.completeOwnedNode(work, "on_success", "{}"));
+            assertTrue(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
+            assertFalse(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
             var nextRun = runRepository.findById(runId).orElseThrow();
             assertEquals("QUEUED", nextRun.getStatus().name());
             assertEquals("complete", nextRun.getCurrentNodeId());
@@ -968,7 +970,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(13, objectMapper.readTree(attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow()
                 .getTokenUsageJson()).path("total_tokens").asInt());
         assertEquals(started.work(), queue.findOwnedRun(worker, runId).orElseThrow().fence());
-        assertTrue(state.completeOwnedNode(started.work(), "on_success", "{}"));
+        assertTrue(nodeTransitions.completeOwnedNode(started.work(), "on_success", "{}"));
         Files.writeString(stdout, """
                 {"type":"token_usage","usage":{"input_tokens":18,"output_tokens":5,"total_tokens":23}}
                 """);

@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService.SessionRef;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -66,6 +67,7 @@ public class RunStepService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final RunStateTxService runStateTxService;
+    private final RunNodeTransitionTxService nodeTransitions;
     private final NodeExecutionTxService nodeExecutionTxService;
     private final AuditTxService auditTxService;
     private final ObjectMapper objectMapper;
@@ -131,6 +133,7 @@ public class RunStepService {
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             RunStateTxService runStateTxService,
+            RunNodeTransitionTxService nodeTransitions,
             NodeExecutionTxService nodeExecutionTxService,
             AuditTxService auditTxService,
             ObjectMapper objectMapper,
@@ -148,6 +151,7 @@ public class RunStepService {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.runStateTxService = runStateTxService;
+        this.nodeTransitions = nodeTransitions;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.auditTxService = auditTxService;
         this.objectMapper = objectMapper;
@@ -499,14 +503,14 @@ public class RunStepService {
         var node = requireNode(parseFlowSnapshot(run), work.nodeId());
         var retry = NodeKind.AI.equals(normalizeNodeKind(node)) ? resolveAiRetryPolicy(node) : null;
         if (!isRetryable(retry, failure.getErrorCode())) {
-            return runStateTxService.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
+            return nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
                     failure.getAuditEventType(), failure.getDetails());
         }
         int usedRetries = countConsecutiveRetryableFailures(run.getId(), node.getId(), retry.onErrors(), work.attemptId());
         if (usedRetries >= retry.attempts()) {
-            return runStateTxService.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
+            return nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
                     failure.getAuditEventType(), failure.getDetails(),
-                    new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
+                    new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries));
         }
 
         RevisitCheckpoint checkpoint;
@@ -525,13 +529,13 @@ public class RunStepService {
                     ? acpFailure.getErrorCode() : "RETRY_PATH_FAILED";
             String message = restoreFailure.getMessage() == null ? "Could not restore the attempt checkpoint"
                     : restoreFailure.getMessage();
-            return runStateTxService.recordOwnedNodeFailure(work, errorCode, message,
+            return nodeTransitions.recordOwnedNodeFailure(work, errorCode, message,
                     failure.getAuditEventType(), failure.getDetails());
         }
         return !isOwnedAdmissionClosed()
-                && runStateTxService.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
+                && nodeTransitions.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
                         failure.getAuditEventType(), failure.getDetails(),
-                        new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
+                        new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries));
     }
 
     private boolean isOwnedAdmissionClosed() {
@@ -554,7 +558,7 @@ public class RunStepService {
     }
 
     boolean completeOwnedNode(RunWork work, String handler, String summary) {
-        return runStateTxService.completeOwnedNode(work, handler, summary);
+        return nodeTransitions.completeOwnedNode(work, handler, summary);
     }
 
     void closeOwnedAiSection(UUID runId, String reason) {

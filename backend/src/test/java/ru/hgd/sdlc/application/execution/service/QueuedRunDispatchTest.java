@@ -8,6 +8,7 @@ import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.adapters.plugin.executor.LocalRunWorkerAdapter;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -46,14 +47,20 @@ class QueuedRunDispatchTest {
         JsonPayloads json = new JsonPayloads(new ObjectMapper());
         ExecutionAuditEventRepository audits = mock(ExecutionAuditEventRepository.class);
         when(audits.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        state = spy(new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class), runs, mock(ExecutionRunScheduleRepository.class),
-                mock(ExecutionNodeExecutionRepository.class), mock(ExecutionGateInstanceRepository.class),
-                audits, mock(RunRepositoryRepository.class), json,
-                mock(ClockPort.class), mock(AfterCommitHookDispatcher.class), mock(GateReviewOutcomeTxService.class),
+        var clock = mock(ClockPort.class);
+        var hooks = mock(AfterCommitHookDispatcher.class);
+        var schedules = mock(ExecutionRunScheduleRepository.class);
+        var attempts = mock(ExecutionNodeExecutionRepository.class);
+        var workerQueue = mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class);
+        var nodeTransitions = new RunNodeTransitionTxService(
+                runs, schedules, attempts, audits, workerQueue, json, clock, hooks);
+        state = spy(new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class), runs, schedules,
+                attempts, mock(ExecutionGateInstanceRepository.class),
+                mock(RunRepositoryRepository.class), json,
+                clock, hooks, mock(GateReviewOutcomeTxService.class),
                 mock(GateReviewRequestReceiptService.class), new HumanApprovalContract(json),
                 mock(RunExternalGateBindingRepository.class),
-                mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class),
-                mock(RunRecoveryTxService.class)));
+                workerQueue, mock(RunRecoveryTxService.class), nodeTransitions));
         runtime = runtimeWith(task -> {
             if (rejecting) throw new RejectedExecutionException("full");
             tasks.add(task);

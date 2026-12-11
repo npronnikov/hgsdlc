@@ -16,6 +16,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
@@ -118,6 +119,7 @@ import java.util.stream.Collectors;
         HookManagementService.class,
         AuditTxService.class,
         NodeExecutionTxService.class,
+        RunNodeTransitionTxService.class,
         WorkspaceFs.class,
         RunWorkspacePaths.class,
         RunRepositoryWorkspaceService.class,

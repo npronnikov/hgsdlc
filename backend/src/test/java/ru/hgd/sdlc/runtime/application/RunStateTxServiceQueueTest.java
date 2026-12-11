@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -95,22 +96,29 @@ class RunStateTxServiceQueueTest {
         ClockPort clockPort = Mockito.mock(ClockPort.class);
         Mockito.when(clockPort.now()).thenReturn(now);
         Mockito.when(auditRepository.save(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
+        ExecutionRunScheduleRepository schedules = Mockito.mock(ExecutionRunScheduleRepository.class);
+        ExecutionNodeExecutionRepository attempts = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        var workerQueue = Mockito.mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class);
+        var json = new JsonPayloads(new ObjectMapper());
+        var hooks = Mockito.mock(AfterCommitHookDispatcher.class);
+        var nodeTransitions = new RunNodeTransitionTxService(
+                runRepository, schedules, attempts, auditRepository, workerQueue, json, clockPort, hooks);
         RunStateTxService service = new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class),
                 runRepository,
-                Mockito.mock(ExecutionRunScheduleRepository.class),
-                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                schedules,
+                attempts,
                 Mockito.mock(ExecutionGateInstanceRepository.class),
-                auditRepository,
                 Mockito.mock(RunRepositoryRepository.class),
-                new JsonPayloads(new ObjectMapper()),
+                json,
                 clockPort,
-                Mockito.mock(AfterCommitHookDispatcher.class),
+                hooks,
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService.class)
         , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class),
-                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class),
-                Mockito.mock(RunRecoveryTxService.class));
+                workerQueue,
+                Mockito.mock(RunRecoveryTxService.class),
+                nodeTransitions);
         return new Fixture(service, runRepository, auditRepository);
     }
 
