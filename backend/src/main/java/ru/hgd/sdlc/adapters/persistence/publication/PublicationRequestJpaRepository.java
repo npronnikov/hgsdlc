@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.persistence.publication;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,6 +18,14 @@ import java.util.UUID;
 
 public interface PublicationRequestJpaRepository extends JpaRepository<PublicationRequest, UUID> {
     Optional<PublicationRequest> findByEntityTypeAndEntityIdAndVersion(PublicationEntityType entityType, String entityId, String version);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select r from PublicationRequest r
+            where r.entityType = :type and r.entityId = :entityId and r.version = :version
+            """)
+    Optional<PublicationRequest> lockByKey(@Param("type") PublicationEntityType entityType,
+                                           @Param("entityId") String entityId, @Param("version") String version);
 
     List<PublicationRequest> findByStatusOrderByCreatedAtDesc(PublicationStatus status);
 

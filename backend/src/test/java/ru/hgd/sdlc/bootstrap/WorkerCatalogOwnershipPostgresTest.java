@@ -32,8 +32,11 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
@@ -64,6 +67,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -77,6 +81,7 @@ import static org.mockito.Mockito.when;
                 "hgsdlc.worker.execution-profile-key=catalog-owner"})
 class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
     private static final String SCHEMA = "classpath:db/changelog/test-worker-execution-v2-schema.yaml";
+    private static final String CATALOG_SETTINGS = "/api/settings/catalog";
     private static final String REPAIR = "/api/settings/catalog/repair";
     private static final String OWNER_REPAIR = "/internal/worker/catalog/repair";
 
@@ -102,7 +107,9 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
     PublicationService publications;
 
     @AfterEach
-    void clearWorkerRegistrations() {
+    void clearFixtures() {
+        jdbcTemplate.update("DELETE FROM publication_jobs");
+        jdbcTemplate.update("DELETE FROM publication_requests");
         jdbcTemplate.update("DELETE FROM run_workers");
     }
 
@@ -179,6 +186,11 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
 
         var ownerScm = fakeScm();
         var otherScm = fakeScm();
+        var prCoordinates = new PrCoordinates("catalog", "repo", 42);
+        when(ownerScm.parsePrUrl("https://example.test/catalog/repo/pull/42")).thenReturn(prCoordinates);
+        when(ownerScm.fetchPrState(eq(prCoordinates), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new PrState(false, false, null, null, "main"))
+                .thenReturn(new PrState(false, true, null, null, "main"));
         try (var owner = startWorker("catalog-0", ownerScm); var other = startWorker("catalog-1", otherScm);
              var replica = startApiReplica()) {
             assertThat(request(port(replica), "POST", path, readerToken, null).statusCode()).isEqualTo(403);
@@ -200,7 +212,23 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(owner.root().resolve(".catalog-repo")).isDirectory();
             assertThat(apiWorkspace.resolve(".catalog-repo")).doesNotExist();
             assertThat(other.root().resolve(".catalog-repo")).doesNotExist();
+
+            other.context().getBean(PublicationPrPollService.class).pollPrMergeStatus();
             verifyNoInteractions(otherScm);
+            var ownerPoll = owner.context().getBean(PublicationPrPollService.class);
+            ownerPoll.pollPrMergeStatus();
+            assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.PUBLISHING);
+
+            var branchUpdate = Map.of("catalog_default_branch", "release");
+            var conflict = request(port(replica), "PUT", CATALOG_SETTINGS, admin, branchUpdate);
+            assertThat(conflict.statusCode()).isEqualTo(409);
+            assertThat(objectMapper.readTree(conflict.body()).at("/error/code").asText()).isEqualTo("catalog_pr_pending");
+            assertThat(settingsService.getRuntimeSettings().catalogDefaultBranch()).isEqualTo("main");
+
+            ownerPoll.pollPrMergeStatus();
+            assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.FAILED);
+            assertThat(data(request(port(replica), "PUT", CATALOG_SETTINGS, admin, branchUpdate), 200)
+                    .path("catalog_default_branch").asText()).isEqualTo("release");
         }
     }
 

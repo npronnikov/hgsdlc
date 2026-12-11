@@ -7,6 +7,9 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -41,7 +44,9 @@ class PublicationTxServiceTest {
         Mockito.when(subagentRepository.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
         Mockito.when(workflowRepository.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
         service = new PublicationTxService(
-                publicationRepository, skillRepository, subagentRepository, workflowRepository);
+                publicationRepository, skillRepository, subagentRepository, workflowRepository,
+                Mockito.mock(SystemSettingStore.class), Mockito.mock(CatalogScmProviderResolver.class),
+                Mockito.mock(CatalogMirrorCleanupStore.class));
     }
 
     @Test

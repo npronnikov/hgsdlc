@@ -13,6 +13,7 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
+import ru.hgd.sdlc.domain.publication.PublicationJobStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -31,7 +32,7 @@ public class PublicationPipeline {
     private static final String TEAM_SCOPE = "team";
     private static final String DB_SOURCE_REF = "db";
     private static final String PUSH_BRANCH = "push_branch";
-    private static final String CREATE_PR = "create_pr";
+    static final String CREATE_PR = "create_pr";
     private static final String DESTINATION_PREFIX = "catalog-destination-v1:";
 
     private final PublicationRepository publicationRepository;
@@ -41,6 +42,7 @@ public class PublicationPipeline {
     private final SettingsService settingsService;
     private final CatalogScmProviderResolver catalogScmProviderResolver;
     private final CatalogMirrorAccess mirrorAccess;
+    private final PublicationTxService publicationTxService;
 
     public PublicationPipeline(
             PublicationRepository publicationRepository,
@@ -49,7 +51,8 @@ public class PublicationPipeline {
             ScmPrService scmPrService,
             SettingsService settingsService,
             CatalogScmProviderResolver catalogScmProviderResolver,
-            CatalogMirrorAccess mirrorAccess
+            CatalogMirrorAccess mirrorAccess,
+            PublicationTxService publicationTxService
     ) {
         this.publicationRepository = publicationRepository;
         this.catalogYamlWriter = catalogYamlWriter;
@@ -58,6 +61,7 @@ public class PublicationPipeline {
         this.settingsService = settingsService;
         this.catalogScmProviderResolver = catalogScmProviderResolver;
         this.mirrorAccess = mirrorAccess;
+        this.publicationTxService = publicationTxService;
     }
 
     CatalogMirrorAccess.Lease reserveMirror(String scope) {
@@ -224,8 +228,12 @@ public class PublicationPipeline {
     }
 
     private PublishResult createPullRequest(PublicationJob job, CatalogGitSettings settings, String canonicalName) {
-        job.setStep(CREATE_PR);
-        publicationRepository.saveJob(job);
+        if (job.getStatus() == PublicationJobStatus.FAILED) {
+            publicationTxService.reservePrIntentAfterFailedPush(job, settings.providerId());
+        } else {
+            job.setStep(CREATE_PR);
+            publicationRepository.saveJob(job);
+        }
         PrResult result = scmPrService.createOrFindPullRequest(settings.repoUrl(), settings.defaultBranch(),
                 settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(), settings.gitUsername(),
                 job.getBranchName(), "Publish " + canonicalName, "Automated publication from SDLC");
@@ -284,7 +292,7 @@ public class PublicationPipeline {
         );
     }
 
-    boolean isTeamScope(String scope) {
+    static boolean isTeamScope(String scope) {
         if (scope == null || scope.isBlank()) {
             return false;
         }

@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
+import ru.hgd.sdlc.application.settings.CatalogPrPendingException;
 import ru.hgd.sdlc.domain.shared.*;
 
 import java.util.HashMap;
@@ -53,6 +54,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(CatalogOwnerUnavailableException.class)
     public ResponseEntity<ApiError> handleCatalogOwnerUnavailable(CatalogOwnerUnavailableException ex) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, "catalog_owner_unavailable", ex.getMessage());
+    }
+
+    @ExceptionHandler(CatalogPrPendingException.class)
+    public ResponseEntity<ApiError> handleCatalogPrPending(CatalogPrPendingException ex) {
+        return error(HttpStatus.CONFLICT, "catalog_pr_pending", ex.getMessage());
     }
 
     @ExceptionHandler(GateWorkerCallException.class)

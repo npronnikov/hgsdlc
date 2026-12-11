@@ -4,6 +4,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 
 import java.util.Optional;
+import java.util.UUID;
 
 public interface CatalogMirrorCleanupStore {
     record Owner(Identity identity, String workspaceRoot, State state) {}
@@ -15,4 +16,11 @@ public interface CatalogMirrorCleanupStore {
 
     /** An unspecified key tests every mirror. Older jobs without a key can refer to any mirror. */
     boolean hasUnresolvedPublication(String repoKey);
+
+    /** Tests the current attempt for each publication request before changing the catalog destination. */
+    boolean hasUnresolvedCatalogPublication();
+
+    boolean hasUnresolvedCatalogPublicationForRequest(UUID requestId);
+
+    boolean hasUnresolvedCatalogPublicationForProvider(UUID providerId);
 }

@@ -11,7 +11,7 @@ import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useState } from 'react';
 import { Typography, type FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { message, isFormValidationError } from '@shared/index';
+import { ApiRequestError, message, isFormValidationError } from '@shared/index';
 import {
   createScmProvider,
   deleteScmProvider,
@@ -211,6 +211,14 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     }
   }, [formInstance, isReadOnlySettings, t]);
 
+  const reportCatalogMutationError = useCallback((error: unknown, fallback: string) => {
+    if (error instanceof ApiRequestError && error.code === 'catalog_pr_pending') {
+      message.error(t('settingsPage.catalogPrPending'));
+      return;
+    }
+    message.errorFrom(error, fallback);
+  }, [t]);
+
   const handleSaveCatalog = useCallback(async () => {
     if (isReadOnlySettings || !formInstance) return;
     setSaving(true);
@@ -227,11 +235,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
-      message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
+      reportCatalogMutationError(err, t('settingsPage.failedSaveSettings'));
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings, t]);
+  }, [formInstance, isReadOnlySettings, reportCatalogMutationError, t]);
 
   const runRepair = useCallback(
     async (mode: string) => {
@@ -326,10 +334,10 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         message.success(t('settingsPage.scmProviderSaved'));
       } catch (err) {
         if (isFormValidationError(err)) return;
-        message.errorFrom(err as Error, t('settingsPage.failedSaveScmProvider'));
+        reportCatalogMutationError(err, t('settingsPage.failedSaveScmProvider'));
       }
     },
-    [editingProvider, formInstance, isReadOnlySettings, t],
+    [editingProvider, formInstance, isReadOnlySettings, reportCatalogMutationError, t],
   );
 
   const openDeleteProviderModal = useCallback(
@@ -377,11 +385,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       message.success(t('settingsPage.scmProviderDeleted'));
       cancelDeleteProvider();
     } catch (err) {
-      message.errorFrom(err as Error, t('settingsPage.failedDeleteScmProvider'));
+      reportCatalogMutationError(err, t('settingsPage.failedDeleteScmProvider'));
     } finally {
       setDeleteProviderLoading(false);
     }
-  }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings, t]);
+  }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings, reportCatalogMutationError, t]);
 
   const loadAgentCommandDefaults = useCallback(() => {
     formInstance?.setFieldValue(

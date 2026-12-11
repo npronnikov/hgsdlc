@@ -528,7 +528,8 @@ public class SystemSettingStore {
         return repository.save(setting);
     }
 
-    SystemSetting lockExecutionRevision() {
+    /** Serializes settings writes with catalog publication admission until their transaction commits. */
+    public SystemSetting lockExecutionRevision() {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             return null;
         }

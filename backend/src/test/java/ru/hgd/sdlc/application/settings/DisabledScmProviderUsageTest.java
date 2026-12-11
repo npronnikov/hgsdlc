@@ -31,7 +31,8 @@ class DisabledScmProviderUsageTest {
     private final SystemSettingStore settings = mock(SystemSettingStore.class);
     private final ScmApiClientRouter registry = new ScmApiClientRouter(List.of(
             new BitbucketScmApiClient(ScmProviderTestProperties.create())));
-    private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry, projects, settings);
+    private final CatalogDestinationChangeGuard catalogGuard = mock(CatalogDestinationChangeGuard.class);
+    private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry, projects, settings, catalogGuard);
 
     @Test
     void savedDisabledConnectionCannotBeResolvedForUse() {
@@ -156,7 +157,7 @@ class DisabledScmProviderUsageTest {
 
     private void updateLocalIdentity(UUID catalogProviderId) {
         RuntimeSettingsAssembler assembler = new RuntimeSettingsAssembler(
-                settings, new SettingsNormalizer(), new AgentTemplateLoader(), service, null);
+                settings, new SettingsNormalizer(), new AgentTemplateLoader(), service, null, catalogGuard);
         assembler.updateCatalogSettings(null, null, null, null, null, null, null, null, null,
                 catalogProviderId, "New Name", "new@example.com", "admin");
     }

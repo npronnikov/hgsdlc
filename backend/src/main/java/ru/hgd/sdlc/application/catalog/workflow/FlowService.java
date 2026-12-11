@@ -26,6 +26,7 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
+import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -580,6 +581,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                 || publicationStatus == PublicationStatus.PUBLISHED) {
             throw new ValidationException("Flow draft is locked after publication request");
         }
+        publicationService.requireEditableDraft(PublicationEntityType.FLOW, draft.getFlowId(), draft.getVersion());
     }
 
     private int resolveBaseMajor(String baseVersion, List<FlowVersion> publishedVersions) {

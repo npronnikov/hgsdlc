@@ -3,6 +3,9 @@ package ru.hgd.sdlc.application.publication;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
@@ -12,11 +15,14 @@ import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -25,6 +31,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
+import ru.hgd.sdlc.domain.publication.PublicationJobStatus;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
@@ -74,7 +81,7 @@ class PublicationServiceTest {
                 Mockito.mock(CatalogGitClient.class),
                 Mockito.mock(ScmPrService.class),
                 settingsService,
-                catalogScmProviderResolver, mirrorAccess
+                catalogScmProviderResolver, mirrorAccess, publicationTxService
         );
         service = new PublicationService(
                 publicationRepository,
@@ -340,7 +347,7 @@ class PublicationServiceTest {
     void upsertSkillRequestCreatesNewRequestWhenNoneExists() {
         SkillVersion skill = publishedSkill("skill-new", "1.0");
 
-        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+        Mockito.when(publicationRepository.lockRequest(
                 PublicationEntityType.SKILL, "skill-new", "1.0"
         )).thenReturn(Optional.empty());
         Mockito.when(publicationRepository.saveRequest(Mockito.any()))
@@ -373,7 +380,7 @@ class PublicationServiceTest {
                 .updatedAt(Instant.now())
                 .build();
 
-        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+        Mockito.when(publicationRepository.lockRequest(
                 PublicationEntityType.SKILL, "skill-existing", "1.0"
         )).thenReturn(Optional.of(existing));
         Mockito.when(publicationRepository.saveRequest(Mockito.any()))
@@ -420,6 +427,133 @@ class PublicationServiceTest {
 
         Assertions.assertEquals(PublicationStatus.PUBLISHED, failedRequest.getStatus());
         Assertions.assertEquals(PublicationStatus.PUBLISHED, skill.getPublicationStatus());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PublicationStatus.class, names = {"PENDING_APPROVAL", "REJECTED"})
+    void retryOfAResetCatalogRequestOnlyRecoversItsExistingPr(PublicationStatus resetStatus) throws Exception {
+        String catalog = "https://example.test/team/catalog.git";
+        String endpoint = "https://example.test/api";
+        String prUrl = "https://example.test/team/catalog/pull/42";
+        var provider = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("github").apiBaseUrl(endpoint)
+                .username("catalog-bot").apiToken("test-token").build();
+        var runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
+        Mockito.when(runtime.catalogRepoUrl()).thenReturn(catalog);
+        Mockito.when(runtime.catalogDefaultBranch()).thenReturn("main");
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtime);
+        Mockito.when(catalogScmProviderResolver.resolveRequired()).thenReturn(provider);
+
+        var request = pendingRequest("catalog-item", "1.0", PublicationEntityType.SKILL, "alice");
+        request.setStatus(resetStatus);
+        var skill = orgScopeSkill(request.getEntityId(), request.getVersion());
+        var attempt = PublicationJob.builder().id(UUID.randomUUID()).requestId(request.getId())
+                .status(PublicationJobStatus.FAILED).step("create_pr").branchName("publish/skill/catalog-item").commitSha("saved-sha")
+                .logExcerpt("catalog-destination-v1:" + ChecksumUtil.sha256(String.join("\n", catalog, "main", "github", endpoint)))
+                .build();
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                request.getEntityType(), request.getEntityId(), request.getVersion())).thenReturn(Optional.of(request));
+        Mockito.when(publicationRepository.lockRequest(request.getEntityType(), request.getEntityId(), request.getVersion()))
+                .thenReturn(Optional.of(request));
+        Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(attempt));
+        Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc(skill.getSkillId(), skill.getVersion()))
+                .thenReturn(Optional.of(skill));
+        Mockito.when(skillRepository.save(skill)).thenReturn(skill);
+        var git = Mockito.mock(CatalogGitClient.class);
+        Mockito.when(git.remoteBranchHasCommit(catalog, provider.getUsername(), provider.getApiToken(), attempt.getBranchName(),
+                        attempt.getCommitSha())).thenReturn(true);
+        var scm = Mockito.mock(ScmPrService.class);
+        Mockito.when(scm.findExistingPullRequest(catalog, "main", "github", endpoint, provider.getApiToken(),
+                        provider.getUsername(), attempt.getBranchName()))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new PrResult(prUrl, 42)));
+        var tx = new PublicationTxService(publicationRepository, skillRepository, subagentRepository, workflowRepository,
+                Mockito.mock(SystemSettingStore.class), catalogScmProviderResolver, Mockito.mock(CatalogMirrorCleanupStore.class));
+        var pipeline = new PublicationPipeline(publicationRepository, Mockito.mock(CatalogYamlWriter.class), git,
+                scm, settingsService, catalogScmProviderResolver, mirrorAccess, tx);
+        var retry = new PublicationService(publicationRepository, skillRepository, subagentRepository, workflowRepository,
+                flowYamlParser, mcpFlowReferenceValidator, pipeline, tx, Optional.empty());
+        var approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+
+        Assertions.assertThrows(ConflictException.class,
+                () -> retry.retrySkillPublication(skill.getSkillId(), skill.getVersion(), approver));
+        Assertions.assertEquals(resetStatus, request.getStatus());
+        Assertions.assertNull(attempt.getPrUrl());
+        Mockito.verify(publicationRepository, Mockito.never()).saveJob(Mockito.any());
+
+        var updated = retry.retrySkillPublication(skill.getSkillId(), skill.getVersion(), approver);
+
+        Assertions.assertEquals(PublicationStatus.PUBLISHING, request.getStatus());
+        Assertions.assertEquals(prUrl, updated.getPublishedPrUrl());
+        Assertions.assertEquals(prUrl, attempt.getPrUrl());
+        Mockito.verify(publicationRepository).saveJob(attempt);
+        Mockito.verify(git, Mockito.times(2)).remoteBranchHasCommit(catalog, provider.getUsername(), provider.getApiToken(),
+                attempt.getBranchName(), attempt.getCommitSha());
+        Mockito.verify(scm, Mockito.times(2)).findExistingPullRequest(catalog, "main", "github", endpoint, provider.getApiToken(),
+                provider.getUsername(), attempt.getBranchName());
+        Mockito.verifyNoMoreInteractions(scm);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void retryAfterFailedPushRequiresUnchangedDestinationAfterRemoteBranchVerification(boolean destinationChanged)
+            throws Exception {
+        String oldRepository = "https://example.test/team/catalog.git";
+        String replacement = "https://example.test/team/replacement.git";
+        String endpoint = "https://example.test/api";
+        var provider = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("github").apiBaseUrl(endpoint)
+                .username("catalog-bot").apiToken("test-token").build();
+        var request = pendingRequest("catalog-item", "1.0", PublicationEntityType.SKILL, "test");
+        request.setStatus(PublicationStatus.FAILED);
+        var job = PublicationJob.builder().id(UUID.randomUUID()).requestId(request.getId()).entityType(request.getEntityType())
+                .entityId(request.getEntityId()).version(request.getVersion()).status(PublicationJobStatus.FAILED).step("push_branch")
+                .branchName("publish/skill/catalog-item").commitSha("saved-sha").build();
+        Mockito.when(publicationRepository.lockRequest(request.getEntityType(), request.getEntityId(), request.getVersion()))
+                .thenReturn(Optional.of(request));
+        Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
+        job.setLogExcerpt("catalog-destination-v1:" + ChecksumUtil.sha256(String.join("\n", oldRepository, "main", "github", endpoint))
+                + "\n" + CatalogPrTarget.record(provider.getId(), "github", endpoint, "main"));
+        var runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
+        Mockito.when(runtime.catalogRepoUrl()).thenReturn(oldRepository);
+        Mockito.when(runtime.catalogDefaultBranch()).thenReturn("main");
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtime);
+        Mockito.when(catalogScmProviderResolver.resolveRequired()).thenReturn(provider);
+        var storedSettings = Mockito.mock(SystemSettingStore.class);
+        Mockito.when(storedSettings.getCatalogDefaultBranch()).thenReturn("main");
+        Mockito.when(storedSettings.getCatalogRepoUrl()).thenReturn(oldRepository);
+        var git = Mockito.mock(CatalogGitClient.class);
+        Mockito.when(git.remoteBranchHasCommit(oldRepository, provider.getUsername(), provider.getApiToken(),
+                        job.getBranchName(), job.getCommitSha()))
+                .thenAnswer(call -> {
+                    if (destinationChanged) {
+                        Mockito.when(storedSettings.getCatalogRepoUrl()).thenReturn(replacement);
+                    }
+                    return true;
+                });
+        var scm = Mockito.mock(ScmPrService.class);
+        Mockito.when(scm.createOrFindPullRequest(Mockito.anyString(), Mockito.anyString(), Mockito.anyString(),
+                        Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(),
+                        Mockito.anyString(), Mockito.anyString()))
+                .thenReturn(new PrResult("https://example.test/team/catalog/pull/42", 42));
+        var tx = new PublicationTxService(publicationRepository, skillRepository, subagentRepository, workflowRepository,
+                storedSettings, catalogScmProviderResolver, Mockito.mock(CatalogMirrorCleanupStore.class));
+        var pipeline = new PublicationPipeline(publicationRepository, Mockito.mock(CatalogYamlWriter.class), git,
+                scm, settingsService, catalogScmProviderResolver, mirrorAccess, tx);
+
+        if (destinationChanged) {
+            Assertions.assertThrows(ConflictException.class, () -> pipeline.reconcile(job, "catalog-item@1.0"));
+            Assertions.assertEquals("push_branch", job.getStep());
+            Mockito.verifyNoInteractions(scm);
+        } else {
+            var result = pipeline.reconcile(job, "catalog-item@1.0");
+            Assertions.assertEquals("https://example.test/team/catalog/pull/42", result.prUrl());
+            Assertions.assertEquals("create_pr", job.getStep());
+            var sequence = Mockito.inOrder(storedSettings, publicationRepository, scm);
+            sequence.verify(storedSettings).lockExecutionRevision();
+            sequence.verify(publicationRepository).saveJob(job);
+            sequence.verify(scm).createOrFindPullRequest(oldRepository, "main", "github", endpoint,
+                    provider.getApiToken(), provider.getUsername(), job.getBranchName(),
+                    "Publish catalog-item@1.0", "Automated publication from SDLC");
+        }
     }
 
     @Test

@@ -7,7 +7,6 @@ import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
-import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -23,17 +22,20 @@ public class ScmProviderConfigService {
     private final ScmProviderRegistry scmProviderRegistry;
     private final ProjectRepository projectRepository;
     private final SystemSettingStore systemSettingStore;
+    private final CatalogDestinationChangeGuard catalogDestinationGuard;
 
     public ScmProviderConfigService(
             ScmProviderConfigRepository repository,
             ScmProviderRegistry scmProviderRegistry,
             ProjectRepository projectRepository,
-            SystemSettingStore systemSettingStore
+            SystemSettingStore systemSettingStore,
+            CatalogDestinationChangeGuard catalogDestinationGuard
     ) {
         this.repository = repository;
         this.scmProviderRegistry = scmProviderRegistry;
         this.projectRepository = projectRepository;
         this.systemSettingStore = systemSettingStore;
+        this.catalogDestinationGuard = catalogDestinationGuard;
     }
 
     @Transactional(readOnly = true)
@@ -99,13 +101,18 @@ public class ScmProviderConfigService {
             String username,
             String apiToken
     ) {
+        systemSettingStore.lockExecutionRevision();
         ScmProviderConfig entity = getStored(id);
         String normalizedName = requireName(name);
         assertNameAvailable(normalizedName, entity.getId());
         String normalizedProvider = scmProviderRegistry.normalizeScmProvider(scmProvider);
+        String normalizedBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(normalizedProvider, apiBaseUrl);
+        if (!normalizedProvider.equals(entity.getScmProvider()) || !normalizedBaseUrl.equals(entity.getApiBaseUrl())) {
+            catalogDestinationGuard.requireProviderChangeAllowed(id, isSelectedForCatalog(id));
+        }
         entity.setName(normalizedName);
         entity.setScmProvider(normalizedProvider);
-        entity.setApiBaseUrl(scmProviderRegistry.normalizeScmApiBaseUrl(normalizedProvider, apiBaseUrl));
+        entity.setApiBaseUrl(normalizedBaseUrl);
         entity.setUsername(normalize(username));
         if (apiToken != null) {
             entity.setApiToken(normalize(apiToken));
@@ -118,8 +125,13 @@ public class ScmProviderConfigService {
     public void delete(UUID id, String actorId) {
         var revision = systemSettingStore.lockExecutionRevision();
         ScmProviderConfig entity = getStored(id);
+        boolean selected = isSelectedForCatalog(id);
+        catalogDestinationGuard.requireProviderChangeAllowed(id, selected);
         projectRepository.clearScmProviderId(entity.getId());
-        clearCatalogProviderIfSelected(entity.getId(), actorId, revision);
+        if (selected) {
+            systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, "", actorId);
+            systemSettingStore.advanceExecutionRevision(revision, actorId);
+        }
         repository.delete(entity);
     }
 
@@ -144,14 +156,11 @@ public class ScmProviderConfigService {
         return normalized == null ? "" : normalized;
     }
 
-    private void clearCatalogProviderIfSelected(UUID providerId, String actorId, SystemSetting revision) {
-        systemSettingStore.findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
+    private boolean isSelectedForCatalog(UUID providerId) {
+        return systemSettingStore.findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
                 .map(setting -> TextUtil.trimToNull(setting.getSettingValue()))
                 .filter(value -> providerId.toString().equalsIgnoreCase(value))
-                .ifPresent(value -> {
-                    systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, "", actorId);
-                    systemSettingStore.advanceExecutionRevision(revision, actorId);
-                });
+                .isPresent();
     }
 
     private ScmProviderConfigResult toResult(ScmProviderConfig provider) {

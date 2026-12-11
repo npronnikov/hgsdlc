@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.*;
+import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -538,6 +539,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
                 || publicationStatus == PublicationStatus.PUBLISHED) {
             throw new ValidationException("Skill draft is locked after publication request");
         }
+        publicationService.requireEditableDraft(PublicationEntityType.SKILL, draft.getSkillId(), draft.getVersion());
     }
 
     private String resolveDraftVersion(

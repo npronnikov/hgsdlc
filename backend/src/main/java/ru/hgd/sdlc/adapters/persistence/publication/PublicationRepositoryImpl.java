@@ -32,6 +32,10 @@ public class PublicationRepositoryImpl implements PublicationRepository {
         return publicationRequestRepository.findByEntityTypeAndEntityIdAndVersion(entityType, entityId, version);
     }
     @Override
+    public Optional<PublicationRequest> lockRequest(PublicationEntityType entityType, String entityId, String version) {
+        return publicationRequestRepository.lockByKey(entityType, entityId, version);
+    }
+    @Override
     public List<PublicationRequest> findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus status) {
         return publicationRequestRepository.findByStatusOrderByCreatedAtDesc(status);
     }

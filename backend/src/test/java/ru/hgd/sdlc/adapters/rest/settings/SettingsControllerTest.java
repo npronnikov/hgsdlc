@@ -23,6 +23,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -37,6 +38,9 @@ class SettingsControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Autowired
     private org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor applicationTaskExecutor;
@@ -792,6 +796,61 @@ class SettingsControllerTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.catalog_scm_provider_id").value(providerId));
+    }
+
+    @Test
+    void catalogDestinationConflictsHaveAnActionableErrorCode() throws Exception {
+        String token = loginAsAdmin();
+        String providerId = createScmProvider(token, "Provider With Open Catalog PR " + UUID.randomUUID());
+        String authorization = "Bearer " + token;
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "catalog_default_branch", "main", "catalog_scm_provider_id", providerId))))
+                .andExpect(status().isOk());
+
+        UUID requestId = UUID.randomUUID();
+        try {
+            jdbc.update("""
+                    INSERT INTO publication_requests(id, entity_type, entity_id, version, canonical_name, author,
+                        status, created_at, updated_at)
+                    VALUES (?, 'SKILL', 'settings-mvc-fixture', '1.0', 'settings-mvc-fixture@1.0',
+                        'test', 'PUBLISHING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """, requestId);
+            jdbc.update("""
+                    INSERT INTO publication_jobs(id, request_id, entity_type, entity_id, version, status, step,
+                        branch_name, pr_url, created_at)
+                    VALUES (?, ?, 'SKILL', 'settings-mvc-fixture', '1.0', 'COMPLETED', 'completed',
+                        'publish/settings-mvc-fixture', 'https://other.example/team/catalog/pull/42', CURRENT_TIMESTAMP)
+                    """, UUID.randomUUID(), requestId);
+
+            mockMvc.perform(put("/api/settings/catalog")
+                            .header("Authorization", authorization)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"catalog_default_branch\":\"release\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("catalog_pr_pending"))
+                    .andExpect(jsonPath("$.error.message")
+                            .value("Merge or close open catalog PRs and wait for their statuses to update."));
+            mockMvc.perform(patch("/api/settings/scm-providers/{id}", providerId)
+                            .header("Authorization", authorization)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"Changed provider","scm_provider":"github","api_base_url":"https://other.example"}
+                                    """))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("catalog_pr_pending"));
+            mockMvc.perform(delete("/api/settings/scm-providers/{id}", providerId)
+                            .header("Authorization", authorization))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("catalog_pr_pending"));
+        } finally {
+            jdbc.update("DELETE FROM publication_requests WHERE id = ?", requestId);
+            mockMvc.perform(delete("/api/settings/scm-providers/{id}", providerId)
+                            .header("Authorization", authorization))
+                    .andExpect(status().isNoContent());
+        }
     }
 
     @Test

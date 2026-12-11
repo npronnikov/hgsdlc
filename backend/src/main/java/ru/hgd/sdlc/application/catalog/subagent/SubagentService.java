@@ -17,6 +17,7 @@ import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.TagEntity;
 import ru.hgd.sdlc.domain.catalog.subagent.*;
+import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -411,6 +412,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
                 || publicationStatus == PublicationStatus.PUBLISHED) {
             throw new ValidationException("Subagent draft is locked after publication request");
         }
+        publicationService.requireEditableDraft(PublicationEntityType.SUBAGENT, draft.getSubagentId(), draft.getVersion());
     }
 
     private String resolveDraftVersion(SubagentVersion existingDraft, Integer maxMinorForMajor, int baseMajor, boolean publishedEmpty) {

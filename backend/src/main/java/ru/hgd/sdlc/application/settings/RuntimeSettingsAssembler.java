@@ -13,6 +13,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Component
@@ -24,6 +25,7 @@ public class RuntimeSettingsAssembler {
     private final AgentTemplateLoader agentTemplateLoader;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
+    private final CatalogDestinationChangeGuard catalogDestinationGuard;
     @Value(WorkerExecutionMode.MANAGED_EXPRESSION)
     private boolean ownedWorkerEnabled;
     @Autowired(required = false)
@@ -414,12 +416,22 @@ public class RuntimeSettingsAssembler {
         SystemSetting revision = systemSettingStore.lockExecutionRevision();
         String previousCatalogRepoUrl = currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY);
         String resolvedCatalogRepoUrl = catalogRepoUrl == null ? previousCatalogRepoUrl : catalogRepoUrl.trim();
+        String previousCatalogDefaultBranch = currentSettingValue(SettingsService.CATALOG_DEFAULT_BRANCH_KEY);
+        String resolvedCatalogDefaultBranch = catalogDefaultBranch == null
+                ? previousCatalogDefaultBranch
+                : normalizer.normalizeBranch(catalogDefaultBranch);
+        UUID currentCatalogScmProviderId = uuidOrNull(currentSettingValue(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY));
+        UUID resolvedCatalogScmProviderId = catalogScmProviderId == null
+                ? currentCatalogScmProviderId
+                : catalogScmProviderId;
+        if (!previousCatalogRepoUrl.trim().equals(resolvedCatalogRepoUrl.trim())
+                || !previousCatalogDefaultBranch.trim().equals(resolvedCatalogDefaultBranch.trim())
+                || !Objects.equals(currentCatalogScmProviderId, resolvedCatalogScmProviderId)) {
+            catalogDestinationGuard.requireChangeAllowed();
+        }
         if (catalogCleanup != null) {
             catalogCleanup.prepareSettingsChange(previousCatalogRepoUrl, resolvedCatalogRepoUrl);
         }
-        String resolvedCatalogDefaultBranch = catalogDefaultBranch == null
-                ? currentSettingValue(SettingsService.CATALOG_DEFAULT_BRANCH_KEY)
-                : normalizer.normalizeBranch(catalogDefaultBranch);
         String resolvedPublishMode = publishMode == null
                 ? systemSettingStore.getCatalogPublishMode()
                 : normalizer.normalizePublishMode(publishMode);
@@ -438,10 +450,6 @@ public class RuntimeSettingsAssembler {
         String resolvedGitCertificateKey = gitCertificateKey == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE_KEY)
                 : gitCertificateKey;
-        UUID currentCatalogScmProviderId = uuidOrNull(currentSettingValue(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY));
-        UUID resolvedCatalogScmProviderId = catalogScmProviderId == null
-                ? currentCatalogScmProviderId
-                : catalogScmProviderId;
         if (resolvedCatalogScmProviderId != null && scmProviderConfigService != null) {
             if (resolvedCatalogScmProviderId.equals(currentCatalogScmProviderId)) {
                 scmProviderConfigService.validateExists(resolvedCatalogScmProviderId);

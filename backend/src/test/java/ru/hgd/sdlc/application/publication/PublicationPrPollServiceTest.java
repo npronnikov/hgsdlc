@@ -15,6 +15,8 @@ import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -38,6 +40,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.*;
 
 class PublicationPrPollServiceTest {
+    private final SystemSettingStore systemSettings = mock(SystemSettingStore.class);
+    private final CatalogScmProviderResolver catalogProvider = mock(CatalogScmProviderResolver.class);
+    private final CatalogMirrorCleanupStore catalogPublications = mock(CatalogMirrorCleanupStore.class);
+
     @org.junit.jupiter.api.Test
     void nonOwnerDoesNotInspectPublicationRequests() {
         var publications = mock(PublicationRepository.class);
@@ -84,7 +90,7 @@ class PublicationPrPollServiceTest {
         flow.setVersion("1.0");
         var request = PublicationRequest.builder().id(UUID.randomUUID()).status(PublicationStatus.PUBLISHING).build();
         var job = PublicationJob.builder().requestId(request.getId()).build();
-        new PublicationPipeline(publications, mock(CatalogYamlWriter.class), git, scm, serviceSettings, resolver, mirror)
+        new PublicationPipeline(publications, mock(CatalogYamlWriter.class), git, scm, serviceSettings, resolver, mirror, tx)
                 .publishFlow(flow, job);
         assertFalse(job.getLogExcerpt().contains(original.getApiToken()));
         assertEquals(prUrl, job.getPrUrl());
@@ -168,7 +174,8 @@ class PublicationPrPollServiceTest {
         when(mirror.managedCleanup()).thenReturn(true);
         new PublicationPrPollService(publications, resolver, settings,
                 mock(CatalogGitClient.class), registry, scm,
-                new PublicationTxService(publications, skills, subagents, workflows), mirror).pollPrMergeStatus();
+                new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider,
+                        catalogPublications), mirror).pollPrMergeStatus();
 
         assertEquals(expectedSha, skill.getPublishedCommitSha());
         assertEquals(expectedSha, subagent.getPublishedCommitSha());
@@ -206,7 +213,7 @@ class PublicationPrPollServiceTest {
                 .thenReturn(new PrState(true, true, "unverified-sha", remoteBranch, "release"));
 
         var tx = new PublicationTxService(publications, mock(SkillRepository.class), mock(SubagentRepository.class),
-                mock(WorkflowRepository.class));
+                mock(WorkflowRepository.class), systemSettings, catalogProvider, catalogPublications);
         new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class), mock(CatalogGitClient.class),
                 registry, scm, tx, mirror).pollPrMergeStatus();
 
@@ -253,7 +260,8 @@ class PublicationPrPollServiceTest {
         doThrow(new IllegalStateException("db down mid-merge"))
                 .when(skills).save(any(SkillVersion.class));
 
-        PublicationTxService txService = new PublicationTxService(publications, skills, subagents, workflows);
+        PublicationTxService txService = new PublicationTxService(
+                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications);
 
         // Must propagate (not be swallowed): the surrounding REQUIRES_NEW rolls BOTH writes
         // back, and the poll iteration logs it and retries the whole CAS transition next time.
@@ -280,7 +288,7 @@ class PublicationPrPollServiceTest {
                 PublicationEntityType.SKILL, "catalog-item", "1.0")).thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(0);
 
-        new PublicationTxService(publications, skills, subagents, workflows)
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completePrMerge(request, "main", "merged-sha");
 
         verify(publications, never()).saveRequest(any());
@@ -328,7 +336,7 @@ class PublicationPrPollServiceTest {
         when(skills.findFirstBySkillIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0"))
                 .thenReturn(Optional.of(skill));
 
-        new PublicationTxService(publications, skills, subagents, workflows)
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completePrMerge(request, "main", "merged-sha");
 
         org.junit.jupiter.api.Assertions.assertEquals("approver-admin", skill.getApprovedBy());
@@ -371,7 +379,7 @@ class PublicationPrPollServiceTest {
         when(workflows.findFirstByFlowIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0"))
                 .thenReturn(Optional.of(flow));
 
-        new PublicationTxService(publications, skills, subagents, workflows)
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completePrMerge(request, "main", "merged-sha");
 
         org.junit.jupiter.api.Assertions.assertEquals("approver-admin", flow.getApprovedBy());
@@ -406,7 +414,7 @@ class PublicationPrPollServiceTest {
         when(skills.findFirstBySkillIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0"))
                 .thenReturn(Optional.of(skill));
 
-        new PublicationTxService(publications, skills, subagents, workflows)
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completePrMerge(request, "main", "merged-sha");
 
         org.junit.jupiter.api.Assertions.assertNull(skill.getApprovedBy());
@@ -444,7 +452,8 @@ class PublicationPrPollServiceTest {
                 .thenReturn(Optional.of(flow));
         when(workflows.save(any(FlowVersion.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        FlowVersion published = new PublicationTxService(publications, skills, subagents, workflows)
+        FlowVersion published = new PublicationTxService(
+                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completeFlowPublish(flow, request, job,
                         new PublicationPipeline.PublishResult(null, null, null, "db", false),
                         "approver-admin");
@@ -487,7 +496,8 @@ class PublicationPrPollServiceTest {
                 .thenReturn(Optional.of(flow));
         when(workflows.save(any(FlowVersion.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        FlowVersion published = new PublicationTxService(publications, skills, subagents, workflows)
+        FlowVersion published = new PublicationTxService(
+                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completeFlowPublish(flow, request, job,
                         new PublicationPipeline.PublishResult("sha-1", "https://pr/7", 7, "branch-1", true),
                         "approver-admin");

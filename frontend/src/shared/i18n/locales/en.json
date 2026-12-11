@@ -2168,6 +2168,7 @@
     "failedLoadSettings": "Failed to load project settings",
     "settingsSaved": "Project settings saved",
     "failedSaveSettings": "Failed to save project settings",
+    "catalogPrPending": "Merge or close open catalog PRs and wait for their statuses to update.",
     "restoreAllTemplates": "Restore all default templates",
     "restoreAllTemplatesConfirm": "The settings for all six project templates will be reset: commit messages for publication, gate approval, takeover, and failure snapshots, plus the PR title and description. The default values will be used instead.",
     "restoreAllTemplatesDraftWarning": "Unsaved changes in the editors will also be lost.",

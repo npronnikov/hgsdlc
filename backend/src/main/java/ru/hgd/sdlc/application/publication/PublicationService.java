@@ -228,6 +228,19 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 flow.getCanonicalName(), actorId);
     }
 
+    @Transactional
+    public void requireEditableDraft(PublicationEntityType type, String entityId, String version) {
+        publicationRepository.lockRequest(type, entityId, version).ifPresent(request -> {
+            publicationTxService.requirePrResolved(request.getId());
+            if (request.getStatus() == PublicationStatus.PENDING_APPROVAL
+                    || request.getStatus() == PublicationStatus.APPROVED
+                    || request.getStatus() == PublicationStatus.PUBLISHING
+                    || request.getStatus() == PublicationStatus.PUBLISHED) {
+                throw new ConflictException("The publication request changed while editing the draft");
+            }
+        });
+    }
+
     // ── Approve ──────────────────────────────────────────────────────────────
 
     @Override
@@ -435,7 +448,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     private <T> T executeRequested(CatalogPublicationCommand command, UUID addressedVersion, String scope,
                                    Class<T> resultType, Supplier<T> executeLocal) {
-        boolean teamScope = publicationPipeline.isTeamScope(scope);
+        boolean teamScope = PublicationPipeline.isTeamScope(scope);
         if (addressedVersion != null && (!addressedVersion.equals(command.versionId()) || teamScope)) {
             throw new ValidationException("The addressed organization publication version has changed");
         }
@@ -453,7 +466,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         if (action == Action.APPROVE) {
             return publish.apply(publicationTxService.approveRequest(request, actor));
         }
-        if (!publicationPipeline.isTeamScope(scope)) {
+        if (!PublicationPipeline.isTeamScope(scope)) {
             var jobs = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId());
             if (!jobs.isEmpty()) {
                 var job = jobs.getFirst();
@@ -471,6 +484,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     }
 
     private boolean mayReconcile(PublicationRequest request, PublicationJob job) {
+        // A historical resubmission could reset the request while leaving a durable PR intent.
+        // The create_pr step limits reconciliation to the existing PR lookup.
+        if (job.getStatus() == PublicationJobStatus.FAILED && PublicationPipeline.CREATE_PR.equals(job.getStep())
+                && (request.getStatus() == PublicationStatus.PENDING_APPROVAL || request.getStatus() == PublicationStatus.REJECTED)) {
+            return true;
+        }
         return PublicationPipeline.remoteMutationMayHaveStarted(job)
                 && ((request.getStatus() == PublicationStatus.FAILED && job.getStatus() == PublicationJobStatus.FAILED)
                 || (request.getStatus() == PublicationStatus.PUBLISHING && job.getStatus() == PublicationJobStatus.RUNNING));
@@ -548,7 +567,11 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                                String canonicalName, String actorId) {
         Instant now = Instant.now();
         PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(type, entityId, version)
+                .lockRequest(type, entityId, version)
+                .map(existing -> {
+                    publicationTxService.prepareResubmission(existing);
+                    return existing;
+                })
                 .orElseGet(() -> PublicationRequest.builder()
                         .id(UUID.randomUUID())
                         .entityType(type)

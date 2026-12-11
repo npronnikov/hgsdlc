@@ -143,7 +143,7 @@ public class PublicationPrPollService {
                     && matchesLegacyRepository(job.getPrUrl(), repoUrl, pr);
         }
         if (state.closed()) {
-            publicationTxService.failPrMerge(request, "PR closed without merge");
+            publicationTxService.failPrMerge(request, job);
         } else {
             publicationTxService.recordPrPollError(request, null);
         }
@@ -194,8 +194,9 @@ public class PublicationPrPollService {
 
     private Optional<PublicationJob> latestPrJob(java.util.UUID requestId) {
         return publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(requestId).stream()
-                .filter(job -> job.getPrUrl() != null && !job.getPrUrl().isBlank())
-                .findFirst();
+                .findFirst()
+                .filter(job -> !PublicationJob.PR_CLOSED_STEP.equals(job.getStep())
+                        && job.getPrUrl() != null && !job.getPrUrl().isBlank());
     }
 
     private String valueOrDefault(String key, String fallback) {

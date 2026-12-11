@@ -15,6 +15,8 @@ public interface PublicationRepository {
             String version
     );
 
+    Optional<PublicationRequest> lockRequest(PublicationEntityType entityType, String entityId, String version);
+
     List<PublicationRequest> findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus status);
 
     List<PublicationRequest> findAllRequestsByOrderByCreatedAtDesc();
