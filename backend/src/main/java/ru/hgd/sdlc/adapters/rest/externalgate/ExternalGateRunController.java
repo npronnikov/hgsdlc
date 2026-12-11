@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGatePreflightService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
@@ -35,34 +34,9 @@ public class ExternalGateRunController {
     private final ExternalGateExecutionRepository executionRepository;
     private final ExternalGateExchangeRepository exchangeRepository;
     private final ExternalGateTxService txService;
-    private final ExternalGatePreflightService preflightService;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigs;
     private final AuthorizationService authorizationService;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
-
-    /** Preflight late binding-а: ok / choice_required / missing по каждому узлу флоу. */
-    @GetMapping("/api/runs/external-gate-preflight")
-    public List<Map<String, Object>> preflight(
-            @org.springframework.web.bind.annotation.RequestParam("flow_canonical_name") String flowCanonicalName,
-            @org.springframework.web.bind.annotation.RequestParam("project_id") UUID projectId,
-            @RequestParam(value = "debug_mode", defaultValue = "false") boolean debugMode,
-            @AuthenticationPrincipal User user
-    ) {
-        return preflightService.preflight(flowCanonicalName, projectId, debugMode, user).stream()
-                .map(node -> {
-                    Map<String, Object> view = new LinkedHashMap<>();
-                    view.put("node_id", node.nodeId());
-                    view.put("adapter_type", node.adapterType());
-                    view.put("status", node.status());
-                    view.put("active_adapters", node.activeAdapters().stream()
-                            .map(adapter -> Map.of("id", adapter.id(), "display_name", adapter.displayName(),
-                                    "referenced_env_keys", adapter.referencedEnvKeys(),
-                                    "parameter_locations", adapter.parameterLocations()))
-                            .toList());
-                    return view;
-                })
-                .toList();
-    }
 
     @GetMapping("/api/runs/{runId}/external-gates")
     public List<Map<String, Object>> runGates(

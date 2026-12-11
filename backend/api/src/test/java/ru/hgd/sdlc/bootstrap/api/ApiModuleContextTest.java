@@ -125,6 +125,27 @@ class ApiModuleContextTest {
             assertThat(mapper.readTree(preflight.getBody()).at("/error/code").asText())
                     .isEqualTo("CODING_AGENT_MODEL_CATALOG_UNAVAILABLE");
 
+            createPreflightFlow(context);
+            var mcp = http.postForEntity(base + "/api/runs/mcp-preflight", new HttpEntity<>(
+                    """
+                    {"project_id":"%s","flow_canonical_name":"preflight@1.0"}
+                    """.formatted(projectId), headers), String.class);
+            assertThat(mcp.getStatusCode()).as("MCP preflight response %s", mcp.getBody()).isEqualTo(HttpStatus.OK);
+            var mcpIssue = mapper.readTree(mcp.getBody()).at("/data/0");
+            assertThat(mcpIssue.path("node_id").asText()).isEqualTo("build");
+            assertThat(mcpIssue.path("code").asText()).isEqualTo("MCP_REF_NOT_FOUND");
+
+            var externalGate = http.exchange(base + "/api/runs/external-gate-preflight"
+                    + "?project_id=" + projectId + "&flow_canonical_name=preflight@1.0",
+                    HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(externalGate.getStatusCode()).as("External gate preflight response %s", externalGate.getBody())
+                    .isEqualTo(HttpStatus.OK);
+            var missingGate = mapper.readTree(externalGate.getBody()).at("/data/0");
+            assertThat(missingGate.path("node_id").asText()).isEqualTo("gate");
+            assertThat(missingGate.path("adapter_type").asText()).isEqualTo("jenkins");
+            assertThat(missingGate.path("status").asText()).isEqualTo("missing");
+            assertThat(missingGate.path("active_adapters")).isEmpty();
+
             headers.set("Idempotency-Key", UUID.randomUUID().toString());
             var launch = http.postForEntity(base + "/api/runs", new HttpEntity<>("""
                     {"project_id":"%s","flow_canonical_name":"flow@1.0","feature_request":"Run a check",
@@ -244,6 +265,58 @@ class ApiModuleContextTest {
                 .startNodeId("complete").flowYaml(yaml).checksum(ChecksumUtil.sha256(yaml))
                 .savedBy("role_test_admin").savedAt(now).build());
         return projectId;
+    }
+
+    private static void createPreflightFlow(ApplicationContext context) {
+        String yaml = """
+                id: preflight
+                version: "1.0"
+                canonical_name: preflight@1.0
+                title: Launch preflight
+                status: published
+                start_node_id: build
+                failure_node_id: complete
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    mcp_refs: [missing-fixture]
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: gate
+                    on_failure:
+                      transition: complete
+                  - id: gate
+                    title: External Gate
+                    type: external_gate
+                    execution_context: []
+                    adapter:
+                      type: jenkins
+                    on_success:
+                      transition: complete
+                    on_rework:
+                      transition: complete
+                      max_loop_count: 1
+                      keep_changes: true
+                      session_policy: resume_previous_session
+                    on_timeout:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+        context.getBean(WorkflowRepository.class).save(FlowVersion.builder()
+                .id(UUID.randomUUID()).flowId("preflight").version("1.0").canonicalName("preflight@1.0")
+                .title("Launch preflight").status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("qwen").startNodeId("build").flowYaml(yaml).checksum(ChecksumUtil.sha256(yaml))
+                .savedBy("role_test_admin").savedAt(Instant.now()).build());
     }
 
     @Test

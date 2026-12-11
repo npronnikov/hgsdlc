@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -17,9 +16,12 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api")
-@RequiredArgsConstructor
 public class RunMcpPreflightController {
     private final RunMcpPreflightUseCase preflightService;
+
+    public RunMcpPreflightController(RunMcpPreflightUseCase preflightService) {
+        this.preflightService = preflightService;
+    }
 
     @PostMapping("/runs/mcp-preflight")
     public List<McpRefIssue> preflight(@RequestBody Request request,

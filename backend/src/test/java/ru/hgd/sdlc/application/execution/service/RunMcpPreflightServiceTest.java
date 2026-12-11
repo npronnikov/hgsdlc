@@ -2,11 +2,12 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.result.McpRefIssue;
 import ru.hgd.sdlc.domain.auth.User;
@@ -18,6 +19,7 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -30,11 +32,12 @@ class RunMcpPreflightServiceTest {
 
     private final AuthorizationService authorization = Mockito.mock(AuthorizationService.class);
     private final WorkflowRepository flows = Mockito.mock(WorkflowRepository.class);
-    private final CatalogContentResolver content = Mockito.mock(CatalogContentResolver.class);
+    private final LegacyRunPreparation content = Mockito.mock(LegacyRunPreparation.class);
     private final FlowYamlParser parser = Mockito.mock(FlowYamlParser.class);
     private final McpRunSnapshotService snapshots = Mockito.mock(McpRunSnapshotService.class);
     private final RunMcpPreflightService service = new RunMcpPreflightService(
-            authorization, flows, content, parser, snapshots);
+            authorization, flows, new StaticListableBeanFactory(Map.of("legacyPreparation", content))
+                    .getBeanProvider(LegacyRunPreparation.class), parser, snapshots);
     private final User user = User.builder().id(UUID.randomUUID()).username("tester").build();
 
     @Test

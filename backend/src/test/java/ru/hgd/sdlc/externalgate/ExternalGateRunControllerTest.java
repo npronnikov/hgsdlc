@@ -8,7 +8,6 @@ import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateRunController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGatePreflightService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
@@ -79,7 +78,6 @@ class ExternalGateRunControllerTest {
                 repository,
                 mock(ExternalGateExchangeRepository.class),
                 mock(ExternalGateTxService.class),
-                mock(ExternalGatePreflightService.class),
                 mock(ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository.class),
                 mock(AuthorizationService.class),
                 new ObjectMapper())).build();
