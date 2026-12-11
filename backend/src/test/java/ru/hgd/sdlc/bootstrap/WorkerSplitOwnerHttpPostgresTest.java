@@ -189,7 +189,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void treeReadsTheSameRunThroughSplitAndStandalone() throws Exception {
+    void workspaceReadsAndWritesTheSameRunThroughSplitAndStandalone() throws Exception {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), remote);
         var team = createTeam("tree routing team");
@@ -201,6 +201,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         Path root;
         UUID runId;
         JsonNode splitTree;
+        JsonNode updatedTree;
 
         try (var worker = startWorker(workerId, true)) {
             priorIncarnation = worker.identity().incarnationId();
@@ -219,9 +220,12 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         var outsider = createTeamUser("tree-outsider", "split-test-password", TeamRole.DEV,
                 createTeam("tree outsider team").getId());
         String outsiderToken = loginOverHttp(outsider.getUsername(), "split-test-password");
+        var editor = createTeamUser("workspace-editor", "split-test-password", TeamRole.DEV, team.getId());
+        String editorToken = loginOverHttp(editor.getUsername(), "split-test-password");
+        String updatedContent = "edited through the isolated workspace API";
         UUID volumeId = UUID.fromString(Files.readString(root.resolve(".hgsdlc-volume-id")));
-        try (var worker = startWorkspaceReadProcess("worker", workerId, root, volumeId);
-                var api = startWorkspaceReadProcess("api", workerId, root, volumeId)) {
+        try (var worker = startWorkspaceProcess("worker", workerId, root, volumeId);
+                var api = startWorkspaceProcess("api", workerId, root, volumeId)) {
             assertThat(tree(api.port(), token, runId)).isEqualTo(splitTree);
             assertThat(request(api.port(), "GET", treePath(runId), outsiderToken, null, null).statusCode()).isEqualTo(404);
 
@@ -230,11 +234,33 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(stale.statusCode()).isEqualTo(503);
             assertThat(stale.headers().firstValue("X-HGSDLC-Worker-Route")).contains("stale");
 
+            String baseHash = file(api.port(), editorToken, runId).path("hash").asText();
+            String updatedHash = data(edit(api.port(), editorToken, runId, updatedContent, baseHash), 200)
+                    .path("hash").asText();
+            assertThat(updatedHash).isNotBlank().isNotEqualTo(baseHash);
+            var updatedFile = file(api.port(), editorToken, runId);
+            assertThat(updatedFile.path("content").asText()).isEqualTo(updatedContent);
+            assertThat(updatedFile.path("hash").asText()).isEqualTo(updatedHash);
+
+            assertThat(edit(api.port(), editorToken, runId, "stale hash", baseHash).statusCode()).isEqualTo(409);
+            assertThat(edit(api.port(), outsiderToken, runId, "cross-team edit", updatedHash).statusCode())
+                    .isEqualTo(404);
+            var staleWrite = request(worker.port(), "POST", "/internal/worker/runs/" + runId + "/save-file", editorToken,
+                    Map.of("worker_id", workerId, "incarnation_id", priorIncarnation, "path", OWNER_FILE,
+                            "content", "stale worker", "base_hash", updatedHash), null);
+            assertThat(staleWrite.statusCode()).isEqualTo(503);
+            assertThat(staleWrite.headers().firstValue("X-HGSDLC-Worker-Route")).contains("stale");
+            assertThat(file(api.port(), editorToken, runId)).isEqualTo(updatedFile);
+            updatedTree = tree(api.port(), token, runId);
+
             worker.close();
             assertThat(request(api.port(), "GET", treePath(runId), token, null, null).statusCode()).isEqualTo(503);
+            assertThat(edit(api.port(), editorToken, runId, "owner offline", updatedHash).statusCode()).isEqualTo(503);
         }
         try (var standalone = startLocalOwner(workerId, root, volumeId, true, "standalone")) {
-            assertThat(tree(port(standalone.context()), token, runId)).isEqualTo(splitTree);
+            int standalonePort = port(standalone.context());
+            assertThat(tree(standalonePort, token, runId)).isEqualTo(updatedTree);
+            assertThat(file(standalonePort, editorToken, runId).path("content").asText()).isEqualTo(updatedContent);
         }
     }
 
@@ -457,13 +483,13 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         return ((WebServerApplicationContext) context).getWebServer().getPort();
     }
 
-    private WorkspaceReadProcess startWorkspaceReadProcess(String role, String workerId, Path workspace,
+    private WorkspaceProcess startWorkspaceProcess(String role, String workerId, Path workspace,
             UUID volumeId) throws Exception {
         String classpath = System.getProperty("hgsdlc.test.workspace." + role + ".classpath");
         assertThat(classpath).as("isolated %s test classpath", role).isNotBlank();
-        String mainClass = "ru.hgd.sdlc.bootstrap.WorkspaceRead" + ("api".equals(role) ? "Api" : "Worker") + "Process";
-        Path readyFile = tempDir.resolve(role + "-read-ready");
-        Path log = tempDir.resolve(role + "-read.log");
+        String mainClass = "ru.hgd.sdlc.bootstrap.Workspace" + ("api".equals(role) ? "Api" : "Worker") + "Process";
+        Path readyFile = tempDir.resolve(role + "-workspace-ready");
+        Path log = tempDir.resolve(role + "-workspace.log");
         int port;
         try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
             port = reservation.getLocalPort();
@@ -472,8 +498,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "-Xmx384m", "-cp", classpath, mainClass,
                 "--server.address=127.0.0.1", "--server.port=" + port,
                 "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                "--spring.profiles.active=workspace-read-fixture", "--spring.jpa.hibernate.ddl-auto=validate",
-                "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-read-fixture.ready-file=" + readyFile));
+                "--spring.profiles.active=workspace-fixture", "--spring.jpa.hibernate.ddl-auto=validate",
+                "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-fixture.ready-file=" + readyFile));
         if ("worker".equals(role)) {
             command.addAll(List.of("--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.workspace-root=" + workspace,
                     "--hgsdlc.worker.workspace-volume-id=" + volumeId, "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port));
@@ -482,7 +508,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         builder.environment().put("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
         builder.environment().put("SPRING_DATASOURCE_USERNAME", POSTGRES.getUsername());
         builder.environment().put("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
-        var process = new WorkspaceReadProcess(builder.start(), port);
+        var process = new WorkspaceProcess(builder.start(), port);
         try {
             await().atMost(Duration.ofSeconds(30)).until(() -> Files.exists(readyFile) || !process.process().isAlive());
             assertThat(readyFile).as("%s fixture startup", role).exists();
@@ -503,7 +529,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
-    private record WorkspaceReadProcess(Process process, int port) implements AutoCloseable {
+    private record WorkspaceProcess(Process process, int port) implements AutoCloseable {
         @Override
         public void close() throws InterruptedException {
             if (process.isAlive()) {
@@ -639,7 +665,11 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private HttpResponse<String> edit(String token, UUID runId, String content, String hash) throws Exception {
-        return request("PUT", filePath(runId), token, Map.of("content", content, "base_hash", hash), null);
+        return edit(apiPort, token, runId, content, hash);
+    }
+
+    private HttpResponse<String> edit(int port, String token, UUID runId, String content, String hash) throws Exception {
+        return request(port, "PUT", filePath(runId), token, Map.of("content", content, "base_hash", hash), null);
     }
 
     private String filePath(UUID runId) {

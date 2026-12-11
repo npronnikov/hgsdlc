@@ -12,15 +12,16 @@ import java.nio.file.Path;
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 @Import({CoreModuleConfiguration.class, ApiRunWorkspaceConfiguration.class})
-class WorkspaceReadApiProcess {
+class WorkspaceApiProcess {
     public static void main(String[] args) throws IOException {
-        var loader = WorkspaceReadApiProcess.class.getClassLoader();
+        var loader = WorkspaceApiProcess.class.getClassLoader();
         if (loader.getResource("ru/hgd/sdlc/bootstrap/HgdSdlcApplication.class") != null
-                || loader.getResource("ru/hgd/sdlc/application/execution/service/RunCodeViewService.class") != null) {
+                || loader.getResource("ru/hgd/sdlc/application/execution/service/RunCodeViewService.class") != null
+                || loader.getResource("ru/hgd/sdlc/application/execution/service/RunCodeEditService.class") != null) {
             throw new IllegalStateException("Workspace API fixture must run without root or worker classes");
         }
 
-        var context = SpringApplication.run(WorkspaceReadApiProcess.class, args);
-        Files.createFile(Path.of(context.getEnvironment().getRequiredProperty("hgsdlc.workspace-read-fixture.ready-file")));
+        var context = SpringApplication.run(WorkspaceApiProcess.class, args);
+        Files.createFile(Path.of(context.getEnvironment().getRequiredProperty("hgsdlc.workspace-fixture.ready-file")));
     }
 }

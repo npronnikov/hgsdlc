@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
@@ -38,16 +39,16 @@ import java.util.UUID;
         GitOperationProperties.class, ProjectWorkspacePathResolver.class, ProducedArtifactPaths.class,
         RunRepositoryWorkspaceService.class
 })
-class WorkspaceReadWorkerProcess {
+class WorkspaceWorkerProcess {
     public static void main(String[] args) throws IOException {
-        var loader = WorkspaceReadWorkerProcess.class.getClassLoader();
+        var loader = WorkspaceWorkerProcess.class.getClassLoader();
         if (loader.getResource("ru/hgd/sdlc/bootstrap/HgdSdlcApplication.class") != null
                 || loader.getResource("ru/hgd/sdlc/adapters/internal/worker/WorkerRunWorkspaceClient.class") != null) {
             throw new IllegalStateException("Workspace worker fixture must run without root or API classes");
         }
 
-        var context = SpringApplication.run(WorkspaceReadWorkerProcess.class, args);
-        Files.createFile(Path.of(context.getEnvironment().getRequiredProperty("hgsdlc.workspace-read-fixture.ready-file")));
+        var context = SpringApplication.run(WorkspaceWorkerProcess.class, args);
+        Files.createFile(Path.of(context.getEnvironment().getRequiredProperty("hgsdlc.workspace-fixture.ready-file")));
     }
 
     @Bean
@@ -56,12 +57,17 @@ class WorkspaceReadWorkerProcess {
     }
 
     @Bean
+    RunActivityRegistry workerRunActivities() {
+        return new RunActivityRegistry();
+    }
+
+    @Bean
     WorkspaceRootProvider workspaceRootProvider(@Value("${hgsdlc.worker.workspace-root}") String workspaceRoot) {
         return () -> workspaceRoot;
     }
 
     @Bean(destroyMethod = "close")
-    WorkerWorkspaceLease readFixtureLease(@Value("${hgsdlc.worker.workspace-root}") Path root,
+    WorkerWorkspaceLease workspaceLease(@Value("${hgsdlc.worker.workspace-root}") Path root,
             @Value("${hgsdlc.worker.workspace-volume-id}") UUID volumeId,
             @Value("${hgsdlc.worker.id}") String workerId, WorkerRegistryRepository registry) throws IOException {
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, workerId);
@@ -90,14 +96,14 @@ class WorkspaceReadWorkerProcess {
     }
 
     @Bean
-    ApplicationRunner registerReadFixture(WorkerRegistrationSession session, SettingsRepository settings) {
+    ApplicationRunner registerWorkspaceFixture(WorkerRegistrationSession session, SettingsRepository settings) {
         return args -> {
-            // The previous test worker has already stopped. This fixture serves workspace reads only.
+            // The test stops the previous worker before this replacement takes the workspace lease.
             session.registerStarting();
             long revision = Long.parseLong(settings.findById("_internal.settings_revision")
                     .orElseThrow().getSettingValue());
             if (!session.acknowledgeSettings(revision, 0) || !session.publishReady(revision, identity -> true)) {
-                throw new IllegalStateException("Could not register the isolated workspace read fixture");
+                throw new IllegalStateException("Could not register the isolated workspace fixture");
             }
         };
     }
