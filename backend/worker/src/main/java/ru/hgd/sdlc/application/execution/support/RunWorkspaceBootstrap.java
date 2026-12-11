@@ -391,7 +391,9 @@ public class RunWorkspaceBootstrap {
             return null;
         }
         String settingsJson = agentSettings.getRuntimeAgentSettingsJson(codingAgent);
-        Path settingsJsonPath = CodingAgents.agentSettingsPath(projectRoot, codingAgent);
+        Path settingsJsonPath = "opencode".equals(codingAgent)
+                ? projectRoot.resolve("opencode.json")
+                : projectRoot.resolve("." + codingAgent).resolve("settings.json");
         workspaceFs.createDirectories(settingsJsonPath.getParent());
         write.accept(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
         return settingsJsonPath;

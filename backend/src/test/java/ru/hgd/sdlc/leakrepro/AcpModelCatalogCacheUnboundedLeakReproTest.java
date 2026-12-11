@@ -9,21 +9,12 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCodingAgentModelCatalogAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.rest.settings.SettingsController;
-import ru.hgd.sdlc.adapters.rest.settings.SettingsRestMapper;
-import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
-import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
+import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
-import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
-import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
-import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
-import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.lang.reflect.Constructor;
@@ -51,7 +42,7 @@ import java.util.function.LongSupplier;
  *
  * <p>Фикс двухслойный:
  * <ul>
- *   <li>валидация на границе: {@code SettingsController.getCodingAgentModels} пропускает к
+ *   <li>валидация на границе: {@code CodingAgentModelsController.getCodingAgentModels} пропускает к
  *       адаптеру только агентов из {@code CodingAgents.SUPPORTED}; неизвестные значения
  *       Reject-ятся {@link ValidationException} (HTTP 400 через GlobalExceptionHandler)
  *       ДО адаптера — нет роста кэша и нет запуска ACP-проба;</li>
@@ -77,7 +68,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
         AtomicLong ticker = new AtomicLong();
         AcpProcessLauncher launcher = probeLauncher();
         AcpCodingAgentModelCatalogAdapter adapter = newAdapter(ticker, launcher);
-        SettingsController controller = newController(adapter);
+        CodingAgentModelsController controller = newController(adapter);
 
         // Произвольные значения coding_agent (в т.ч. «похожие на агентов») Reject-ятся на границе.
         for (String unknownAgent : new String[]{"probe-1", "claude;rm -rf", "qwen2", "no-such-agent"}) {
@@ -105,7 +96,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
         AtomicLong ticker = new AtomicLong();
         AcpProcessLauncher launcher = probeLauncher();
         AcpCodingAgentModelCatalogAdapter adapter = newAdapter(ticker, launcher);
-        SettingsController controller = newController(adapter);
+        CodingAgentModelsController controller = newController(adapter);
 
         ticker.set(Duration.ofSeconds(1).toNanos());
         List<String> first = modelIds(controller.getCodingAgentModels(null, "qwen"));
@@ -257,30 +248,21 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
      * {@code RunModelResolutionService} над адаптером — чтобы Reject на границе
      * демонстрировал отсутствие и кэширования, и запуска ACP-проба.
      */
-    private SettingsController newController(AcpCodingAgentModelCatalogAdapter adapter) {
+    private CodingAgentModelsController newController(AcpCodingAgentModelCatalogAdapter adapter) {
         RunModelResolutionService runModelResolutionService = new RunModelResolutionService(
                 adapter,
                 new ObjectMapper(),
                 Mockito.mock(SettingsRepository.class)
         );
-        return new SettingsController(
-                Mockito.mock(SettingsQueryUseCase.class),
-                Mockito.mock(SettingsCommandUseCase.class),
-                Mockito.mock(CatalogRepairUseCase.class),
-                Mockito.mock(SettingsRestMapper.class),
-                Mockito.mock(ApiKeyCommandUseCase.class),
-                Mockito.mock(ApiKeyQueryUseCase.class),
+        return new CodingAgentModelsController(
                 Mockito.mock(AuthorizationService.class),
-                Mockito.mock(ProjectRepository.class),
-                Mockito.mock(ScmProviderConfigService.class),
-                Mockito.mock(McpSettingsService.class),
-                Mockito.mock(McpServerPreviewService.class),
+                Mockito.mock(AgentWorkspaceSettings.class),
                 runModelResolutionService
         );
     }
 
-    private List<String> modelIds(SettingsController.CodingAgentModelsResponse response) {
-        return response.models().stream().map(SettingsController.CodingAgentModelResponse::modelId).toList();
+    private List<String> modelIds(CodingAgentModelsController.CodingAgentModelsResponse response) {
+        return response.models().stream().map(CodingAgentModelsController.CodingAgentModelResponse::modelId).toList();
     }
 
     @SuppressWarnings("unchecked")

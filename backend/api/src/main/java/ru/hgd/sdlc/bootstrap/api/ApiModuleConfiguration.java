@@ -15,6 +15,8 @@ import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.WorkflowRestMapper;
 import ru.hgd.sdlc.adapters.rest.project.ProjectController;
 import ru.hgd.sdlc.adapters.rest.project.ProjectRestMapper;
+import ru.hgd.sdlc.adapters.rest.settings.ApiKeySettingsController;
+import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.adapters.rest.team.AdminTeamController;
 import ru.hgd.sdlc.adapters.rest.team.TeamController;
@@ -39,6 +41,9 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
 import ru.hgd.sdlc.application.project.ProjectScmProviderValidator;
 import ru.hgd.sdlc.application.project.ProjectService;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.system.AppVersionService;
 import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
@@ -77,6 +82,8 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,
         ProjectCommitSettingsService.class, ProjectRulesTemplateService.class, ProjectPublicationTemplateService.class,
         ProjectPublicationTemplatesRepositoryImpl.class, InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
+        CodingAgentModelsController.class, AgentWorkspaceSettings.class, AgentTemplateLoader.class, SettingsNormalizer.class,
+        ApiKeySettingsController.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

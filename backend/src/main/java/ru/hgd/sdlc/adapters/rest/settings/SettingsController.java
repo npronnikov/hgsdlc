@@ -10,12 +10,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
-import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
-import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
-import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
-import ru.hgd.sdlc.application.execution.support.CodingAgents;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
@@ -31,18 +25,12 @@ import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
-import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -54,14 +42,10 @@ public class SettingsController {
     private final SettingsCommandUseCase settingsCommandUseCase;
     private final CatalogRepairUseCase catalogRepairUseCase;
     private final SettingsRestMapper mapper;
-    private final ApiKeyCommandUseCase apiKeyCommandUseCase;
-    private final ApiKeyQueryUseCase apiKeyQueryUseCase;
     private final AuthorizationService authorizationService;
-    private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
     private final McpSettingsService mcpSettingsService;
     private final McpServerPreviewService mcpServerPreviewService;
-    private final RunModelResolutionService runModelResolutionService;
 
     @GetMapping("/runtime")
     public RuntimeSettingsResponse getRuntimeSettings(@AuthenticationPrincipal User user) {
@@ -91,31 +75,6 @@ public class SettingsController {
         return mapper.toAgentCommandResponse(settingsQueryUseCase.getRuntimeAgentCommand(
                 new GetRuntimeAgentCommandQuery(codingAgent)
         ));
-    }
-
-    @GetMapping("/coding-agent/models")
-    public CodingAgentModelsResponse getCodingAgentModels(
-            @AuthenticationPrincipal User user,
-            @RequestParam(value = "coding_agent", required = false) String codingAgent
-    ) {
-        authorizationService.requireSettingsView(user);
-        String agent = codingAgent != null && !codingAgent.isBlank()
-                ? codingAgent.trim()
-                : settingsQueryUseCase.getRuntimeSettings(new GetRuntimeSettingsQuery()).codingAgent();
-        if (agent == null || agent.isBlank()) {
-            return new CodingAgentModelsResponse(List.of());
-        }
-        // wf_68069663 #4: coding_agent — пользовательский query-параметр. Пропускаем к ACP-адаптеру
-        // только известных платформе агентов: произвольные ключи неограниченно растили кэш каталога
-        // моделей, а каждый новый ключ порождал реальный ACP-процесс (spawn-DoS).
-        String normalizedAgent = TextUtil.normalize(agent);
-        if (!CodingAgents.isSupported(normalizedAgent)) {
-            throw new ValidationException("Unsupported coding_agent: " + agent);
-        }
-        List<CodingAgentModelResponse> models = runModelResolutionService.loadModels(normalizedAgent).stream()
-                .map(CodingAgentModelResponse::from)
-                .toList();
-        return new CodingAgentModelsResponse(models);
     }
 
     @PutMapping("/runtime")
@@ -305,88 +264,6 @@ public class SettingsController {
         scmProviderConfigService.delete(id, user == null ? "system" : user.getUsername());
     }
 
-    // ---- API Keys ----
-
-    @GetMapping("/api-keys")
-    public List<ApiKeyResponse> listApiKeys(@AuthenticationPrincipal User user) {
-        authorizationService.requireSettingsView(user);
-        List<ApiKeyEntity> keys = apiKeyQueryUseCase.listApiKeys();
-        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(keys);
-        return keys.stream()
-                .map((key) -> ApiKeyResponse.from(key, projectsById))
-                .toList();
-    }
-
-    @PostMapping("/api-keys")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ApiKeyCreateResponse createApiKey(
-            @RequestBody ApiKeyCreateRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireUsersManage(user);
-        if (request.name() == null || request.name().isBlank()) {
-            throw new ValidationException("name is required");
-        }
-        if (request.expiresAt() == null) {
-            throw new ValidationException("expires_at is required");
-        }
-        if (request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
-            throw new ValidationException("allowed_project_ids must contain at least one project id");
-        }
-        String actor = user == null ? "system" : user.getUsername();
-        ApiKeyCommandUseCase.CreateApiKeyResult result = apiKeyCommandUseCase.createApiKey(
-                request.name(), request.expiresAt(), request.allowedProjectIds(), actor
-        );
-        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(result.key()));
-        return new ApiKeyCreateResponse(ApiKeyResponse.from(result.key(), projectsById), result.plaintext());
-    }
-
-    /** Редактирование списка проектов ключа: тело — новый набор целиком. */
-    @PutMapping("/api-keys/{id}/projects")
-    public ApiKeyResponse updateApiKeyProjects(
-            @PathVariable UUID id,
-            @RequestBody ApiKeyProjectsRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireUsersManage(user);
-        if (request == null || request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
-            throw new ValidationException("allowed_project_ids must contain at least one project id");
-        }
-        ApiKeyEntity updated = apiKeyCommandUseCase.updateApiKeyProjects(id, request.allowedProjectIds());
-        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(updated));
-        return ApiKeyResponse.from(updated, projectsById);
-    }
-
-    @PostMapping("/api-keys/{id}/revoke")
-    public ApiKeyResponse revokeApiKey(@PathVariable UUID id, @AuthenticationPrincipal User user) {
-        authorizationService.requireUsersManage(user);
-        ApiKeyEntity revoked = apiKeyCommandUseCase.revokeApiKey(id);
-        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(revoked));
-        return ApiKeyResponse.from(revoked, projectsById);
-    }
-
-    private Map<String, AllowedProjectResponse> resolveAllowedProjects(List<ApiKeyEntity> keys) {
-        Set<UUID> projectIds = keys.stream()
-                .flatMap((key) -> key.getAllowedProjectIds().stream())
-                .map(this::parseProjectId)
-                .filter(java.util.Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-
-        Map<String, AllowedProjectResponse> projectsById = new LinkedHashMap<>();
-        for (Project project : projectRepository.findAllById(projectIds)) {
-            projectsById.put(project.getId().toString(), new AllowedProjectResponse(project.getId(), project.getName()));
-        }
-        return projectsById;
-    }
-
-    private UUID parseProjectId(String rawId) {
-        try {
-            return rawId == null || rawId.isBlank() ? null : UUID.fromString(rawId);
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
-    }
-
     // ---- Request / Response types ----
 
     public record RuntimeSettingsRequest(
@@ -476,20 +353,6 @@ public class SettingsController {
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
     ) {}
-
-    public record CodingAgentModelsResponse(
-            @JsonProperty("models") List<CodingAgentModelResponse> models
-    ) {}
-
-    public record CodingAgentModelResponse(
-            @JsonProperty("model_id") String modelId,
-            @JsonProperty("name") String name,
-            @JsonProperty("description") String description
-    ) {
-        static CodingAgentModelResponse from(AcpModelInfo model) {
-            return new CodingAgentModelResponse(model.modelId(), model.name(), model.description());
-        }
-    }
 
     public record PublishModesResponse(
             @JsonProperty("options") List<PublishModeOptionResponse> options
@@ -656,55 +519,4 @@ public class SettingsController {
             );
         }
     }
-
-    public record ApiKeyCreateRequest(
-            @JsonProperty("name") String name,
-            @JsonProperty("expires_at") Instant expiresAt,
-            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
-    ) {}
-
-    public record ApiKeyProjectsRequest(
-            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
-    ) {}
-
-    public record ApiKeyCreateResponse(
-            @JsonProperty("key") ApiKeyResponse key,
-            @JsonProperty("api_key") String apiKey
-    ) {}
-
-    public record ApiKeyResponse(
-            @JsonProperty("id") UUID id,
-            @JsonProperty("name") String name,
-            @JsonProperty("key_prefix") String keyPrefix,
-            @JsonProperty("expires_at") Instant expiresAt,
-            @JsonProperty("revoked_at") Instant revokedAt,
-            @JsonProperty("last_used_at") Instant lastUsedAt,
-            @JsonProperty("created_at") Instant createdAt,
-            @JsonProperty("created_by") String createdBy,
-            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds,
-            @JsonProperty("allowed_projects") List<AllowedProjectResponse> allowedProjects
-    ) {
-        static ApiKeyResponse from(ApiKeyEntity key, Map<String, AllowedProjectResponse> projectsById) {
-            return new ApiKeyResponse(
-                    key.getId(),
-                    key.getName(),
-                    key.getKeyPrefix(),
-                    key.getExpiresAt(),
-                    key.getRevokedAt(),
-                    key.getLastUsedAt(),
-                    key.getCreatedAt(),
-                    key.getCreatedBy(),
-                    key.getAllowedProjectIds(),
-                    key.getAllowedProjectIds().stream()
-                            .map(projectsById::get)
-                            .filter(java.util.Objects::nonNull)
-                            .toList()
-            );
-        }
-    }
-
-    public record AllowedProjectResponse(
-            @JsonProperty("id") UUID id,
-            @JsonProperty("name") String name
-    ) {}
 }

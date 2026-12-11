@@ -131,6 +131,7 @@ class ApiModuleContextTest {
             assertTeamAndUserManagement(http, mapper, base, headers);
 
             UUID projectId = createLaunchInputs(context);
+            assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
             var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
             var project = mapper.readTree(projects.getBody()).at("/data/0");
@@ -431,6 +432,29 @@ class ApiModuleContextTest {
         assertThat(mapper.readTree(teams.getBody()).at("/data/0/id").asText()).isEqualTo(teamId);
         assertThat(http.exchange(base + "/api/admin/users", HttpMethod.GET, new HttpEntity<>(member), String.class)
                 .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private static void assertSettingsCatalogAndApiKeys(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin, UUID projectId) throws Exception {
+        var unsupported = http.exchange(base + "/api/settings/coding-agent/models?coding_agent=unknown-agent",
+                HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(unsupported.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(mapper.readTree(unsupported.getBody()).at("/error/message").asText())
+                .contains("Unsupported coding_agent");
+
+        var created = http.postForEntity(base + "/api/settings/api-keys", new HttpEntity<>("""
+                {"name":"Role HTTP key","expires_at":"2099-12-31T10:00:00Z","allowed_project_ids":["%s"]}
+                """.formatted(projectId), admin), String.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var key = mapper.readTree(created.getBody()).path("data");
+        assertThat(key.at("/key/allowed_projects/0/id").asText()).isEqualTo(projectId.toString());
+        assertThat(key.path("api_key").asText()).isNotBlank();
+        String keyId = key.at("/key/id").asText();
+
+        var revoked = http.postForEntity(base + "/api/settings/api-keys/" + keyId + "/revoke",
+                new HttpEntity<>(admin), String.class);
+        assertThat(revoked.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(revoked.getBody()).at("/data/revoked_at").isTextual()).isTrue();
     }
 
     private static UUID createLaunchInputs(ApplicationContext context) {
