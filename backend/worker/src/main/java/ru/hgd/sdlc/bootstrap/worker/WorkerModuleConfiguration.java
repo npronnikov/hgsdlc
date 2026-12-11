@@ -56,6 +56,8 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterRuntimeAccess;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateTerminalDecisionService;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCompletionTxService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
@@ -98,6 +100,8 @@ import java.util.stream.Collectors;
         ExternalGateDispatchRecoveryRepositoryImpl.class,
         ExternalGateCallbackConfiguration.class,
         ExternalGateRequestParameterService.class,
+        ExternalGateTerminalDecisionService.class,
+        OwnedExternalGateCompletionTxService.class,
         ExternalGateSecretRepositoryImpl.class,
         ExternalGateSecretStoreConfig.class,
         ExternalAdapterRuntimeAccess.class,

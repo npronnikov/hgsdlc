@@ -1,10 +1,6 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.databind.node.TextNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -21,28 +17,18 @@ import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
-import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
-import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -59,14 +45,9 @@ public class ExternalGateResolutionService {
     private static final Logger log = LoggerFactory.getLogger(ExternalGateResolutionService.class);
 
     private final ExternalGateExecutionRepository executionRepository;
-    private final ExternalGateProviderRegistry providerRegistry;
-    private final ExternalHttpTransportPort transport;
     private final ExternalGateTxService txService;
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
-    private final RunExternalGateBindingRepository bindingRepository;
-    private final ExternalAdapterConfigRepository adapterConfigRepository;
-    private final SecretStorePort secretStore;
     private final RunStateTxService runStateTxService;
     private final NodeExecutionTxService nodeExecutionTxService;
     private final RevisitOrchestrationService revisitOrchestrationService;
@@ -74,7 +55,7 @@ public class ExternalGateResolutionService {
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
-    private final ExternalGateProperties properties;
+    private final ExternalGateTerminalDecisionService decisions;
     private DebugWorkerEpochService workerEpochs;
     private RunWorkflowLockService workflowLocks;
     private ru.hgd.sdlc.application.execution.service.DebugContinuationTxService continuationTx;
@@ -93,14 +74,9 @@ public class ExternalGateResolutionService {
 
     public ExternalGateResolutionService(
             ExternalGateExecutionRepository executionRepository,
-            ExternalGateProviderRegistry providerRegistry,
-            ExternalHttpTransportPort transport,
             ExternalGateTxService txService,
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
-            RunExternalGateBindingRepository bindingRepository,
-            ExternalAdapterConfigRepository adapterConfigRepository,
-            SecretStorePort secretStore,
             RunStateTxService runStateTxService,
             NodeExecutionTxService nodeExecutionTxService,
             RevisitOrchestrationService revisitOrchestrationService,
@@ -108,17 +84,12 @@ public class ExternalGateResolutionService {
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            ExternalGateProperties properties
+            ExternalGateTerminalDecisionService decisions
     ) {
         this.executionRepository = executionRepository;
-        this.providerRegistry = providerRegistry;
-        this.transport = transport;
         this.txService = txService;
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
-        this.bindingRepository = bindingRepository;
-        this.adapterConfigRepository = adapterConfigRepository;
-        this.secretStore = secretStore;
         this.runStateTxService = runStateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.revisitOrchestrationService = revisitOrchestrationService;
@@ -126,7 +97,7 @@ public class ExternalGateResolutionService {
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
-        this.properties = properties;
+        this.decisions = decisions;
     }
 
     /**
@@ -155,7 +126,7 @@ public class ExternalGateResolutionService {
             FlowModel flowModel = parseFlowSnapshot(run);
             NodeModel node = requireNode(flowModel, execution.getNodeId());
 
-            var decision = prepareTerminalDecision(execution, terminal, false);
+            var decision = decisions.prepareTerminalDecision(execution, terminal, false);
 
             String handlerName = decision.outcome() == ExternalGateProviderPort.GateOutcome.SUCCESS
                     ? TransitionName.ON_SUCCESS : TransitionName.ON_REWORK;
@@ -166,7 +137,7 @@ public class ExternalGateResolutionService {
                 return;
             }
 
-            String summaryJson = buildStepSummary(execution, node, handlerName, resolutionSource, decision);
+            String summaryJson = decisions.buildStepSummary(node, handlerName, resolutionSource, decision);
             nodeExecutionTxService.markNodeExecutionSucceeded(
                     run.getId(), execution.getNodeExecutionId(), node.getId(), summaryJson);
 
@@ -393,7 +364,7 @@ public class ExternalGateResolutionService {
                     "on_timeout missing on external_gate node " + node.getId());
             return;
         }
-        String summaryJson = buildTimeoutSummary(execution);
+        String summaryJson = decisions.buildTimeoutSummary(execution);
         txService.markTimedOut(executionId, summaryJson);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getNodeExecutionId(),
                 node.getId(), summaryJson);
@@ -405,19 +376,6 @@ public class ExternalGateResolutionService {
                 handler.getTransition(), TransitionName.ON_TIMEOUT,
                 jsonPayloads.mapOf("external_gate_id", execution.getId().toString()));
         runtimeCommandService.dispatchProcessRunStep(run.getId());
-    }
-
-    String buildTimeoutSummary(ExternalGateExecutionEntity execution) {
-        ObjectNode reason = objectMapper.createObjectNode();
-        reason.put("code", "EXTERNAL_GATE_DEADLINE");
-        reason.put("message", "External gate did not complete before deadline");
-        reason.put("deadline_at", execution.getDeadlineAt().toString());
-        reason.put("completion_mode", execution.getCompletionMode().name());
-        if (execution.getExternalLocator() != null) {
-            reason.put("last_locator", execution.getExternalLocator());
-        }
-        reason.put("poll_count", execution.getPollCount());
-        return buildSummaryJson(execution.getNodeId(), TransitionName.ON_TIMEOUT, "EXTERNAL_GATE_DEADLINE", reason);
     }
 
     private void technicalFailureLocked(
@@ -489,173 +447,6 @@ public class ExternalGateResolutionService {
         }
     }
 
-    ExternalGateProviderPort.GateDecision prepareOwnedTerminalDecision(ExternalGateExecutionEntity execution,
-            ExternalGateProviderPort.TerminalResult terminal) {
-        return prepareTerminalDecision(execution, terminal, true);
-    }
-
-    private ExternalGateProviderPort.GateDecision prepareTerminalDecision(ExternalGateExecutionEntity execution,
-            ExternalGateProviderPort.TerminalResult terminal, boolean ownedResolution) {
-        var provider = providerRegistry.require(execution.getProviderType());
-        var config = provider.parseAndValidate(bindingConfigYaml(execution));
-        // Provider evidence requests are best-effort. The owned path still retries a local journal failure.
-        var evidence = collectEvidence(provider, config, resolveSecret(execution), execution, terminal, ownedResolution);
-        return provider.buildDecision(config, terminal, evidence);
-    }
-
-    private Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> collectEvidence(
-            ExternalGateProviderPort provider,
-            ExternalGateProviderPort.ProviderConfig config,
-            String secret,
-            ExternalGateExecutionEntity execution,
-            ExternalGateProviderPort.TerminalResult terminal,
-            boolean ownedResolution
-    ) {
-        Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> evidence = new LinkedHashMap<>();
-        try {
-            for (ExternalGateProviderPort.ExternalGateHttpRequest request :
-                    provider.buildEvidenceRequests(config, terminal, secret)) {
-                try {
-                    ExternalGateProviderPort.ExternalGateHttpResponse response =
-                            transport.execute(request, properties.getEvidenceTimeout());
-                    evidence.put(request.url(), response);
-                    txService.appendExchange(new AppendExchangeRequest(
-                            execution.getId(),
-                            ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
-                            evidenceType(request.url()),
-                            null,
-                            request.method(),
-                            request.url(),
-                            request.headers(),
-                            request.body(),
-                            response.statusCode(),
-                            response.headers(),
-                            response.body(),
-                            "TERMINAL",
-                            null,
-                            null));
-                } catch (RuntimeException ex) {
-                    if (ownedResolution && !(ex instanceof ExternalGateTransportException)) throw ex;
-                    log.warn("external_gate_evidence_failed executionId={} url={}",
-                            execution.getId(), request.url(), ex);
-                }
-            }
-            // Второй проход: провайдер мог узнать из первого (например, id упавшего
-            // job gitlab-пайплайна) URL-ы artifact/trace — догружаем тем же контуром
-            for (ExternalGateProviderPort.ExternalGateHttpRequest request :
-                    provider.buildFollowUpEvidenceRequests(config, terminal, evidence, secret)) {
-                try {
-                    ExternalGateProviderPort.ExternalGateHttpResponse response =
-                            transport.execute(request, properties.getEvidenceTimeout());
-                    evidence.put(request.url(), response);
-                    txService.appendExchange(new AppendExchangeRequest(
-                            execution.getId(),
-                            ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
-                            evidenceType(request.url()),
-                            null,
-                            request.method(),
-                            request.url(),
-                            request.headers(),
-                            request.body(),
-                            response.statusCode(),
-                            response.headers(),
-                            response.body(),
-                            "TERMINAL",
-                            null,
-                            null));
-                } catch (RuntimeException ex) {
-                    if (ownedResolution && !(ex instanceof ExternalGateTransportException)) throw ex;
-                    log.warn("external_gate_evidence_follow_up_failed executionId={} url={}",
-                            execution.getId(), request.url(), ex);
-                }
-            }
-        } catch (RuntimeException ex) {
-            if (ownedResolution) throw ex;
-            log.warn("external_gate_evidence_setup_failed executionId={}", execution.getId(), ex);
-        }
-        return evidence;
-    }
-
-    private static String evidenceType(String url) {
-        if (url.contains("hgsdlc-gate-result.json")) {
-            return "EVIDENCE_ARTIFACT";
-        }
-        return url.contains("testReport") ? "EVIDENCE_TEST_REPORT" : "EVIDENCE_CONSOLE";
-    }
-
-    String buildStepSummary(
-            ExternalGateExecutionEntity execution,
-            NodeModel node,
-            String route,
-            String resolutionSource,
-            ExternalGateProviderPort.GateDecision decision
-    ) {
-        ObjectNode reason = objectMapper.createObjectNode();
-        reason.put("code", decision.reasonCode());
-        reason.put("message", decision.reasonMessage());
-        reason.put("resolution_source", resolutionSource);
-        if (decision.reasonDetails() != null) {
-            reason.setAll((ObjectNode) decision.reasonDetails());
-        }
-        return buildSummaryJson(node.getId(), route, decision.reasonCode(), reason);
-    }
-
-    private String buildSummaryJson(String nodeId, String route, String reasonCode, ObjectNode reason) {
-        ObjectNode summary = objectMapper.createObjectNode();
-        summary.put("step_id", nodeId);
-        summary.put("status", "done");
-        summary.put("route", route);
-        // P2-secrets: единая точка сборки step_summary (покрывает и POLL, и CALLBACK
-        // пути — оба идут через resolveTerminal/applyTimeout сюда, а в TxService
-        // строка только хранится). Evidence-хвосты (contract/console_excerpt/
-        // trace_excerpt) несут сырые ответы внешней системы (Jenkins-лог дублирует
-        // "Authorization: ...") — прогоняем каждое строковое значение reason через
-        // redactBody до записи в БД и отдачи наружу. Программные поля (verdict/
-        // статусы/коды) шаблонами редактора не матчатся, решения провайдеров уже
-        // приняты до этой точки.
-        ObjectNode redactedReason = redactTree(reason);
-        ArrayNode actions = summary.putArray("actions");
-        actions.add(redactedReason.path("message").asText(reasonCode));
-        summary.set("reason", redactedReason);
-        String json = summary.toString();
-        if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > properties.getBodyCapBytes()) {
-            // Тяжёлые вложения причины (контракт-артефакт, console-выдержка) не должны
-            // раздувать step_summary до мегабайт в БД и API: режем и помечаем
-            redactedReason.remove("contract");
-            redactedReason.remove("console_excerpt");
-            redactedReason.remove("console_truncated");
-            redactedReason.put("summary_truncated", true);
-            json = summary.toString();
-        }
-        return json;
-    }
-
-    /**
-     * Копия reason с redactBody на каждом строковом листе (вложенные объекты и
-     * массивы — рекурсивно). Копия, а не мутация: reasonDetails провайдера может
-     * шарить узлы с деревом решения.
-     */
-    private ObjectNode redactTree(ObjectNode reason) {
-        return (ObjectNode) redactNode(reason);
-    }
-
-    private JsonNode redactNode(JsonNode node) {
-        if (node.isTextual()) {
-            return TextNode.valueOf(ExternalGateRedactor.redactBody(node.asText()));
-        }
-        if (node.isObject()) {
-            ObjectNode copy = objectMapper.createObjectNode();
-            node.fields().forEachRemaining(field -> copy.set(field.getKey(), redactNode(field.getValue())));
-            return copy;
-        }
-        if (node.isArray()) {
-            ArrayNode copy = objectMapper.createArrayNode();
-            node.forEach(child -> copy.add(redactNode(child)));
-            return copy;
-        }
-        return node;
-    }
-
     private void releaseClaim(UUID executionId) {
         try {
             executionRepository.findById(executionId).ifPresent(execution -> {
@@ -688,29 +479,4 @@ public class ExternalGateResolutionService {
         }
         throw new IllegalStateException("Node not found in flow snapshot: " + nodeId);
     }
-
-    /** Конфиг берём из immutable binding-снапшота рана, а не из текущей конфигурации. */
-    private String bindingConfigYaml(ExternalGateExecutionEntity execution) {
-        return bindingRepository.findById(execution.getBindingId())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Binding not found: " + execution.getBindingId()))
-                .getConfigYaml();
-    }
-
-    /** Секрет — всегда актуальный из adapter-строки: замена токена действует сразу. */
-    private String resolveSecret(ExternalGateExecutionEntity execution) {
-        ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(execution.getAdapterId())
-                .orElseThrow(() -> new NotFoundException("External Gate adapter configuration is missing"));
-        try {
-            return new String(secretStore.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8);
-        } catch (RuntimeException ex) {
-            throw new SecretUnavailableException(ex);
-        }
-    }
-    static final class SecretUnavailableException extends IllegalStateException {
-        SecretUnavailableException(RuntimeException cause) {
-            super("SECRET_UNAVAILABLE: " + cause.getMessage(), cause);
-        }
-    }
-
 }

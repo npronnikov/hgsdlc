@@ -294,25 +294,6 @@ public class ExternalGateTxService {
         return ownedCallbacks != null && ownedCallbacks.findResult(executionId).isPresent();
     }
 
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void completeOwnedCallback(ExternalGateExecutionEntity execution, String route, String summary, String errorCode) {
-        boolean timedOut = TransitionName.ON_TIMEOUT.equals(route) && errorCode == null;
-        execution.setStatus(timedOut ? ExternalGateExecutionStatus.TIMED_OUT
-                : errorCode == null ? ExternalGateExecutionStatus.RESOLVED : ExternalGateExecutionStatus.FAILED);
-        execution.setRoute(errorCode == null ? route : null);
-        execution.setStepSummaryJson(summary);
-        execution.setErrorCode(errorCode);
-        execution.setFinishedAt(ownedCallbacks.databaseNow());
-        execution.setNextPollAt(null);
-        execution.setNextDispatchAt(null);
-        var saved = executionRepository.save(execution);
-        exchangeJournal.pruneRetention(saved);
-        if (errorCode == null && !timedOut) {
-            hookDispatcher.dispatch(execution.getRunId(),
-                    ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_RESOLVED);
-        }
-    }
-
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity completeResolved(
             UUID executionId,

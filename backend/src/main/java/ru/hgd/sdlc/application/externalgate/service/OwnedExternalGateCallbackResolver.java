@@ -67,8 +67,8 @@ public class OwnedExternalGateCallbackResolver {
     private final ExternalGateExecutionRepository gates;
     private final ExternalGateExchangeRepository exchanges;
     private final OwnedExternalGateCallbackRepository callbacks;
-    private final ExternalGateResolutionService resolution;
-    private final ExternalGateTxService gateTransactions;
+    private final ExternalGateTerminalDecisionService resolution;
+    private final OwnedExternalGateCompletionTxService gateTransactions;
     private final RunStateTxService runState;
     private final RevisitWorkspaceService workspace;
     private final ObjectMapper objectMapper;
@@ -80,7 +80,7 @@ public class OwnedExternalGateCallbackResolver {
     public OwnedExternalGateCallbackResolver(RunWorkerQueueRepository queue, ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository attempts, ExternalGateExecutionRepository gates,
             ExternalGateExchangeRepository exchanges, OwnedExternalGateCallbackRepository callbacks,
-            ExternalGateResolutionService resolution, ExternalGateTxService gateTransactions, RunStateTxService runState,
+            ExternalGateTerminalDecisionService resolution, OwnedExternalGateCompletionTxService gateTransactions, RunStateTxService runState,
             RevisitWorkspaceService workspace, ObjectMapper objectMapper, JsonPayloads json, AuditTxService audit,
             PlatformTransactionManager transactionManager) {
         this.queue = queue;
@@ -124,7 +124,7 @@ public class OwnedExternalGateCallbackResolver {
 
     private static boolean isPermanent(RuntimeException failure) {
         if (failure instanceof ProtocolException protocol) return !protocol.isRetryable();
-        if (failure instanceof ExternalGateResolutionService.SecretUnavailableException) {
+        if (failure instanceof ExternalGateTerminalDecisionService.SecretUnavailableException) {
             for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
                 if (cause instanceof DataAccessException || cause instanceof TransactionException
                         || cause instanceof SQLException || cause instanceof IOException
@@ -237,14 +237,14 @@ public class OwnedExternalGateCallbackResolver {
         }
         var node = flow.getNodes().stream().filter(candidate -> work.nodeId().equals(candidate.getId()))
                 .findFirst().orElseThrow(() -> new ConflictException("External Gate is absent from the Flow snapshot"));
-        var decision = resolution.prepareOwnedTerminalDecision(claim.gate(), claim.result().terminal());
+        var decision = resolution.prepareTerminalDecision(claim.gate(), claim.result().terminal(), true);
         var route = decision.outcome() == GateOutcome.SUCCESS ? TransitionName.ON_SUCCESS : TransitionName.ON_REWORK;
         var handler = node.getHandler(route);
         var target = handler == null ? null : TextUtil.trimToNull(handler.getTransition());
         if (target == null || flow.getNodes().stream().noneMatch(candidate -> target.equals(candidate.getId()))) {
             return Completion.failure(flow, "TRANSITION_NOT_FOUND", "Missing External Gate transition " + route);
         }
-        var summary = resolution.buildStepSummary(claim.gate(), node, route, claim.result().source().name(), decision);
+        var summary = resolution.buildStepSummary(node, route, claim.result().source().name(), decision);
         if (!TransitionName.ON_REWORK.equals(route)) {
             return new Completion(route, target, summary, decision.reasonCode(), null, null, null, null);
         }
@@ -280,7 +280,7 @@ public class OwnedExternalGateCallbackResolver {
         var current = lockCurrentClaim(work, expected);
         if (current == null) return;
         String reason;
-        if (failure instanceof ExternalGateResolutionService.SecretUnavailableException) {
+        if (failure instanceof ExternalGateTerminalDecisionService.SecretUnavailableException) {
             reason = "SECRET_UNAVAILABLE: the adapter secret cannot be resolved";
         } else if (failure instanceof ProtocolException protocol) {
             reason = protocol.code() + ": " + protocol.getMessage();

@@ -22,6 +22,8 @@ import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepos
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateResolutionService;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateTerminalDecisionService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -149,24 +151,13 @@ class ExternalGateResolutionServiceTest {
         lenient().when(adapterConfigRepository.findById("jenkins@test")).thenReturn(Optional.of(adapter));
         lenient().when(secretStore.resolve("mem://1")).thenReturn("token".getBytes(StandardCharsets.UTF_8));
 
-        service = new ExternalGateResolutionService(
-                executionRepository,
-                registry,
-                transport,
-                txService,
-                runRepository,
-                nodeExecutionRepository,
-                bindingRepo,
-                adapterConfigRepository,
-                secretStore,
-                runStateTxService,
-                nodeExecutionTxService,
-                revisitOrchestrationService,
-                runtimeCommandService,
-                auditTxService,
-                new JsonPayloads(new ObjectMapper()),
-                new ObjectMapper(),
+        var mapper = new ObjectMapper();
+        var decisions = new ExternalGateTerminalDecisionService(registry, transport,
+                mock(ExternalGateExchangeJournal.class), bindingRepo, adapterConfigRepository, secretStore, mapper,
                 new ExternalGateProperties());
+        service = new ExternalGateResolutionService(executionRepository, txService, runRepository,
+                nodeExecutionRepository, runStateTxService, nodeExecutionTxService, revisitOrchestrationService,
+                runtimeCommandService, auditTxService, new JsonPayloads(mapper), mapper, decisions);
     }
 
     private ExternalGateProviderPort.GateDecision decision(ExternalGateProviderPort.GateOutcome outcome) {

@@ -32,8 +32,8 @@ class DebugContinuationExternalCallbackTest {
                 .checkpointMode("PER_ATTEMPT").debugContinuationEpoch(1).build()));
         when(nodes.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(
                 NodeExecutionEntity.builder().id(nodeExecutionId).runId(runId).currentLine(false).build()));
-        ExternalGateResolutionService service = new ExternalGateResolutionService(external, null, null, tx,
-                runs, nodes, null, null, null, null, null, null, null, null, null, null, null);
+        ExternalGateResolutionService service = new ExternalGateResolutionService(external, tx, runs, nodes,
+                null, null, null, null, null, null, null, null);
         service.setEpochCoordination(new DebugWorkerEpochService(runs), new RunWorkflowLockService());
 
         service.resolveTerminal(executionId, null, "callback", null);
@@ -57,8 +57,8 @@ class DebugContinuationExternalCallbackTest {
                 .checkpointMode("PER_ATTEMPT").debugContinuationEpoch(1).build()));
         when(nodes.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(
                 NodeExecutionEntity.builder().id(nodeExecutionId).runId(runId).currentLine(true).build()));
-        ExternalGateResolutionService service = new ExternalGateResolutionService(external, null, null, tx,
-                runs, nodes, null, null, null, null, null, null, null, null, null, null, null);
+        ExternalGateResolutionService service = new ExternalGateResolutionService(external, tx, runs, nodes,
+                null, null, null, null, null, null, null, null);
         service.setEpochCoordination(new DebugWorkerEpochService(runs), new RunWorkflowLockService());
 
         assertDoesNotThrow(() -> service.resolveTerminal(executionId, null, "callback", null));
