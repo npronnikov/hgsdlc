@@ -32,7 +32,7 @@ public class OwnedBenchmarkCheckout {
 
     private final BenchmarkCaseOwnership ownership;
     private final BenchmarkSourceWorkspace sourceWorkspace;
-    private final BenchmarkBasketService baskets;
+    private final BenchmarkLocalSourceReader sourceReader;
     private final RunWorkspacePaths paths;
     private final ObjectMapper json;
 
@@ -43,7 +43,7 @@ public class OwnedBenchmarkCheckout {
                 || candidate.getId().equals(source.getId()) || !candidate.getProjectId().equals(source.getProjectId())) {
             throw new IOException("Candidate Run cannot be prepared");
         }
-        var normalizedAliases = BenchmarkBasketService.normalizeAliases(aliases);
+        var normalizedAliases = BenchmarkSourceAccess.normalizeAliases(aliases);
         requireCurrentClaim.run();
         ownership.requireRunOwner(candidate.getId(), owner);
         Path sourceRoot = sourceWorkspace.workspace(source, owner);
@@ -58,8 +58,8 @@ public class OwnedBenchmarkCheckout {
             requireLocalObjectStore(sourceRoot.resolve(alias));
         }
         requireCurrentClaim.run();
-        var health = baskets.inspect(source, normalizedAliases, owner);
-        String changeReason = baskets.manifestChangeReason(frozenManifestJson, health);
+        var health = sourceReader.inspect(source, normalizedAliases, owner);
+        String changeReason = BenchmarkSourceAccess.manifestChangeReason(json, frozenManifestJson, health);
         if (changeReason != null) {
             throw new IOException("Source Run workspace changed: " + changeReason);
         }

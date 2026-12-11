@@ -122,11 +122,12 @@ class OwnedBenchmarkCheckoutTest {
                 });
         var baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), runs, runRepositories, json);
         baskets.setCaseOwnership(ownership);
-        baskets.setLocalSourceReader(new BenchmarkSourceInspector(runs, runRepositories, paths, null, workspaceAccess));
+        var sourceReader = new BenchmarkSourceInspector(runs, runRepositories, paths, null, workspaceAccess);
+        baskets.setLocalSourceReader(sourceReader);
         var health = baskets.health(sourceId, ALIASES);
         assertThat(health.status()).as(health.reason()).isEqualTo("HEALTHY");
         frozen = json.writeValueAsString(health.manifest());
-        checkout = new OwnedBenchmarkCheckout(ownership, workspaceAccess, baskets, paths, json);
+        checkout = new OwnedBenchmarkCheckout(ownership, workspaceAccess, sourceReader, paths, json);
     }
 
     @Test

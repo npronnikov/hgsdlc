@@ -15,7 +15,6 @@ import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.support.DebugPublishStopGuard;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
@@ -94,11 +93,6 @@ public class RunLifecycleService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
         return runCreationPreparation.prepareRun(command, user);
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public PreparedRunCreation prepareBenchmarkRun(CreateRunCommand command, Identity owner) {
-        return runCreationPreparation.prepareBenchmarkRun(command, owner);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

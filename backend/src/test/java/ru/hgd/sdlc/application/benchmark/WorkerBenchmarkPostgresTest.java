@@ -41,7 +41,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
-import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -281,13 +280,13 @@ class WorkerBenchmarkPostgresTest {
         var second = addSecondSource();
         var created = launch(service());
         var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
-        var lifecycle = mock(RunLifecycleService.class);
+        var preparation = mock(RunCreationPreparationService.class);
         if (beforePreparation) {
-            useRealPreparation(lifecycle);
+            useRealPreparation(preparation);
             setProjectStatus(ProjectStatus.ARCHIVED);
         } else {
             var candidate = UUID.randomUUID();
-            when(lifecycle.prepareBenchmarkRun(any(), any())).thenAnswer(call -> {
+            when(preparation.prepareBenchmarkRun(any(), any())).thenAnswer(call -> {
                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                 setProjectStatus(ProjectStatus.ARCHIVED);
                 return candidateCreation(candidate);
@@ -297,7 +296,7 @@ class WorkerBenchmarkPostgresTest {
                 UPDATE benchmark_run_cases SET dispatch_token=?, dispatch_lease_until=clock_timestamp() + interval '1 hour'
                 WHERE benchmark_run_id=? AND worker_id=?
                 """, UUID.randomUUID(), created.id(), second.workerId());
-        var dispatcher = dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class));
+        var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
 
         dispatcher.tick();
 
@@ -340,10 +339,10 @@ class WorkerBenchmarkPostgresTest {
                 """, item.id());
         setProjectStatus(ProjectStatus.ARCHIVED);
         when(worker.identity()).thenReturn(second);
-        var lifecycle = mock(RunLifecycleService.class);
-        useRealPreparation(lifecycle);
+        var preparation = mock(RunCreationPreparationService.class);
+        useRealPreparation(preparation);
 
-        dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class)).tick();
+        dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class)).tick();
 
         assertThat(jdbc.queryForList("""
                 SELECT status FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal
@@ -377,8 +376,8 @@ class WorkerBenchmarkPostgresTest {
     void restoredProjectAllowsTheNextDispatchAfterArchivedRejection() {
         var created = launch(service());
         var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
-        var lifecycle = mock(RunLifecycleService.class);
-        useRealPreparation(lifecycle);
+        var preparation = mock(RunCreationPreparationService.class);
+        useRealPreparation(preparation);
         setProjectStatus(ProjectStatus.ARCHIVED);
         doAnswer(call -> {
             try {
@@ -387,8 +386,8 @@ class WorkerBenchmarkPostgresTest {
                 setProjectStatus(ProjectStatus.ACTIVE);
                 throw archived;
             }
-        }).when(lifecycle).prepareBenchmarkRun(any(), any());
-        var dispatcher = dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class));
+        }).when(preparation).prepareBenchmarkRun(any(), any());
+        var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
 
         dispatcher.tick();
         var item = dispatch.pending(workerId).getFirst();
@@ -396,7 +395,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(item.candidateRunId()).isNull();
 
         var candidate = UUID.randomUUID();
-        doReturn(candidateCreation(candidate)).when(lifecycle).prepareBenchmarkRun(any(), any());
+        doReturn(candidateCreation(candidate)).when(preparation).prepareBenchmarkRun(any(), any());
         dispatcher.tick();
         assertThat(jdbc.queryForMap("SELECT status,candidate_run_id,error_code FROM benchmark_run_cases WHERE id=?",
                 item.id())).containsEntry("status", "PREPARING").containsEntry("candidate_run_id", candidate)
@@ -407,12 +406,12 @@ class WorkerBenchmarkPostgresTest {
     void staleGenerationCannotCancelArchivedCases() {
         var created = launch(service());
         var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
-        var lifecycle = mock(RunLifecycleService.class);
-        useRealPreparation(lifecycle);
+        var preparation = mock(RunCreationPreparationService.class);
+        useRealPreparation(preparation);
         setProjectStatus(ProjectStatus.ARCHIVED);
         var replacement = new Identity(workerId, UUID.randomUUID());
         jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", replacement.incarnationId(), workerId);
-        var dispatcher = dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class));
+        var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
 
         dispatcher.tick();
         assertThat(dispatch.pending(workerId)).hasSize(1);
@@ -447,9 +446,9 @@ class WorkerBenchmarkPostgresTest {
                     jdbc.update("UPDATE runs SET status='FAILED' WHERE id=? AND status='CREATED'", candidate) == 1);
         }
         jdbc.update("UPDATE benchmark_runs SET config_json=? WHERE id=?", frozenConfig, created.id());
-        var lifecycle = mock(RunLifecycleService.class);
+        var preparation = mock(RunCreationPreparationService.class);
 
-        dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class)).tick();
+        dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class)).tick();
 
         var cases = jdbc.queryForList("""
                 SELECT status,error_code,candidate_run_id,candidate_run_uuid,candidate_status FROM benchmark_run_cases
@@ -461,7 +460,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(cases.getLast()).containsEntry("status", "PENDING").containsEntry("error_code", null);
         assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
                 .isEqualTo("RUNNING");
-        verifyNoInteractions(lifecycle);
+        verifyNoInteractions(preparation);
     }
 
     private Identity addSecondSource() {
@@ -874,20 +873,17 @@ class WorkerBenchmarkPostgresTest {
         jdbc.update("UPDATE projects SET status=? WHERE id=?", status.name(), project);
     }
 
-    private void useRealPreparation(RunLifecycleService lifecycle) {
-        var preparation = mock(RunCreationPreparationService.class);
+    private void useRealPreparation(RunCreationPreparationService preparation) {
         var startupAdmission = new RuntimeStartupAdmission();
         startupAdmission.applicationReady();
         ReflectionTestUtils.setField(preparation, "startupAdmission", startupAdmission);
         ReflectionTestUtils.setField(preparation, "createRunValidator", new CreateRunValidator());
         ReflectionTestUtils.setField(preparation, "projectRepository", projectRepository());
         when(preparation.prepareBenchmarkRun(any(), any())).thenCallRealMethod();
-        ReflectionTestUtils.setField(lifecycle, "runCreationPreparation", preparation);
-        when(lifecycle.prepareBenchmarkRun(any(), any())).thenCallRealMethod();
     }
 
     private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
-            RunLifecycleService lifecycle, OwnedBenchmarkCheckout checkout) {
+            RunCreationPreparationService preparation, OwnedBenchmarkCheckout checkout) {
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("worker", worker);
         beans.registerSingleton("activities", new RunActivityRegistry());
@@ -901,7 +897,7 @@ class WorkerBenchmarkPostgresTest {
         return new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
                 beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
                 (OwnedBenchmarkDispatchRepository) proxy.getProxy(), new BenchmarkWorkDispatcher(Runnable::run, settings),
-                runs, mock(RunRepositoryRepository.class), lifecycle, checkout, null, new ObjectMapper());
+                runs, mock(RunRepositoryRepository.class), preparation, checkout, null, new ObjectMapper());
     }
 
     private PreparedRunCreation candidateCreation(UUID candidate) {

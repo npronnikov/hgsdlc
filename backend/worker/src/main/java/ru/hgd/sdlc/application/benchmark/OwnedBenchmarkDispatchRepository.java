@@ -25,7 +25,7 @@ import java.util.UUID;
 @Repository
 @RequiredArgsConstructor
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class OwnedBenchmarkDispatchRepository {
+public class OwnedBenchmarkDispatchRepository {
     private final JdbcTemplate jdbc;
     private final ProjectRepository projects;
     private final WorkerRegistryRepository registry;

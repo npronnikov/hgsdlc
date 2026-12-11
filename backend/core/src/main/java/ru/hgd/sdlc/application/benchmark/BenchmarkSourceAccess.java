@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
@@ -11,6 +12,7 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -55,6 +57,16 @@ public class BenchmarkSourceAccess {
             return "Stored Source Run manifest is invalid";
         }
         return "Source Run workspace contents changed since the manifest was saved";
+    }
+
+    static String flowRepositoryAlias(ObjectMapper json, RunEntity source, List<String> aliases) throws IOException {
+        String saved = null;
+        if (source.getLaunchParamsJson() != null && !source.getLaunchParamsJson().isBlank()) {
+            JsonNode launch = json.readTree(source.getLaunchParamsJson());
+            saved = launch.path("flowRepositoryAlias").asText(null);
+            if (saved == null || saved.isBlank()) saved = launch.path("flow_repository_alias").asText(null);
+        }
+        return saved != null && aliases.contains(saved) ? saved : aliases.getFirst();
     }
 
     void requireCurrentProjectAccess(UUID projectId, UUID actorId) {

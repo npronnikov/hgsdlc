@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -19,8 +21,11 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
@@ -28,8 +33,19 @@ import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -42,6 +58,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -100,12 +117,13 @@ class WorkerV2ModuleContextPostgresTest {
                 assertThat(context.getBean(ObjectMapper.class).readTree(response.body()).path("status").asText())
                         .isEqualTo("UP");
             }
-            verifyBenchmarkWorkerRecordsUnavailableInputs(context, session.identity().workerId());
+            verifyBenchmarkWorkerRouting(context, session);
         }
     }
 
-    private static void verifyBenchmarkWorkerRecordsUnavailableInputs(ServletWebServerApplicationContext context,
-            String workerId) throws Exception {
+    private static void verifyBenchmarkWorkerRouting(ServletWebServerApplicationContext context,
+            WorkerRegistrationSession session) throws Exception {
+        String workerId = session.identity().workerId();
         var jdbc = context.getBean(JdbcTemplate.class);
         UUID project = UUID.randomUUID();
         UUID basket = UUID.randomUUID();
@@ -113,10 +131,16 @@ class WorkerV2ModuleContextPostgresTest {
         UUID run = UUID.randomUUID();
         UUID judgeCase = UUID.randomUUID();
         UUID evidenceCase = UUID.randomUUID();
+        UUID dispatchCase = UUID.randomUUID();
         UUID judge = UUID.randomUUID();
         Instant now = Instant.now();
-        context.getBean(ProjectRepository.class).save(Project.builder().id(project).name("Worker Judge test")
-                .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE).createdAt(now).updatedAt(now).build());
+        UUID provider = context.getBean(ScmProviderConfigRepository.class).saveAndFlush(ScmProviderConfig.builder()
+                .id(UUID.randomUUID()).name("Worker benchmark SCM").scmProvider("github")
+                .createdAt(now).updatedAt(now).build()).getId();
+        context.getBean(ProjectRepository.class).save(Project.builder().id(project).name("Worker benchmark test")
+                .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE).scmProviderId(provider)
+                .createdAt(now).updatedAt(now).build());
+        var source = createBenchmarkSource(context, session, project, now);
         jdbc.update("""
                 INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
                     created_by, created_at, updated_at)
@@ -129,7 +153,7 @@ class WorkerV2ModuleContextPostgresTest {
         jdbc.update("""
                 INSERT INTO benchmark_runs(id, project_id, basket_id, reference_flow, challenger_flow, comparison_mode,
                     gate_mode, status, config_json, created_by, created_at, benchmark_id)
-                VALUES (?, ?, ?, 'flow@1', 'flow@1', 'SELF_FLOW', 'AUTOMATIC', 'RUNNING', '{}',
+                VALUES (?, ?, ?, 'flow@1', 'flow@1', 'SELF_FLOW', 'AUTOMATIC', 'RUNNING', '{"repository_aliases":["main"]}',
                     'test', CURRENT_TIMESTAMP, ?)
                 """, run, project, basket, definition);
         jdbc.update("""
@@ -141,6 +165,13 @@ class WorkerV2ModuleContextPostgresTest {
         insertUnlinkedBenchmarkCase(jdbc, run, judgeCase, workerId, 1, "JUDGING", "PENDING");
         insertUnlinkedBenchmarkCase(jdbc, run, evidenceCase, workerId, 2, "EVIDENCE_PENDING", "NOT_RUN");
 
+        jdbc.update("""
+                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid,
+                    source_manifest_json, feature_request, status, judge_status, availability_status, worker_id)
+                VALUES (?, ?, 3, ?, ?, '{}', 'Compare outputs', 'PENDING', 'NOT_RUN', 'HEALTHY', ?)
+                """, dispatchCase, run, source, source, workerId);
+
+        var dispatcher = context.getBean(OwnedBenchmarkDispatcher.class);
         context.getBean(OwnedBenchmarkJudge.class).tick();
         context.getBean(OwnedBenchmarkEvidenceService.class).collectPending();
         String runStatus = "SELECT status FROM benchmark_runs WHERE id=?";
@@ -148,6 +179,7 @@ class WorkerV2ModuleContextPostgresTest {
             if ("COMPLETED".equals(jdbc.queryForObject(runStatus, String.class, run))) {
                 break;
             }
+            dispatcher.tick();
             Thread.sleep(50);
         }
         assertThat(jdbc.queryForObject(runStatus, String.class, run)).isEqualTo("COMPLETED");
@@ -163,6 +195,53 @@ class WorkerV2ModuleContextPostgresTest {
                 judgeCase)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_case_evidence WHERE run_case_id=?", Integer.class,
                 evidenceCase)).isZero();
+        var candidate = jdbc.queryForMap("""
+                SELECT c.status AS case_status, c.error_code AS case_error, r.status AS run_status,
+                    r.launch_source, r.worker_id
+                FROM benchmark_run_cases c JOIN runs r ON r.id=c.candidate_run_id
+                WHERE c.id=? AND c.candidate_run_id=c.candidate_run_uuid
+                """, dispatchCase);
+        assertThat(candidate).containsEntry("case_status", "FAILED").containsEntry("case_error", "PREPARATION_FAILED")
+                .containsEntry("run_status", "FAILED").containsEntry("launch_source", "BENCHMARK")
+                .containsEntry("worker_id", workerId);
+    }
+
+    private static UUID createBenchmarkSource(ServletWebServerApplicationContext context, WorkerRegistrationSession session,
+            UUID project, Instant now) {
+        context.getBean(ProjectRepositoryRefRepository.class).saveAll(List.of(ProjectRepositoryEntity.builder()
+                .id(UUID.randomUUID()).projectId(project).alias("main").defaultBranch("main")
+                .repoUrl("file:///nonexistent/benchmark-role.git").createdAt(now).updatedAt(now).build()));
+        String yaml = """
+                id: flow
+                version: "1"
+                canonical_name: flow@1
+                title: Worker benchmark
+                status: published
+                start_node_id: done
+                failure_node_id: done
+                nodes:
+                  - id: done
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+        context.getBean(WorkflowRepository.class).save(FlowVersion.builder()
+                .id(UUID.randomUUID()).flowId("flow").version("1").canonicalName("flow@1").title("Worker benchmark")
+                .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE).codingAgent("qwen")
+                .startNodeId("done").flowYaml(yaml).checksum(ChecksumUtil.sha256(yaml)).savedBy("test").savedAt(now).build());
+        UUID source = UUID.randomUUID();
+        // Leave the source directory absent so workspace preparation fails after real candidate admission.
+        var sourceRun = RunEntity.builder().id(source).projectId(project)
+                .targetBranch("main").flowCanonicalName("flow@1").flowSnapshotJson("{}").status(RunStatus.COMPLETED)
+                .launchSource(RunLaunchSource.PRODUCT_UI).currentNodeId("done").featureRequest("Compare outputs")
+                .createdAt(now).createdBy("test").workspaceRoot(Path.of(session.workspaceRoot(), source.toString()).toString())
+                .build();
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(ignored -> context.getBean(OwnedRunCreationRepository.class)
+                .insertRun(sourceRun, session.identity().workerId()));
+        return source;
     }
 
     private static void insertUnlinkedBenchmarkCase(JdbcTemplate jdbc, UUID parent, UUID runCase, String workerId,

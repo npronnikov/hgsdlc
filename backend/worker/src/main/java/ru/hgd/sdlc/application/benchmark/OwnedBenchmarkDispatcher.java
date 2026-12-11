@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -52,7 +52,7 @@ public class OwnedBenchmarkDispatcher {
     private final BenchmarkWorkDispatcher workDispatcher;
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository repositories;
-    private final RunLifecycleService runLifecycle;
+    private final RunCreationPreparationService runCreationPreparation;
     private final OwnedBenchmarkCheckout checkout;
     private final RunWorkspaceBootstrap workspace;
     private final ObjectMapper json;
@@ -111,7 +111,7 @@ public class OwnedBenchmarkDispatcher {
             return;
         }
         try (var creation = item.candidateRunId() == null
-                ? runLifecycle.prepareBenchmarkRun(command(item, source, config), owner)
+                ? runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner)
                 : null) {
             var claim = dispatch.claim(item, owner, creation);
             if (claim.isPresent()) {
@@ -186,7 +186,7 @@ public class OwnedBenchmarkDispatcher {
     }
 
     private CreateRunCommand command(PendingCase item, RunEntity source, FrozenConfig config) throws IOException {
-        String flowAlias = BenchmarkDispatcher.flowRepositoryAlias(json, source, config.aliases());
+        String flowAlias = BenchmarkSourceAccess.flowRepositoryAlias(json, source, config.aliases());
         var branches = repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(source.getId()).stream()
                 .collect(Collectors.toMap(RunRepositoryEntity::getAlias, RunRepositoryEntity::getTargetBranch));
         return new CreateRunCommand(item.projectId(), source.getTargetBranch(), item.challengerFlow(),

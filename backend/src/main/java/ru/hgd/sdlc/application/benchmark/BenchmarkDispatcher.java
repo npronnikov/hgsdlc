@@ -245,7 +245,7 @@ public class BenchmarkDispatcher {
                         item.challengerFlow(), item.featureRequest(), RunLaunchSource.BENCHMARK.apiValue(),
                         "isolated_attempt_sessions", "local", "require_all_gates", branch(item.id()),
                         env, List.of(), false, null, null, aliases, Map.of(),
-                        flowRepositoryAlias(json, source, aliases), branches, config.path("run_model").asText(null),
+                        BenchmarkSourceAccess.flowRepositoryAlias(json, source, aliases), branches, config.path("run_model").asText(null),
                         false, List.of(), List.of(), externalGateBindings);
                 candidateId = execution.createRun(command, null).getId();
             }
@@ -373,16 +373,6 @@ public class BenchmarkDispatcher {
     }
 
     private static String branch(UUID caseId) { return "benchmark/" + caseId; }
-
-    static String flowRepositoryAlias(ObjectMapper json, RunEntity source, List<String> aliases) throws IOException {
-        String saved = null;
-        if (source.getLaunchParamsJson() != null && !source.getLaunchParamsJson().isBlank()) {
-            JsonNode launch = json.readTree(source.getLaunchParamsJson());
-            saved = launch.path("flowRepositoryAlias").asText(null);
-            if (saved == null || saved.isBlank()) saved = launch.path("flow_repository_alias").asText(null);
-        }
-        return saved != null && aliases.contains(saved) ? saved : aliases.getFirst();
-    }
 
     static void prepareAlias(Path sourceRepo, Path candidateRepo, String base, String branch) throws IOException {
         if (base == null || !base.matches("[0-9a-fA-F]{40,64}")) throw new IOException("B is missing or invalid");
