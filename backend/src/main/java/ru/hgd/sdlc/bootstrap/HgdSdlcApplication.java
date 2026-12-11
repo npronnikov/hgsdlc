@@ -172,7 +172,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,
         ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,
         ApiBenchmarkReadConfiguration.class, ApiBenchmarkReportReadConfiguration.class, WorkerBenchmarkReadConfiguration.class,
-        ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackConfiguration.class})
+        ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackConfiguration.class, ExternalGateDispatchRetry.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var arguments = new DefaultApplicationArguments(args);
