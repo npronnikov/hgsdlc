@@ -165,10 +165,10 @@ class WorkerRuntimeCompositionTest {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
         var registry = mock(WorkerRegistryRepository.class);
         var queue = mock(RunWorkerQueueRepository.class);
-        var settings = mock(SystemSettingStore.class);
+        var settings = mock(SettingsRepository.class);
         var startupRecovery = mock(OwnedRunStartupRecovery.class);
         var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
-        when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17"));
+        when(settings.findById(REVISION_SETTING)).thenReturn(setting("17"));
         when(registry.insertStarting(any())).thenReturn(true);
         when(registry.markReady(identity, 17)).thenReturn(true);
         when(registry.beginDrain(identity)).thenReturn(true);
@@ -189,7 +189,8 @@ class WorkerRuntimeCompositionTest {
             var wiring = new WorkerRuntimeConfiguration();
             var session = new WorkerProcessConfiguration().workerRegistrationSession(
                     resources, ENDPOINT, PROFILE, registry, new MockEnvironment());
-            var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings,
+            var lifecycle = new WorkerSettingsConfiguration().workerRuntimeLifecycle(
+                    session, processes, startupRecovery, registry, settings,
                     mock(WorkerSettingsApplier.class), mock(WorkerShutdownWork.class));
             var tasks = new ArrayDeque<Runnable>();
             var workspace = mock(OwnedRunWorkspacePreparation.class);

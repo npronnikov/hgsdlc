@@ -1,12 +1,10 @@
 package ru.hgd.sdlc.bootstrap;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.convert.DurationStyle;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -26,7 +24,6 @@ import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -39,7 +36,6 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
-import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -55,7 +51,7 @@ import java.util.concurrent.TimeUnit;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
-@Import(OwnedRunStopService.class)
+@Import({OwnedRunStopService.class, WorkerSettingsConfiguration.class})
 class WorkerRuntimeConfiguration {
     @Value("${runtime.external-gate.dispatch-interval-ms:5000}")
     private String externalGateDispatchInterval = "5000";
@@ -64,24 +60,10 @@ class WorkerRuntimeConfiguration {
     private String externalGatePollInterval = "5000";
 
     @Bean
-    WorkerRuntimeLifecycle workerRuntimeLifecycle(WorkerRegistrationSession session, WorkerRunProcesses processes,
-            OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, SystemSettingStore settings,
-            WorkerSettingsApplier applier, WorkerShutdownWork shutdownWork) {
-        return new WorkerRuntimeLifecycle(session, processes, recovery, registry,
-                new WorkerExecutionSettings(settings::findSetting)::revision, applier::refresh, shutdownWork);
-    }
-
-    @Bean
     WorkerShutdownWork workerShutdownWork(RunWorkerQueueRepository queue, OwnedRunStopService stops,
             OwnedRunDispatcher dispatcher, OwnedBenchmarkShutdownRepository benchmarks, WorkerRunProcesses processes,
             AcpProcessLifecyclePort acp, WorkerRegistryRepository registry, PlatformTransactionManager transactions) {
         return new WorkerShutdownWork(queue, stops, dispatcher, benchmarks, processes, acp, registry, transactions);
-    }
-
-    @Bean
-    WorkerSettingsApplier workerSettingsApplier(ExecutionSettingsRevisions revisions, WorkerRegistrationSession session,
-            WorkerRegistryRepository registry, ApplicationEventPublisher listeners, ObjectMapper mapper) {
-        return new WorkerSettingsApplier(revisions, session, registry, listeners, mapper);
     }
 
     @Bean
@@ -141,12 +123,6 @@ class WorkerRuntimeConfiguration {
         return new WorkerRuntimeSchedule(settings::findSetting, registry, routes).createTasks(session, dispatcher,
                 lifecycle::pollOperatorShutdown, snapshots::recover, dispatchDelay.compareTo(pollDelay) <= 0
                         ? dispatchDelay : pollDelay);
-    }
-
-    @Bean
-    WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle, SystemSettingStore settings,
-            @Value("${hgsdlc.worker.settings-poll-interval:60s}") String pollInterval) {
-        return new WorkerSettingsPolling(lifecycle::refreshSettings, settings, pollInterval);
     }
 
     record WorkerControlExecutor(ExecutorService executor) implements AutoCloseable {

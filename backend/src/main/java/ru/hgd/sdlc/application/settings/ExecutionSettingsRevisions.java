@@ -11,10 +11,11 @@ import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
-public class ExecutionSettingsRevisions {
+public class ExecutionSettingsRevisions implements ExecutionSettingsSnapshotReader {
     private final SystemSettingStore settings;
     private final RuntimeSettingsAssembler assembler;
 
+    @Override
     @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public Optional<ExecutionSettingsSnapshot> readAfter(long appliedRevision) {
         long revision = settings.findExecutionRevision()
@@ -26,22 +27,11 @@ public class ExecutionSettingsRevisions {
             var values = assembler.getRuntimeSettings();
             var profiles = settings.findSetting(SystemSettingStore.EXECUTION_PROFILES_KEY)
                     .map(SystemSetting::getSettingValue).orElse(null);
-            return Optional.of(new ExecutionSettingsSnapshot(revision, values, profiles));
+            var limits = new AcpCapacityLimits(values.acpMaxLiveProcesses(), values.assistantMaxSessions(),
+                    values.benchmarkMaxSessions());
+            return Optional.of(new ExecutionSettingsSnapshot(revision, limits, profiles));
         } catch (RuntimeException failure) {
             throw new UnreadableSnapshot(revision, failure);
-        }
-    }
-
-    public static final class UnreadableSnapshot extends RuntimeException {
-        private final long revision;
-
-        private UnreadableSnapshot(long revision, RuntimeException cause) {
-            super("Execution settings snapshot could not be read", cause);
-            this.revision = revision;
-        }
-
-        public long revision() {
-            return revision;
         }
     }
 

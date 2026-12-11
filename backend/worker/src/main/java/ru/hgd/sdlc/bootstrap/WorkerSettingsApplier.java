@@ -7,21 +7,20 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
+import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 
 final class WorkerSettingsApplier {
     private static final Logger log = LoggerFactory.getLogger(WorkerSettingsApplier.class);
 
-    private final ExecutionSettingsRevisions revisions;
+    private final ExecutionSettingsSnapshotReader revisions;
     private final WorkerRegistrationSession registration;
     private final WorkerRegistryRepository registry;
     private final ApplicationEventPublisher listeners;
     private final ObjectMapper mapper;
     private long appliedRevision = -1;
 
-    WorkerSettingsApplier(ExecutionSettingsRevisions revisions, WorkerRegistrationSession registration,
+    WorkerSettingsApplier(ExecutionSettingsSnapshotReader revisions, WorkerRegistrationSession registration,
             WorkerRegistryRepository registry, ApplicationEventPublisher listeners, ObjectMapper mapper) {
         this.revisions = revisions;
         this.registration = registration;
@@ -40,16 +39,14 @@ final class WorkerSettingsApplier {
             var snapshot = changed.orElseThrow();
             attempted = snapshot.revision();
             requireSupportedProfile(snapshot.profiles());
-            var values = snapshot.values();
-            var limits = new AcpCapacityLimits(values.acpMaxLiveProcesses(), values.assistantMaxSessions(),
-                    values.benchmarkMaxSessions());
+            var limits = snapshot.capacityLimits();
             // Synchronous delivery runs the existing settings listeners before the durable acknowledgement.
             listeners.publishEvent(new RuntimeSettingsUpdatedEvent(true, limits));
             if (registration.acknowledgeSettings(attempted, limits.total())) {
                 appliedRevision = attempted;
             }
         } catch (RuntimeException failure) {
-            if (failure instanceof ExecutionSettingsRevisions.UnreadableSnapshot unreadable) {
+            if (failure instanceof ExecutionSettingsSnapshotReader.UnreadableSnapshot unreadable) {
                 attempted = unreadable.revision();
             }
             log.warn("Execution settings apply deferred for worker {} ({})",

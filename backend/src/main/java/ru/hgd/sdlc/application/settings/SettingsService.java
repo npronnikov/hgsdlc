@@ -35,9 +35,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
     public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
     public static final String ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_gate_idle_timeout_seconds";
-    public static final String ACP_MAX_LIVE_PROCESSES_KEY = "runtime.acp_max_live_processes";
-    public static final String BENCHMARK_MAX_SESSIONS_KEY = "runtime.benchmark_max_sessions";
-    public static final String ASSISTANT_MAX_SESSIONS_KEY = "runtime.assistant_max_sessions";
+    public static final String ACP_MAX_LIVE_PROCESSES_KEY = AcpCapacityLimits.ACP_MAX_LIVE_PROCESSES_KEY;
+    public static final String BENCHMARK_MAX_SESSIONS_KEY = AcpCapacityLimits.BENCHMARK_MAX_SESSIONS_KEY;
+    public static final String ASSISTANT_MAX_SESSIONS_KEY = AcpCapacityLimits.ASSISTANT_MAX_SESSIONS_KEY;
     public static final String ASSISTANT_TURN_TIMEOUT_SECONDS_KEY = "runtime.assistant_turn_timeout_seconds";
     public static final String ASSISTANT_CHARS_PER_TOKEN_KEY = "runtime.assistant_chars_per_token";
     public static final String ASSISTANT_STALENESS_MARGIN_TOKENS_KEY = "runtime.assistant_staleness_margin_tokens";

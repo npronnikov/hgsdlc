@@ -6,7 +6,7 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.time.Duration;
@@ -21,14 +21,14 @@ final class WorkerSettingsPolling implements InitializingBean, AutoCloseable {
     private static final String POLL_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
 
     private final Runnable refresh;
-    private final SystemSettingStore settings;
+    private final SettingsRepository settings;
     private final Duration defaultInterval;
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(
             1, Thread.ofPlatform().name("owned-worker-settings-", 0).factory());
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private ScheduledFuture<?> nextPoll;
 
-    WorkerSettingsPolling(Runnable refresh, SystemSettingStore settings, String defaultInterval) {
+    WorkerSettingsPolling(Runnable refresh, SettingsRepository settings, String defaultInterval) {
         this.refresh = refresh;
         this.settings = settings;
         this.defaultInterval = DurationStyle.detectAndParse(defaultInterval);
@@ -78,7 +78,7 @@ final class WorkerSettingsPolling implements InitializingBean, AutoCloseable {
 
     private Duration interval() {
         try {
-            return settings.findSetting(POLL_INTERVAL_KEY)
+            return settings.findById(POLL_INTERVAL_KEY)
                     .map(SystemSetting::getSettingValue)
                     .map(String::trim)
                     .filter(value -> !value.isEmpty())
