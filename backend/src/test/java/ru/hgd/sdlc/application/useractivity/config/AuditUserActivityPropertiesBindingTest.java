@@ -123,6 +123,19 @@ class AuditUserActivityPropertiesBindingTest {
         assertThat(properties.getKafka().getConsumer().getGroupId()).isEqualTo("audit-service");
     }
 
+    @Test
+    void blankSourceNodeFallsBackToTheHostNameOfTheNode() {
+        AuditUserActivityProperties properties = new AuditUserActivityProperties();
+
+        properties.setSourceNode("node-1");
+        assertThat(properties.getSourceNode()).isEqualTo("node-1");
+        // пустое значение из окружения не должно превращать все узлы в один «localhost»
+        properties.setSourceNode("  ");
+        assertThat(properties.getSourceNode()).isNotBlank().isEqualTo(new AuditUserActivityProperties().getSourceNode());
+        properties.setSourceNode(null);
+        assertThat(properties.getSourceNode()).isNotBlank();
+    }
+
     private static SystemEnvironmentPropertySource environment(String name, String value) {
         return new SystemEnvironmentPropertySource("env", Map.of(name, value));
     }

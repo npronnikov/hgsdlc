@@ -6,6 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +34,7 @@ public class AuditUserActivityProperties {
     private int viewCoalesceSeconds = 60;
     private final Kafka kafka = new Kafka();
     /** Инстанс, который записал событие: хост или под. */
-    private String sourceNode = System.getenv().getOrDefault("HOSTNAME", "localhost");
+    private String sourceNode = detectSourceNode();
     /**
      * Категории, которые нельзя выключить и которым нельзя менять срок. Политика развёртывания
      * задаётся конфигурацией: тот, кто может снять её через интерфейс, может её и обойти.
@@ -71,6 +73,25 @@ public class AuditUserActivityProperties {
         for (ActivityCategory category : ActivityCategory.values()) {
             defaults(category, category != ActivityCategory.USER_VIEW, 365);
         }
+    }
+
+    /** Имя узла из переменной окружения, иначе — имя хоста: без него узлы в журнале не различить. */
+    private static String detectSourceNode() {
+        String fromEnvironment = System.getenv("HOSTNAME");
+        if (fromEnvironment != null && !fromEnvironment.isBlank()) {
+            return fromEnvironment;
+        }
+        try {
+            String hostName = InetAddress.getLocalHost().getHostName();
+            return hostName == null || hostName.isBlank() ? "localhost" : hostName;
+        } catch (UnknownHostException noHostName) {
+            return "localhost";
+        }
+    }
+
+    /** Пустое значение — узел не задан: берём имя узла, которое знает операционная система. */
+    public void setSourceNode(String sourceNode) {
+        this.sourceNode = sourceNode == null || sourceNode.isBlank() ? detectSourceNode() : sourceNode;
     }
 
     public boolean isMandatory(ActivityCategory category) {
