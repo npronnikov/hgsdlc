@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.serverstate.service;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -20,7 +21,8 @@ import static org.mockito.Mockito.when;
 
 class ServerMetricQueryServiceTest {
     private final ServerMetricSampleRepository repository = Mockito.mock(ServerMetricSampleRepository.class);
-    private final ServerMetricQueryService service = new ServerMetricQueryService(repository);
+    private final ServerMetricQueryService service = new ServerMetricQueryService(
+            repository, Mockito.mock(SettingsRepository.class));
 
     @Test
     void findSamplesRejectsMissingBounds() {

@@ -39,6 +39,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
+import ru.hgd.sdlc.adapters.rest.runtime.ServerStateController;
 import ru.hgd.sdlc.adapters.rest.runtime.WorkerDrainController;
 import ru.hgd.sdlc.application.auth.ApiKeyService;
 import ru.hgd.sdlc.application.auth.AuthService;
@@ -72,6 +73,7 @@ import ru.hgd.sdlc.application.publication.ScmApiClientRouter;
 import ru.hgd.sdlc.application.publication.ScmProviderProperties;
 import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
 
 @SpringBootApplication
 @ComponentScan(basePackages = "ru.hgd.sdlc", excludeFilters = {
@@ -79,6 +81,7 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                 classes = {TypeExcludeFilter.class, AutoConfigurationExcludeFilter.class, ApplicationRoleComponentFilter.class}),
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
+                        ApiApplication.class, ApiModuleConfiguration.class,
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
                         OwnedRunAdmissionConfiguration.class, CoreIdempotencyConfiguration.class,
                         RunCreationConfiguration.class, WorkerPlacementService.class,
@@ -96,6 +99,7 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
                         AuthRestMapper.class, RoleCatalogService.class,
                         ApiRunCreationConfiguration.class, RunCreationController.class,
+                        ApiServerStateConfiguration.class, ServerStateController.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
                         WorkerRunWorkspaceConfiguration.class, WorkerWakeConfiguration.class,
@@ -124,7 +128,7 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 })
 @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         ApiAuthConfiguration.class,
-        ApiRunCreationConfiguration.class, ApiRunWorkspaceConfiguration.class,
+        ApiRunCreationConfiguration.class, ApiRunWorkspaceConfiguration.class, ApiServerStateConfiguration.class,
         WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,

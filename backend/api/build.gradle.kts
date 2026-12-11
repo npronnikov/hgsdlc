@@ -25,3 +25,10 @@ dependencies {
     testImplementation("org.mockito:mockito-core")
     testImplementation("org.springframework.security:spring-security-web")
 }
+
+
+tasks.named<ProcessResources>("processTestResources") {
+    from(rootProject.layout.projectDirectory.dir("src/main/resources")) {
+        include("release-notes/app-release-notes.md")
+    }
+}

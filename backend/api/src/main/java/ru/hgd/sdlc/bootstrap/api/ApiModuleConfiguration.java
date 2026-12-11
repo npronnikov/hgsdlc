@@ -1,0 +1,48 @@
+package ru.hgd.sdlc.bootstrap.api;
+
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
+import ru.hgd.sdlc.application.auth.UserAccountPolicy;
+import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
+import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapService;
+import ru.hgd.sdlc.application.auth.initialize.PasswordSecretReader;
+import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.system.AppVersionService;
+import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiExternalGateCallbackConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiRunWorkspaceConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
+import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
+
+@Configuration(proxyBeanMethods = false)
+@EnableScheduling
+@Import({
+        CoreRuntimeSupportConfiguration.class,
+        ApiAuthConfiguration.class,
+        UserAccountPolicy.class, InitialAdminBootstrap.class, InitialAdminBootstrapService.class,
+        PasswordSecretReader.class, SeedUserInitializer.class,
+        ApiRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class, ApiBenchmarkReadConfiguration.class,
+        ApiExternalGateCallbackConfiguration.class,
+        ApiServerStateConfiguration.class,
+        WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
+        OwnedRunAdmissionConfiguration.class, RunWorkerApplicationService.class, RuntimeStartupAdmission.class,
+        AppVersionController.class, AppVersionService.class
+})
+public class ApiModuleConfiguration {
+    @Bean
+    ApplicationListener<ApplicationReadyEvent> apiLaunchAdmission(RuntimeStartupAdmission admission) {
+        return event -> admission.applicationReady();
+    }
+}

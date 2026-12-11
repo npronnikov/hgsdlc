@@ -10,12 +10,16 @@ public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> 
     public static final String REVISION_KEY = "_internal.settings_revision";
 
     public OptionalLong revision() {
-        var setting = settings.apply(REVISION_KEY);
-        if (setting.isEmpty()) {
-            return OptionalLong.empty();
-        }
+        return settings.apply(REVISION_KEY).map(WorkerExecutionSettings::parse).orElseGet(OptionalLong::empty);
+    }
+
+    public static long requireValidRevision(SystemSetting setting) {
+        return parse(setting).orElseThrow(() -> new IllegalStateException("Execution settings revision is invalid"));
+    }
+
+    private static OptionalLong parse(SystemSetting setting) {
         try {
-            long revision = Long.parseLong(setting.get().getSettingValue());
+            long revision = Long.parseLong(setting.getSettingValue());
             return revision >= 0 ? OptionalLong.of(revision) : OptionalLong.empty();
         } catch (NumberFormatException invalid) {
             return OptionalLong.empty();

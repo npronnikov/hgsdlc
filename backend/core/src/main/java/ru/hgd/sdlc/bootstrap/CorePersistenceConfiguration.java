@@ -68,7 +68,8 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 @Configuration(proxyBeanMethods = false)
 @EntityScan(basePackages = "ru.hgd.sdlc.domain")
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
-@Import({WorkerSchemaRuntimeConfiguration.class, WorkerRegistryRepositoryImpl.class,
+@Import({WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
+        WorkerRegistryRepositoryImpl.class,
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class})
 public class CorePersistenceConfiguration {
     @Bean

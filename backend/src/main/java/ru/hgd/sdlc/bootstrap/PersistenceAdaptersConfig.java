@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
@@ -30,8 +29,6 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
@@ -45,7 +42,6 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
@@ -53,7 +49,6 @@ import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepos
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
@@ -121,14 +116,6 @@ public class PersistenceAdaptersConfig {
             RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository
     ) {
         return new RunWorkspaceCleanupLogRepositoryImpl(runWorkspaceCleanupLogRepository);
-    }
-
-    @Bean
-    @Conditional(WorkerExecutionMode.PreviousSchema.class)
-    public ServerMetricSampleRepository serverMetricSampleRepository(
-            ServerMetricSampleJpaRepository serverMetricSampleRepository
-    ) {
-        return new ServerMetricSampleRepositoryImpl(serverMetricSampleRepository);
     }
 
     @Bean
