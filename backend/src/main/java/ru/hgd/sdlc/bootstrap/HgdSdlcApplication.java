@@ -35,6 +35,7 @@ import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
+import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkCaseCommandController;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkJudgeLogController;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkReportReadController;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkRunReadController;
@@ -150,6 +151,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         WorkerBenchmarkReadConfiguration.class, BenchmarkJudgeLogController.class,
                         ApiBenchmarkReportReadConfiguration.class,
                         BenchmarkRunReadController.class, BenchmarkReportReadController.class,
+                        BenchmarkCaseCommandController.class,
                         WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class,
                         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackController.class,
                         ExternalGateRunController.class, ExternalGateDispatchRetry.class,
