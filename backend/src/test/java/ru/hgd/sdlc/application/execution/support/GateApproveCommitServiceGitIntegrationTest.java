@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -50,8 +50,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         });
         var identity = identity("alice", "alice@hgsdlc.com", "hgsdlc", "hgsdlc@sdlc.com",
                 GateCommitIdentityMode.PLATFORM_USER);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("hgsdlc");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("hgsdlc@sdlc.com");
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("hgsdlc", "hgsdlc@sdlc.com"));
 
         fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
 
@@ -73,6 +73,32 @@ class GateApproveCommitServiceGitIntegrationTest {
         git(repository, "commit", "--allow-empty", "-m", "later unrelated commit");
         Assertions.assertEquals(List.of("fixture", "fixture@example.com", "fixture", "fixture@example.com"),
                 commitIdentity(repository));
+    }
+
+    @Test
+    void revokedOwnerCannotStageOrCommitAnAcceptedReview() throws Exception {
+        Path repository = initializeRepository(tempDir.resolve("revoked"));
+        var requests = new ArrayList<ProcessExecutionPort.ProcessExecutionRequest>();
+        Fixture fixture = fixture(List.of(repository), UUID.randomUUID(), delegate -> request -> {
+            requests.add(request);
+            return delegate.execute(request);
+        });
+        String head = git(repository, "rev-parse", "HEAD").trim();
+        String status = git(repository, "status", "--porcelain");
+        var heads = Map.of("main", head);
+        var trees = fixture.service().captureReviewTreeShas(fixture.run(), heads);
+        requests.clear();
+        var accepted = new GateApproveCommitService.AcceptedReview(heads, trees, () -> false);
+        var identity = identity("technical", "technical@example.com", "technical", "technical@example.com",
+                GateCommitIdentityMode.TECHNICAL);
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () ->
+                fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Approved", "alice",
+                        identity, accepted));
+
+        Assertions.assertTrue(requests.isEmpty());
+        Assertions.assertEquals(head, git(repository, "rev-parse", "HEAD").trim());
+        Assertions.assertEquals(status, git(repository, "status", "--porcelain"));
     }
 
     @Test
@@ -137,8 +163,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
         var identity = identity("technical", "technical@example.com", "technical", "technical@example.com",
                 GateCommitIdentityMode.TECHNICAL);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("changed-after-resolution");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("changed@example.com");
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("changed-after-resolution", "changed@example.com"));
 
         fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
 
@@ -152,8 +178,8 @@ class GateApproveCommitServiceGitIntegrationTest {
     void shippedTechnicalDefaultsApplyToBothGitRoles() throws Exception {
         Path repository = initializeRepository(tempDir.resolve("defaults"));
         Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("hgsdlc");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("hgsdlc@sdlc.com");
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("hgsdlc", "hgsdlc@sdlc.com"));
 
         fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "system");
 
@@ -257,8 +283,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         Assertions.assertEquals("2", git(mainRepository, "rev-list", "--count", "HEAD").trim());
         Assertions.assertEquals("1", git(frontendRepository, "rev-list", "--count", "HEAD").trim());
 
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("technical-new");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn("new@example.com");
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("technical-new", "new@example.com"));
         git(frontendRepository, "config", "user.name", "configured-new");
         git(frontendRepository, "config", "user.email", "configured-new@example.com");
         var changedIdentity = identity("someone-else", "someone-else@hgsdlc.com", "technical-new",
@@ -320,8 +346,8 @@ class GateApproveCommitServiceGitIntegrationTest {
 
         var changed = identity("new-technical", "new@example.com", "new-technical", "new@example.com",
                 GateCommitIdentityMode.TECHNICAL);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("  ");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn(null);
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("  ", null));
         var results = fixture.service().commitApproveRepositories(
                 fixture.run(), fixture.gate(), "Looks good", "alice", changed);
 
@@ -348,8 +374,8 @@ class GateApproveCommitServiceGitIntegrationTest {
 
         var changed = identity("bob", "bob@hgsdlc.com", "changed", "changed@example.com",
                 GateCommitIdentityMode.PLATFORM_USER);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("  ");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn(null);
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("  ", null));
         var results = fixture.service().commitApproveRepositories(
                 fixture.run(), fixture.gate(), "Looks good", "alice", changed);
 
@@ -368,8 +394,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
         var identity = identity("technical", "technical@example.com", "technical", "technical@example.com",
                 GateCommitIdentityMode.TECHNICAL);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("  ");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn(null);
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("  ", null));
 
         fixture.service().commitApproveRepositories(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
 
@@ -385,8 +411,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         Fixture fixture = fixture(List.of(repository), UUID.randomUUID());
         var identity = identity("technical", "technical@example.com", "technical", "technical@example.com",
                 GateCommitIdentityMode.TECHNICAL);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("  ");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn(null);
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("  ", null));
 
         fixture.service().commitApprove(fixture.run(), fixture.gate(), "Looks good", "alice", identity);
 
@@ -476,8 +502,8 @@ class GateApproveCommitServiceGitIntegrationTest {
         String legacySha = git(first, "rev-parse", "HEAD").trim();
         var changed = identity("alice", "alice@hgsdlc.com", "new-technical", "new@example.com",
                 GateCommitIdentityMode.PLATFORM_USER);
-        Mockito.when(fixture.runtimeSettings().localGitUsername()).thenReturn("  ");
-        Mockito.when(fixture.runtimeSettings().localGitEmail()).thenReturn(null);
+        Mockito.when(fixture.identitySettings().runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("  ", null));
 
         var results = fixture.service().commitApproveRepositories(
                 fixture.run(), fixture.gate(), "Looks good", "alice", changed);
@@ -656,12 +682,9 @@ class GateApproveCommitServiceGitIntegrationTest {
                 .openedAt(Instant.now())
                 .build();
 
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(10);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("runtime");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("runtime@example.com");
+        RunGitIdentitySettings identitySettings = Mockito.mock(RunGitIdentitySettings.class);
+        Mockito.when(identitySettings.runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("runtime", "runtime@example.com"));
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -713,7 +736,7 @@ class GateApproveCommitServiceGitIntegrationTest {
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                settingsService,
+                identitySettings,
                 gitProperties(30),
                 templateService,
                 stepContextResolver,
@@ -726,7 +749,7 @@ class GateApproveCommitServiceGitIntegrationTest {
                 run,
                 gate,
                 runId + ":" + gateId + ":" + takeoverSessionId,
-                runtimeSettings
+                identitySettings
         );
     }
 
@@ -774,7 +797,7 @@ class GateApproveCommitServiceGitIntegrationTest {
             RunEntity run,
             GateInstanceEntity gate,
             String operationMarker,
-            SettingsService.RuntimeSettings runtimeSettings
+            RunGitIdentitySettings identitySettings
     ) {
     }
 

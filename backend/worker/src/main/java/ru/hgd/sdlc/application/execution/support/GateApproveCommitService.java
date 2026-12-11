@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -43,7 +43,7 @@ public class GateApproveCommitService {
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final SettingsService settingsService;
+    private final RunGitIdentitySettings identitySettings;
     private final GateApprovalReviewTree reviewTrees;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final StepContextResolver stepContextResolver;
@@ -55,7 +55,7 @@ public class GateApproveCommitService {
     public GateApproveCommitService(
             RunGitCommandRunner gitCommandRunner,
             RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService,
+            RunGitIdentitySettings identitySettings,
             GitOperationProperties gitOperationProperties,
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
@@ -65,7 +65,7 @@ public class GateApproveCommitService {
     ) {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
+        this.identitySettings = identitySettings;
         this.reviewTrees = new GateApprovalReviewTree(gitCommandRunner, runWorkspacePaths, gitOperationProperties,
                 runRepositoryWorkspaceService);
         this.projectPublicationTemplateService = projectPublicationTemplateService;
@@ -533,14 +533,7 @@ public class GateApproveCommitService {
     }
 
     private GateCommitIdentityResolver.ApprovalIdentity technicalIdentityFromSettings() {
-        SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
-        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
-        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
-        if (name == null || email == null) {
-            throw new ValidationException("Runtime local git identity is empty");
-        }
-        return new GateCommitIdentityResolver.ApprovalIdentity(name, email, name, email,
-                GateCommitIdentityMode.TECHNICAL);
+        return GateCommitIdentityResolver.technicalIdentity(identitySettings);
     }
 
     private Map<String, String> commitEnvironment(GateCommitIdentityResolver.ApprovalIdentity identity) {

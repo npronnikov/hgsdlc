@@ -4,7 +4,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.auth.UserAccountPolicy;
 import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -13,11 +13,11 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 @Service
 public class GateCommitIdentityResolver {
     private final ProjectCommitSettingsService projectSettings;
-    private final SettingsService settings;
+    private final RunGitIdentitySettings settings;
     private final UserAccountPolicy userAccountPolicy;
 
     public GateCommitIdentityResolver(ProjectCommitSettingsService projectSettings,
-            SettingsService settings, UserAccountPolicy userAccountPolicy) {
+            RunGitIdentitySettings settings, UserAccountPolicy userAccountPolicy) {
         this.projectSettings = projectSettings;
         this.settings = settings;
         this.userAccountPolicy = userAccountPolicy;
@@ -42,9 +42,13 @@ public class GateCommitIdentityResolver {
 
     /** Compatibility path for intents written before approval identities were persisted. */
     public ApprovalIdentity resolveTechnical() {
-        SettingsService.RuntimeSettings runtime = settings.getRuntimeSettings();
-        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
-        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
+        return technicalIdentity(settings);
+    }
+
+    static ApprovalIdentity technicalIdentity(RunGitIdentitySettings settings) {
+        var runtime = settings.runtimeGitIdentity();
+        String name = runtime == null ? null : TextUtil.trimToNull(runtime.username());
+        String email = runtime == null ? null : TextUtil.trimToNull(runtime.email());
         if (name == null || email == null) {
             throw new ValidationException("Runtime local git identity is empty");
         }

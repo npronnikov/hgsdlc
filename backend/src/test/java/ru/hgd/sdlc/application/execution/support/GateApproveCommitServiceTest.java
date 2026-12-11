@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -33,7 +33,7 @@ class GateApproveCommitServiceTest {
     void rejectsControlCharactersInApproverBeforeEitherCommitPathRunsGit() {
         RunGitCommandRunner git = Mockito.mock(RunGitCommandRunner.class);
         GateApproveCommitService service = new GateApproveCommitService(git,
-                Mockito.mock(RunWorkspacePaths.class), Mockito.mock(SettingsService.class), gitProperties(30),
+                Mockito.mock(RunWorkspacePaths.class), Mockito.mock(RunGitIdentitySettings.class), gitProperties(30),
                 Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
                 new ObjectMapper(), new InstructionTemplateRenderer(), RunRepositoryWorkspaceFixture.singleRepository(Mockito.mock(RunWorkspacePaths.class)));
         UUID runId = UUID.randomUUID();
@@ -60,11 +60,8 @@ class GateApproveCommitServiceTest {
     void legacyTechnicalCommitRejectsEmptyMockedRuntimeGitIdentityBeforeGitEffects() {
         RunGitCommandRunner git = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
-        SettingsService settings = Mockito.mock(SettingsService.class);
-        var runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settings.getRuntimeSettings()).thenReturn(runtime);
-        Mockito.when(runtime.localGitUsername()).thenReturn("  ");
-        Mockito.when(runtime.localGitEmail()).thenReturn("technical@example.com");
+        RunGitIdentitySettings settings = Mockito.mock(RunGitIdentitySettings.class);
+        Mockito.when(settings.runtimeGitIdentity()).thenReturn(new RunGitIdentitySettings.Identity("  ", "technical@example.com"));
         GateApproveCommitService service = new GateApproveCommitService(git, paths, settings, gitProperties(30),
                 Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
                 new ObjectMapper(), new InstructionTemplateRenderer(), RunRepositoryWorkspaceFixture.singleRepository(paths));
@@ -109,17 +106,15 @@ class GateApproveCommitServiceTest {
 
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunGitIdentitySettings identitySettings = Mockito.mock(RunGitIdentitySettings.class);
         ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
         StepContextResolver stepContextResolver = Mockito.mock(StepContextResolver.class);
 
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace/project"));
         Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/workspace/project"))).thenReturn(Path.of("/workspace/project/.hgsdlc"));
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/workspace/project"));
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("runtime");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("runtime@example.com");
+        Mockito.when(identitySettings.runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("runtime", "runtime@example.com"));
         Mockito.when(templateService.resolveEffectiveTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(
                 projectId,
                 "Commit ${run.id}",
@@ -158,7 +153,7 @@ class GateApproveCommitServiceTest {
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                settingsService,
+                identitySettings,
                 gitProperties(30),
                 templateService,
                 stepContextResolver,
@@ -211,17 +206,15 @@ class GateApproveCommitServiceTest {
 
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunGitIdentitySettings identitySettings = Mockito.mock(RunGitIdentitySettings.class);
         ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
         StepContextResolver stepContextResolver = Mockito.mock(StepContextResolver.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
 
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace/run"));
         Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/workspace/run"))).thenReturn(Path.of("/workspace/run/.hgsdlc"));
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("runtime");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("runtime@example.com");
+        Mockito.when(identitySettings.runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("runtime", "runtime@example.com"));
         Mockito.when(templateService.resolveEffectiveTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(
                 projectId,
                 "Commit ${run.id}",
@@ -269,7 +262,7 @@ class GateApproveCommitServiceTest {
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                settingsService,
+                identitySettings,
                 gitProperties(30),
                 templateService,
                 stepContextResolver,
@@ -314,17 +307,15 @@ class GateApproveCommitServiceTest {
 
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunGitIdentitySettings identitySettings = Mockito.mock(RunGitIdentitySettings.class);
         ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
         StepContextResolver stepContextResolver = Mockito.mock(StepContextResolver.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
 
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace/run"));
         Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/workspace/run"))).thenReturn(Path.of("/workspace/run/.hgsdlc"));
-        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
-        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("runtime");
-        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("runtime@example.com");
+        Mockito.when(identitySettings.runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("runtime", "runtime@example.com"));
         Mockito.when(templateService.resolveEffectiveTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(
                 projectId,
                 "Commit ${run.id}",
@@ -369,7 +360,7 @@ class GateApproveCommitServiceTest {
         GateApproveCommitService service = new GateApproveCommitService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                settingsService,
+                identitySettings,
                 gitProperties(30),
                 templateService,
                 stepContextResolver,
