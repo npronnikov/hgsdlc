@@ -23,6 +23,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
@@ -109,6 +110,7 @@ class WorkerV2ModuleContextPostgresTest {
             assertThat(owner.registration().identity()).isEqualTo(session.identity());
             assertThat(owner.settingsAppliedRevision()).isNotNull();
             assertThat(context.getBean(RunScheduleDispatchJob.class)).isNotNull();
+            context.getBean(OwnedBenchmarkGateDispatch.class).tick();
             assertThat(context.getBean(WorkerScheduleLeadership.class).isCurrentLeader()).isTrue();
 
             try (var http = HttpClient.newHttpClient()) {
