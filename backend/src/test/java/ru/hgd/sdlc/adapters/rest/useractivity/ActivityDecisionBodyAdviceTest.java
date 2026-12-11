@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 class ActivityDecisionBodyAdviceTest {
 
@@ -165,7 +166,7 @@ class ActivityDecisionBodyAdviceTest {
     void clarificationAnswersAreCountedWhenTheControllerReadsTheBodyAsJsonNode() throws Exception {
         AtomicReference<Map<String, Object>> seen = new AtomicReference<>();
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new Clarification())
-                .setControllerAdvice(new ActivityDecisionBodyAdvice())
+                .setControllerAdvice(new ActivityDecisionBodyAdvice(mock(ActivityEntityChanges.class)))
                 .addInterceptors(new HandlerInterceptor() {
                     @Override
                     public void afterCompletion(HttpServletRequest req, HttpServletResponse res, Object handler, Exception ex) {
