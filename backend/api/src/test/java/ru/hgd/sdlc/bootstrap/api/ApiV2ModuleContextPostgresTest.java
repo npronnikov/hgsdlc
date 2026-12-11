@@ -180,6 +180,47 @@ class ApiV2ModuleContextPostgresTest {
         assertThat(context.getBean(ExecutionRunReadUseCase.class).findRun(running).getStatus()).isEqualTo(RunStatus.STOPPING);
         assertThat(http.postForEntity(path + UUID.randomUUID() + "/cancel", new HttpEntity<>(headers), String.class)
                 .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertBenchmarkDecision(database, http, mapper, base, headers, benchmark);
+    }
+
+    private static void assertBenchmarkDecision(DataSource database, TestRestTemplate http, ObjectMapper mapper,
+            String base, HttpHeaders headers, UUID benchmark) throws Exception {
+        UUID recommendation = UUID.randomUUID();
+        UUID comparison = UUID.randomUUID();
+        writeBenchmarkFixture(database, """
+                INSERT INTO benchmark_comparison_snapshots(id, benchmark_run_id, version_no, schema_hash,
+                    evaluation_ids_json, summary_json, created_at)
+                VALUES (?, ?, 1, 'test', '[]', '{}', CURRENT_TIMESTAMP)
+                """, comparison, benchmark);
+        writeBenchmarkFixture(database, """
+                INSERT INTO benchmark_recommendations(id, benchmark_run_id, comparison_snapshot_id,
+                    recommended_flow, reason, created_at)
+                VALUES (?, ?, ?, 'flow@1', 'Bigger score', CURRENT_TIMESTAMP)
+                """, recommendation, benchmark, comparison);
+
+        String path = base + "/api/benchmark/runs/" + benchmark + "/recommendations/";
+        var request = new HttpEntity<>("""
+                {"decision":"accept","comment":"Reviewed comparison"}
+                """, headers);
+        assertThat(http.postForEntity(path + UUID.randomUUID() + "/decisions", request, String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        String url = path + recommendation + "/decisions";
+        var response = http.postForEntity(url, request, String.class);
+        assertThat(response.getStatusCode()).as("Recommendation decision response %s", response.getBody())
+                .isEqualTo(HttpStatus.OK);
+        var decision = mapper.readTree(response.getBody()).path("data");
+        assertThat(decision.path("decision").asText()).isEqualTo("ACCEPT");
+        assertThat(decision.path("actor").asText()).isEqualTo("postgres_role_admin");
+        assertThat(decision.path("recommendedFlow").asText()).isEqualTo("flow@1");
+        assertThat(http.postForEntity(url, request, String.class).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+
+        var stored = http.exchange(base + "/api/benchmark/runs/" + benchmark + "/report", HttpMethod.GET,
+                new HttpEntity<>(headers), String.class);
+        assertThat(stored.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var decisions = mapper.readTree(stored.getBody()).at("/data/decisions");
+        assertThat(decisions).hasSize(1);
+        assertThat(decisions.get(0).path("id")).isEqualTo(decision.path("id"));
+        assertThat(decisions.get(0).path("comment").asText()).isEqualTo("Reviewed comparison");
     }
 
     private static RunEntity benchmarkInput(UUID project, UUID id, RunStatus status, RunLaunchSource source, Instant now) {

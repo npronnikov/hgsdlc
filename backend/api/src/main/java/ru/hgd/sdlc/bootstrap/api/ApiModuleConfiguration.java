@@ -69,7 +69,7 @@ import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.bootstrap.ApiAssistantConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkAuthoringConfiguration;
-import ru.hgd.sdlc.bootstrap.ApiBenchmarkCaseCommandConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiBenchmarkCommandConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReportReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiExternalAdapterConfiguration;
@@ -100,7 +100,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         UserManagementController.class, UserManagementRestMapper.class, UserManagementService.class,
         AdminTeamController.class, TeamController.class, TeamService.class,
         ApiRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class, ApiBenchmarkReadConfiguration.class,
-        ApiBenchmarkAuthoringConfiguration.class, ApiBenchmarkCaseCommandConfiguration.class,
+        ApiBenchmarkAuthoringConfiguration.class, ApiBenchmarkCommandConfiguration.class,
         ApiBenchmarkReportReadConfiguration.class, BenchmarkReportQueries.class,
         BenchmarkJudgeDefaults.class,
         ApiExternalGateCallbackConfiguration.class, ApiExternalAdapterConfiguration.class,

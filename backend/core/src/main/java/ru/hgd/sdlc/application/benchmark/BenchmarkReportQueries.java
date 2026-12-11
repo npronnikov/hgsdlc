@@ -90,12 +90,7 @@ public class BenchmarkReportQueries {
     }
 
     List<Decision> decisionsForRun(UUID runId) {
-        return jdbc.query("""
-                SELECT d.id, d.decision, d.comment, d.decided_by, d.decided_at, r.recommended_flow
-                FROM benchmark_user_decisions d JOIN benchmark_recommendations r ON r.id=d.recommendation_id
-                WHERE r.benchmark_run_id=? ORDER BY d.decided_at DESC, d.id DESC LIMIT 1
-                """, (rs, row) -> new Decision(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getString(6)), runId);
+        return BenchmarkRecommendationDecision.decisionsForRun(jdbc, runId);
     }
 
     JsonNode parse(String value) {
