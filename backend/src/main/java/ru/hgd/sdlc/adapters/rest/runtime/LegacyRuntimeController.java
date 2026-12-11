@@ -24,8 +24,6 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
-import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
-import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.domain.auth.User;
@@ -82,37 +80,6 @@ public class LegacyRuntimeController {
         public record Permissions(@JsonProperty("can_view_code") boolean canViewCode,
                 @JsonProperty("can_submit") boolean canSubmit, @JsonProperty("can_rework") boolean canRework,
                 @JsonProperty("can_comment") boolean canComment) {}
-    }
-
-    @PostMapping("/runs/model-preflight")
-    public RunModelPreflightResponse preflightRunModels(
-            @RequestBody RunModelPreflightRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        if (request == null) {
-            throw new ValidationException("Request body is required");
-        }
-        RunModelPreflightResult result = executionCommandUseCase.preflight(
-                new RunModelPreflightCommand(request.projectId(), request.flowCanonicalName(),
-                        request.selectedModel(), Boolean.TRUE.equals(request.debugMode())),
-                user
-        );
-        return new RunModelPreflightResponse(
-                result.availableModels().stream()
-                        .map(model -> new RunModelResponse(model.modelId(), model.name(), model.description()))
-                        .toList(),
-                result.selectedModel(),
-                result.defaultedNodeIds(),
-                result.unavailableModelNodes().stream()
-                        .map(node -> new UnavailableModelNodeResponse(
-                                node.nodeId(), node.configuredModel(), node.effectiveModel()
-                        ))
-                        .toList(),
-                result.catalog() == null ? null : new ModelCatalogVersionResponse(
-                        RunModelCatalogConfirmation.SCHEMA_VERSION, result.catalog().profileKey(),
-                        result.catalog().executionProfileKey(), result.catalog().profileRevision(),
-                        result.catalog().catalogRevision())
-        );
     }
 
     @GetMapping("/runs/{runId}/debug-continuation/options")
@@ -583,46 +550,6 @@ public class LegacyRuntimeController {
     private GateAskCommand toGateAskCommand(GateAskRequest request) {
         return new GateAskCommand(request.question(), request.selectedDiff(), request.model(), request.sessionId());
     }
-
-    public record RunModelPreflightRequest(
-            @JsonProperty("project_id") UUID projectId,
-            @JsonProperty("flow_canonical_name") String flowCanonicalName,
-            @JsonProperty("selected_model") String selectedModel,
-            @JsonProperty("debug_mode") Boolean debugMode
-    ) {
-        public RunModelPreflightRequest(UUID projectId, String flowCanonicalName, String selectedModel) {
-            this(projectId, flowCanonicalName, selectedModel, false);
-        }
-    }
-
-    public record RunModelPreflightResponse(
-            @JsonProperty("available_models") List<RunModelResponse> availableModels,
-            @JsonProperty("selected_model") String selectedModel,
-            @JsonProperty("defaulted_node_ids") List<String> defaultedNodeIds,
-            @JsonProperty("unavailable_model_nodes") List<UnavailableModelNodeResponse> unavailableModelNodes,
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-            @JsonProperty("catalog") ModelCatalogVersionResponse catalog
-    ) {}
-
-    public record ModelCatalogVersionResponse(
-            @JsonProperty("schema_version") int schemaVersion,
-            @JsonProperty("profile_key") String profileKey,
-            @JsonProperty("execution_profile_key") String executionProfileKey,
-            @JsonProperty("profile_revision") String profileRevision,
-            @JsonProperty("catalog_revision") long catalogRevision
-    ) {}
-
-    public record RunModelResponse(
-            @JsonProperty("model_id") String modelId,
-            @JsonProperty("name") String name,
-            @JsonProperty("description") String description
-    ) {}
-
-    public record UnavailableModelNodeResponse(
-            @JsonProperty("node_id") String nodeId,
-            @JsonProperty("configured_model") String configuredModel,
-            @JsonProperty("effective_model") String effectiveModel
-    ) {}
 
     public record RunPurgeRequest(
             @JsonProperty("delete_before") Instant deleteBefore,

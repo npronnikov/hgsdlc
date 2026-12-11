@@ -23,7 +23,6 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
-import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
@@ -34,13 +33,11 @@ import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
-import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
-import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -93,7 +90,6 @@ public class RuntimeCommandService implements
     private RunOwnerLifecycle ownerLifecycle;
     private RunOwnerTakeover ownerTakeover;
     private TakeoverReplyRecovery takeoverReplyRecovery;
-    private RunModelPreflightUseCase runModelPreflightUseCase;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
     private DebugWorkerEpochService workerEpochs;
@@ -126,11 +122,6 @@ public class RuntimeCommandService implements
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    void setRunModelPreflightUseCase(RunModelPreflightUseCase runModelPreflightUseCase) {
-        this.runModelPreflightUseCase = runModelPreflightUseCase;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
     void setFailureSnapshotService(FailureSnapshotService failureSnapshotService) {
         this.failureSnapshotService = failureSnapshotService;
     }
@@ -159,11 +150,6 @@ public class RuntimeCommandService implements
     @org.springframework.context.event.EventListener
     public void onGateFinalized(GateReviewFinalizationService.Finalized event) {
         dispatchProcessRunStep(event.runId(), event.debugContinuationEpoch());
-    }
-
-    @Override
-    public RunModelPreflightResult preflight(RunModelPreflightCommand command, User user) {
-        return runModelPreflightUseCase.preflight(command, user);
     }
 
     public GateAskResult askGate(UUID gateId, String question, String selectedDiff) {

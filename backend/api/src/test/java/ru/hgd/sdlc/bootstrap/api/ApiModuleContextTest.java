@@ -115,6 +115,16 @@ class ApiModuleContextTest {
             var flow = http.exchange(base + "/api/flows/flow", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(flow.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(mapper.readTree(flow.getBody()).at("/data/canonical_name").asText()).isEqualTo("flow@1.0");
+
+            var preflight = http.postForEntity(base + "/api/runs/model-preflight", new HttpEntity<>(
+                    """
+                    {"project_id":"%s","flow_canonical_name":"flow@1.0"}
+                    """.formatted(projectId), headers), String.class);
+            assertThat(preflight.getStatusCode()).as("Model preflight response %s", preflight.getBody())
+                    .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(mapper.readTree(preflight.getBody()).at("/error/code").asText())
+                    .isEqualTo("CODING_AGENT_MODEL_CATALOG_UNAVAILABLE");
+
             headers.set("Idempotency-Key", UUID.randomUUID().toString());
             var launch = http.postForEntity(base + "/api/runs", new HttpEntity<>("""
                     {"project_id":"%s","flow_canonical_name":"flow@1.0","feature_request":"Run a check",

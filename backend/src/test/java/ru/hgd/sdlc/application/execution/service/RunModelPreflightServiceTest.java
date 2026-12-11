@@ -5,17 +5,18 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.auth.User;
@@ -40,13 +41,14 @@ class RunModelPreflightServiceTest {
 
     private final AuthorizationService authorizationService = Mockito.mock(AuthorizationService.class);
     private final WorkflowRepository workflowRepository = Mockito.mock(WorkflowRepository.class);
-    private final CatalogContentResolver catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
+    private final LegacyRunPreparation legacyPreparation = Mockito.mock(LegacyRunPreparation.class);
     private final FlowYamlParser flowYamlParser = Mockito.mock(FlowYamlParser.class);
     private final CodingAgentModelCatalogPort catalogPort = Mockito.mock(CodingAgentModelCatalogPort.class);
     private final RunModelPreflightService service = new RunModelPreflightService(
             authorizationService,
             workflowRepository,
-            catalogContentResolver,
+            new StaticListableBeanFactory(Map.of("legacyPreparation", legacyPreparation))
+                    .getBeanProvider(LegacyRunPreparation.class),
             flowYamlParser,
             new RunModelResolutionService(
                     catalogPort,
@@ -64,7 +66,7 @@ class RunModelPreflightServiceTest {
     @BeforeEach
     void setUp() {
         Mockito.when(authorizationService.requireLaunchFromRunConsole(PROJECT_ID, user)).thenReturn(activeProject());
-        Mockito.when(catalogContentResolver.resolveFlowYaml(Mockito.any())).thenReturn("flow-yaml");
+        Mockito.when(legacyPreparation.resolveFlowYaml(Mockito.any())).thenReturn("flow-yaml");
         Mockito.when(flowYamlParser.parse("flow-yaml")).thenReturn(flowModel());
         Mockito.when(catalogPort.loadModels("codex")).thenReturn(List.of(
                 new AcpModelInfo("model-a", "Model A", "first"),

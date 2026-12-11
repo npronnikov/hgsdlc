@@ -74,6 +74,7 @@ import ru.hgd.sdlc.application.publication.ScmProviderProperties;
 import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCancellationController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunModelPreflightController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
@@ -105,6 +106,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiAuthConfiguration.class, AuthConfigController.class, AuthController.class,
                         AuthRestMapper.class, RoleCatalogService.class,
                         ApiRunCreationConfiguration.class, RunCreationController.class,
+                        ApiRunModelPreflightConfiguration.class, RunModelPreflightController.class,
                         ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class,
                         ApiServerStateConfiguration.class, ServerStateController.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
@@ -136,7 +138,8 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
 @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class,
-        ApiRunCreationConfiguration.class, ApiRunReadConfiguration.class, ApiRunWorkspaceConfiguration.class,
+        ApiRunCreationConfiguration.class, ApiRunModelPreflightConfiguration.class,
+        ApiRunReadConfiguration.class, ApiRunWorkspaceConfiguration.class,
         ApiServerStateConfiguration.class,
         WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,

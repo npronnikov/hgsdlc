@@ -70,6 +70,8 @@ class RuntimeArchitectureTest {
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
                         && ("ExecutionCommandUseCase".equals(simpleName)
+                        || "ExecutionCancelUseCase".equals(simpleName)
+                        || "RunModelPreflightUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName)
                         || "ExecutionRunReadUseCase".equals(simpleName)
                         || "RunFailureSnapshotAvailability".equals(simpleName)

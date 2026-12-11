@@ -1,14 +1,15 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -18,24 +19,23 @@ import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-@Service
 public class RunModelPreflightService implements RunModelPreflightUseCase {
     private final AuthorizationService authorizationService;
     private final WorkflowRepository workflowRepository;
-    private final CatalogContentResolver catalogContentResolver;
+    private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
     private final RunModelResolutionService runModelResolutionService;
 
     public RunModelPreflightService(
             AuthorizationService authorizationService,
             WorkflowRepository workflowRepository,
-            CatalogContentResolver catalogContentResolver,
+            ObjectProvider<LegacyRunPreparation> legacyPreparation,
             FlowYamlParser flowYamlParser,
             RunModelResolutionService runModelResolutionService
     ) {
         this.authorizationService = authorizationService;
         this.workflowRepository = workflowRepository;
-        this.catalogContentResolver = catalogContentResolver;
+        this.legacyPreparation = legacyPreparation;
         this.flowYamlParser = flowYamlParser;
         this.runModelResolutionService = runModelResolutionService;
     }
@@ -61,7 +61,9 @@ public class RunModelPreflightService implements RunModelPreflightUseCase {
         if (flow.getLifecycleStatus() != null && flow.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        FlowModel model = flowYamlParser.parse(catalogContentResolver.resolveFlowYaml(flow));
+        var legacy = legacyPreparation.getIfAvailable();
+        String flowYaml = legacy == null ? StoredCatalogContent.resolveFlowYaml(flow) : legacy.resolveFlowYaml(flow);
+        FlowModel model = flowYamlParser.parse(flowYaml);
         model.setCodingAgent(flow.getCodingAgent());
         RunModelResolution resolution = runModelResolutionService.resolve(
                 model,
