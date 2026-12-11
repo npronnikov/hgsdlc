@@ -8,7 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import ru.hgd.sdlc.adapters.rest.SseStreamHub;
+import ru.hgd.sdlc.adapters.http.sse.SseStreamHub;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantProposalController;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;

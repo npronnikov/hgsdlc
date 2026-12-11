@@ -13,7 +13,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.adapters.rest.ApiError;
+import ru.hgd.sdlc.adapters.http.ApiError;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;

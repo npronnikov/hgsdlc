@@ -15,7 +15,7 @@ import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
-import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.time.Duration;

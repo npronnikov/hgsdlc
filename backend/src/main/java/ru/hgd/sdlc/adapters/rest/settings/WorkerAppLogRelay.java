@@ -2,7 +2,7 @@ package ru.hgd.sdlc.adapters.rest.settings;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import ru.hgd.sdlc.adapters.rest.SseStreamHub;
+import ru.hgd.sdlc.adapters.http.sse.SseStreamHub;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -21,7 +21,7 @@ final class WorkerAppLogRelay {
         var connection = SSE.open(emitter);
         connection.onCancel(() -> close(upstream));
         Thread.startVirtualThread(() -> forward(upstream, connection));
-        return AppLogEventStream.response(emitter);
+        return SseStreamHub.response(emitter);
     }
 
     private static void forward(InputStream upstream, SseStreamHub.Connection connection) {

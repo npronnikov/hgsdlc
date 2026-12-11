@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.adapters.rest;
+package ru.hgd.sdlc.adapters.http;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;

@@ -16,8 +16,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
-import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
-import ru.hgd.sdlc.adapters.rest.auth.JwtAuthFilter;
+import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.adapters.http.auth.JwtAuthFilter;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 

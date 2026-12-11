@@ -9,7 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
-import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 
 import java.time.Duration;
 

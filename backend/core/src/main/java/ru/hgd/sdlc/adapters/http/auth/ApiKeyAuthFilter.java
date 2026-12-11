@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.adapters.rest.auth;
+package ru.hgd.sdlc.adapters.http.auth;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

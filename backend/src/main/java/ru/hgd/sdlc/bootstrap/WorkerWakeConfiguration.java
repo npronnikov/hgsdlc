@@ -17,7 +17,7 @@ import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeEndpoint;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeRequest;
-import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;

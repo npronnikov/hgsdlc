@@ -1,6 +1,9 @@
-package ru.hgd.sdlc.adapters.rest;
+package ru.hgd.sdlc.adapters.http.sse;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -40,6 +43,13 @@ public final class SseStreamHub {
     /** Общий хаб по имени: контроллеры зовут с константой своего префикса потоков. */
     public static SseStreamHub named(String name) {
         return BY_NAME.computeIfAbsent(name, SseStreamHub::new);
+    }
+
+    public static ResponseEntity<SseEmitter> response(SseEmitter emitter) {
+        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
+                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                .header("X-Accel-Buffering", "no")
+                .body(emitter);
     }
 
     public static final long HEARTBEAT_MILLIS = 10_000L;

@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.adapters.rest;
+package ru.hgd.sdlc.adapters.http;
 
 import org.springframework.core.MethodParameter;
 import org.springframework.http.MediaType;

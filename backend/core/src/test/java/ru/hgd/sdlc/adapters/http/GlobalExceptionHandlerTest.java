@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.adapters.rest;
+package ru.hgd.sdlc.adapters.http;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;

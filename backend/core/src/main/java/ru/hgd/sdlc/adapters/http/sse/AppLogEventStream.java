@@ -1,15 +1,12 @@
-package ru.hgd.sdlc.adapters.rest.settings;
+package ru.hgd.sdlc.adapters.http.sse;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import ru.hgd.sdlc.adapters.rest.SseStreamHub;
 import ru.hgd.sdlc.application.applogs.config.AppLogsProperties;
 import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -46,14 +43,7 @@ public class AppLogEventStream {
                 // Client disconnected before the response could be sent.
             }
         });
-        return response(emitter);
-    }
-
-    static ResponseEntity<SseEmitter> response(SseEmitter emitter) {
-        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
-                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
-                .header("X-Accel-Buffering", "no")
-                .body(emitter);
+        return SseStreamHub.response(emitter);
     }
 
     private void openTail(SseEmitter emitter, Path file, Identity worker, BooleanSupplier current) {

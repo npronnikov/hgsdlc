@@ -637,19 +637,21 @@ class AssistantStreamHandlerTest {
 
     /** Collect every ACP error code thrown in main sources (literal ctor, ERROR_CODE constants, and subclass super() literals). */
     private static Set<String> thrownAcpCodesFromSources() throws IOException {
-        Path root = backendSourceRoot();
+        Path backend = backendRoot();
         Set<String> codes = new TreeSet<>();
-        try (Stream<Path> paths = Files.walk(root)) {
-            paths.filter(p -> p.toString().endsWith(".java")).forEach(p -> {
-                try {
-                    String text = Files.readString(p);
+        for (Path module : List.of(backend, backend.resolve("core"), backend.resolve("api"), backend.resolve("worker"))) {
+            Path source = module.resolve("src/main/java");
+            if (!Files.isDirectory(source)) {
+                continue;
+            }
+            try (Stream<Path> paths = Files.walk(source)) {
+                for (Path path : paths.filter(file -> file.toString().endsWith(".java")).toList()) {
+                    String text = Files.readString(path);
                     collect(text, NEW_ACP_CODE, codes);
                     collect(text, ERROR_CODE_CONSTANT, codes);
                     collect(text, SUPER_ACP_CODE, codes);
-                } catch (IOException ignored) {
-                    // skip unreadable files
                 }
-            });
+            }
         }
         return codes;
     }
@@ -661,20 +663,13 @@ class AssistantStreamHandlerTest {
         }
     }
 
-    /** Resolve backend/src/main/java from several plausible CWDs (gradle runs with CWD = backend/). */
-    private static Path backendSourceRoot() {
-        Path cwd = Paths.get(".").toAbsolutePath();
-        Path[] candidates = {
-                Paths.get("src/main/java"),
-                cwd.resolve("src/main/java"),
-                cwd.resolve("backend/src/main/java"),
-                cwd.getParent() == null ? cwd : cwd.getParent().resolve("backend/src/main/java")
-        };
-        for (Path c : candidates) {
-            if (Files.isDirectory(c)) {
-                return c;
+    private static Path backendRoot() {
+        Path cwd = Paths.get(".").toAbsolutePath().normalize();
+        for (Path candidate : List.of(cwd, cwd.resolve("backend"))) {
+            if (Files.isDirectory(candidate.resolve("src/main/java"))) {
+                return candidate;
             }
         }
-        throw new IllegalStateException("could not locate backend/src/main/java from " + cwd);
+        throw new IllegalStateException("could not locate backend sources from " + cwd);
     }
 }

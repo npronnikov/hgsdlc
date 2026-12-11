@@ -25,7 +25,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.function.HandlerFunction;
 import org.springframework.web.util.ServletRequestPathUtils;
 import org.springframework.web.util.pattern.PathPatternParser;
-import ru.hgd.sdlc.adapters.rest.ApiError;
+import ru.hgd.sdlc.adapters.http.ApiError;
 
 import java.io.IOException;
 
