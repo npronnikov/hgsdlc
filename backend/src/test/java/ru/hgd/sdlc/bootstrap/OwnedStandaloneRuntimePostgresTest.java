@@ -29,6 +29,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
@@ -117,9 +118,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                 identity.workerId(), objectMapper);
 
         try {
-            await().atMost(Duration.ofSeconds(15)).until(() -> tickets.readAll().stream()
-                    .anyMatch(ticket -> ticket.runId().equals(runId) && ticket.incarnationId().equals(identity.incarnationId())
-                            && ticket.workingDirectory().startsWith(resources.root())));
+            awaitCommandTicket(tickets, runId, identity);
             assertThat(jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?", String.class, runId))
                     .isEqualTo(identity.workerId());
         } finally {
@@ -132,8 +131,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         UUID shutdownRunId = createRunViaApi(credential, project.getId(), flow.getCanonicalName(),
                 "Exercise worker shutdown", "isolated_attempt_sessions", null);
         waitForRunStatus(shutdownRunId, Duration.ofSeconds(15), RunStatus.RUNNING);
-        await().atMost(Duration.ofSeconds(15)).until(() -> tickets.readAll().stream()
-                .anyMatch(ticket -> ticket.runId().equals(shutdownRunId)));
+        awaitCommandTicket(tickets, shutdownRunId, identity);
         mockMvc.perform(post("/api/runtime/server-state/workers/shutdown").header("Authorization", token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("worker_id", identity.workerId(),
@@ -149,6 +147,25 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/runtime/server-state/workers").header("Authorization", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.workers[0].shutdown_state").value("STOPPED"));
         mockMvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+    }
+
+    private void awaitCommandTicket(LaunchTicketStore tickets, UUID runId, WorkerRegistryRepository.Identity identity) {
+        Path launchDirectory = resources.lease().launchDirectory().toAbsolutePath().normalize();
+        await().atMost(Duration.ofSeconds(15))
+                .ignoreExceptionsMatching(failure -> isRetiredTicket(failure, launchDirectory))
+                .until(() -> tickets.readAll().stream().anyMatch(ticket ->
+                        ticket.runId().equals(runId) && ticket.incarnationId().equals(identity.incarnationId())
+                                && ticket.workingDirectory().startsWith(resources.root())
+                                && ticket.stdoutPath() != null && ticket.stdoutPath().endsWith("command.stdout.log")));
+    }
+
+    private static boolean isRetiredTicket(Throwable failure, Path launchDirectory) {
+        if (!(failure instanceof NoSuchFileException missing) || missing.getFile() == null) {
+            return false;
+        }
+        // Short-lived Git commands can retire their ticket between listing and opening it.
+        Path ticket = Path.of(missing.getFile()).toAbsolutePath().normalize();
+        return launchDirectory.equals(ticket.getParent()) && ticket.getFileName().toString().endsWith(".json");
     }
 
     private String runningCommandFlow() {
