@@ -12,7 +12,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
@@ -86,7 +86,7 @@ class WorkerOwnerRetryRoutingTest {
         when(authorization.requireRunOperate(runId, actor)).thenAnswer(invocation -> stored.get());
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {
-            var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
+            var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
                     mapper, null, null, null);
             var mvc = MockMvcBuilders.standaloneSetup(controller)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

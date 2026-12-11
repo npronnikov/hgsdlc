@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.application.auth.UserAccountPolicy;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapService;
 import ru.hgd.sdlc.application.auth.initialize.PasswordSecretReader;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
+import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.system.AppVersionService;
@@ -20,6 +22,7 @@ import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiExternalGateCallbackConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunCreationConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiRunReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunWorkspaceConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
@@ -42,6 +45,8 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
         OwnedRunAdmissionConfiguration.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
+        ApiRunReadConfiguration.class, WorkerFailureSnapshotClient.class,
+        RoutedRunFailureSnapshotAvailability.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

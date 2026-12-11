@@ -29,7 +29,7 @@ import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
@@ -349,7 +349,7 @@ class WorkerOwnerReadRoutingTest {
             when(queue.findOwner(runId)).thenReturn(Optional.of(current.workerId()));
             when(registry.findRoutes()).thenReturn(List.of(new Route(current, endpoint, State.READY)))
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
-            var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
+            var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
                     mapper, null, null, null);
             var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
             ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
@@ -550,7 +550,7 @@ class WorkerOwnerReadRoutingTest {
         ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover",
                 new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper),
                 new TakeoverReplyRecovery(authorization, new JsonPayloads(mapper)));
-        var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
+        var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
                 mapper, null, null, null);
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

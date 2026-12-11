@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
@@ -30,6 +31,8 @@ import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
+import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
@@ -136,8 +139,9 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             when(operations.findByIdAndRunId(operationId, runId)).thenReturn(Optional.of(operation));
             var snapshots = new FailureSnapshotService(runs, null, operations, null, null, null, null, workspace,
                     new JsonPayloads(mapper));
-            ReflectionTestUtils.invokeMethod(snapshots, "setOwnerRouting", new WorkerFailureSnapshotClient(
-                    new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper)));
+            var snapshotClient = new WorkerFailureSnapshotClient(
+                    new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+            ReflectionTestUtils.invokeMethod(snapshots, "setOwnerRouting", snapshotClient);
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunView(runId, actor)).thenReturn(run);
             when(apiAuthorization.resolveProjectTeamRef(run.getProjectId())).thenReturn(AuthorizationService.ProjectTeamRef.empty());
@@ -147,10 +151,16 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             ReflectionTestUtils.setField(queries, "failureSnapshotService", snapshots);
             doReturn(run).when(queries).findRun(runId);
             doReturn(Optional.empty()).when(queries).findCurrentGate(runId);
-            doReturn(List.of(RunRepositoryEntity.builder().alias("main").repoUrl("https://example.test/repo.git").build()))
-                    .when(queries).findRunRepositories(runId);
-            var api = mvc(new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), apiAuthorization,
-                    mapper, null, null, null));
+            var repositories = List.of(RunRepositoryEntity.builder().alias("main")
+                    .repoUrl("https://example.test/repo.git").build());
+            doReturn(repositories).when(queries).findRunRepositories(runId);
+            var read = mock(ExecutionRunReadUseCase.class);
+            when(read.findRun(runId)).thenReturn(run);
+            when(read.findCurrentGate(runId)).thenReturn(Optional.empty());
+            when(read.findRunRepositories(runId)).thenReturn(repositories);
+            var api = mvc(new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), apiAuthorization,
+                    mapper, null, null, null), new RuntimeController(read, mapper, apiAuthorization,
+                            new RoutedRunFailureSnapshotAvailability(snapshotClient)));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(PUBLIC_RUN, runId).header("Authorization", AUTHORIZATION)).andExpect(status().isOk())
@@ -179,8 +189,8 @@ class WorkerOwnerFailureSnapshotRoutingTest {
         }
     }
 
-    private MockMvc mvc(Object controller) {
-        return MockMvcBuilders.standaloneSetup(controller)
+    private MockMvc mvc(Object... controllers) {
+        return MockMvcBuilders.standaloneSetup(controllers)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
     }

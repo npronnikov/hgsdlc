@@ -22,11 +22,11 @@ class ReworkCommentInclusionContractTest {
         var selected = mapper.readValue("""
                 {"expected_gate_version":3,"instruction":"selected","keep_changes":true,
                  "session_policy":"new_session","review_comments_included":true}
-                """, RuntimeController.GateReworkRequest.class);
+                """, LegacyRuntimeController.GateReworkRequest.class);
         assertEquals(Boolean.TRUE, rest.toReworkGateCommand(selected).reviewCommentsIncluded());
         var legacy = mapper.readValue("""
                 {"expected_gate_version":3,"instruction":"legacy","keep_changes":true,"session_policy":"new_session"}
-                """, RuntimeController.GateReworkRequest.class);
+                """, LegacyRuntimeController.GateReworkRequest.class);
         assertNull(rest.toReworkGateCommand(legacy).reviewCommentsIncluded());
     }
 

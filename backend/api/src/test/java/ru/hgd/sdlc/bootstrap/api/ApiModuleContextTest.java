@@ -11,8 +11,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
@@ -20,6 +26,8 @@ import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -27,6 +35,7 @@ import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import javax.sql.DataSource;
+import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -109,6 +118,40 @@ class ApiModuleContextTest {
                 assertThat(counts.getLong(1)).isZero();
                 assertThat(counts.getLong(2)).isZero();
             }
+
+            UUID runId = UUID.randomUUID();
+            String workerId = "read-test-worker";
+            var registration = new Registration(new Identity(workerId, UUID.randomUUID()),
+                    URI.create("http://worker.test"), "/tmp/api-read-test", "api-context", 1);
+            assertThat(context.getBean(WorkerRegistryRepository.class).insertStarting(registration)).isTrue();
+            var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            var runs = context.getBean(OwnedRunCreationRepository.class);
+            transactions.executeWithoutResult(status -> runs.insertRun(RunEntity.builder().id(runId).projectId(projectId)
+                    .status(RunStatus.CREATED).flowCanonicalName("flow@1.0").targetBranch("main")
+                    .flowSnapshotJson("{}").currentNodeId("complete").featureRequest("Run a check")
+                    .createdBy("role_test_admin").createdAt(Instant.now()).build(), workerId));
+            var detail = http.exchange(base + "/api/runs/" + runId, HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            assertThat(detail.getStatusCode()).as("Run detail response %s", detail.getBody()).isEqualTo(HttpStatus.OK);
+            var runDetail = mapper.readTree(detail.getBody()).path("data");
+            assertThat(runDetail.path("run_id").asText()).isEqualTo(runId.toString());
+            assertThat(runDetail.path("worker_id").asText()).isEqualTo(workerId);
+
+            var launchParams = http.exchange(base + "/api/runs/" + runId + "/launch-params", HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            assertThat(launchParams.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(launchParams.getBody()).at("/data/feature_request").asText())
+                    .isEqualTo("Run a check");
+
+            var runCount = http.exchange(base + "/api/runs/count?project_id=" + projectId, HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            assertThat(runCount.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(runCount.getBody()).at("/data/count").asLong()).isEqualTo(1);
+
+            var audit = http.exchange(base + "/api/runs/" + runId + "/audit", HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            assertThat(audit.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(audit.getBody()).path("data").isEmpty()).isTrue();
         }
     }
 

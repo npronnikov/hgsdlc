@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -11,18 +10,13 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
-import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.in.RunWorkspaceQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -35,39 +29,26 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static ru.hgd.sdlc.application.execution.service.RunReadQueryService.OPEN_GATE_STATUSES;
+
 @Service
 @RequiredArgsConstructor
-public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
-    private static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
-            GateStatus.AWAITING_INPUT,
-            GateStatus.AWAITING_ASSIGNEE_DECISION,
-            GateStatus.REVIEW_IN_PROGRESS,
-            GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION,
-            GateStatus.TAKEOVER_IN_PROGRESS,
-            GateStatus.FAILED_VALIDATION
-    );
-
+public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSnapshotAvailability {
     private final ExecutionRunRepository runRepository;
-    private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private final RunReadQueryService runReads;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final ExecutionArtifactVersionRepository artifactVersionRepository;
-    private final ExecutionAuditEventRepository auditEventRepository;
-    private final RunRepositoryRepository runRepositoryRepository;
     private final RunOwnerDataQueryService ownerData;
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
-    private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository;
     private final SystemSettingStore settingStore;
     private final DiskSpacePort diskSpacePort;
-    private final RunLaunchParamsService runLaunchParamsService;
     private final GateChatStore gateChatStore;
     private final FailureSnapshotService failureSnapshotService;
     private final GateReviewCycleRepository gateReviewCycleRepository;
@@ -76,21 +57,12 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
     private final RunWorkspaceQueryUseCase workspaceQueries;
-    private RunWorkerQueueRepository workerQueue;
-    @Value(WorkerExecutionMode.V2_EXPRESSION)
-    private boolean workerSchemaV2;
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
 
-    @Autowired(required = false)
-    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
-        this.workerQueue = workerQueue;
-    }
-
     @Override
-    @Transactional(readOnly = true)
     public Optional<String> findRunWorkerId(UUID runId) {
-        return workerSchemaV2 && workerQueue != null ? workerQueue.findOwner(runId) : Optional.empty();
+        return runReads.findRunWorkerId(runId);
     }
 
     @Override
@@ -100,9 +72,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
-    @Transactional(readOnly = true)
     public RunLaunchParams findRunLaunchParams(UUID runId) {
-        return runLaunchParamsService.buildLaunchParams(runId);
+        return runReads.findRunLaunchParams(runId);
     }
 
     @Override
@@ -127,7 +98,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Override
     public List<String> retryableNodeErrorCodes() {
-        return runtimeRetryProperties == null ? List.of() : runtimeRetryProperties.getRetryableNodeErrorCodes();
+        return runReads.retryableNodeErrorCodes();
     }
 
     @Override
@@ -151,9 +122,9 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return failureSnapshotService.findByRequest(runId, requestKey);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public RunEntity findRun(UUID runId) {
-        return getRunEntity(runId);
+        return runReads.findRun(runId);
     }
 
     @Transactional(readOnly = true)
@@ -161,9 +132,9 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return runRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, Math.max(limit, 1)));
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public List<RunEntity> findDebugRuns(String canonicalName, int limit, User user) {
-        return authorizationService.listAccessibleDebugRuns(user, canonicalName, limit);
+        return runReads.findDebugRuns(canonicalName, limit, user);
     }
 
     @Transactional(readOnly = true)
@@ -172,10 +143,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<RunRepositoryEntity> findRunRepositories(UUID runId) {
-        getRunEntity(runId);
-        return runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
+        return runReads.findRunRepositories(runId);
     }
 
     @Override
@@ -183,27 +152,14 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return ownerData.findRunPrStates(runId, user, authorization);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public Optional<GateInstanceEntity> findCurrentGate(UUID runId) {
-        getRunEntity(runId);
-        return gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
-                runId,
-                OPEN_GATE_STATUSES
-        );
+        return runReads.findCurrentGate(runId);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public Map<UUID, GateInstanceEntity> findCurrentGates(Collection<UUID> runIds) {
-        if (runIds == null || runIds.isEmpty()) {
-            return Map.of();
-        }
-        Map<UUID, GateInstanceEntity> currentByRunId = new HashMap<>();
-        for (GateInstanceEntity gate : gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds)) {
-            if (OPEN_GATE_STATUSES.contains(gate.getStatus())) {
-                currentByRunId.putIfAbsent(gate.getRunId(), gate);
-            }
-        }
-        return currentByRunId;
+        return runReads.findCurrentGates(runIds);
     }
 
     @Transactional(readOnly = true)
@@ -327,16 +283,14 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
                 .toList();
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public List<NodeExecutionEntity> findNodeExecutions(UUID runId) {
-        getRunEntity(runId);
-        return nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        return runReads.findNodeExecutions(runId);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public List<ArtifactVersionEntity> findArtifacts(UUID runId) {
-        getRunEntity(runId);
-        return artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId);
+        return runReads.findArtifacts(runId);
     }
 
     @Transactional(readOnly = true)
@@ -349,26 +303,22 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return ownerData.findArtifactContent(runId, artifactVersionId, user, authorization);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public AuditEventEntity findAuditEvent(UUID runId, UUID eventId) {
-        getRunEntity(runId);
-        return auditEventRepository.findByIdAndRunId(eventId, runId)
-                .orElseThrow(() -> new NotFoundException("Audit event not found: " + eventId));
+        return runReads.findAuditEvent(runId, eventId);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public List<AuditEventEntity> findAuditEvents(UUID runId) {
-        getRunEntity(runId);
-        return auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+        return runReads.findAuditEvents(runId);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public long countAuditEvents(UUID runId) {
-        getRunEntity(runId);
-        return auditEventRepository.countByRunId(runId);
+        return runReads.countAuditEvents(runId);
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public AuditQueryResult findAuditEvents(
             UUID runId,
             UUID nodeExecutionId,
@@ -377,21 +327,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             Long cursor,
             int limit
     ) {
-        getRunEntity(runId);
-        int effectiveLimit = Math.min(Math.max(limit, 1), 500);
-        ActorType parsedActorType = parseActorType(actorType);
-        List<AuditEventEntity> events = auditEventRepository.queryFiltered(
-                runId,
-                nodeExecutionId,
-                eventType != null && eventType.isBlank() ? null : eventType,
-                parsedActorType,
-                cursor,
-                PageRequest.of(0, effectiveLimit + 1)
-        );
-        boolean hasMore = events.size() > effectiveLimit;
-        List<AuditEventEntity> page = hasMore ? events.subList(0, effectiveLimit) : events;
-        Long nextCursor = hasMore ? page.get(page.size() - 1).getSequenceNo() : null;
-        return new AuditQueryResult(page, nextCursor, hasMore);
+        return runReads.findAuditEvents(runId, nodeExecutionId, eventType, actorType, cursor, limit);
     }
 
     @Transactional(readOnly = true)
@@ -475,16 +411,5 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-    }
-
-    private ActorType parseActorType(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            return ActorType.valueOf(raw.toUpperCase());
-        } catch (IllegalArgumentException ex) {
-            return null;
-        }
     }
 }

@@ -12,7 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -143,7 +143,7 @@ class WorkerOwnerDebugContinuationRoutingTest {
             when(apiActions.current(runId, actor)).thenReturn(persisted);
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunOperate(runId, actor)).thenReturn(run);
-            var api = mvc(new RuntimeController(null, null, new RuntimeRestMapper(mapper), apiAuthorization,
+            var api = mvc(new LegacyRuntimeController(null, null, new RuntimeRestMapper(mapper), apiAuthorization,
                     mapper, null, apiActions, apiQueries));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 

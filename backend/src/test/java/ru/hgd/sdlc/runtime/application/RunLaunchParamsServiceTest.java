@@ -7,13 +7,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
-import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.application.execution.service.RunLaunchParamsService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
-import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
@@ -40,7 +38,6 @@ class RunLaunchParamsServiceTest {
     private WorkflowRepository workflowRepository;
     private JsonPayloads jsonPayloads;
     private CreateRunValidator createRunValidator;
-    private GateDecisionPolicyService gateDecisionPolicyService;
     private RunLaunchParamsService service;
 
     @BeforeEach
@@ -50,10 +47,10 @@ class RunLaunchParamsServiceTest {
         webhookRepository = Mockito.mock(WebhookRepository.class);
         projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
-        jsonPayloads = new JsonPayloads(new ObjectMapper().findAndRegisterModules()
-                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES));
+        var mapper = new ObjectMapper().findAndRegisterModules()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        jsonPayloads = new JsonPayloads(mapper);
         createRunValidator = Mockito.mock(CreateRunValidator.class);
-        gateDecisionPolicyService = Mockito.mock(GateDecisionPolicyService.class);
         service = new RunLaunchParamsService(
                 runRepository,
                 runRepositoryRepository,
@@ -62,7 +59,7 @@ class RunLaunchParamsServiceTest {
                 workflowRepository,
                 jsonPayloads,
                 createRunValidator,
-                gateDecisionPolicyService,
+                mapper,
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class)
         );
     }
@@ -135,8 +132,7 @@ class RunLaunchParamsServiceTest {
         Mockito.when(projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(run.getProjectId()))
                 .thenReturn(List.of());
         Mockito.when(webhookRepository.findRunOutboundHooks(runId)).thenReturn(List.of());
-        Mockito.when(gateDecisionPolicyService.parseFlowSnapshot(run))
-                .thenReturn(FlowModel.builder().id("my-flow").build());
+        run.setFlowSnapshotJson("{\"id\":\"my-flow\"}");
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.lenient().when(workflowRepository.findFirstByCanonicalName("my-flow@1.0"))

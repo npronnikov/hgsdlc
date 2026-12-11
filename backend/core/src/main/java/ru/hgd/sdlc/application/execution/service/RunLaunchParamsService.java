@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,7 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
-import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.RunFlowSnapshot;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot;
 import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
@@ -44,7 +45,7 @@ public class RunLaunchParamsService {
     private final WorkflowRepository workflowRepository;
     private final JsonPayloads jsonPayloads;
     private final CreateRunValidator createRunValidator;
-    private final GateDecisionPolicyService gateDecisionPolicyService;
+    private final ObjectMapper objectMapper;
     private final ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository runExternalGateBindingRepository;
 
     @Transactional(readOnly = true)
@@ -151,7 +152,7 @@ public class RunLaunchParamsService {
     }
 
     private String resolveFlowRepositoryAlias(RunEntity run, List<RunRepositoryEntity> runRepos) {
-        if (gateDecisionPolicyService.parseFlowSnapshot(run).isMultirepositoryEnabled()) {
+        if (RunFlowSnapshot.parse(objectMapper, run).isMultirepositoryEnabled()) {
             return null;
         }
         if (runRepos.size() == 1) {
