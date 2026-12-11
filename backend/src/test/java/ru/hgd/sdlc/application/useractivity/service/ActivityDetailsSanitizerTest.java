@@ -1,0 +1,98 @@
+package ru.hgd.sdlc.application.useractivity.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ActivityDetailsSanitizerTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ActivityDetailsSanitizer sanitizer = new ActivityDetailsSanitizer(objectMapper);
+
+    @Test
+    void secretKeysAreRedactedByKeyNameWhateverTheValue() throws Exception {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("api_token", "glpat-9f3e-secret");
+        details.put("password", "hunter2");
+        details.put("client_secret", "s3cr3t");
+        details.put("changed_keys", List.of("ai_timeout_seconds", "git.token"));
+
+        JsonNode json = objectMapper.readTree(sanitizer.toJson(details));
+
+        assertThat(json.get("api_token").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("password").asText()).isEqualTo("[redacted]");
+        assertThat(json.get("client_secret").asText()).isEqualTo("[redacted]");
+        // Список имён ключей — не секрет: по нему видно, что именно меняли
+        assertThat(json.get("changed_keys")).hasSize(2);
+    }
+
+    @Test
+    void secretLookingValuesAreRedactedInsideOrdinaryKeys() {
+        String json = sanitizer.toJson(Map.of("value", "-----BEGIN PRIVATE KEY-----\nMIIEow\n-----END PRIVATE KEY-----"));
+
+        assertThat(json).doesNotContain("MIIEow").contains("REDACTED");
+    }
+
+    @Test
+    void secretKeyIsRedactedInsideNestedMapsAndLists() throws Exception {
+        Map<String, Object> details = Map.of("outer", List.of(Map.of("nested", Map.of("authorization", "Bearer abc"))));
+
+        JsonNode json = objectMapper.readTree(sanitizer.toJson(details));
+
+        assertThat(json.toString()).doesNotContain("Bearer abc").contains("[redacted]");
+    }
+
+    @Test
+    void longStringsAreCutAndNumbersKept() throws Exception {
+        Map<String, Object> details = Map.of("long", "x".repeat(2000), "count", 42, "flag", true);
+
+        JsonNode json = objectMapper.readTree(sanitizer.toJson(details));
+
+        assertThat(json.get("long").asText()).hasSize(ActivityDetailsSanitizer.MAX_STRING_LENGTH);
+        assertThat(json.get("count").asInt()).isEqualTo(42);
+        assertThat(json.get("flag").asBoolean()).isTrue();
+    }
+
+    @Test
+    void emptyDetailsGiveNoJson() {
+        assertThat(sanitizer.toJson(null)).isNull();
+        assertThat(sanitizer.toJson(Map.of())).isNull();
+    }
+
+    @Test
+    void secretKeyDetectionCoversCredentialLikeNames() {
+        assertThat(sanitizer.isSecretKey("git.token")).isTrue();
+        assertThat(sanitizer.isSecretKey("PASSWORD_HASH")).isTrue();
+        assertThat(sanitizer.isSecretKey("api_key")).isTrue();
+        assertThat(sanitizer.isSecretKey("context_key")).isFalse();
+        assertThat(sanitizer.isSecretKey("changed_keys")).isFalse();
+        assertThat(sanitizer.isSecretKey("monkey")).isFalse();
+    }
+
+    @Test
+    void freeTextMasksSecretsTheGeneralRedactorMisses() {
+        // текст ошибки и причины отказа — тоже место, куда может попасть секрет
+        assertThat(sanitizer.sanitizeValue("login failed, token=abc123 for user bob"))
+                .isEqualTo("login failed, [redacted] for user bob");
+        assertThat(sanitizer.sanitizeValue("clone https://git:hunter2@example.org/repo.git failed"))
+                .isEqualTo("clone https://git:[redacted]@example.org/repo.git failed");
+        // то, что ловит общий редактор ассистента, остаётся за его sentinel-ами
+        assertThat(sanitizer.sanitizeValue("secret: s3cr3t; password=hunter2"))
+                .doesNotContain("s3cr3t").doesNotContain("hunter2");
+    }
+
+    @Test
+    void freeTextWithoutSecretsIsKeptAsIs() {
+        String message = "Flow 'review' failed at node build: exit code 1, reason=timeout, error_code=node_failed";
+
+        assertThat(sanitizer.sanitizeValue(message)).isEqualTo(message);
+        Map<String, Object> details = Map.of("error_message", "token limit reached");
+        assertThat(sanitizer.toJson(details)).contains("token limit reached");
+    }
+}

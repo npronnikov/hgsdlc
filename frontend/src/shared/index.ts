@@ -13,7 +13,8 @@ export {
 
 export { type MaybeUser, type PermissionHaver, hasPermission,
   canManageCatalog, canViewPublicationQueue, canEditSettings, canManageUsers, canUseProductLaunch, canUseRunList, canUseRunConsole, canUseBenchmark, canCreateProject, canEditProjectSettings, canEditCatalog, canViewCatalog, canEditMcpSettings, canAssignProjectTeam, canViewCrossTeam, canDebugFlow,
-  isAdmin
+  canViewUserActivity,
+  isAdmin, isAuditor, landingPath
 } from '@shared/rbac/roleModel';
 export type { RoleCatalog, RoleDescriptor, PermissionKey } from '@shared/auth/types';
 
@@ -24,6 +25,7 @@ export {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
+  LandingRedirect,
 } from '@shared/rbac/guards';
 
 export {

@@ -72,6 +72,9 @@ public class RunScheduleService {
     private final org.springframework.transaction.support.TransactionTemplate finalization;
     @org.springframework.beans.factory.annotation.Autowired
     private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
+    // Внедрение полем, как у startupAdmission: сервис собирается вручную в юнит-тестах без контекста
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder activityRecorder;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -292,7 +295,7 @@ public class RunScheduleService {
                 if (schedule.getResourceVersion() != snapshot.getResourceVersion()
                         || schedule.getStatus() != RunScheduleStatus.ACTIVE) { return schedule; }
                 if (trigger) {
-                    launchAndMark(schedule, creation, failure, true);
+                    launchAndMark(schedule, creation, failure, true, true);
                     schedule.setUpdatedAt(now);
                     return scheduleRepository.save(schedule);
                 }
@@ -300,7 +303,7 @@ public class RunScheduleService {
                         && hasActiveRun(scheduleId));
                 LaunchResult result = blocked ? LaunchResult.BLOCKED
                         : launchAndMark(schedule, creation, failure,
-                                schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY);
+                                schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY, false);
                 boolean pending = schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
                         && result == LaunchResult.BLOCKED;
                 boolean changed = pending != schedule.isQueueOnePending() || window != null
@@ -344,10 +347,11 @@ public class RunScheduleService {
     private enum LaunchResult { CREATED, BLOCKED, FAILED }
 
     private LaunchResult launchAndMark(RunScheduleEntity schedule, PreparedRunCreation creation,
-            RuntimeException failure, boolean reportBlock) {
+            RuntimeException failure, boolean reportBlock, boolean manual) {
         try {
             if (failure != null) { throw failure; }
             RunEntity run = creation.persist();
+            if (manual) { recordManualLaunch(schedule, run); } else { recordScheduledLaunch(schedule, run); }
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
@@ -364,6 +368,57 @@ public class RunScheduleService {
             if (failure == null) { throw ex; } // Roll back all persistence before writing diagnostics.
             markCreationFailed(schedule, ex);
             return LaunchResult.FAILED;
+        }
+    }
+
+    /**
+     * Запуск по расписанию относится к автору расписания, а не к системной учётной записи.
+     * Событие пишется после коммита этой транзакции; сбой журнала не мешает запуску.
+     */
+    private void recordScheduledLaunch(RunScheduleEntity schedule, RunEntity run) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.record(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.builder()
+                    .type(ru.hgd.sdlc.domain.useractivity.UserActivityType.SCHEDULER_MUTATION)
+                    .action("run.launched")
+                    .userId(schedule.getCreatedBy())
+                    .onBehalfOf("system")
+                    .scheduled(true)
+                    .entityType("run")
+                    .entityId(run.getId().toString())
+                    .entityTitle(schedule.getFlowCanonicalName())
+                    .projectId(schedule.getProjectId())
+                    .details(Map.of(
+                            "schedule_id", schedule.getId().toString(),
+                            "flow", schedule.getFlowCanonicalName(),
+                            "target_branch", schedule.getTargetBranch()))
+                    .build());
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    /**
+     * Ручной запуск — действие человека, а не планировщика: событие относится к пользователю
+     * (актёра рекордер берёт из запроса) и ссылается на созданный запуск.
+     */
+    private void recordManualLaunch(RunScheduleEntity schedule, RunEntity run) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.record(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.builder()
+                    .type(ru.hgd.sdlc.domain.useractivity.UserActivityType.USER_MUTATION)
+                    .action("run_schedules.trigger")
+                    .entityType("run")
+                    .entityId(run.getId().toString())
+                    .entityTitle(schedule.getFlowCanonicalName())
+                    .projectId(schedule.getProjectId())
+                    .details(Map.of(
+                            "schedule_id", schedule.getId().toString(),
+                            "flow", schedule.getFlowCanonicalName(),
+                            "target_branch", schedule.getTargetBranch()))
+                    .build());
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_manual_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
         }
     }
 

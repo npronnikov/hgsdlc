@@ -35,6 +35,7 @@ public enum AssistantScreen {
     DELTA_SUMMARY,
     SETTINGS,
     USERS,
+    USER_ACTIVITY,
     UNKNOWN;
 
     @JsonCreator

@@ -46,10 +46,12 @@ public class TokenAuthFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             String token = header.substring("Bearer ".length());
-            User user = authQueryUseCase.authenticate(token);
+            AuthQueryUseCase.AuthenticatedSession session = authQueryUseCase.authenticateSession(token);
+            User user = session == null ? null : session.user();
             // Disabled уже после выдачи сессии: disable убивает сессии сервисом,
             // это — защита на случай гонки/сессий, выданных до изменений
             if (user != null && user.isEnabled()) {
+                AuthenticationTrace.mark(request, AuthenticationTrace.SESSION, session.sessionId());
                 List<SimpleGrantedAuthority> authorities = user.getEffectiveRoles().stream()
                         .map(role -> new SimpleGrantedAuthority("ROLE_" + role.name()))
                         .toList();

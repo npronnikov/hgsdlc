@@ -120,6 +120,7 @@ describe('AppShell navigation', () => {
         benchmark: true,
         catalog_view: true,
         publication_view: true,
+        user_activity_view: true,
       },
     }, (key) => key);
 
@@ -136,7 +137,7 @@ describe('AppShell navigation', () => {
       {
         key: 'management',
         label: 'navGroups.management',
-        children: ['/projects', '/analytics'],
+        children: ['/projects', '/analytics', '/user-activity'],
       },
       {
         key: 'catalog',
@@ -161,6 +162,20 @@ describe('AppShell navigation', () => {
     const groups = buildNavItems({ roles: ['ADMIN'] }, (key) => key);
     expect(groups.map((group) => group.key)).toEqual(['management']);
     expect(groups[0]?.children.map((item) => item.key)).toEqual(['/projects', '/analytics']);
+  });
+  it('hides the journal from a regular user: nothing audit-related is shown', () => {
+    const groups = buildNavItems({ roles: ['DEV'], permissions: {} }, (key) => key);
+    expect(groups.map((group) => group.key)).toEqual(['management']);
+    expect(groups[0]?.children.map((item) => item.key)).toEqual(['/projects', '/analytics']);
+  });
+  it('shows the journal to an administrator', () => {
+    const groups = buildNavItems({ roles: ['ADMIN'], permissions: { user_activity_view: true } }, (key) => key);
+    expect(groups.flatMap((group) => group.children.map((item) => item.key))).toContain('/user-activity');
+  });
+  it('limits the auditor to the journal alone', () => {
+    const groups = buildNavItems({ roles: ['AUDITOR'], permissions: { user_activity_view: true } }, (key) => key);
+    expect(groups.map((group) => group.key)).toEqual(['management']);
+    expect(groups[0]?.children.map((item) => item.key)).toEqual(['/user-activity']);
   });
 });
 });

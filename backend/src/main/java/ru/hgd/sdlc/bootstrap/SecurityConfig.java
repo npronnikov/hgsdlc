@@ -18,14 +18,19 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter;
+import ru.hgd.sdlc.adapters.rest.auth.AuditorScopeFilter;
 import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.adapters.rest.useractivity.AccessDeniedRecorder;
 import ru.hgd.sdlc.adapters.rest.auth.JwtAuthFilter;
 import ru.hgd.sdlc.adapters.rest.auth.TokenAuthFilter;
+import ru.hgd.sdlc.adapters.rest.useractivity.ServletRequestContextAdapter;
 import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration
@@ -38,19 +43,34 @@ public class SecurityConfig {
     }
 
     @Bean
-    public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase) {
-        return new ApiKeyAuthFilter(apiKeyQueryUseCase);
+    // Журнал действий — необязательная зависимость: в урезанных security-контекстах тестов
+    // его бинов нет, и фильтр должен собираться без них (просто ничего не записывая)
+    public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase,
+                                             ObjectProvider<UserActivityRecorder> userActivityRecorder,
+                                             ObjectProvider<AuditUserActivityProperties> auditUserActivityProperties,
+                                             ObjectProvider<ServletRequestContextAdapter> requestContextAdapter) {
+        return new ApiKeyAuthFilter(apiKeyQueryUseCase, userActivityRecorder.getIfAvailable(),
+                auditUserActivityProperties.getIfAvailable(AuditUserActivityProperties::new).getApiKeyCoalesceSeconds(),
+                requestContextAdapter.getIfAvailable());
     }
 
     @Bean
-    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper) {
-        return new JsonAuthErrorHandler(objectMapper);
+    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper,
+                                                      ObjectProvider<AccessDeniedRecorder> accessDeniedRecorder) {
+        return new JsonAuthErrorHandler(objectMapper, accessDeniedRecorder.getIfAvailable());
+    }
+
+    @Bean
+    public AuditorScopeFilter auditorScopeFilter(ObjectMapper objectMapper,
+                                                ObjectProvider<AccessDeniedRecorder> accessDeniedRecorder) {
+        return new AuditorScopeFilter(objectMapper, accessDeniedRecorder.getIfAvailable());
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenAuthFilter tokenAuthFilter,
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
+                                                   AuditorScopeFilter auditorScopeFilter,
                                                    ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
                                                    JsonAuthErrorHandler jsonAuthErrorHandler,
                                                    AuthorizationService authorization) throws Exception {
@@ -102,7 +122,9 @@ public class SecurityConfig {
                 // Порядок ApiKey → JWT → opaque обязателен: TokenAuthFilter начинается
                 // с clearContext() и должен пропускать JWT-shaped Bearer до затирания
                 // контекста, установленного JwtAuthFilter.
-                .addFilterBefore(tokenAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(tokenAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                // За всеми аутентифицирующими фильтрами: аудитору открыты только журнал и вход
+                .addFilterAfter(auditorScopeFilter, UsernamePasswordAuthenticationFilter.class);
 
         if (jwtAuthFilter != null) {
             http.addFilterBefore(jwtAuthFilter, TokenAuthFilter.class)

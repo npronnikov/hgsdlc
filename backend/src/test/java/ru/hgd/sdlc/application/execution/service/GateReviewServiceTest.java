@@ -166,12 +166,20 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @ParameterizedTest
-    @EnumSource(GlobalRole.class)
+    // Аудитор — глобальная роль, но не оператор платформы: согласование ему недоступно
+    @EnumSource(value = GlobalRole.class, names = {"ADMIN", "FLOW_CONFIGURATOR"})
     void operatorOverridesAssigneeRoleWhileExactTeamRoleIsRequired(GlobalRole role) {
         assertThrows(ForbiddenException.class, () -> service.startReview(gate.getId(), approve(UUID.randomUUID()), actor(TeamRole.TEAM_MEMBER)));
         assertThrows(ForbiddenException.class, () -> service.startReview(gate.getId(), approve(UUID.randomUUID()), actor(TeamRole.QA)));
         var operator = User.builder().id(UUID.randomUUID()).username("operator").globalRole(role).enabled(true).build();
         assertEquals(operator.getId(), service.startReview(gate.getId(), approve(UUID.randomUUID()), operator).cycle().initiatedByUserId());
+    }
+
+    @Test
+    void auditorCannotStartReview() {
+        var auditor = User.builder().id(UUID.randomUUID()).username("auditor").globalRole(GlobalRole.AUDITOR).enabled(true).build();
+        assertThrows(ForbiddenException.class, () -> service.startReview(gate.getId(), approve(UUID.randomUUID()), auditor));
+        assertUnexecuted();
     }
 
     @Test

@@ -1,5 +1,8 @@
 export {
   getRuntimeSettings,
+  listUserActivitySettings,
+  updateUserActivityCategory,
+  type UpdateUserActivityCategoryPatch,
   listScmProviderConfigs,
   getAcpStatus,
   getAgentLaunchCommand,

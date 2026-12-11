@@ -82,7 +82,8 @@ class OidcEnabledSecurityTest {
     // и должна аутентифицироваться, как и без OIDC.
     @Test
     void opaqueBearerSessionPassesWhenOidcEnabled() throws Exception {
-        given(authQueryUseCase.authenticate(anyString())).willReturn(sessionUser());
+        given(authQueryUseCase.authenticateSession(anyString()))
+                .willReturn(new AuthQueryUseCase.AuthenticatedSession(sessionUser(), null));
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer 4e1e8654-3805-4397-b88d-dc250a894dbf"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("protected"));
@@ -98,7 +99,8 @@ class OidcEnabledSecurityTest {
                 .enabled(false)
                 .createdAt(Instant.now())
                 .build();
-        given(authQueryUseCase.authenticate(anyString())).willReturn(disabled);
+        given(authQueryUseCase.authenticateSession(anyString()))
+                .willReturn(new AuthQueryUseCase.AuthenticatedSession(disabled, null));
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer 4e1e8654-3805-4397-b88d-dc250a894dbf"))
                 .andExpect(status().isUnauthorized());
     }

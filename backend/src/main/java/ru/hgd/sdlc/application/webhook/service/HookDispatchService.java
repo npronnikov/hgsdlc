@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 
 import java.io.IOException;
 import java.net.URI;
@@ -36,6 +38,10 @@ public class HookDispatchService {
     private final ProjectRepository projects;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+
+    /** Журнал действий: необязательная зависимость — сервис собирается вручную в тестах. */
+    @Autowired(required = false)
+    private IntegrationCallRecorder integrationCalls;
 
     public HookDispatchService(
             HookManagementService hookManagementService,
@@ -107,6 +113,14 @@ public class HookDispatchService {
         } catch (RuntimeException ex) {
             // Best-effort delivery log: a failed write must not stop the remaining hooks.
             log.warn("outbound hook record persist failed runId={} hookId={}", run.getId(), hook.getId(), ex);
+        }
+        if (integrationCalls != null) {
+            boolean delivered = status != null && status >= 200 && status < 300;
+            integrationCalls.call("webhook", hook.getDisplayName() == null || hook.getDisplayName().isBlank()
+                            ? hook.getName() : hook.getDisplayName(),
+                    run.getId(), run.getProjectId(), delivered,
+                    status == null ? "transport_error" : "http_" + status,
+                    error == null && !delivered ? "HTTP " + status : error);
         }
     }
 

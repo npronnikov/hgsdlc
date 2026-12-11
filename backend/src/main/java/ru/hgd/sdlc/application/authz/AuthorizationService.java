@@ -433,9 +433,12 @@ public class AuthorizationService implements AuthorizeUseCase {
         boolean active = isActive(user);
         boolean operator = isPlatformOperator(user);
         boolean admin = active && user.hasGlobalRole(GlobalRole.ADMIN);
+        boolean auditor = isAuditor(user);
         boolean scoped = operator || (active && user.isTeamUser() && user.getTeamId() != null);
         Map<String, Boolean> result = new LinkedHashMap<>();
-        result.put("catalog_view", active);
+        // Каталог глобально читаем любым активным пользователем, кроме аудитора:
+        // его доступ к платформе ограничен журналом действий
+        result.put("catalog_view", active && !auditor);
         result.put("catalog_edit", operator);
         result.put("publication_view", operator);
         result.put("settings_edit", operator);
@@ -450,7 +453,23 @@ public class AuthorizationService implements AuthorizeUseCase {
         result.put("project_team_assign", operator);
         result.put("cross_team_view", operator);
         result.put("flow_debug", operator);
+        result.put("user_activity_view", admin || auditor);
         return Map.copyOf(result);
+    }
+
+    /** Аудитор: глобальная роль с доступом только к журналу действий пользователей. */
+    public boolean isAuditor(User user) {
+        return isActive(user) && user.hasGlobalRole(GlobalRole.AUDITOR);
+    }
+
+    /** Журнал действий доступен только администратору и аудитору, остальным он закрыт. */
+    public boolean canViewUserActivity(User user) {
+        return isActive(user) && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.AUDITOR));
+    }
+
+    /** Переключатели и сроки хранения журнала меняет только администратор. */
+    public void requireUserActivitySettingsManage(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "User activity settings require admin access");
     }
 
     private boolean canUseProductLaunch(User user) {

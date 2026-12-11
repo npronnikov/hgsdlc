@@ -67,6 +67,21 @@ export function isAdmin(user: PermissionHaver): boolean {
   return (user?.roles ?? []).includes('ADMIN');
 }
 
+/** Аудитор: глобальная роль с доступом только к журналу действий пользователей. */
+export function isAuditor(user: PermissionHaver): boolean {
+  return (user?.roles ?? []).includes('AUDITOR');
+}
+
+/** Стартовая страница пользователя: аудитор попадает в журнал, остальные — в обзор. */
+export function landingPath(user: PermissionHaver): string {
+  return isAuditor(user) ? '/user-activity' : '/overview';
+}
+
+/** Полный журнал — все события всех пользователей (администратор и аудитор); остальные видят только свои. */
+export function canViewUserActivity(user: PermissionHaver): boolean {
+  return hasPermission(user, 'user_activity_view');
+}
+
 export function canAssignProjectTeam(user: PermissionHaver): boolean {
   return hasPermission(user, 'project_team_assign');
 }

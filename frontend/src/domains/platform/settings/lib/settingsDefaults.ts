@@ -27,6 +27,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: 'MCP Servers', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
   { key: 'API Keys Settings', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
   { key: 'Server Settings', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
+  { key: 'User Activity', titleKey: 'settingsPage.sectionUserActivity', descKey: 'settingsPage.sectionUserActivityDesc' },
+  // «Мониторинг» — всегда последний пункт подменю
   { key: 'Monitoring', titleKey: 'settingsPage.sectionMonitoring', descKey: 'settingsPage.sectionMonitoringDesc' },
 ];
 

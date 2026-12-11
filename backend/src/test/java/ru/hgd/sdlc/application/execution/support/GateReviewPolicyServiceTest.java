@@ -131,7 +131,8 @@ class GateReviewPolicyServiceTest {
     }
 
     @ParameterizedTest
-    @EnumSource(GlobalRole.class)
+    // Аудитор — глобальная роль, но не оператор платформы: в гейтах он не действует
+    @EnumSource(value = GlobalRole.class, names = {"ADMIN", "FLOW_CONFIGURATOR"})
     void operatorMayActAsAssigneeButCannotOverrideReviewerRole(GlobalRole role) {
         when(runs.findById(runId)).thenReturn(Optional.of(run));
         activeProjectTeam();
@@ -139,6 +140,14 @@ class GateReviewPolicyServiceTest {
         assertDoesNotThrow(() -> policy.requireAssignee(runId, TeamRole.QA, operator));
         assertThrows(ForbiddenException.class, () -> policy.requireReviewer(runId, TeamRole.QA, null, operator));
         assertThrows(ForbiddenException.class, () -> policy.requireReviewer(runId, TeamRole.QA, operator.getId(), operator));
+    }
+
+    @Test
+    void auditorCannotActInGates() {
+        // отказ следует до обращений к запускам и командам — заглушек не нужно
+        User auditor = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.AUDITOR).enabled(true).build();
+        assertThrows(ForbiddenException.class, () -> policy.requireAssignee(runId, TeamRole.QA, auditor));
+        assertThrows(ForbiddenException.class, () -> policy.requireReviewer(runId, TeamRole.QA, auditor.getId(), auditor));
     }
 
     @Test

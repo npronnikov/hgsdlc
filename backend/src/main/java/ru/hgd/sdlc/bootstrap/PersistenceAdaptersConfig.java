@@ -1,9 +1,11 @@
 package ru.hgd.sdlc.bootstrap;
 
 import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
@@ -82,6 +84,8 @@ import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.useractivity.service.JournalingExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.useractivity.service.RunAuditJournalBridge;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
 @Configuration
@@ -200,8 +204,25 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ExecutionAuditEventRepository executionAuditEventRepository(AuditEventJpaRepository auditEventRepository) {
+    public AuditEventRepositoryImpl auditEventRepository(AuditEventJpaRepository auditEventRepository) {
         return new AuditEventRepositoryImpl(auditEventRepository);
+    }
+
+    /**
+     * Хранилище аудита запусков с мостом в журнал действий: системные события (жизненный цикл
+     * запуска, гейты, агент, публикация) проходят через одну точку — {@code save}. Само
+     * JPA-хранилище остаётся отдельным бином, чтобы не потерять его транзакционность.
+     */
+    @Bean
+    @Primary
+    public ExecutionAuditEventRepository executionAuditEventRepository(
+            AuditEventRepositoryImpl auditEventRepository,
+            ObjectProvider<RunAuditJournalBridge> runAuditJournalBridge
+    ) {
+        RunAuditJournalBridge bridge = runAuditJournalBridge.getIfAvailable();
+        return bridge == null
+                ? auditEventRepository
+                : new JournalingExecutionAuditEventRepository(auditEventRepository, bridge);
     }
 
     @Bean
@@ -318,5 +339,12 @@ public class PersistenceAdaptersConfig {
             OutboundHookRecordJpaRepository outboundRecords
     ) {
         return new WebhookRepositoryImpl(outboundHooks, runOutboundHooks, outboundRecords);
+    }
+
+    @Bean
+    public ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository userActivityRepository(
+            ru.hgd.sdlc.adapters.persistence.useractivity.UserActivityJpaRepository userActivityJpaRepository
+    ) {
+        return new ru.hgd.sdlc.adapters.persistence.useractivity.UserActivityRepositoryImpl(userActivityJpaRepository);
     }
 }

@@ -45,6 +45,21 @@ services:
       AUTH_OIDC_AUDIENCE: ${AUTH_OIDC_AUDIENCE:-hgsdlc-backend}
       AUTH_OIDC_CLIENT_ID: ${AUTH_OIDC_CLIENT_ID:-hgsdlc-frontend}
       AUTH_OIDC_JIT_PROVISION_ENABLED: ${AUTH_OIDC_JIT_PROVISION_ENABLED:-true}
+      # Журнал действий: обратные прокси, которым доверяем X-Forwarded-For (иначе в журнал идёт
+      # адрес nginx). 172.16.0.0/12 — стандартные сети Docker, откуда frontend проксирует /api/.
+      # Здесь "${VAR-…}" без двоеточия: пустая переменная отключает доверие, а не подменяется
+      # дефолтом. Своя сеть Docker — укажите её CIDR
+      # (docs/user-guide/getting-started/docker-installation.md).
+      AUDIT_USER_ACTIVITY_TRUSTED_PROXIES: ${AUDIT_USER_ACTIVITY_TRUSTED_PROXIES-172.16.0.0/12}
+      # Политика журнала действий: обязательные категории, минимальный срок, архив перед удалением,
+      # локальный буфер на диске и квота (docs/user-guide/getting-started/docker-installation.md).
+      # Дефолты те же, что в application.yml. Каталоги архива и буфера должны лежать на томе,
+      # который переживает пересоздание контейнера; буфер — отдельный у каждого экземпляра.
+      AUDIT_USER_ACTIVITY_MANDATORY_CATEGORIES: ${AUDIT_USER_ACTIVITY_MANDATORY_CATEGORIES:-}
+      AUDIT_USER_ACTIVITY_MIN_RETENTION_DAYS: ${AUDIT_USER_ACTIVITY_MIN_RETENTION_DAYS:-0}
+      AUDIT_USER_ACTIVITY_ARCHIVE_DIR: ${AUDIT_USER_ACTIVITY_ARCHIVE_DIR:-}
+      AUDIT_USER_ACTIVITY_SPOOL_DIR: ${AUDIT_USER_ACTIVITY_SPOOL_DIR:-}
+      AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS: ${AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS:-0}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport}
       HOME: /home/app
       QWEN_BIN: ${QWEN_BIN:-qwen}

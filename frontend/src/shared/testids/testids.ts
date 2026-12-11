@@ -138,9 +138,33 @@ export const TESTIDS = {
     ramBadge: 'server-state-ram-badge', // легенда RAM: имя + used/total
   },
 
-  /** Внешние гейты проекта и панель в run detail. */
+  /** Внешние гейты проекта и панель в run detail; секция журнала действий в Settings. */
   settings: {
     externalGatesTable: 'external-gates-table', // Table адаптеров в Settings
+    userActivityRow: 'settings-user-activity-row', // generic-repeatable; filter по имени типа
+    userActivitySwitch: 'settings-user-activity-switch', // generic-repeatable (по строке типа)
+    userActivityRetention: 'settings-user-activity-retention', // generic-repeatable (по строке типа)
+  },
+
+  /** Журнал действий пользователей (/user-activity). */
+  userActivity: {
+    search: 'user-activity-search',
+    typeSelect: 'user-activity-type-select',
+    resultSelect: 'user-activity-result-select',
+    preset: (preset: string) => `user-activity-preset-${preset}`,
+    presets: 'user-activity-presets', // строка быстрых фильтров внутри карточки таблицы
+    table: 'user-activity-table',
+    tableCard: 'user-activity-table-card', // карточка таблицы
+    row: 'user-activity-row', // generic-repeatable
+    loadMore: 'user-activity-load-more',
+    exportCsv: 'user-activity-export-csv', // только при полном журнале
+    resetFilters: 'user-activity-reset-filters', // текстовая кнопка в пустом состоянии
+    toolbarReset: 'user-activity-toolbar-reset', // «Сбросить фильтры» в строке инструментов таблицы
+    drawer: 'user-activity-drawer',
+    empty: 'user-activity-empty',
+    alertSecretOff: 'user-activity-secret-alert',
+    alertDisabled: 'user-activity-disabled-alert',
+    alertPending: 'user-activity-pending-alert', // события ждут хранилища (pending_writes > 0)
   },
   runDetail: {
     externalGatePanel: 'external-gate-panel', // панель статуса внешнего гейта в NodeDetailPanel

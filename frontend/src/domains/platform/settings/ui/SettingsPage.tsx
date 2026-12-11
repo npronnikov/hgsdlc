@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
+  canManageUsers,
   getMonacoThemeName,
   canEditMcpSettings,
   useAuth,
@@ -22,6 +23,8 @@ import { useSettings } from '../hooks';
 import { SETTINGS_SECTIONS } from '../lib';
 import type { ProviderFormValues, SettingsFormValues } from '../model';
 import { ApiKeysSection } from './ApiKeysSection';
+import { UserActivitySettingsSection } from './UserActivitySettingsSection';
+import { SettingSection } from './SettingSection';
 import { AppLogsSection } from './AppLogsSection';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
@@ -39,27 +42,31 @@ type ActiveSection =
   | 'MCP Servers'
   | 'API Keys Settings'
   | 'Server Settings'
-  | 'Monitoring';
+  | 'Monitoring'
+  | 'User Activity';
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const gitSectionRequested = searchParams.get('section') === 'git';
+  const activitySectionRequested = searchParams.get('section') === 'user-activity';
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const canViewAppLogs = canEditSettings(user);
   const [activeSection, setActiveSection] = useState<ActiveSection>(
-    () => (gitSectionRequested ? 'Git Settings' : 'Runtime Settings'),
+    () => (gitSectionRequested ? 'Git Settings' : activitySectionRequested ? 'User Activity' : 'Runtime Settings'),
   );
   useEffect(() => {
     if (gitSectionRequested) setActiveSection('Git Settings');
-  }, [gitSectionRequested]);
+    if (activitySectionRequested) setActiveSection('User Activity');
+  }, [gitSectionRequested, activitySectionRequested]);
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const isReadOnlySettings = !canEditSettings(user);
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
-  const sections = SETTINGS_SECTIONS;
+  // Настройки журнала действий — только администратор: остальным раздел закрыт и в API
+  const sections = SETTINGS_SECTIONS.filter((section) => section.key !== 'User Activity' || canManageUsers(user));
   const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
   const sectionMeta = sections.find((s) => s.key === effectiveSection);
 
@@ -239,6 +246,13 @@ export function SettingsPage(): JSX.Element {
             <ApiKeysSection readOnly={isReadOnlySettings} />
           )}
 
+          {/* по доступному разделу, а не по запрошенному: иначе раздел видно тем, кому он закрыт */}
+          {!isFormSection && !loading && effectiveSection === 'User Activity' && (
+            <SettingSection title={t('settingsPage.userActivitySectionTitle')} desc={t('settingsPage.userActivityToggleHint')}>
+              <UserActivitySettingsSection />
+            </SettingSection>
+          )}
+
           {!isFormSection && !loading && activeSection === 'Server Settings' && (
             <ServerStateSection
               mode="settings"
@@ -279,6 +293,7 @@ export function SettingsPage(): JSX.Element {
             activeSection !== 'Server Settings' &&
             activeSection !== 'Monitoring' &&
             activeSection !== 'MCP Servers' &&
+            activeSection !== 'User Activity' &&
             activeSection !== 'External Gates' && (
               <div className="settings-stub">
                 {t('settingsPage.sectionComingSoon', {

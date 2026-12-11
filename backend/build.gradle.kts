@@ -71,11 +71,16 @@ dependencies {
     // OIDC resource server: JWT-валидация внешнего IdP (nimbus-jose-jwt, spring-security-oauth2-jose)
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
 
+    // Журнал действий: адаптеры записи и чтения событий в Kafka. Включаются настройками
+    // audit.user-activity.sink и audit.user-activity.kafka.consumer.enabled; без них не активны.
+    implementation("org.springframework.kafka:spring-kafka")
+
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
     testImplementation("org.testcontainers:junit-jupiter")
     testImplementation("org.testcontainers:postgresql")
+    testImplementation("org.testcontainers:kafka")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -101,6 +106,22 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
+    // Поднимает Kafka в контейнере: отдельно от основного прогона, как миграции на Postgres
+    exclude("**/UserActivityKafkaRoundTripTest.class")
+}
+
+// Адаптеры журнала действий в Kafka на настоящем брокере: площадка пишет в топик,
+// читатель кладёт прочитанное в базу.
+tasks.register<Test>("auditKafkaTest") {
+    description = "Runs the user activity journal Kafka adapters against a real broker"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.UserActivityKafkaRoundTripTest")
+    }
+    maxParallelForks = 1
 }
 
 tasks.register<Test>("postgresMigrationTest") {
@@ -112,6 +133,7 @@ tasks.register<Test>("postgresMigrationTest") {
     filter {
         includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest")
         includeTestsMatching("*.AiClarificationMigrationPostgresTest")
+        includeTestsMatching("*.UserActivityMigrationPostgresTest")
     }
     maxParallelForks = 1
 }

@@ -74,7 +74,9 @@ describe('BenchmarkCasePage workbench', () => {
     detail.data.healthReason = 'Временная ошибка подготовки';
     detail.evaluations = [];
     await openCase(detail);
-    const comparison = screen.getByRole('tabpanel', { name: 'Сравнение' });
+    // rc-tabs даёт панели aria-labelledby эффектом после первого монтирования: сразу после
+    // появления заголовка страницы у панели ещё нет доступного имени
+    const comparison = await screen.findByRole('tabpanel', { name: 'Сравнение' });
     const alert = within(comparison).getByRole('alert');
     expect(alert).toHaveTextContent(legacy ? 'Ошибка сбора материалов' : 'EVIDENCE_FAILED');
     expect(screen.getAllByRole('alert')).toHaveLength(1);

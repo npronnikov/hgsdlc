@@ -1,0 +1,55 @@
+/**
+ * ActivityPresets — быстрые фильтры журнала: группа слева в строке инструментов таблицы.
+ * Пресет один на выбор; повторный клик по активному снимает его.
+ */
+import { Tag } from 'antd';
+import {
+  CalendarOutlined,
+  ExportOutlined,
+  SafetyCertificateOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import { TESTIDS } from '@shared/index';
+import { ACTIVITY_PRESETS, type ActivityPreset } from '../model';
+
+const { CheckableTag } = Tag;
+
+function PresetIcon({ preset }: { preset: ActivityPreset }): JSX.Element | null {
+  switch (preset) {
+    case 'failedLogins':
+      return <WarningOutlined />;
+    case 'adminActions':
+      return <SafetyCertificateOutlined />;
+    case 'exports':
+      return <ExportOutlined />;
+    case 'scheduled':
+      return <CalendarOutlined />;
+    default:
+      return null;
+  }
+}
+
+interface ActivityPresetsProps {
+  value: ActivityPreset | undefined;
+  onChange: (preset: ActivityPreset | null) => void;
+}
+
+export function ActivityPresets({ value, onChange }: ActivityPresetsProps): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <div className="activity-table-presets" data-testid={TESTIDS.userActivity.presets}>
+      <span className="activity-table-toolbar-label">{t('activity.presets')}</span>
+      {ACTIVITY_PRESETS.map((preset) => (
+        <CheckableTag
+          key={preset}
+          checked={value === preset}
+          onChange={() => onChange(value === preset ? null : preset)}
+          data-testid={TESTIDS.userActivity.preset(preset)}
+        >
+          <PresetIcon preset={preset} /> {t(`activity.preset.${preset}`)}
+        </CheckableTag>
+      ))}
+    </div>
+  );
+}

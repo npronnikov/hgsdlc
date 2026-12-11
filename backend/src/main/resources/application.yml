@@ -5,6 +5,11 @@ server:
 spring:
   application:
     name: human-guided-sdlc
+  autoconfigure:
+    # Адаптеры журнала в Kafka собираются вручную (UserActivityStoreConfig) и только по настройкам
+    # audit.user-activity.*. Штатная автоконфигурация создала бы KafkaTemplate в каждом контексте —
+    # даже там, где Kafka не используется.
+    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
   # StreamingResponseBody (assistant NDJSON/SSE) runs as an async MVC request;
   # without this the container default (30s) kills every turn slower than 30s.
   # Must stay above the assistant turn timeout (default 600s) or slow turns are
@@ -93,6 +98,66 @@ assistant:
   chat:
     # 0 = keep chats forever
     retention-days: 30
+
+# Журнал действий пользователей. У каждого типа — включение и срок хранения в днях.
+# Это дефолты: в рантайме значение перекрывается ключом
+# audit.user_activity.events.<тип>.enabled | .retention_days из system_settings.
+audit:
+  user-activity:
+    # Куда уходят события журнала: jdbc — в таблицу user_activity_events, kafka — в топик.
+    # С Kafka доказательные события пишутся после коммита: транспорт не разделяет транзакцию операции.
+    sink: ${AUDIT_USER_ACTIVITY_SINK:jdbc}
+    # Очередь записи событий после коммита; при заполнении событие пишется в нити запроса
+    queue-capacity: 10000
+    # Сколько событий уходит в хранилище одним батчем, пока нить записи занята
+    batch-max-size: 500
+    # Повторный просмотр того же ресурса тем же пользователем в этом окне (секунды) не пишется отдельно
+    view-coalesce-seconds: 60
+    # Инстанс, записавший событие (хост или под) — попадает в каждое событие журнала
+    source-node: ${AUDIT_USER_ACTIVITY_SOURCE_NODE:${HOSTNAME:localhost}}
+    # Политика ведения журнала задаётся конфигурацией, а не интерфейсом: обязательные категории
+    # нельзя выключить и им нельзя менять срок, срок любой категории — не ниже границы.
+    mandatory-categories: ${AUDIT_USER_ACTIVITY_MANDATORY_CATEGORIES:}
+    min-retention-days: ${AUDIT_USER_ACTIVITY_MIN_RETENTION_DAYS:0}
+    # Архив строк перед удалением: каталог для пакетов в формате контракта событий. Пусто — строки
+    # удаляются без копии; при заданном каталоге очистка продолжается только после записи архива.
+    archive-dir: ${AUDIT_USER_ACTIVITY_ARCHIVE_DIR:}
+    # Локальный буфер на диске: события, не записанные к моменту остановки, выгружаются сюда
+    # и записываются при следующем старте. Пусто — буфер выключен.
+    spool-dir: ${AUDIT_USER_ACTIVITY_SPOOL_DIR:}
+    # Квота журнала в строках (0 — без квоты): на первом пороге предупреждение, на втором старейшие
+    # строки уходят в архив и удаляются, но не моложе границы срока хранения.
+    storage-max-rows: ${AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS:0}
+    storage-warn-percent: 80
+    storage-force-percent: 95
+    kafka:
+      # Топик, в который адаптер записи публикует события и из которого их читает адаптер чтения.
+      # Соединение с кластером — стандартные spring.kafka.* (bootstrap-servers, security).
+      topic: ${AUDIT_USER_ACTIVITY_KAFKA_TOPIC:user-activity-events}
+      consumer:
+        # Чтение событий из топика и запись их в базу — режим отдельного сервиса аудита:
+        # площадка пишет в Kafka (sink=kafka), сервис читает и хранит.
+        enabled: ${AUDIT_USER_ACTIVITY_KAFKA_CONSUMER_ENABLED:false}
+        group-id: ${AUDIT_USER_ACTIVITY_KAFKA_GROUP_ID:user-activity-audit}
+    # Не более одного события на API-ключ за окно (секунды)
+    api-key-coalesce-seconds: 60
+    # Очистка строк с истёкшим сроком хранения
+    cleanup-cron: "0 17 3 * * *"
+    # Обратные прокси (IP или CIDR через запятую), которым доверяем X-Forwarded-For: для запроса
+    # от такого адреса в журнал идёт крайний правый адрес заголовка — его дописывает сам прокси,
+    # всё левее мог подделать клиент. Пусто — адрес соединения с бэкендом, то есть адрес прокси.
+    trusted-proxies: ${AUDIT_USER_ACTIVITY_TRUSTED_PROXIES:}
+    events:
+      auth:               { enabled: true,  retention-days: 365 }
+      user-mutation:       { enabled: true,  retention-days: 365 }
+      scheduler-mutation:  { enabled: true,  retention-days: 365 }
+      assistant:          { enabled: true,  retention-days: 365 }
+      user-view:           { enabled: false, retention-days: 365 }
+      secret-view:         { enabled: true,  retention-days: 365 }
+      admin:               { enabled: true,  retention-days: 365 }
+      export:              { enabled: true,  retention-days: 365 }
+      api-key-used:        { enabled: true,  retention-days: 365 }
+      system:              { enabled: true,  retention-days: 365 }
 
 logging:
   file:

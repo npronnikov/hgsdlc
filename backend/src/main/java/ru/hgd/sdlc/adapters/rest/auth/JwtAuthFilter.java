@@ -86,6 +86,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 new UsernamePasswordAuthenticationToken(user, token, authorities);
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
+        AuthenticationTrace.mark(request, AuthenticationTrace.OIDC, null);
         filterChain.doFilter(request, response);
     }
 

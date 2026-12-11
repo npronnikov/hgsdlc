@@ -8,14 +8,18 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -28,11 +32,14 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
 
     private final ApiKeyRepository repository;
     private final PasswordEncoder passwordEncoder;
+    private final UserActivityRecorder activityRecorder;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public ApiKeyService(ApiKeyRepository repository, PasswordEncoder passwordEncoder) {
+    public ApiKeyService(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
+                         UserActivityRecorder activityRecorder) {
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
+        this.activityRecorder = activityRecorder;
     }
 
     @Override
@@ -67,6 +74,16 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         );
         repository.save(entity);
         log.info("API key created: id={} name={} createdBy={}", entity.getId(), name, createdBy);
+        // Ключ показывается один раз — это раскрытие секрета, и оно всегда под аудитом
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.SECRET_VIEW)
+                .action("api_key.created")
+                .userId(createdBy)
+                .entityType("api_key")
+                .entityId(entity.getId().toString())
+                .entityTitle(name)
+                .details(Map.of("allowed_projects", allowedProjectIds.size(), "expires_at", String.valueOf(expiresAt)))
+                .build());
         return new CreateApiKeyResult(entity, plaintext);
     }
 

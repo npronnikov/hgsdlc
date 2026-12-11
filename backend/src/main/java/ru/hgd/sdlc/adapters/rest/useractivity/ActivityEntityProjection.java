@@ -1,0 +1,175 @@
+package ru.hgd.sdlc.adapters.rest.useractivity;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectLaunchProfileEntity;
+import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
+import ru.hgd.sdlc.domain.team.Team;
+import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Поля сущности, по которым журнал действий показывает «было — стало». В проекцию попадают
+ * идентификаторы и параметры настройки, а не содержимое: у правил проекта — только размер,
+ * у вебхука — факт наличия токена, у сервера MCP — конфигурация, в которой секреты уже
+ * заменены ссылками. Значения проходят общую маскировку деталей при записи события.
+ */
+@Component
+public class ActivityEntityProjection {
+
+    private static final TypeReference<LinkedHashMap<String, Object>> JSON_OBJECT = new TypeReference<>() {
+    };
+
+    private final ProjectRepository projects;
+    private final ProjectLaunchProfileRepository launchProfiles;
+    private final McpServerSettingsRepository mcpServers;
+    private final WebhookRepository webhooks;
+    private final TeamRepository teams;
+    private final ExecutionRunScheduleRepository schedules;
+    private final ObjectMapper objectMapper;
+
+    public ActivityEntityProjection(ProjectRepository projects,
+                                    ProjectLaunchProfileRepository launchProfiles,
+                                    McpServerSettingsRepository mcpServers,
+                                    WebhookRepository webhooks,
+                                    TeamRepository teams,
+                                    ExecutionRunScheduleRepository schedules,
+                                    ObjectMapper objectMapper) {
+        this.projects = projects;
+        this.launchProfiles = launchProfiles;
+        this.mcpServers = mcpServers;
+        this.webhooks = webhooks;
+        this.teams = teams;
+        this.schedules = schedules;
+        this.objectMapper = objectMapper;
+    }
+
+    /** Есть ли у типа проекция: если нет, запрос не читает лишнего из базы. */
+    public boolean tracked(String entityType) {
+        return entityType != null && switch (entityType) {
+            case "project", "launch_profile", "mcp_server", "outbound_webhook", "team", "run_schedule" -> true;
+            default -> false;
+        };
+    }
+
+    /** Состояние сущности сейчас; пусто, если сущность удалена или тип не отслеживается. */
+    public Optional<Map<String, Object>> read(String entityType, UUID id, UUID projectId) {
+        if (!tracked(entityType) || id == null) {
+            return Optional.empty();
+        }
+        return switch (entityType) {
+            case "project" -> projects.findById(id).map(this::ofProject);
+            case "launch_profile" -> launchProfiles.findByIdAndProjectId(id, projectId).map(this::ofLaunchProfile);
+            case "mcp_server" -> mcpServers.findById(id).map(this::ofMcpServer);
+            case "outbound_webhook" -> webhooks.findOutboundHookById(id).map(this::ofWebhook);
+            case "team" -> teams.findById(id).map(this::ofTeam);
+            default -> schedules.findById(id).map(this::ofSchedule);
+        };
+    }
+
+    private Map<String, Object> ofProject(Project project) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", project.getName());
+        state.put("description", project.getDescription());
+        state.put("team_id", project.getTeamId());
+        state.put("scm_provider_id", project.getScmProviderId());
+        state.put("status", String.valueOf(project.getStatus()));
+        state.put("gate_commit_identity_mode", String.valueOf(project.getGateCommitIdentityMode()));
+        state.put("outbound_webhooks_enabled", project.isOutboundWebhooksEnabled());
+        String rules = project.getRulesBootstrapMarkdown();
+        state.put("rules_bootstrap_markdown_chars", rules == null ? 0 : rules.length());
+        return state;
+    }
+
+    private Map<String, Object> ofLaunchProfile(ProjectLaunchProfileEntity profile) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", profile.getName());
+        state.put("flow_canonical_name", profile.getFlowCanonicalName());
+        state.put("flow_repository_alias", profile.getFlowRepositoryAlias());
+        state.put("publish_mode", profile.getPublishMode());
+        state.put("gate_mode", profile.getGateMode());
+        state.put("external_gate_bindings", bindings(profile.getExternalGateBindingsJson()));
+        state.put("shared_with_product_owner", profile.isSharedWithProductOwner());
+        state.put("product_owner_repository_alias", profile.getProductOwnerRepositoryAlias());
+        return state;
+    }
+
+    private Map<String, Object> ofMcpServer(McpServerSettingEntity server) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("canonical_name", server.getCanonicalName());
+        state.put("description", server.getDescription());
+        state.put("enabled", server.isEnabled());
+        state.put("transport", String.valueOf(server.getTransport()));
+        for (Map.Entry<String, Object> entry : jsonObject(server.getConfigJson()).entrySet()) {
+            state.put("config." + entry.getKey(), entry.getValue());
+        }
+        return state;
+    }
+
+    private Map<String, Object> ofWebhook(OutboundHookEntity hook) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", hook.getName());
+        state.put("display_name", hook.getDisplayName());
+        state.put("url", hook.getUrl());
+        state.put("method", hook.getMethod());
+        state.put("event", String.valueOf(hook.getEvent()));
+        state.put("header_name", hook.getHeaderName());
+        // значение токена журнал не хранит — только факт, что он задан
+        state.put("token_set", hook.getToken() != null && !hook.getToken().isBlank());
+        return state;
+    }
+
+    private Map<String, Object> ofTeam(Team team) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", team.getName());
+        state.put("status", String.valueOf(team.getStatus()));
+        state.put("default_team", team.isDefaultTeam());
+        return state;
+    }
+
+    private Map<String, Object> ofSchedule(RunScheduleEntity schedule) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("flow_canonical_name", schedule.getFlowCanonicalName());
+        state.put("target_branch", schedule.getTargetBranch());
+        state.put("flow_repository_alias", schedule.getFlowRepositoryAlias());
+        state.put("ai_session_mode", String.valueOf(schedule.getAiSessionMode()));
+        state.put("publish_mode", String.valueOf(schedule.getPublishMode()));
+        state.put("gate_mode", String.valueOf(schedule.getGateMode()));
+        state.put("debug_mode", schedule.isDebugMode());
+        state.put("cron_expr", schedule.getCronExpr());
+        state.put("timezone", schedule.getTimezone());
+        state.put("overlap_strategy", String.valueOf(schedule.getOverlapStrategy()));
+        state.put("status", String.valueOf(schedule.getStatus()));
+        return state;
+    }
+
+    /** Привязки внешних гейтов — только имена: какие гейты настроены, без адресов и токенов. */
+    private Object bindings(String json) {
+        return jsonObject(json).keySet().stream().sorted().toList();
+    }
+
+    private Map<String, Object> jsonObject(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return objectMapper.readValue(json, JSON_OBJECT);
+        } catch (JsonProcessingException unreadable) {
+            return new LinkedHashMap<>();
+        }
+    }
+}

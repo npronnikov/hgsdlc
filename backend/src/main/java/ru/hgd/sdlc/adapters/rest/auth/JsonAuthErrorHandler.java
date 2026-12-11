@@ -10,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
+import ru.hgd.sdlc.adapters.rest.useractivity.AccessDeniedRecorder;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import ru.hgd.sdlc.adapters.rest.ApiError;
 
@@ -29,9 +30,15 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
     private static final Logger log = LoggerFactory.getLogger(JsonAuthErrorHandler.class);
 
     private final ObjectMapper objectMapper;
+    private final AccessDeniedRecorder accessDeniedRecorder;
 
     public JsonAuthErrorHandler(ObjectMapper objectMapper) {
+        this(objectMapper, null);
+    }
+
+    public JsonAuthErrorHandler(ObjectMapper objectMapper, AccessDeniedRecorder accessDeniedRecorder) {
         this.objectMapper = objectMapper;
+        this.accessDeniedRecorder = accessDeniedRecorder;
     }
 
     @Override
@@ -49,6 +56,10 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
         // 403 на уровне filter chain (роль не подходит под матчер URL) — редко и почти всегда
         // сигнал о рассинхроне ролей/роутинга: одна строка WARN без стектрейса.
         log.warn("auth_forbidden method={} uri={}", request.getMethod(), request.getRequestURI());
+        // роль не подошла под адрес — попытка обращения без прав попадает в журнал действий
+        if (accessDeniedRecorder != null) {
+            accessDeniedRecorder.recordDenied(request, HttpStatus.FORBIDDEN.value(), accessDeniedException);
+        }
         write(response, HttpStatus.FORBIDDEN,
                 ApiError.of("forbidden", "Access Denied"));
     }

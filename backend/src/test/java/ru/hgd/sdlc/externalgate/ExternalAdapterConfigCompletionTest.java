@@ -116,6 +116,35 @@ class ExternalAdapterConfigCompletionTest {
     }
 
     @Test
+    void issuedCallbackTokenIsJournaledWithTheAdapterNameAndNeverWithTheToken() {
+        properties.setPublicBaseUrl("https://example.test");
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder =
+                mock(ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "activityRecorder", recorder);
+
+        service.createWithToken(command(ExternalGateCompletionMode.POLLING));
+        verifyNoInteractions(recorder);
+
+        var created = service.createWithToken(command(ExternalGateCompletionMode.CALLBACK));
+        service.rotateCallbackToken(created.adapter().getId());
+
+        org.mockito.ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> events =
+                org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+        verify(recorder, times(2)).record(events.capture());
+        // в режиме опроса секрет не показывается — события нет
+        assertThat(events.getAllValues()).extracting(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord::getAction)
+                .containsExactly("external_gate.callback_token.created", "external_gate.callback_token.rotated");
+        assertThat(events.getAllValues()).allSatisfy(event -> {
+            assertThat(event.getType()).isEqualTo(ru.hgd.sdlc.domain.useractivity.UserActivityType.SECRET_VIEW);
+            assertThat(event.getEntityType()).isEqualTo("external_gate_adapter");
+            assertThat(event.getEntityId()).isEqualTo(created.adapter().getId());
+            assertThat(event.getEntityTitle()).isEqualTo("Jenkins");
+            assertThat(event.getProjectId()).isEqualTo(created.adapter().getProjectId());
+        });
+        assertThat(events.getAllValues().toString()).doesNotContain(created.callbackTokenOnce());
+    }
+
+    @Test
     void callbackNeedsPublicBaseUrlAndTimeoutRangeIsValidated() {
         assertThatThrownBy(() -> service.create(command(ExternalGateCompletionMode.CALLBACK)))
                 .isInstanceOf(ValidationException.class).hasMessageContaining("HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL");

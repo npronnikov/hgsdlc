@@ -1,0 +1,55 @@
+/**
+ * Домен activity — журнал действий пользователей (/user-activity).
+ * Структура: api/model/hooks/ui; сеть — только в api/.
+ */
+
+export { UserActivityPage } from './ui';
+export {
+  useUserActivity,
+  type UseUserActivityResult,
+} from './hooks';
+export {
+  ACTIVITY_PAGE_SIZE,
+  exportUserActivityCsv,
+  fetchUserActivitySummary,
+  listUserActivity,
+  type ListUserActivityOptions,
+} from './api';
+export type {
+  ActivityAuthMethod,
+  ActivityCategoryKey,
+  ActivityCategorySettings,
+  ActivityEventType,
+  ActivityFilters,
+  ActivityPreset,
+  ActivityResult,
+  UserActivityEvent,
+  ActivityPage,
+  UserActivitySummary,
+} from './model';
+export {
+  ACTIVITY_CATEGORY_KEYS,
+  ACTIVITY_EVENT_TYPES,
+  ACTIVITY_PRESETS,
+  activityAuthMethodLabel,
+  activityCategoryLabel,
+  activityCategoryLock,
+  activityCategoryOf,
+  activityEntityLabel,
+  activityResultLabel,
+  activityResultTone,
+  activityTypeLabel,
+  activityTypeTone,
+  buildActivityQuery,
+  describeActivityEvent,
+  extractFieldChanges,
+  hasActiveFilters,
+  humanize,
+  isTypeDisabled,
+  mergeActivityEvents,
+  presetFilters,
+  type ActivityCategoryLock,
+  type ActivityLabel,
+  type ActivityTone,
+  type FieldChange,
+} from './model';

@@ -1,0 +1,177 @@
+package ru.hgd.sdlc.application.useractivity.service;
+
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.useractivity.model.CategorySettings;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityPage;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityQuery;
+import ru.hgd.sdlc.application.useractivity.model.UserActivitySummary;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.UserActivityEventFilter;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
+import ru.hgd.sdlc.domain.useractivity.UserActivityEventEntity;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Чтение журнала. Доступ имеют только администратор и аудитор, оба видят все события
+ * всех пользователей; для остальных журнал закрыт.
+ */
+@Service
+public class UserActivityQueryService {
+
+    static final int MAX_LIMIT = 200;
+    static final int EXPORT_LIMIT = 10_000;
+    static final Duration SUMMARY_WINDOW = Duration.ofHours(24);
+
+    private final UserActivityRepository repository;
+    private final UserActivitySettingsCache settings;
+    private final UserActivityWriter writer;
+    private final ClockPort clock;
+
+    public UserActivityQueryService(UserActivityRepository repository,
+                                    UserActivitySettingsCache settings,
+                                    UserActivityWriter writer,
+                                    ClockPort clock) {
+        this.repository = repository;
+        this.settings = settings;
+        this.writer = writer;
+        this.clock = clock;
+    }
+
+    public boolean canViewAll(User viewer) {
+        return viewer != null && viewer.isEnabled()
+                && (viewer.hasGlobalRole(GlobalRole.ADMIN) || viewer.hasGlobalRole(GlobalRole.AUDITOR));
+    }
+
+    public UserActivityPage list(UserActivityQuery query, User viewer) {
+        UserActivityQuery validated = validate(query, viewer);
+        int limit = clampLimit(validated.getLimit(), MAX_LIMIT);
+        UserActivityCursor cursor = validated.getCursor() == null || validated.getCursor().isBlank()
+                ? null : UserActivityCursor.decode(validated.getCursor());
+        List<UserActivityEventEntity> events = repository.findEvents(toFilter(validated, cursor), limit + 1);
+        boolean hasMore = events.size() > limit;
+        List<UserActivityEventEntity> items = hasMore ? events.subList(0, limit) : events;
+        String nextCursor = hasMore ? UserActivityCursor.encode(items.get(items.size() - 1)) : null;
+        return new UserActivityPage(List.copyOf(items), nextCursor);
+    }
+
+    public UserActivitySummary summary(User viewer) {
+        requireViewer(viewer);
+        Instant since = clock.now().minus(SUMMARY_WINDOW);
+        UserActivityQuery base = validate(UserActivityQuery.builder().from(since).build(), viewer);
+        long total = repository.countEvents(toFilter(base, null));
+        long failedLogins = repository.countEvents(toFilter(base.toBuilder()
+                .categories(Set.of()).eventTypes(Set.of(UserActivityType.LOGIN_FAILED.name())).build(), null));
+        long scheduled = repository.countEvents(toFilter(base.toBuilder()
+                .categories(Set.of()).eventTypes(Set.of(UserActivityType.SCHEDULER_MUTATION.name())).build(), null));
+        List<CategorySettings> categories = allCategorySettings();
+        // тип без захвата — не «выключен», его нельзя включить; страница объясняет это отдельно
+        List<String> disabled = categories.stream()
+                .filter(category -> category.captureAvailable() && !category.enabled())
+                .map(category -> category.category().key())
+                .toList();
+        return new UserActivitySummary(total, failedLogins, scheduled, disabled, writer.failedCount(),
+                writer.pendingCount(), categories);
+    }
+
+    /** Выгрузка журнала (в пределах лимита). */
+    public List<UserActivityEventEntity> export(UserActivityQuery query, User viewer) {
+        return repository.findEvents(toFilter(validate(query, viewer), null), EXPORT_LIMIT);
+    }
+
+    /** Проверяет право на журнал и приводит фильтры запроса к известным типам и категориям. */
+    private UserActivityQuery validate(UserActivityQuery query, User viewer) {
+        requireViewer(viewer);
+        UserActivityQuery source = query != null ? query : UserActivityQuery.builder().build();
+        Set<ActivityCategory> categories = source.getCategories() == null || source.getCategories().isEmpty()
+                ? EnumSet.noneOf(ActivityCategory.class) : EnumSet.copyOf(source.getCategories());
+        Set<String> types = new LinkedHashSet<>();
+        if (source.getEventTypes() != null) {
+            for (String type : source.getEventTypes()) {
+                UserActivityType parsed = parseType(type);
+                if (parsed == null) {
+                    throw new ValidationException("Unknown event type: " + type);
+                }
+                types.add(parsed.name());
+            }
+        }
+        return source.toBuilder()
+                .eventTypes(types.isEmpty() ? null : Set.copyOf(types))
+                .categories(categories.isEmpty() ? null : Set.copyOf(categories))
+                .build();
+    }
+
+    private void requireViewer(User viewer) {
+        if (canViewAll(viewer)) {
+            return;
+        }
+        throw new ForbiddenException(viewer == null
+                ? "Authentication is required to view user activity"
+                : "User activity journal is available to administrators and auditors only");
+    }
+
+    private UserActivityEventFilter toFilter(UserActivityQuery query, UserActivityCursor cursor) {
+        List<String> eventTypes = new ArrayList<>();
+        if (query.getEventTypes() != null) {
+            eventTypes.addAll(query.getEventTypes());
+        }
+        if (query.getCategories() != null) {
+            for (UserActivityType type : UserActivityType.values()) {
+                if (query.getCategories().contains(type.category()) && !eventTypes.contains(type.name())) {
+                    eventTypes.add(type.name());
+                }
+            }
+        }
+        return new UserActivityEventFilter(
+                query.getUserId(),
+                eventTypes.isEmpty() ? null : eventTypes,
+                query.getProjectId(),
+                query.getEntityType(),
+                query.getEntityId(),
+                query.getResult(),
+                query.getFrom(),
+                query.getTo(),
+                query.getSearch(),
+                cursor == null ? null : cursor.occurredAt(),
+                cursor == null ? null : cursor.seq()
+        );
+    }
+
+    private List<CategorySettings> allCategorySettings() {
+        return Arrays.stream(ActivityCategory.values()).map(settings::get).toList();
+    }
+
+    static int clampLimit(int limit, int max) {
+        if (limit <= 0) {
+            return 50;
+        }
+        return Math.min(limit, max);
+    }
+
+    private static UserActivityType parseType(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.strip().toUpperCase(Locale.ROOT);
+        for (UserActivityType type : UserActivityType.values()) {
+            if (type.name().equals(normalized)) {
+                return type;
+            }
+        }
+        return null;
+    }
+}

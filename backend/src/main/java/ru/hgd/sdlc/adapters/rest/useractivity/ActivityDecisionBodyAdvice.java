@@ -1,0 +1,173 @@
+package ru.hgd.sdlc.adapters.rest.useractivity;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpInputMessage;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.server.ServerHttpRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
+
+import java.io.IOException;
+import java.lang.reflect.Type;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Подробности решений — вердикт, комментарий, роль согласующего — известны только телу запроса.
+ * Контроллеры журнал не знают (граница закреплена архитектурным тестом), перехватчик тела не
+ * читает. Поэтому решение снимается здесь, в белом списке маршрутов и полей: гейты и заявки
+ * на публикацию, поля «вердикт», «комментарий», «роль», «причина». Остальные запросы advice
+ * не касается. Комментарий проходит общую маскировку деталей.
+ */
+@RestControllerAdvice
+public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
+
+    private static final Set<String> GATE_DECISION_SEGMENTS = Set.of(
+            "review-decision", "start-review", "approve", "request-rework", "submit-input", "answer-clarification");
+    private static final String PUBLICATIONS_PREFIX = "/api/publications/";
+    private static final Set<String> CATALOGUE_SAVES = Set.of("flows/{}/save", "skills/{}/save", "subagents/{}/save");
+    /** Поля тела сохранения записи каталога, которые попадают в событие: параметры записи, не её содержимое. */
+    private static final List<String> CATALOGUE_FIELDS = List.of(
+            "name", "lifecycle_status", "flow_kind", "skill_kind", "risk_level", "scope", "team_code",
+            "publish", "release", "base_version");
+
+    @Override
+    public boolean supports(MethodParameter methodParameter, Type targetType,
+                            Class<? extends HttpMessageConverter<?>> converterType) {
+        return true;
+    }
+
+    @Override
+    public Object afterBodyRead(Object body, HttpInputMessage inputMessage, MethodParameter parameter,
+                                Type targetType, Class<? extends HttpMessageConverter<?>> converterType) {
+        // конвертер читает тело через EmptyBodyCheckingHttpInputMessage — не ServletServerHttpRequest,
+        // поэтому запрос берётся из контекста фреймворка, а не из inputMessage
+        if (body != null && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            try {
+                capture(attributes.getRequest(), body);
+            } catch (RuntimeException ignored) {
+                // подробности — украшение события; unreadable body не должен мешать запросу
+            }
+        }
+        return body;
+    }
+
+    static void capture(HttpServletRequest request, Object body) {
+        if (!(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String pattern)) {
+            return;
+        }
+        Map<String, Object> details;
+        if (pattern.startsWith(PUBLICATIONS_PREFIX)) {
+            details = publication(pattern, body);
+        } else if (pattern.contains("/gates/")) {
+            details = gate(pattern, body);
+        } else if (CATALOGUE_SAVES.contains(UserActivityRoutes.shape(pattern))) {
+            details = catalogueSave(body);
+        } else {
+            return;
+        }
+        ActivityRequestDetails.add(request, details);
+    }
+
+    private static Map<String, Object> publication(String pattern, Object body) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("decision", lastSegment(pattern));
+        putText(details, "comment", ActivityResponseFacts.read(body, "reason"));
+        return details;
+    }
+
+    private static Map<String, Object> gate(String pattern, Object body) {
+        String segment = lastSegment(pattern);
+        if (!GATE_DECISION_SEGMENTS.contains(segment)) {
+            return Map.of();
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        Object verdict = ActivityResponseFacts.read(body, "verdict");
+        if (verdict == null) {
+            verdict = ActivityResponseFacts.read(body, "initialVerdict");
+        }
+        if (verdict != null) {
+            details.put("decision", String.valueOf(verdict));
+        } else if (segment.equals("approve")) {
+            details.put("decision", "APPROVE");
+        } else if (segment.equals("request-rework")) {
+            details.put("decision", "REWORK");
+        } else if (segment.equals("submit-input")) {
+            details.put("decision", "INPUT_SUBMITTED");
+        } else if (segment.equals("answer-clarification")) {
+            details.put("decision", "CLARIFICATION_ANSWERED");
+        }
+        putText(details, "comment", ActivityResponseFacts.read(body, "comment"));
+        Object role = ActivityResponseFacts.read(body, "reviewerRole");
+        if (role != null) {
+            details.put("reviewer_role", String.valueOf(role));
+        }
+        Object instruction = ActivityResponseFacts.read(body, "instruction");
+        if (instruction == null) {
+            // у начала ревью инструкция лежит внутри вложенного запроса на доработку
+            instruction = ActivityResponseFacts.read(ActivityResponseFacts.read(body, "rework"), "instruction");
+        }
+        if (instruction instanceof String text && !text.isBlank()) {
+            details.put("instruction_present", true);
+        }
+        if (ActivityResponseFacts.read(body, "artifacts") instanceof Collection<?> artifacts) {
+            details.put("artifacts_number", artifacts.size());
+        }
+        Object answers = ActivityResponseFacts.read(body, "answers");
+        if (answers instanceof Map<?, ?> map) {
+            details.put("answers_number", map.size());
+        }
+        return details;
+    }
+
+    /** Сохранение записи каталога: статус, вид, уровень риска, публикация — без YAML, разметки и файлов. */
+    private static Map<String, Object> catalogueSave(Object body) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        for (String field : CATALOGUE_FIELDS) {
+            Object value = ActivityResponseFacts.read(body, camelCase(field));
+            if (value instanceof String text) {
+                putText(details, field, text);
+            } else if (value instanceof Boolean || value instanceof Number) {
+                details.put(field, value);
+            }
+        }
+        Object content = ActivityResponseFacts.read(body, "files");
+        if (content instanceof Collection<?> files) {
+            details.put("files_number", files.size());
+        }
+        return details;
+    }
+
+    /** {@code base_version} → {@code baseVersion}: акцессор записи каталога назван как в Java. */
+    private static String camelCase(String field) {
+        StringBuilder name = new StringBuilder();
+        boolean upper = false;
+        for (char letter : field.toCharArray()) {
+            if (letter == '_') {
+                upper = true;
+            } else {
+                name.append(upper ? Character.toUpperCase(letter) : letter);
+                upper = false;
+            }
+        }
+        return name.toString();
+    }
+
+    private static void putText(Map<String, Object> details, String key, Object value) {
+        if (value instanceof String text && !text.isBlank()) {
+            details.put(key, text);
+        }
+    }
+
+    private static String lastSegment(String pattern) {
+        int slash = pattern.lastIndexOf('/');
+        return slash < 0 ? pattern : pattern.substring(slash + 1);
+    }
+}

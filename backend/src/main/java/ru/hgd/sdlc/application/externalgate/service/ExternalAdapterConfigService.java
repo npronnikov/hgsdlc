@@ -13,6 +13,8 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
@@ -20,6 +22,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -45,6 +48,9 @@ public class ExternalAdapterConfigService {
     private final SecretStorePort secretStore;
     private final ExternalGateCallbackTokenService callbackTokenService;
     private final ExternalGateProperties properties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserActivityRecorder activityRecorder;
 
     public ExternalAdapterConfigService(
             ExternalAdapterConfigRepository configRepository,
@@ -155,7 +161,9 @@ public class ExternalAdapterConfigService {
                 .updatedAt(now)
                 .build();
         try {
-            return new MutationResult(configRepository.save(entity), token == null ? null : token.plaintext());
+            ExternalAdapterConfigEntity saved = configRepository.save(entity);
+            recordCallbackTokenIssued(saved, token == null ? null : token.plaintext(), "created");
+            return new MutationResult(saved, token == null ? null : token.plaintext());
         } catch (RuntimeException ex) {
             // адаптер не создан — секрет не должен переживать неудачную вставку
             deleteSecretQuietly(secretRef);
@@ -252,6 +260,7 @@ public class ExternalAdapterConfigService {
                 deleteSecretQuietly(oldReference);
             }
         }
+        recordCallbackTokenIssued(saved, token == null ? null : token.plaintext(), "reissued");
         return new MutationResult(saved, token == null ? null : token.plaintext());
     }
 
@@ -265,7 +274,26 @@ public class ExternalAdapterConfigService {
         entity.setCallbackTokenHash(token.hash());
         entity.setCallbackTokenIssuedAt(Instant.now());
         entity.setUpdatedAt(Instant.now());
-        return new MutationResult(configRepository.save(entity), token.plaintext());
+        ExternalAdapterConfigEntity saved = configRepository.save(entity);
+        recordCallbackTokenIssued(saved, token.plaintext(), "rotated");
+        return new MutationResult(saved, token.plaintext());
+    }
+
+    /**
+     * Callback-токен человек видит один раз — в ответе этого запроса. Событие журнала пишется
+     * вместе с токеном в одной транзакции: доказательное событие не расходится с фактом выдачи.
+     * Сам токен в журнал не попадает.
+     */
+    private void recordCallbackTokenIssued(ExternalAdapterConfigEntity adapter, String tokenOnce, String verb) {
+        if (tokenOnce == null || activityRecorder == null) { return; }
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.SECRET_VIEW)
+                .action("external_gate.callback_token." + verb)
+                .entityType("external_gate_adapter")
+                .entityId(adapter.getId())
+                .entityTitle(adapter.getDisplayName())
+                .projectId(adapter.getProjectId())
+                .build());
     }
 
     private ExternalAdapterConfigEntity lockAvailable(String id) {

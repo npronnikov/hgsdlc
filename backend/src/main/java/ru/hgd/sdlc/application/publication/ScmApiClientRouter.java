@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -18,12 +19,17 @@ import ru.hgd.sdlc.application.publication.port.out.ScmProviderOption;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 
 @Component
 public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
 
     private final List<ScmApiClient> orderedClients;
     private final Map<String, ScmApiClient> clientsByProvider;
+
+    /** Журнал действий: необязательная зависимость — роутер собирается вручную в тестах. */
+    @Autowired(required = false)
+    private IntegrationCallRecorder integrationCalls;
 
     public ScmApiClientRouter(List<ScmApiClient> clients) {
         this.orderedClients = List.copyOf(clients);
@@ -86,17 +92,32 @@ public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
             String title,
             String body
     ) {
-        return clientFor(scmProvider).createOrFindPullRequest(
-                repoUrl,
-                defaultBranch,
-                scmProvider,
-                scmApiBaseUrl,
-                scmApiToken,
-                gitUsername,
-                branchName,
-                title,
-                body
-        );
+        try {
+            PrResult result = clientFor(scmProvider).createOrFindPullRequest(
+                    repoUrl,
+                    defaultBranch,
+                    scmProvider,
+                    scmApiBaseUrl,
+                    scmApiToken,
+                    gitUsername,
+                    branchName,
+                    title,
+                    body
+            );
+            recordCall(scmProvider, true, "ok", null);
+            return result;
+        } catch (RuntimeException ex) {
+            recordCall(scmProvider, false, ex instanceof ValidationException ? "rejected" : "transport_error",
+                    ex.getMessage());
+            throw ex;
+        }
+    }
+
+    /** Создание merge request в хранилище исходников — событие журнала без адреса и токена. */
+    private void recordCall(String provider, boolean success, String status, String message) {
+        if (integrationCalls != null) {
+            integrationCalls.call("scm", normalizeScmProvider(provider), null, null, success, status, message);
+        }
     }
 
     @Override

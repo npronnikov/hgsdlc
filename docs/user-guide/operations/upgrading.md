@@ -62,4 +62,4 @@ docker compose --env-file .env.prod -f compose.prod.yml logs --tail=200 backend
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 
-[Назад: backup и restore](backup-and-restore.md) · [К разделу](README.md) · [К руководству](../README.md)
+[Назад: backup и restore](backup-and-restore.md) · [Далее: журнал действий](activity-journal.md) · [К разделу](README.md) · [К руководству](../README.md)

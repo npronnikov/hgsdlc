@@ -314,6 +314,48 @@ class RunScheduleServiceTest {
     }
 
     @Test
+    void manualTriggerIsJournaledAsTheUsersActionReferencingTheCreatedRun() {
+        UUID scheduleId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(scheduleId)
+                .projectId(projectId)
+                .targetBranch("main")
+                .flowCanonicalName("flow@test")
+                .featureRequest("Scheduled work")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL)
+                .gateMode(RunGateMode.REQUIRE_ALL_GATES)
+                .status(RunScheduleStatus.ACTIVE)
+                .build();
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .status(RunStatus.CREATED)
+                .build();
+        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.doReturn(run).when(executionStartUseCase).createRun(Mockito.any(), Mockito.isNull());
+        Mockito.when(scheduleRepository.save(schedule)).thenReturn(schedule);
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder =
+                Mockito.mock(ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "activityRecorder", recorder);
+
+        service.triggerNow(scheduleId);
+
+        ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> event =
+                ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+        Mockito.verify(recorder).record(event.capture());
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.UserActivityType.USER_MUTATION, event.getValue().getType());
+        Assertions.assertEquals("run_schedules.trigger", event.getValue().getAction());
+        Assertions.assertEquals("run", event.getValue().getEntityType());
+        Assertions.assertEquals(run.getId().toString(), event.getValue().getEntityId());
+        Assertions.assertEquals("flow@test", event.getValue().getEntityTitle());
+        Assertions.assertEquals(projectId, event.getValue().getProjectId());
+        // запустил человек, а не планировщик: ни пометки «по расписанию», ни системного исполнителя
+        Assertions.assertFalse(event.getValue().isScheduled());
+        Assertions.assertNull(event.getValue().getOnBehalfOf());
+    }
+
+    @Test
     void triggerUsesSavedAdapterBindingEvenWhenAnotherAdapterAppears() {
         UUID scheduleId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();

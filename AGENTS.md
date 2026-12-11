@@ -23,6 +23,7 @@
 - Backend tests: `cd backend && ./gradlew test`
 - Single backend test: `cd backend && ./gradlew test --tests "ru.hgd.sdlc.api.ApiSmokeTest"`
 - PostgreSQL migration tests (Docker required): `cd backend && ./gradlew postgresMigrationTest`
+- Journal Kafka adapters against a real broker (Docker required): `cd backend && ./gradlew auditKafkaTest`
 - Frontend dev server: `cd frontend && npm ci && npm run dev`
 - Frontend production build: `cd frontend && npm run build`
 - Frontend checks (run from `frontend/`): `npm test`, `npm run typecheck`, `npm run lint`. The Vite build does not run typechecking.
@@ -71,3 +72,4 @@
 - Backend startup requires `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`: generate a Base64-encoded 32-byte key once with `openssl rand -base64 32`, store it securely, and reuse it for the same database. Changing or losing it makes saved external-adapter tokens unreadable. See `docs/user-guide/getting-started/local-installation.md`.
 - Default local auth seed is for development only (`admin/admin`); never reuse in shared environments.
 - Production creates the first administrator through the bootstrap procedure, not the local seed; see `docs/user-guide/getting-started/docker-installation.md`.
+- The user activity journal is governed by configuration, not by the UI: mandatory categories, minimum retention, archive and local buffer directories, and the storage quota come from `AUDIT_USER_ACTIVITY_*` variables (see `docs/user-guide/getting-started/docker-installation.md`). New capture points go through `UserActivityRecorder` and keep identifiers and facts in `details`, never secrets or content; values pass through `ActivityDetailsSanitizer`.

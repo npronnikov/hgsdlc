@@ -102,7 +102,8 @@ class StaticFrontendSecurityTest {
     // от вложенного sendError на ERROR-dispatch) — тоже в конверте.
     @Test
     void wrongRoleRequestGetsForbiddenEnvelope() throws Exception {
-        given(authQueryUseCase.authenticate(anyString())).willReturn(bearerUserWithoutRoles());
+        given(authQueryUseCase.authenticateSession(anyString()))
+                .willReturn(new AuthQueryUseCase.AuthenticatedSession(bearerUserWithoutRoles(), null));
         mockMvc.perform(get("/api/external/v1/echo").header("Authorization", "Bearer token"))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith("application/json"))
