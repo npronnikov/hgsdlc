@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution.PublishResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -256,14 +257,14 @@ public class PublicationTxService {
                 .map(target -> target.providerId().equals(provider.getId()))
                 .orElse(true);
         if (!verifiedProviderId.equals(provider.getId()) || !matchesSavedProvider
-                || !PublicationPipeline.matchesDestination(job.getLogExcerpt(),
+                || !PublicationProgress.matchesDestination(job.getLogExcerpt(),
                         systemSettingStore.getCatalogRepoUrl().trim(),
                         systemSettingStore.getCatalogDefaultBranch().trim(),
                         provider.getScmProvider().trim().toLowerCase(Locale.ROOT),
                         provider.getApiBaseUrl().trim())) {
             throw new ConflictException("The saved publication destination could not be verified before sending the pull request");
         }
-        job.setStep(PublicationPipeline.CREATE_PR);
+        job.setStep(PublicationProgress.CREATE_PR);
         publicationRepository.saveJob(job);
     }
 
@@ -330,7 +331,7 @@ public class PublicationTxService {
             SkillVersion skill,
             PublicationRequest request,
             PublicationJob job,
-            PublicationPipeline.PublishResult result,
+            PublishResult result,
             String approverId
     ) {
         SkillVersion persistedSkill = skillRepository
@@ -360,7 +361,7 @@ public class PublicationTxService {
             SubagentVersion subagent,
             PublicationRequest request,
             PublicationJob job,
-            PublicationPipeline.PublishResult result,
+            PublishResult result,
             String approverId
     ) {
         SubagentVersion persistedSubagent = subagentRepository
@@ -387,7 +388,7 @@ public class PublicationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FlowVersion completeFlowPublish(FlowVersion flow, PublicationRequest request, PublicationJob job,
-            PublicationPipeline.PublishResult result, String approverId) {
+            PublishResult result, String approverId) {
         return FlowApprovalTransactions.complete(publicationRepository, workflowRepository,
                 flow, request, job, outcome(result), approverId);
     }
@@ -427,11 +428,11 @@ public class PublicationTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FlowVersion failFlowPublish(FlowVersion flow, PublicationRequest request, PublicationJob job, String error) {
         return FlowApprovalTransactions.fail(publicationRepository, workflowRepository, flow, request, job, error,
-                PublicationPipeline.remoteMutationMayHaveStarted(job));
+                PublicationProgress.remoteMutationMayHaveStarted(job));
     }
 
     private String reserveInitialStep(String scope) {
-        if (PublicationPipeline.isTeamScope(scope)) {
+        if (PublicationRequestService.isTeamScope(scope)) {
             return "prepare";
         }
         systemSettingStore.lockExecutionRevision();
@@ -443,17 +444,17 @@ public class PublicationTxService {
         return PublicationRequestService.startJob(publicationRepository, catalogPublications, type, entityId, version, request, step);
     }
 
-    private void completeJob(PublicationJob job, PublicationRequest request, PublicationPipeline.PublishResult result) {
+    private void completeJob(PublicationJob job, PublicationRequest request, PublishResult result) {
         PublicationRequestService.completeJob(publicationRepository, job, request, outcome(result));
     }
 
-    private static PublicationRequestService.Outcome outcome(PublicationPipeline.PublishResult result) {
+    private static PublicationRequestService.Outcome outcome(PublishResult result) {
         return new PublicationRequestService.Outcome(result.commitSha(), result.prUrl(), result.prNumber(), result.sourceRef(),
                 result.awaitingMerge());
     }
 
     private void failJob(PublicationJob job, PublicationRequest request, String error) {
         PublicationRequestService.failJob(publicationRepository, job, request, error,
-                PublicationPipeline.remoteMutationMayHaveStarted(job));
+                PublicationProgress.remoteMutationMayHaveStarted(job));
     }
 }

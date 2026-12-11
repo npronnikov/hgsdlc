@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.publication;
 
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -456,7 +457,7 @@ class PublicationPrPollServiceTest {
         FlowVersion published = new PublicationTxService(
                 publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completeFlowPublish(flow, request, job,
-                        new PublicationPipeline.PublishResult(null, null, null, "db", false),
+                        new CatalogPublicationExecution.PublishResult(null, null, null, "db", false),
                         "approver-admin");
 
         org.junit.jupiter.api.Assertions.assertEquals("approver-admin", published.getApprovedBy());
@@ -500,7 +501,7 @@ class PublicationPrPollServiceTest {
         FlowVersion published = new PublicationTxService(
                 publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
                 .completeFlowPublish(flow, request, job,
-                        new PublicationPipeline.PublishResult("sha-1", "https://pr/7", 7, "branch-1", true),
+                        new CatalogPublicationExecution.PublishResult("sha-1", "https://pr/7", 7, "branch-1", true),
                         "approver-admin");
 
         org.junit.jupiter.api.Assertions.assertNull(published.getApprovedBy());

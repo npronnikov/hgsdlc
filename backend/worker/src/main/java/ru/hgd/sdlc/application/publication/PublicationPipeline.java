@@ -18,7 +18,7 @@ import ru.hgd.sdlc.domain.publication.PublicationJobStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -27,12 +27,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-@Component
-public class PublicationPipeline {
+import static ru.hgd.sdlc.application.publication.PublicationProgress.CREATE_PR;
+import static ru.hgd.sdlc.application.publication.PublicationProgress.PUSH_BRANCH;
 
-    private static final String PUSH_BRANCH = "push_branch";
-    static final String CREATE_PR = "create_pr";
-    private static final String DESTINATION_PREFIX = "catalog-destination-v1:";
+@Component
+public class PublicationPipeline implements CatalogPublicationExecution {
+
 
     private final PublicationRepository publicationRepository;
     private final CatalogYamlWriter catalogYamlWriter;
@@ -63,11 +63,8 @@ public class PublicationPipeline {
         this.publicationTxService = publicationTxService;
     }
 
-    CatalogMirrorAccess.Lease reserveMirror(String scope) {
-        return isTeamScope(scope) ? null : requireMirror();
-    }
-
-    CatalogMirrorAccess.Lease requireMirror(Identity addressed) {
+    @Override
+    public CatalogMirrorAccess.Lease requireMirror(Identity addressed) {
         return mirrorAccess.tryAcquire(addressed).orElseThrow(CatalogOwnerUnavailableException::new);
     }
 
@@ -75,6 +72,7 @@ public class PublicationPipeline {
         return requireMirror(null);
     }
 
+    @Override
     public PublishResult publishSkill(SkillVersion skill, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(skill.getScope())) {
             job.beginDatabaseFinalize();
@@ -91,6 +89,7 @@ public class PublicationPipeline {
         }
     }
 
+    @Override
     public PublishResult publishSubagent(SubagentVersion subagent, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(subagent.getScope())) {
             job.beginDatabaseFinalize();
@@ -106,6 +105,7 @@ public class PublicationPipeline {
                     (repoPath) -> catalogYamlWriter.writeSubagentFiles(repoPath, sourceDir, subagent, settings.defaultBranch()));
         }
     }
+    @Override
     public PublishResult publishFlow(FlowVersion flow, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(flow.getScope())) {
             job.beginDatabaseFinalize();
@@ -164,24 +164,8 @@ public class PublicationPipeline {
         return result;
     }
 
-    static boolean matchesDestination(String recorded, String repoUrl, String branch, String provider, String apiBase) {
-        return recorded != null && recorded.lines().findFirst()
-                .filter(destinationFingerprint(repoUrl, branch, provider, apiBase)::equals).isPresent();
-    }
-
-    private static String destinationFingerprint(String repoUrl, String branch, String provider, String apiBase) {
-        return DESTINATION_PREFIX + ChecksumUtil.sha256(String.join("\n", repoUrl, branch, provider, apiBase));
-    }
-
-    static boolean hasDestinationBinding(PublicationJob job) {
-        return job.getLogExcerpt() != null && job.getLogExcerpt().startsWith(DESTINATION_PREFIX);
-    }
-
-    static boolean remoteMutationMayHaveStarted(PublicationJob job) {
-        return PUSH_BRANCH.equals(job.getStep()) || CREATE_PR.equals(job.getStep());
-    }
-
-    PublishResult reconcile(PublicationJob job, String canonicalName) {
+    @Override
+    public PublishResult reconcile(PublicationJob job, String canonicalName) {
         try (var mirror = requireMirror()) {
             var settings = loadCatalogGitSettings(mirror.workspaceRoot());
             if (!settings.matchesDestination(job.getLogExcerpt())
@@ -314,20 +298,11 @@ public class PublicationPipeline {
         // Persists a destination binding in the existing job log metadata. Provider
         // access credentials can rotate without changing the saved operation.
         boolean matchesDestination(String recorded) {
-            return PublicationPipeline.matchesDestination(recorded, repoUrl, defaultBranch, scmProvider, scmApiBaseUrl);
+            return PublicationProgress.matchesDestination(recorded, repoUrl, defaultBranch, scmProvider, scmApiBaseUrl);
         }
 
         String destinationFingerprint() {
-            return PublicationPipeline.destinationFingerprint(repoUrl, defaultBranch, scmProvider, scmApiBaseUrl);
+            return PublicationProgress.destinationFingerprint(repoUrl, defaultBranch, scmProvider, scmApiBaseUrl);
         }
-    }
-
-    public record PublishResult(
-            String commitSha,
-            String prUrl,
-            Integer prNumber,
-            String sourceRef,
-            boolean awaitingMerge
-    ) {
     }
 }

@@ -12,6 +12,8 @@ import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand;
 import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand.Action;
 import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationOwner;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution;
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution.PublishResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
@@ -31,6 +33,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -50,7 +53,7 @@ public class PublicationService implements PublicationCommandUseCase {
     private final WorkflowRepository workflowRepository;
     private final FlowYamlParser flowYamlParser;
     private final McpFlowReferenceValidator mcpFlowReferenceValidator;
-    private final PublicationPipeline publicationPipeline;
+    private final CatalogPublicationExecution publicationExecution;
     private final PublicationTxService publicationTxService;
     private final PublicationRequestService publicationRequests;
     private final PublicationModerationService moderation;
@@ -64,7 +67,7 @@ public class PublicationService implements PublicationCommandUseCase {
             WorkflowRepository workflowRepository,
             FlowYamlParser flowYamlParser,
             McpFlowReferenceValidator mcpFlowReferenceValidator,
-            PublicationPipeline publicationPipeline,
+            Optional<CatalogPublicationExecution> publicationExecution,
             PublicationTxService publicationTxService,
             PublicationRequestService publicationRequests,
             DirectFlowPublicationService directFlowPublication,
@@ -76,7 +79,7 @@ public class PublicationService implements PublicationCommandUseCase {
         this.workflowRepository = workflowRepository;
         this.flowYamlParser = flowYamlParser;
         this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
-        this.publicationPipeline = publicationPipeline;
+        this.publicationExecution = publicationExecution.orElse(null);
         this.publicationTxService = publicationTxService;
         this.publicationRequests = publicationRequests;
         this.moderation = new PublicationModerationService(publicationRepository, skillRepository, subagentRepository, workflowRepository);
@@ -84,12 +87,40 @@ public class PublicationService implements PublicationCommandUseCase {
         this.publicationOwner = publicationOwner;
     }
 
+    private CatalogPublicationExecution requirePublicationExecution() {
+        if (publicationExecution == null) {
+            throw new ConflictException("Organization publication requires its catalog worker");
+        }
+        return publicationExecution;
+    }
+
+    private PublishResult publishSkillContent(SkillVersion skill, PublicationJob job) throws IOException, InterruptedException {
+        return publicationExecution == null ? publishInDatabase(skill.getScope(), job) : publicationExecution.publishSkill(skill, job);
+    }
+
+    private PublishResult publishSubagentContent(SubagentVersion subagent, PublicationJob job) throws IOException, InterruptedException {
+        return publicationExecution == null ? publishInDatabase(subagent.getScope(), job) : publicationExecution.publishSubagent(subagent, job);
+    }
+
+    private PublishResult publishFlowContent(FlowVersion flow, PublicationJob job) throws IOException, InterruptedException {
+        return publicationExecution == null ? publishInDatabase(flow.getScope(), job) : publicationExecution.publishFlow(flow, job);
+    }
+
+    private PublishResult publishInDatabase(String scope, PublicationJob job) {
+        if (!PublicationRequestService.isTeamScope(scope)) {
+            throw new ConflictException("Organization publication requires its catalog worker");
+        }
+        job.beginDatabaseFinalize();
+        publicationRepository.saveJob(job);
+        return new PublishResult(null, null, null, PublicationJob.DB_SOURCE_REF, false);
+    }
+
     // ── Direct publish (team scope, privileged user) ──────────────────────────
 
     @Transactional
     public FlowVersion directPublishFlow(FlowVersion flow, String actorId) {
         return directFlowPublication.publish(flow, actorId, job -> {
-            var result = publicationPipeline.publishFlow(flow, job);
+            var result = publishFlowContent(flow, job);
             return new DirectFlowPublicationService.Result(
                     result.commitSha(), result.prUrl(), result.sourceRef(), result.awaitingMerge());
         });
@@ -101,7 +132,7 @@ public class PublicationService implements PublicationCommandUseCase {
         PublicationJob job = PublicationJob.direct(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(), now);
         publicationRepository.saveJob(job);
         try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishSkill(skill, job);
+            PublishResult result = publishSkillContent(skill, job);
             job.setStatus(PublicationJobStatus.COMPLETED);
             job.setStep("completed");
             job.setFinishedAt(Instant.now());
@@ -142,7 +173,7 @@ public class PublicationService implements PublicationCommandUseCase {
         PublicationJob job = PublicationJob.direct(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(), now);
         publicationRepository.saveJob(job);
         try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishSubagent(subagent, job);
+            PublishResult result = publishSubagentContent(subagent, job);
             job.setStatus(PublicationJobStatus.COMPLETED);
             job.setStep("completed");
             job.setFinishedAt(Instant.now());
@@ -263,7 +294,7 @@ public class PublicationService implements PublicationCommandUseCase {
         requireApprover(actor);
         Objects.requireNonNull(addressed);
         Objects.requireNonNull(command.versionId());
-        try (var mirror = publicationPipeline.requireMirror(addressed)) {
+        try (var mirror = requirePublicationExecution().requireMirror(addressed)) {
             return switch (command.entityType()) {
                 case SKILL -> publishSkill(command.entityId(), command.version(), actor, command.action(), command.versionId());
                 case SUBAGENT -> publishSubagent(command.entityId(), command.version(), actor, command.action(), command.versionId());
@@ -320,33 +351,36 @@ public class PublicationService implements PublicationCommandUseCase {
 
     private <T> T executeRequested(CatalogPublicationCommand command, UUID addressedVersion, String scope,
                                    Class<T> resultType, Supplier<T> executeLocal) {
-        boolean teamScope = PublicationPipeline.isTeamScope(scope);
+        boolean teamScope = PublicationRequestService.isTeamScope(scope);
         if (addressedVersion != null && (!addressedVersion.equals(command.versionId()) || teamScope)) {
             throw new ValidationException("The addressed organization publication version has changed");
         }
         if (addressedVersion == null && !teamScope && publicationOwner.isPresent()) {
             return publicationOwner.get().execute(command, resultType);
         }
-        try (var mirror = publicationPipeline.reserveMirror(scope)) {
+        if (teamScope) {
+            return executeLocal.get();
+        }
+        try (var mirror = requirePublicationExecution().requireMirror(null)) {
             return executeLocal.get();
         }
     }
 
     private <T> T runRequested(Action action, PublicationRequest request, User actor, String scope,
                                Function<String, T> publish,
-                               BiFunction<PublicationJob, PublicationPipeline.PublishResult, T> complete) {
+                               BiFunction<PublicationJob, PublishResult, T> complete) {
         if (action == Action.APPROVE) {
             return publish.apply(publicationTxService.approveRequest(request, actor));
         }
-        if (!PublicationPipeline.isTeamScope(scope)) {
+        if (!PublicationRequestService.isTeamScope(scope)) {
             var jobs = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId());
             if (!jobs.isEmpty()) {
                 var job = jobs.getFirst();
                 if (mayReconcile(request, job)) {
-                    return complete.apply(job, publicationPipeline.reconcile(job, request.getCanonicalName()));
+                    return complete.apply(job, requirePublicationExecution().reconcile(job, request.getCanonicalName()));
                 }
                 if (request.getStatus() == PublicationStatus.FAILED && job.getBranchName() != null
-                        && "failed".equals(job.getStep()) && !PublicationPipeline.hasDestinationBinding(job)) {
+                        && "failed".equals(job.getStep()) && !PublicationProgress.hasDestinationBinding(job)) {
                     throw new ConflictException("The existing publication has no saved remote outcome to verify");
                 }
             }
@@ -358,11 +392,11 @@ public class PublicationService implements PublicationCommandUseCase {
     private boolean mayReconcile(PublicationRequest request, PublicationJob job) {
         // A historical resubmission could reset the request while leaving a durable PR intent.
         // The create_pr step limits reconciliation to the existing PR lookup.
-        if (job.getStatus() == PublicationJobStatus.FAILED && PublicationPipeline.CREATE_PR.equals(job.getStep())
+        if (job.getStatus() == PublicationJobStatus.FAILED && PublicationProgress.CREATE_PR.equals(job.getStep())
                 && (request.getStatus() == PublicationStatus.PENDING_APPROVAL || request.getStatus() == PublicationStatus.REJECTED)) {
             return true;
         }
-        return PublicationPipeline.remoteMutationMayHaveStarted(job)
+        return PublicationProgress.remoteMutationMayHaveStarted(job)
                 && ((request.getStatus() == PublicationStatus.FAILED && job.getStatus() == PublicationJobStatus.FAILED)
                 || (request.getStatus() == PublicationStatus.PUBLISHING && job.getStatus() == PublicationJobStatus.RUNNING));
     }
@@ -372,7 +406,7 @@ public class PublicationService implements PublicationCommandUseCase {
     private SkillVersion runPublishJob(SkillVersion skill, PublicationRequest request, String actor) {
         PublicationJob job = publicationTxService.startSkillPublish(skill, request, actor);
         try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishSkill(skill, job);
+            PublishResult result = publishSkillContent(skill, job);
             return publicationTxService.completeSkillPublish(skill, request, job, result, actor);
         } catch (Exception ex) {
             String error = errorMessage(ex);
@@ -384,7 +418,7 @@ public class PublicationService implements PublicationCommandUseCase {
     private SubagentVersion runPublishJob(SubagentVersion subagent, PublicationRequest request, String actor) {
         PublicationJob job = publicationTxService.startSubagentPublish(subagent, request, actor);
         try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishSubagent(subagent, job);
+            PublishResult result = publishSubagentContent(subagent, job);
             return publicationTxService.completeSubagentPublish(subagent, request, job, result, actor);
         } catch (Exception ex) {
             String error = errorMessage(ex);
@@ -396,7 +430,7 @@ public class PublicationService implements PublicationCommandUseCase {
     private FlowVersion runPublishJob(FlowVersion flow, PublicationRequest request, String actor) {
         PublicationJob job = publicationTxService.startFlowPublish(flow, request, actor);
         try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishFlow(flow, job);
+            PublishResult result = publishFlowContent(flow, job);
             return publicationTxService.completeFlowPublish(flow, request, job, result, actor);
         } catch (Exception ex) {
             String error = errorMessage(ex);

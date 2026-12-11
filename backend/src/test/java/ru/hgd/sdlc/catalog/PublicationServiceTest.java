@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.catalog;
 
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +70,7 @@ class PublicationServiceTest {
                 mockWorkflowRepository,
                 parser,
                 Mockito.mock(McpFlowReferenceValidator.class),
-                mockPipeline,
+                Optional.of(mockPipeline),
                 Mockito.mock(PublicationTxService.class),
                 new PublicationRequestService(mockPublicationRepository, Mockito.mock(CatalogMirrorCleanupStore.class)),
                 new DirectFlowPublicationService(mockPublicationRepository, mockWorkflowRepository, parser),
@@ -92,8 +93,8 @@ class PublicationServiceTest {
                 .savedBy("fc-user")
                 .build();
 
-        PublicationPipeline.PublishResult pipelineResult =
-                new PublicationPipeline.PublishResult(null, null, null, "db", false);
+        CatalogPublicationExecution.PublishResult pipelineResult =
+                new CatalogPublicationExecution.PublishResult(null, null, null, "db", false);
         Mockito.when(mockPipeline.publishFlow(Mockito.any(), Mockito.any()))
                 .thenReturn(pipelineResult);
 

@@ -109,7 +109,7 @@ public class PublicationPrPollService {
         String provider = scmProviderRegistry.normalizeScmProvider(config.getScmProvider());
         String rawApiBase = config.getApiBaseUrl().trim();
         String apiBase = scmProviderRegistry.normalizeScmApiBaseUrl(provider, rawApiBase);
-        boolean matchesCurrentCatalog = PublicationPipeline.matchesDestination(job.getLogExcerpt(),
+        boolean matchesCurrentCatalog = PublicationProgress.matchesDestination(job.getLogExcerpt(),
                 repoUrl, defaultBranch, provider, rawApiBase);
         PrCoordinates pr = scmPrService.parsePrUrl(job.getPrUrl());
         boolean legacy = saved == null && !matchesCurrentCatalog;

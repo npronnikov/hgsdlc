@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.publication;
 
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -95,7 +96,7 @@ class PublicationServiceTest {
                 workflowRepository,
                 flowYamlParser,
                 mcpFlowReferenceValidator,
-                publicationPipeline,
+                Optional.of(publicationPipeline),
                 publicationTxService,
                 publicationRequests,
                 directFlowPublication,
@@ -190,12 +191,12 @@ class PublicationServiceTest {
         FlowVersion flow = teamScopeFlow("direct-flow", "1.0");
         var pipeline = Mockito.mock(PublicationPipeline.class);
         var directService = new PublicationService(publicationRepository, skillRepository, subagentRepository,
-                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, pipeline, publicationTxService, publicationRequests, directFlowPublication, Optional.empty());
+                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, Optional.of(pipeline), publicationTxService, publicationRequests, directFlowPublication, Optional.empty());
         Mockito.when(flowYamlParser.parse(flow.getFlowYaml()))
                 .thenReturn(FlowModel.builder().id("direct-flow").nodes(List.of()).build());
         Mockito.when(mcpFlowReferenceValidator.validate(Mockito.any())).thenReturn(List.of());
         Mockito.when(pipeline.publishFlow(Mockito.eq(flow), Mockito.any()))
-                .thenReturn(new PublicationPipeline.PublishResult("commit", null, null, "main", false));
+                .thenReturn(new CatalogPublicationExecution.PublishResult("commit", null, null, "main", false));
         Mockito.when(workflowRepository.save(flow)).thenReturn(flow);
 
         FlowVersion published = directService.directPublishFlow(flow, "operator");
@@ -478,7 +479,7 @@ class PublicationServiceTest {
         var pipeline = new PublicationPipeline(publicationRepository, Mockito.mock(CatalogYamlWriter.class), git,
                 scm, settingsService, catalogScmProviderResolver, mirrorAccess, tx);
         var retry = new PublicationService(publicationRepository, skillRepository, subagentRepository, workflowRepository,
-                flowYamlParser, mcpFlowReferenceValidator, pipeline, tx, publicationRequests, directFlowPublication, Optional.empty());
+                flowYamlParser, mcpFlowReferenceValidator, Optional.of(pipeline), tx, publicationRequests, directFlowPublication, Optional.empty());
         var approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
 
         Assertions.assertThrows(ConflictException.class,
@@ -713,7 +714,7 @@ class PublicationServiceTest {
                         Mockito.any()
                 ))
                 .thenAnswer(invocation -> {
-                    PublicationPipeline.PublishResult result = invocation.getArgument(3);
+                    CatalogPublicationExecution.PublishResult result = invocation.getArgument(3);
                     request.setStatus(result.awaitingMerge() ? PublicationStatus.PUBLISHING : PublicationStatus.PUBLISHED);
                     request.setUpdatedAt(Instant.now());
                     request.setLastError(null);
@@ -763,7 +764,7 @@ class PublicationServiceTest {
                         Mockito.eq(actor)
                 ))
                 .thenAnswer(invocation -> {
-                    PublicationPipeline.PublishResult result = invocation.getArgument(3);
+                    CatalogPublicationExecution.PublishResult result = invocation.getArgument(3);
                     request.setStatus(result.awaitingMerge() ? PublicationStatus.PUBLISHING : PublicationStatus.PUBLISHED);
                     request.setUpdatedAt(Instant.now());
                     request.setLastError(null);

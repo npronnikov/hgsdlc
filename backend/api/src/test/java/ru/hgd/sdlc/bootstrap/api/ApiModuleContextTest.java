@@ -259,6 +259,8 @@ class ApiModuleContextTest {
                 assertThat(counts.getLong(2)).isZero();
             }
 
+            assertAgentCatalogAuthoring(http, mapper, base, headers);
+
             UUID runId = UUID.randomUUID();
             String workerId = "read-test-worker";
             var registration = new Registration(new Identity(workerId, UUID.randomUUID()),
@@ -832,6 +834,35 @@ class ApiModuleContextTest {
         assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
         assertThat(http.exchange(selected, HttpMethod.GET, new HttpEntity<>(admin), String.class).getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    private static void assertAgentCatalogAuthoring(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin) throws Exception {
+        var template = http.exchange(base + "/api/skill-templates/qwen", HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(template.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(template.getBody()).at("/data/template").asText()).isNotBlank();
+
+        var mutation = new HttpHeaders();
+        mutation.putAll(admin);
+        mutation.set("Idempotency-Key", UUID.randomUUID().toString());
+        var skill = http.postForEntity(base + "/api/skills/role-skill/save", new HttpEntity<>("""
+                {"skill_id":"role-skill","name":"Role Skill","description":"Skill fixture","coding_agent":"qwen",
+                 "team_code":"dev","platform_code":"BACK","scope":"team","publish":true,"resource_version":0,
+                 "files":[{"path":"SKILL.md","text_content":"---\\nname: Role Skill\\ndescription: Skill fixture\\n---\\n# Role Skill"}]}
+                """, mutation), String.class);
+        assertThat(skill.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(skill.getBody()).at("/data/publication_status").asText()).isEqualTo("published");
+        assertThat(mapper.readTree(skill.getBody()).at("/data/source_ref").asText()).isEqualTo("db");
+
+        mutation.set("Idempotency-Key", UUID.randomUUID().toString());
+        var subagent = http.postForEntity(base + "/api/subagents/role-subagent/save", new HttpEntity<>("""
+                {"subagent_id":"role-subagent","name":"Role Subagent","description":"Subagent fixture","coding_agent":"qwen",
+                 "team_code":"dev","platform_code":"BACK","scope":"team","publish":true,"resource_version":0,
+                 "definition_content":"# Role Subagent"}
+                """, mutation), String.class);
+        assertThat(subagent.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(subagent.getBody()).at("/data/publication_status").asText()).isEqualTo("published");
+        assertThat(mapper.readTree(subagent.getBody()).at("/data/source_ref").asText()).isEqualTo("db");
     }
 
     private static void assertSettingsCatalogAndApiKeys(TestRestTemplate http, ObjectMapper mapper, String base,
