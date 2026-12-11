@@ -42,6 +42,7 @@ class WorkerRuntimeConfiguration {
     }
 
     @Bean
+    @Conditional(WorkerExecutionMode.PreviousSchema.class)
     OwnedExternalGateAction ownedExternalGateAction(ObjectProvider<OwnedExternalGateWorker> gates) {
         return work -> gates.getObject().process(work);
     }

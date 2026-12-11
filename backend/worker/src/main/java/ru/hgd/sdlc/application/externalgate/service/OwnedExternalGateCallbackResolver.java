@@ -15,7 +15,7 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -69,7 +69,7 @@ public class OwnedExternalGateCallbackResolver {
     private final OwnedExternalGateCallbackRepository callbacks;
     private final ExternalGateTerminalDecisionService resolution;
     private final OwnedExternalGateCompletionTxService gateTransactions;
-    private final RunStateTxService runState;
+    private final RunNodeTransitionTxService nodeTransitions;
     private final RevisitWorkspaceService workspace;
     private final ObjectMapper objectMapper;
     private final ObjectReader storedResultReader;
@@ -80,7 +80,7 @@ public class OwnedExternalGateCallbackResolver {
     public OwnedExternalGateCallbackResolver(RunWorkerQueueRepository queue, ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository attempts, ExternalGateExecutionRepository gates,
             ExternalGateExchangeRepository exchanges, OwnedExternalGateCallbackRepository callbacks,
-            ExternalGateTerminalDecisionService resolution, OwnedExternalGateCompletionTxService gateTransactions, RunStateTxService runState,
+            ExternalGateTerminalDecisionService resolution, OwnedExternalGateCompletionTxService gateTransactions, RunNodeTransitionTxService nodeTransitions,
             RevisitWorkspaceService workspace, ObjectMapper objectMapper, JsonPayloads json, AuditTxService audit,
             PlatformTransactionManager transactionManager) {
         this.queue = queue;
@@ -91,7 +91,7 @@ public class OwnedExternalGateCallbackResolver {
         this.callbacks = callbacks;
         this.resolution = resolution;
         this.gateTransactions = gateTransactions;
-        this.runState = runState;
+        this.nodeTransitions = nodeTransitions;
         this.workspace = workspace;
         this.objectMapper = objectMapper;
         this.storedResultReader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
@@ -288,14 +288,14 @@ public class OwnedExternalGateCallbackResolver {
             reason = Objects.requireNonNullElse(failure.getMessage(), failure.getClass().getSimpleName());
         }
         reason = ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(reason), 4096);
-        var crashed = runState.markExternalGateTransitionCrashed(current.run(), work.attemptId(), reason);
+        var crashed = nodeTransitions.markExternalGateTransitionCrashed(current.run(), work.attemptId(), reason);
         gateTransactions.completeOwnedCallback(current.gate(), null, null, crashed.getErrorCode());
     }
 
     private void complete(RunWork work, Claim expected, Completion result) {
         var current = lockCurrentClaim(work, expected);
         if (current == null) return;
-        if (!runState.completeOwnedExternalGate(current.run(), work, result.route(), result.target(), result.summary(),
+        if (!nodeTransitions.completeOwnedExternalGate(current.run(), work, result.route(), result.target(), result.summary(),
                 result.errorCode(), result.errorMessage(), result.revisit(), result.prepared())) return;
         gateTransactions.completeOwnedCallback(current.gate(), result.route(), result.summary(), result.errorCode());
         if (result.errorCode() == null) {
@@ -310,7 +310,7 @@ public class OwnedExternalGateCallbackResolver {
     void finishFailure(RunWork work, RunEntity run, ExternalGateExecutionEntity gate, String code, String message) {
         var flow = json.parse(run.getFlowSnapshotJson(), FlowModel.class);
         var result = Completion.failure(flow, code, ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(message), 4096));
-        if (runState.completeOwnedExternalGate(run, work, result.route(), result.target(), null,
+        if (nodeTransitions.completeOwnedExternalGate(run, work, result.route(), result.target(), null,
                 result.errorCode(), result.errorMessage(), null, null)) {
             gateTransactions.completeOwnedCallback(gate, result.route(), null, code);
         }
@@ -328,7 +328,7 @@ public class OwnedExternalGateCallbackResolver {
             return;
         }
         var summary = resolution.buildTimeoutSummary(gate);
-        if (runState.completeOwnedExternalGate(run, work, TransitionName.ON_TIMEOUT, target, summary,
+        if (nodeTransitions.completeOwnedExternalGate(run, work, TransitionName.ON_TIMEOUT, target, summary,
                 null, null, null, null)) {
             gateTransactions.completeOwnedCallback(gate, TransitionName.ON_TIMEOUT, summary, null);
             audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null, "external_gate_timed_out",

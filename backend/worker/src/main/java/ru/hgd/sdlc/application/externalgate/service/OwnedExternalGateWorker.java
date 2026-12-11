@@ -8,6 +8,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionException;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.OwnedExternalGateAction;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
@@ -31,7 +32,7 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 @Conditional(WorkerExecutionMode.V2Schema.class)
-public class OwnedExternalGateWorker {
+public class OwnedExternalGateWorker implements OwnedExternalGateAction {
     private static final Logger log = LoggerFactory.getLogger(OwnedExternalGateWorker.class);
 
     private final OwnedExternalGateWork gates;
@@ -43,6 +44,7 @@ public class OwnedExternalGateWorker {
     private final ExternalGateRequestParameterService parameters;
     private final ExternalGateProperties properties;
 
+    @Override
     public void process(RunWork work) {
         gates.findDue(work).ifPresent(candidate -> {
             switch (candidate.action()) {
