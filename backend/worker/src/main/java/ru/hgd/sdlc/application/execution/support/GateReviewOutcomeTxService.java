@@ -86,7 +86,7 @@ public class GateReviewOutcomeTxService {
         } else if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
             approvalContract.requireRun(run);
             approvalContract.requireGate(gate);
-            GateReviewPolicyService.requireApprovalContext(gate, run);
+            HumanApprovalContract.requireApprovalContext(gate, run);
             if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
                 throw new ConflictException("Direct decisions are unavailable during review");
             }
@@ -101,7 +101,7 @@ public class GateReviewOutcomeTxService {
     private GateReviewCycleEntity requireMatchingCycle(GateInstanceEntity gate, RunEntity run, UUID cycleId) {
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
-        GateReviewPolicyService.requireApprovalContext(gate, run);
+        HumanApprovalContract.requireApprovalContext(gate, run);
         if (run.getStatus() != RunStatus.WAITING_GATE || gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) {
             throw new ConflictException("Gate is not awaiting review finalization");
         }

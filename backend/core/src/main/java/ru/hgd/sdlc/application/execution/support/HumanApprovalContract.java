@@ -4,10 +4,12 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /** Immutable launch and gate boundary. Missing markers never acquire the new contract. */
 public final class HumanApprovalContract {
@@ -36,7 +38,18 @@ public final class HumanApprovalContract {
 
     public void requireNoFinalizationIntent(GateInstanceEntity gate) {
         if (json.parseMap(gate.getPayloadJson()).containsKey(FINALIZATION_INTENT_KEY)) {
-            throw new ru.hgd.sdlc.domain.shared.ConflictException("Gate finalization is pending or complete");
+            throw new ConflictException("Gate finalization is pending or complete");
+        }
+    }
+
+    public static void requireApprovalContext(GateInstanceEntity gate, RunEntity run) {
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL
+                || !Objects.equals(gate.getRunId(), run.getId())
+                || !Objects.equals(gate.getNodeId(), run.getCurrentNodeId())
+                || (run.getStatus() != RunStatus.WAITING_GATE
+                    && run.getStatus() != RunStatus.HUMAN_TAKEOVER)
+                || run.getClearedAt() != null) {
+            throw new ConflictException("Approval gate is not the current available run gate");
         }
     }
 

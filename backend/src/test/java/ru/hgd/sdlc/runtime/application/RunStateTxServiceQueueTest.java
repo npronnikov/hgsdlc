@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.GateApprovalTxService;
 import ru.hgd.sdlc.application.execution.GateInputTxService;
 import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
@@ -120,7 +121,7 @@ class RunStateTxServiceQueueTest {
                 workerQueue,
                 Mockito.mock(RunRecoveryTxService.class),
                 nodeTransitions,
-                Mockito.mock(GateInputTxService.class));
+                Mockito.mock(GateInputTxService.class), Mockito.mock(GateApprovalTxService.class));
         return new Fixture(service, runRepository, auditRepository);
     }
 

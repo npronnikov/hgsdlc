@@ -231,7 +231,7 @@ public class GateReviewService {
         policy.requireHumanWriteAccess(run, actor);
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
-        GateReviewPolicyService.requireApprovalContext(gate, run);
+        HumanApprovalContract.requireApprovalContext(gate, run);
         approvalContract.requireNoFinalizationIntent(gate);
         policy.requireReviewExecution(gate, run);
         if (gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) throw new ConflictException("Review is not in progress");

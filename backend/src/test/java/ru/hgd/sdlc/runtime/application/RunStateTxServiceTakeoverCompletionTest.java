@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -915,12 +916,12 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
     }
 
-    private RunStateTxService.GateApprovalTransitionCommand ordinaryApprovalCommand(
+    private GateApprovalTransitionCommand ordinaryApprovalCommand(
             long expectedNodeExecutionVersion
     ) {
         RunEntity run = runRepository.findById(runId).orElseThrow();
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId).orElseThrow();
-        return new RunStateTxService.GateApprovalTransitionCommand(
+        return new GateApprovalTransitionCommand(
                 runId,
                 gateId,
                 nodeExecutionId,

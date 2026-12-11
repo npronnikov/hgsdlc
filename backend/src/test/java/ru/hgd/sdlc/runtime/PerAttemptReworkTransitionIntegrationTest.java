@@ -21,6 +21,7 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -280,7 +281,7 @@ class PerAttemptReworkTransitionIntegrationTest {
         var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
                 List.of(target.getId(), gateExecution.getId()));
 
-        var command = new RunStateTxService.GateReworkTransitionCommand(
+        var command = new GateReworkTransitionCommand(
                 run.getId(), gate.getId(), gateExecution.getId(), "review", "on_rework", "2", "ai",
                 "tester", "manual", "redo", "try again", true, "new_session", "new_session",
                 List.of(), "{}", target.getPreAttemptSha(), target.getCheckpointRef(), List.of(), List.of(),

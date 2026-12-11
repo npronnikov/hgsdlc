@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateReworkWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -212,7 +213,7 @@ public class RevisitOrchestrationService {
         commitGateRework(transition, actor);
     }
 
-    RunStateTxService.GateReworkTransitionCommand prepareGateRework(RunEntity run, UUID nodeExecutionId, UUID gateId,
+    GateReworkTransitionCommand prepareGateRework(RunEntity run, UUID nodeExecutionId, UUID gateId,
             RevisitDecision decision, String actorId, String reworkMode, String sessionPolicyRequested,
             List<UUID> reviewedArtifactVersionIds, String stepSummaryJson, long expectedGateVersion,
             GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
@@ -223,7 +224,7 @@ public class RevisitOrchestrationService {
         var preparedRevisit = preparation.workspace();
         String targetNodeId = preparation.targetNodeId();
         String targetNodeKind = preparation.targetNodeKind();
-        return new RunStateTxService.GateReworkTransitionCommand(
+        return new GateReworkTransitionCommand(
                         run.getId(),
                         gateId,
                         nodeExecutionId,
@@ -254,7 +255,7 @@ public class RevisitOrchestrationService {
                 );
     }
 
-    void commitGateRework(RunStateTxService.GateReworkTransitionCommand transition, GateDecisionExecution actor) {
+    void commitGateRework(GateReworkTransitionCommand transition, GateDecisionExecution actor) {
         if (transition.expectedGateKind() == GateKind.HUMAN_INPUT) {
             runStateTxService.commitInputGateReworkTransition(transition, actor);
         } else {

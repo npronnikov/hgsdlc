@@ -8,6 +8,8 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.persistence.OptimisticLockException;
+import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
+import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -78,6 +80,7 @@ public class RunStateTxService {
     private final RunRecoveryTxService recovery;
     private final RunNodeTransitionTxService nodeTransitions;
     private final GateInputTxService gateInputTransactions;
+    private final GateApprovalTxService gateApprovalTransactions;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunStarted(UUID runId, Instant startedAt) {
@@ -204,67 +207,14 @@ public class RunStateTxService {
             throw new ConflictException("Approval transition target is missing");
         }
 
-        return finishGateApproval(run, gate, execution, command, actor);
+        return gateApprovalTransactions.finishGateApproval(run, gate, execution, command, actor);
     }
 
     /** The caller has locked and verified the owner, Run, pending Gate and exact accepted command. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeAcceptedGateApproval(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
             GateApprovalTransitionCommand command, GateDecisionExecution actor, String payload) {
-        gate.setPayloadJson(payload);
-        finishGateApproval(run, gate, execution, command, actor);
-    }
-
-    private GateActionResult finishGateApproval(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
-            GateApprovalTransitionCommand command, GateDecisionExecution actor) {
-        try {
-            Instant now = clockPort.now();
-            gate.setStatus(GateStatus.APPROVED);
-            gate.setClosedAt(now);
-            gate.setPayloadJson(mergeDecisionPayload(gate, actor, jsonPayloads.mapOf(
-                    "comment", command.comment(),
-                    "reviewed_artifact_version_ids",
-                    command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
-            )));
-            gateInstanceRepository.save(gate);
-
-            execution.setStatus(NodeExecutionStatus.SUCCEEDED);
-            execution.setFinishedAt(now);
-            execution.setStepSummaryJson(command.stepSummaryJson());
-            nodeExecutionRepository.save(execution);
-
-            nodeTransitions.appendAuditInternal(command.runId(), command.nodeExecutionId(), command.gateId(),
-                    "gate_approve_commit_created", ActorType.SYSTEM, "runtime", command.approveCommitAuditPayload());
-            nodeTransitions.appendAuditInternal(command.runId(), command.nodeExecutionId(), command.gateId(),
-                    AuditEvent.GATE_APPROVED, actor.actorType(), actor.actorId(),
-                    decisionAudit(actor, jsonPayloads.mapOf(
-                            "comment", command.comment(),
-                            "reviewed_artifact_version_ids",
-                            command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
-                    )));
-            nodeTransitions.appendAuditInternal(command.runId(), command.nodeExecutionId(), null,
-                    "node_execution_succeeded", ActorType.SYSTEM, "runtime",
-                    Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
-
-            queueForExecutor(run, now);
-            run.setCurrentNodeId(command.transitionTargetNodeId());
-            run.setErrorCode(null);
-            run.setErrorMessage(null);
-            runRepository.save(run);
-            syncScheduleLastRunStatus(run);
-            nodeTransitions.appendAuditInternal(command.runId(), null, command.gateId(),
-                    "transition_applied", ActorType.SYSTEM, "runtime",
-                    jsonPayloads.mapOf(
-                            "transition", TransitionName.ON_APPROVE,
-                            "target_node_id", command.transitionTargetNodeId()
-                    ));
-            runRepository.flush();
-            var result = new GateActionResult(gate, run);
-            finalizationReceipts.completeFinalization(actor.receipt(), result);
-            return result;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            throw new ConflictException("Gate approval conflicted with another update");
-        }
+        gateApprovalTransactions.completeAcceptedGateApproval(run, gate, execution, command, actor, payload);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1337,37 +1287,6 @@ public class RunStateTxService {
         return jsonPayloads.toJson(payload);
     }
 
-    public record GateReworkTransitionCommand(
-            UUID runId,
-            UUID gateId,
-            UUID gateNodeExecutionId,
-            String sourceNodeId,
-            String sourceRoute,
-            String targetNodeId,
-            String targetNodeKind,
-            String actorId,
-            String reworkMode,
-            String comment,
-            String reworkInstruction,
-            boolean keepChanges,
-            String sessionPolicyRequested,
-            String sessionPolicyEffective,
-            List<UUID> reviewedArtifactVersionIds,
-            String stepSummaryJson,
-            String preAttemptSha,
-            String checkpointRef,
-            List<UUID> invalidatedExecutionIds,
-            List<String> invalidatedNodeIds,
-            RevisitWorkspaceService.RevisitSelection selection,
-            long expectedGateVersion,
-            GateStatus expectedGateStatus,
-            GateKind expectedGateKind,
-            long expectedRunVersion,
-            long expectedNodeExecutionVersion,
-            String expectedNodeKind
-    ) {
-    }
-
     public record GateInputTransitionCommand(
             UUID runId,
             UUID gateId,
@@ -1379,26 +1298,6 @@ public class RunStateTxService {
             long expectedNodeExecutionVersion,
             String actorId,
             String comment,
-            String stepSummaryJson,
-            String transitionTargetNodeId
-    ) {
-    }
-
-    public record GateApprovalTransitionCommand(
-            UUID runId,
-            UUID gateId,
-            UUID nodeExecutionId,
-            String nodeId,
-            long expectedGateVersion,
-            GateStatus expectedGateStatus,
-            GateKind expectedGateKind,
-            long expectedRunVersion,
-            long expectedNodeExecutionVersion,
-            String expectedNodeKind,
-            String actorId,
-            String comment,
-            List<UUID> reviewedArtifactVersionIds,
-            Map<String, Object> approveCommitAuditPayload,
             String stepSummaryJson,
             String transitionTargetNodeId
     ) {

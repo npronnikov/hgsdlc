@@ -130,7 +130,7 @@ public class GateReviewPolicyService {
     public void requireAssigneeAction(GateInstanceEntity gate, RunEntity run, User actor) {
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
-        requireApprovalContext(gate, run);
+        HumanApprovalContract.requireApprovalContext(gate, run);
         approvalContract.requireNoFinalizationIntent(gate);
         if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
             throw new ConflictException("Gate is not awaiting an assignee decision");
@@ -141,7 +141,7 @@ public class GateReviewPolicyService {
     public void requireTakeoverAction(GateInstanceEntity gate, RunEntity run, User actor) {
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
-        requireApprovalContext(gate, run);
+        HumanApprovalContract.requireApprovalContext(gate, run);
         approvalContract.requireNoFinalizationIntent(gate);
         if (!HumanApprovalContract.isAssigneePhase(gate.getStatus())
                 && gate.getStatus() != GateStatus.TAKEOVER_IN_PROGRESS) {
@@ -154,7 +154,7 @@ public class GateReviewPolicyService {
             GateReviewSlotEntity slot, User actor) {
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
-        requireApprovalContext(gate, run);
+        HumanApprovalContract.requireApprovalContext(gate, run);
         approvalContract.requireNoFinalizationIntent(gate);
         if (gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) {
             throw new ConflictException("Gate review is not in progress");
@@ -207,7 +207,7 @@ public class GateReviewPolicyService {
         }
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
-        requireApprovalContext(gate, run);
+        HumanApprovalContract.requireApprovalContext(gate, run);
         approvalContract.requireNoFinalizationIntent(gate);
         if (!HumanApprovalContract.isAssigneePhase(gate.getStatus()) && gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) {
             throw new ConflictException("Gate is unavailable for comments");
@@ -222,14 +222,4 @@ public class GateReviewPolicyService {
         decisions.requireCurrentExecution(run, gate, execution);
     }
 
-    public static void requireApprovalContext(GateInstanceEntity gate, RunEntity run) {
-        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL
-                || !Objects.equals(gate.getRunId(), run.getId())
-                || !Objects.equals(gate.getNodeId(), run.getCurrentNodeId())
-                || (run.getStatus() != RunStatus.WAITING_GATE
-                    && run.getStatus() != RunStatus.HUMAN_TAKEOVER)
-                || run.getClearedAt() != null) {
-            throw new ConflictException("Approval gate is not the current available run gate");
-        }
-    }
 }

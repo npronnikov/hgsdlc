@@ -6,6 +6,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.*;
@@ -1059,7 +1060,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     @Test
     void transitionCannotBypassPendingIntentWithAnotherActorOrMissingReceipt() throws Exception {
         prepareGit();
-        var captured = new java.util.concurrent.atomic.AtomicReference<RunStateTxService.GateApprovalTransitionCommand>();
+        var captured = new java.util.concurrent.atomic.AtomicReference<GateApprovalTransitionCommand>();
         doAnswer(invocation -> {
             captured.set(invocation.getArgument(0));
             throw new IllegalStateException("capture before DB");

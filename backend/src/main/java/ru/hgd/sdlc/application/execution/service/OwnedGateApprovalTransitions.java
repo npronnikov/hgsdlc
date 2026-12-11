@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
+import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.OwnedGateReworkCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -100,7 +102,7 @@ public class OwnedGateApprovalTransitions {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finishApproval(RunWork work, PendingDecision expected,
-            RunStateTxService.GateApprovalTransitionCommand transition, GateDecisionExecution actor) {
+            GateApprovalTransitionCommand transition, GateDecisionExecution actor) {
         var locked = lockPending(work, expected)
                 .filter(row -> row.gate().getResourceVersion() == transition.expectedGateVersion());
         return finishApplied(locked, work, current ->
@@ -138,7 +140,7 @@ public class OwnedGateApprovalTransitions {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finishRework(RunWork work, PendingDecision expected,
-            RunStateTxService.GateReworkTransitionCommand transition, GateDecisionExecution actor) {
+            GateReworkTransitionCommand transition, GateDecisionExecution actor) {
         return finishApplied(lockPending(work, expected), work, current ->
                 state.completeAcceptedGateRework(current.run(), current.gate(), current.attempt(), transition, actor,
                         json.toJson(current.payload())));
