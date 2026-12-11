@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DRAFT_PREFIX, readDraft, removeDraft, setChatNoneContext, threadKey, writeDraft } from './assistantThreadStore';
 import { act, renderHook, waitFor, render } from '@testing-library/react';
-import { fetchCurrentGateId, fetchPendingProposals, createConversation, deleteConversation, fetchAssistantChatModelCatalog, fetchAssistantChatModels, fetchConversationMessages, listConversations, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
+import { fetchCurrentGateId, fetchPendingProposals, fetchProposals, createConversation, deleteConversation, fetchAssistantChatModelCatalog, fetchAssistantChatModels, fetchConversationMessages, listConversations, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
 import type { ConversationCreated, ConversationSummary, RunGateSummary } from '../api';
 import { detectGateContext, useAssistantMode } from './useAssistantMode';
 import type { AssistantMode } from './useAssistantMode';
@@ -34,6 +34,7 @@ vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   fetchCurrentGateId: vi.fn(),
   fetchPendingProposals: vi.fn(),
+  fetchProposals: vi.fn(),
   fetchRunGates: vi.fn(),
   listConversations: vi.fn(),
   createConversation: vi.fn(),
@@ -244,19 +245,66 @@ beforeEach(() => {
 });
 
 describe('useAssistantProposalEvents (rehydrate reconcile)', () => {
-  it('drops a local PENDING record the pending list no longer returns, keeps decided ones', async () => {
-    upsertAssistantProposal(proposal('p-stale'));
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.mocked(fetchProposals).mockReset();
+  });
+  // A proposal missing from the PENDING list was decided elsewhere — typically in
+  // another tab while this one was hidden and held no stream. Its decision frame is
+  // gone, so the final status is looked up: the Flow Editor reverts a declined
+  // preview only on that status, dropping the record would leave the edit applied.
+  it('applies the decision made elsewhere instead of dropping the record', async () => {
+    const stale = proposal('p-stale');
+    upsertAssistantProposal(stale);
     upsertAssistantProposal(proposal('p-done', 'DECLINED'));
     fetchMock.mockResolvedValue([proposal('p-live')]);
+    vi.mocked(fetchProposals).mockResolvedValue([{ ...stale, status: 'DECLINED' }]);
 
     renderHook(() => useAssistantProposalEvents());
 
     await waitFor(() => {
-      const ids = getAssistantProposals().map((p) => p.id);
-      expect(ids).toContain('p-live');
-      expect(ids).not.toContain('p-stale');
+      const byId = Object.fromEntries(getAssistantProposals().map((p) => [p.id, p.status]));
+      expect(byId).toEqual({ 'p-stale': 'DECLINED', 'p-done': 'DECLINED', 'p-live': 'PENDING' });
     });
-    expect(getAssistantProposals().map((p) => p.id)).toContain('p-done');
+  });
+
+  it('treats a proposal whose conversation is gone as declined', async () => {
+    upsertAssistantProposal(proposal('p-orphan'));
+    fetchMock.mockResolvedValue([]);
+    vi.mocked(fetchProposals).mockResolvedValue([]);
+
+    renderHook(() => useAssistantProposalEvents());
+
+    await waitFor(() => expect(getAssistantProposals().find((p) => p.id === 'p-orphan')?.status).toBe('DECLINED'));
+  });
+
+  it('looks the status up once per conversation', async () => {
+    upsertAssistantProposal(proposal('p-1'));
+    upsertAssistantProposal(proposal('p-2'));
+    fetchMock.mockResolvedValue([]);
+    vi.mocked(fetchProposals).mockResolvedValue([
+      { ...proposal('p-1'), status: 'ACCEPTED' },
+      { ...proposal('p-2'), status: 'DECLINED' },
+    ]);
+
+    renderHook(() => useAssistantProposalEvents());
+
+    await waitFor(() => {
+      const byId = Object.fromEntries(getAssistantProposals().map((p) => [p.id, p.status]));
+      expect(byId).toEqual({ 'p-1': 'ACCEPTED', 'p-2': 'DECLINED' });
+    });
+    expect(fetchProposals).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the record pending while its status cannot be looked up', async () => {
+    upsertAssistantProposal(proposal('p-unreachable'));
+    fetchMock.mockResolvedValue([]);
+    vi.mocked(fetchProposals).mockRejectedValue(new Error('network'));
+
+    renderHook(() => useAssistantProposalEvents());
+
+    await waitFor(() => expect(fetchProposals).toHaveBeenCalledTimes(1));
+    expect(getAssistantProposals().find((p) => p.id === 'p-unreachable')?.status).toBe('PENDING');
   });
 
   it('keeps a proposal frame arriving while the rehydrate fetch is in flight', async () => {

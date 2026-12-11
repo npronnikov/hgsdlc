@@ -47,9 +47,11 @@ export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
 /**
  * 401 → OIDC-refresh → один retry с новым Bearer. Возвращает исходный Response,
  * если refresh неприменим (не OIDC-сессия, явный Authorization от вызывающего)
- * или не удался — тогда вызывающий обрабатывает 401 по-старому.
+ * или не удался — тогда вызывающий обрабатывает 401 по-старому. Общий для запросов
+ * и потоков (sse.ts): transport с собственным Bearer (SSE с Authorization-заголовком)
+ * обязан идти через него, иначе его 401 сбрасывает уже обновлённую сессию.
  */
-async function withOidcTokenRefresh(
+export async function withOidcTokenRefresh(
   response: Response,
   headers: Record<string, string>,
   explicitAuthorization: boolean,

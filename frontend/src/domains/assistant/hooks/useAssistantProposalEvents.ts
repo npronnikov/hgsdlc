@@ -1,17 +1,42 @@
 import { useEffect } from 'react';
 import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
-import { fetchPendingProposals } from '../api';
+import { fetchPendingProposals, fetchProposals } from '../api';
 import {
-  dismissAssistantProposal,
   dispatchAssistantEvent,
   getAssistantProposals,
+  markAssistantProposalDecided,
   upsertAssistantProposal,
 } from '../model';
+import type { AssistantProposal } from '../model';
 import { isAbort } from './assistantThreadStore';
 
 // Server never ends the SSE stream on purpose (heartbeat keeps it alive), so a
 // clean return means the socket dropped — resubscribe after a short delay.
 const RECONNECT_DELAY_MS = 5000;
+
+/**
+ * A PENDING proposal missing from the list was decided elsewhere — e.g. in another
+ * tab while this one was hidden. The decision frame itself is gone, so the final
+ * status is looked up and applied as if the frame had arrived: the Flow Editor
+ * reverts a declined preview only on that frame, and dropping the record instead
+ * would leave the declined edit in the editor.
+ */
+async function applyDecisionsMadeElsewhere(gone: AssistantProposal[], signal: AbortSignal): Promise<void> {
+  const byConversation = new Map<string, AssistantProposal[]>();
+  for (const proposal of gone) {
+    byConversation.set(proposal.conversationId, [...(byConversation.get(proposal.conversationId) ?? []), proposal]);
+  }
+  for (const [conversationId, proposals] of byConversation) {
+    // A failed lookup leaves the records as they are; the next (re)connect tries again.
+    const history = await fetchProposals(conversationId, signal).catch(() => null);
+    if (history === null) continue;
+    const statusOf = new Map(history.map((p) => [p.id, p.status]));
+    for (const proposal of proposals) {
+      // Not listed even with its conversation (conversation deleted): it can no longer be accepted.
+      markAssistantProposalDecided(proposal.id, statusOf.get(proposal.id) ?? 'DECLINED');
+    }
+  }
+}
 
 // Per-user SSE subscription (FEAT-1): frames are dispatched by name through the
 // typed registry in model/assistantEvents (`proposal` → store cards + Flow Editor
@@ -49,14 +74,14 @@ export function useAssistantProposalEvents(): void {
           // was decided elsewhere during the gap (its Accept/Decline would 409).
           const beforeFetch = new Set(getAssistantProposals().map((p) => p.id));
           fetchPendingProposals(own.signal)
-            .then((items) => {
+            .then(async (items): Promise<void> => {
               const live = new Set(items.map((p) => p.id));
               items.forEach(upsertAssistantProposal);
               // The beforeFetch guard keeps a frame arriving mid-flight from being
-              // dismissed against a snapshot taken before its proposal existed.
-              getAssistantProposals()
-                .filter((p) => p.status === 'PENDING' && beforeFetch.has(p.id) && !live.has(p.id))
-                .forEach((p) => dismissAssistantProposal(p.id));
+              // resolved against a snapshot taken before its proposal existed.
+              const gone = getAssistantProposals()
+                .filter((p) => p.status === 'PENDING' && beforeFetch.has(p.id) && !live.has(p.id));
+              await applyDecisionsMadeElsewhere(gone, own.signal);
             })
             .catch(() => undefined);
           try {

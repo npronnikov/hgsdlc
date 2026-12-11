@@ -1,10 +1,5 @@
 server:
   port: 8080
-  # HTTP/2 у самого backend включается только вместе с TLS (server.ssl.*): если TLS
-  # терминируется на reverse proxy перед приложением, браузерам HTTP/2 отдаёт он,
-  # а эта настройка ни на что не влияет.
-  http2:
-    enabled: true
 
 
 spring:

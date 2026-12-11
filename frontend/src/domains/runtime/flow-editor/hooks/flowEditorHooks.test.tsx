@@ -19,9 +19,10 @@ import { emptyFlow } from '../model/flowModel';
 import { useFlowCatalog } from './useFlowCatalog';
 import { useFlowVersions } from './useFlowVersions';
 import { useFlowPublication, type UseFlowPublicationDeps } from './useFlowPublication';
-import { resetAssistantProposals, upsertAssistantProposal, type AssistantProposal } from '@domains/assistant/model';
+import { getAssistantProposals, resetAssistantProposals, upsertAssistantProposal, type AssistantProposal } from '@domains/assistant/model';
 import { decideAssistantProposal } from '@domains/assistant';
 import { useFlowEditProposal } from './useFlowEditProposal';
+import { useAssistantProposalEvents } from '../../../assistant/hooks/useAssistantProposalEvents';
 import { useFlowEditor } from './useFlowEditor';
 import type { UseFlowEditorResult } from './useFlowEditor';
 import { useFlowNodes } from './useFlowNodes';
@@ -1956,6 +1957,31 @@ describe('useFlowEditProposal (F13: per-open-flow selection)', () => {
     });
     await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalledWith('pre-yaml', { silent: true }));
     expect(result.current.open).toBe(false);
+  });
+
+  // Regression: the tab was hidden (no stream) while the proposal was declined in
+  // another tab. On return the subscription finds it gone from the PENDING list;
+  // the record must take its DECLINED status — the same as if the frame had arrived —
+  // so the editor reverts the preview. Dropping it left the declined edit in the editor.
+  it('reverts the preview when the proposal was declined elsewhere while the tab held no stream', async () => {
+    const a = proposal('flow-a');
+    upsertAssistantProposal(a);
+    const editor = fakeEditor('flow-a');
+    vi.mocked(apiRequest).mockImplementation((async (path: string) => {
+      if (path === '/assistant/proposals/pending') return [];
+      if (path.startsWith('/assistant/proposals?conversationId=')) {
+        return [{ id: a.id, conversation_id: a.conversationId, type: 'flow_edit', title: a.title, status: 'DECLINED', created_at: a.createdAt }];
+      }
+      return [];
+    }) as never);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(': connected\n\n', { headers: { 'content-type': 'text/event-stream' } })));
+    renderHook(() => useFlowEditProposal(editor, 'flow-a'));
+    await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalledWith('nodes-flow-a'));
+
+    renderHook(() => useAssistantProposalEvents());
+
+    await waitFor(() => expect(editor.importFlowYaml).toHaveBeenCalledWith('pre-yaml', { silent: true }));
+    expect(getAssistantProposals().map((p) => p.id)).not.toContain(a.id);
   });
 
   it('shows no banner for a flow without proposals', () => {

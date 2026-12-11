@@ -6,7 +6,13 @@
  * её не оборвут через AbortSignal; переподписка — на стороне вызывающего.
  */
 
-import { API_PREFIX, TOKEN_KEY, notifyUnauthorized, unauthorizedError } from './request';
+import {
+  API_PREFIX,
+  TOKEN_KEY,
+  notifyUnauthorized,
+  unauthorizedError,
+  withOidcTokenRefresh,
+} from './request';
 
 export interface AssistantSseEvent {
   /** Имя кадра (`event:`), по умолчанию 'message' (спецификация SSE). */
@@ -57,7 +63,11 @@ export async function streamAssistantEvents({
   const headers: Record<string, string> = { Accept: 'text/event-stream' };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(`${API_PREFIX}${path}`, { headers, signal });
+  const send = (requestHeaders: Record<string, string>): Promise<Response> =>
+    fetch(`${API_PREFIX}${path}`, { headers: requestHeaders, signal });
+  // Токен мог обновиться, пока запрос шёл (например, перечитыванием предложений
+  // перед подпиской): устаревший 401 обновляет сессию, а не сбрасывает её.
+  const response = await withOidcTokenRefresh(await send(headers), headers, false, send);
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
