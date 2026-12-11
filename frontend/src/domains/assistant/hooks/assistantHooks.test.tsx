@@ -7,7 +7,8 @@ import { fetchCurrentGateId, fetchPendingProposals, createConversation, deleteCo
 import type { ConversationCreated, ConversationSummary, RunGateSummary } from '../api';
 import { detectGateContext, useAssistantMode } from './useAssistantMode';
 import type { AssistantMode } from './useAssistantMode';
-import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
+import type { MockInstance } from 'vitest';
+import { streamAssistantEvents, unauthorizedError, type AssistantSseEvent } from '@shared/index';
 import { getAssistantProposals, resetAssistantProposals, upsertAssistantProposal, type AssistantProposal, derivePageContext } from '../model';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { useAssistantProposalEvents } from './useAssistantProposalEvents';
@@ -285,6 +286,99 @@ describe('useAssistantProposalEvents (rehydrate reconcile)', () => {
       const fresh = getAssistantProposals().find((p) => p.id === 'p-fresh');
       expect(fresh?.status).toBe('PENDING');
     });
+  });
+});
+// A browser allows six HTTP/1.1 connections per host, and the stream never ends on
+// its own: a hidden tab must not hold one. The mock stream closes on abort like the
+// real transport does.
+describe('useAssistantProposalEvents (visible tab only)', () => {
+  let hidden = false;
+  let visibility: MockInstance<() => boolean>;
+  const mounted: Array<() => void> = [];
+
+  beforeEach(() => {
+    hidden = false;
+    streamMock.mockClear();
+    fetchMock.mockClear();
+    visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    streamMock.mockImplementation(({ signal }) => new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
+  });
+
+  afterEach(() => {
+    mounted.splice(0).forEach((unmount) => unmount());
+    visibility.mockRestore();
+  });
+
+  const mount = (): void => {
+    mounted.push(renderHook(() => useAssistantProposalEvents()).unmount);
+  };
+
+  const setVisibility = (value: boolean): void => {
+    act(() => {
+      hidden = value;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+
+  it('does not open the stream while the tab is hidden', async () => {
+    hidden = true;
+
+    mount();
+    await act(() => Promise.resolve());
+
+    expect(streamMock).not.toHaveBeenCalled();
+    setVisibility(false);
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('closes the stream when the tab is hidden and reconnects with a fresh signal', async () => {
+    mount();
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(1));
+    const first = streamMock.mock.calls[0]?.[0].signal;
+
+    setVisibility(true);
+
+    await waitFor(() => expect(first?.aborted).toBe(true));
+    expect(streamMock).toHaveBeenCalledTimes(1);
+
+    setVisibility(false);
+
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(2));
+    const second = streamMock.mock.calls[1]?.[0].signal;
+    expect(second?.aborted).toBe(false);
+    expect(second).not.toBe(first);
+    // the pending list is authoritative: it is re-read on every (re)connect
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reconnects when the tab is shown again before the closed socket lets the loop out', async () => {
+    let closeSocket!: (error: unknown) => void;
+    streamMock.mockImplementation(() => new Promise<void>((_resolve, reject) => {
+      closeSocket = reject;
+    }));
+    mount();
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(1));
+
+    setVisibility(true);
+    setVisibility(false);
+    expect(streamMock).toHaveBeenCalledTimes(1);
+
+    await act(() => closeSocket(new DOMException('Aborted', 'AbortError')));
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not come back after a 401 when the tab is toggled', async () => {
+    streamMock.mockRejectedValue(unauthorizedError('Unauthorized'));
+    mount();
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(1));
+
+    setVisibility(true);
+    setVisibility(false);
+    await act(() => Promise.resolve());
+
+    expect(streamMock).toHaveBeenCalledTimes(1);
   });
 });
 });

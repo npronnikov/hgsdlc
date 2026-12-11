@@ -16,11 +16,16 @@ const RECONNECT_DELAY_MS = 5000;
 // Per-user SSE subscription (FEAT-1): frames are dispatched by name through the
 // typed registry in model/assistantEvents (`proposal` → store cards + Flow Editor
 // preview, `proposal_decided` → decision sync). Mounted once in AssistantOverlay —
-// alive while logged in.
+// alive while logged in, but only while the tab is visible: a browser allows six
+// HTTP/1.1 connections per host, and with one open stream per tab six tabs took
+// them all. A tab that becomes visible reconnects and re-reads pending proposals.
 export function useAssistantProposalEvents(): void {
   useEffect(() => {
-    const controller = new AbortController();
+    let controller: AbortController | null = null;
     let stopped = false;
+    let running = false;
+    // After a 401 the session is over: AuthProvider redirects, reconnecting is pointless.
+    let sessionOver = false;
 
     const handleFrame = ({ event, data }: AssistantSseEvent): void => {
       let parsed: unknown;
@@ -33,43 +38,64 @@ export function useAssistantProposalEvents(): void {
     };
 
     const run = async (): Promise<void> => {
-      while (!stopped) {
-        // The bus has no replay: a frame published while disconnected is gone for
-        // good, so rehydrate the owner's PENDING proposals on every (re)connect
-        // (F16). The list is authoritative — a local PENDING record absent from it
-        // was decided elsewhere during the gap (its Accept/Decline would 409).
-        const beforeFetch = new Set(getAssistantProposals().map((p) => p.id));
-        fetchPendingProposals(controller.signal)
-          .then((items) => {
-            const live = new Set(items.map((p) => p.id));
-            items.forEach(upsertAssistantProposal);
-            // The beforeFetch guard keeps a frame arriving mid-flight from being
-            // dismissed against a snapshot taken before its proposal existed.
-            getAssistantProposals()
-              .filter((p) => p.status === 'PENDING' && beforeFetch.has(p.id) && !live.has(p.id))
-              .forEach((p) => dismissAssistantProposal(p.id));
-          })
-          .catch(() => undefined);
-        try {
-          await streamAssistantEvents({
-            path: '/assistant/events',
-            signal: controller.signal,
-            onEvent: handleFrame,
-          });
-        } catch (e) {
-          if (stopped || isAbort(e)) return;
-          // 401 already fired UNAUTHORIZED_EVENT (AuthProvider redirects) — stop retrying.
-          if (((e as Error)?.message ?? '').startsWith('401')) return;
+      const own = new AbortController();
+      controller = own;
+      running = true;
+      try {
+        while (!stopped && !sessionOver && !document.hidden) {
+          // The bus has no replay: a frame published while disconnected is gone for
+          // good, so rehydrate the owner's PENDING proposals on every (re)connect
+          // (F16). The list is authoritative — a local PENDING record absent from it
+          // was decided elsewhere during the gap (its Accept/Decline would 409).
+          const beforeFetch = new Set(getAssistantProposals().map((p) => p.id));
+          fetchPendingProposals(own.signal)
+            .then((items) => {
+              const live = new Set(items.map((p) => p.id));
+              items.forEach(upsertAssistantProposal);
+              // The beforeFetch guard keeps a frame arriving mid-flight from being
+              // dismissed against a snapshot taken before its proposal existed.
+              getAssistantProposals()
+                .filter((p) => p.status === 'PENDING' && beforeFetch.has(p.id) && !live.has(p.id))
+                .forEach((p) => dismissAssistantProposal(p.id));
+            })
+            .catch(() => undefined);
+          try {
+            await streamAssistantEvents({
+              path: '/assistant/events',
+              signal: own.signal,
+              onEvent: handleFrame,
+            });
+          } catch (e) {
+            if (stopped || isAbort(e)) return;
+            // 401 already fired UNAUTHORIZED_EVENT (AuthProvider redirects) — stop retrying.
+            if (((e as Error)?.message ?? '').startsWith('401')) {
+              sessionOver = true;
+              return;
+            }
+          }
+          if (stopped || document.hidden) return;
+          await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
         }
-        if (stopped) return;
-        await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+      } finally {
+        running = false;
+        // The tab may have been hidden and shown again before the closed socket
+        // let the loop out: the visibility handler saw it as still running.
+        if (!sessionOver && !stopped && !document.hidden) void run();
       }
     };
-    void run();
+
+    const onVisibilityChange = (): void => {
+      if (document.hidden) controller?.abort();
+      else if (!running && !stopped && !sessionOver) void run();
+    };
+
+    if (!document.hidden) void run();
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       stopped = true;
-      controller.abort();
+      controller?.abort();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 }
