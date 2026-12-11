@@ -48,6 +48,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.RepositoryAlias;
@@ -168,7 +169,7 @@ public class RunLifecycleService {
                     );
                 };
         if (project.getStatus() != ProjectStatus.ACTIVE) {
-            throw new ValidationException("Project is archived and cannot be launched: " + command.projectId());
+            throw new ProjectArchivedException(command.projectId());
         }
         var admission = ownedAdmission == null ? null : ownedAdmission.getIfAvailable();
         if (benchmarkOwner != null && (admission == null || launchSource != RunLaunchSource.BENCHMARK

@@ -8,9 +8,9 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -32,7 +32,7 @@ public class RunCreationGuard {
         var project = projects.lockById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
         if (project.getStatus() != ProjectStatus.ACTIVE) {
-            throw new ValidationException("Project is archived and cannot be launched: " + projectId);
+            throw new ProjectArchivedException(projectId);
         }
         if (debugMode || settings.isAllowParallelRuns()) return;
         runs.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(

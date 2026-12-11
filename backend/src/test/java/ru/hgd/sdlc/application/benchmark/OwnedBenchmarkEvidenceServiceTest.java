@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -17,12 +18,15 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.net.URI;
 import java.nio.file.Files;
@@ -211,6 +215,32 @@ public class OwnedBenchmarkEvidenceServiceTest {
         assertFalse(gitContexts.isEmpty());
         assertTrue(gitContexts.stream().allMatch(caseId::equals));
         verify(baskets, never()).health(any(), any());
+    }
+
+    @Test
+    void archiveCancellationUsesTheH2DatabaseClockAndClosesTheParent() {
+        var projects = mock(ProjectRepository.class);
+        when(projects.lockById(projectId)).thenReturn(Optional.of(Project.builder().id(projectId)
+                .status(ProjectStatus.ARCHIVED).build()));
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET status='PENDING', candidate_run_id=NULL, candidate_run_uuid=NULL,
+                    dispatch_token=?, dispatch_lease_until=clock_timestamp()
+                WHERE id=?
+                """, UUID.randomUUID(), caseId);
+        var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects, registry, null);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+
+        transaction.executeWithoutResult(ignored -> dispatch.cancelUnstartedCasesForArchivedProject(parentId, projectId, owner));
+
+        assertEquals("CANCELLED", status());
+        var item = jdbc.queryForMap("""
+                SELECT error_code,dispatch_token,dispatch_lease_until,finished_at FROM benchmark_run_cases WHERE id=?
+                """, caseId);
+        assertEquals("PROJECT_ARCHIVED", item.get("error_code"));
+        assertNull(item.get("dispatch_token"));
+        assertNull(item.get("dispatch_lease_until"));
+        assertNotNull(item.get("finished_at"));
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, parentId));
     }
 
     @Test

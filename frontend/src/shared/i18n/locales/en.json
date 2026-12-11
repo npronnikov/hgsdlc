@@ -3347,6 +3347,8 @@
     "draftUnavailable": "This benchmark is unavailable for editing",
     "cancelCase": "Cancel case",
     "cancelCaseConfirm": "Cancel this benchmark case and its candidate Run?",
+    "projectArchived": "Project was archived",
+    "archivedCasesCancelled": "Cases without a candidate Run were cancelled because the project was archived.",
     "title": "Benchmarks",
     "newRun": "+ New benchmark",
     "run": "Benchmark Run",

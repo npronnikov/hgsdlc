@@ -13,9 +13,12 @@ import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
@@ -95,9 +98,12 @@ class BenchmarkRunLaunchTest {
         AiInstructionEnvVarScanner envVars = mock(AiInstructionEnvVarScanner.class);
         when(envVars.collectRequiredEnvVars(flow)).thenReturn(Set.of());
         var json = new ObjectMapper();
+        var projects = mock(ProjectRepository.class);
+        when(projects.lockById(projectId)).thenReturn(Optional.of(Project.builder().id(projectId)
+                .status(ProjectStatus.ACTIVE).build()));
         var service = new BenchmarkRunService(jdbc, baskets, sourceRuns, flows, parser, paths, json,
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, envVars,
-                mock(ExternalGateBindingService.class));
+                mock(ExternalGateBindingService.class), projects);
         var config = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
                 "Judge", "model", "en", "", List.of(), List.of(), null, Map.of(), Map.of(), null);
 

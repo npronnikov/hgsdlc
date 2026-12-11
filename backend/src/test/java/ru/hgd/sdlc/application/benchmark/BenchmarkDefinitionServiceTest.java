@@ -48,7 +48,7 @@ class BenchmarkDefinitionServiceTest {
         assertEquals("candidate-a", saved.config().runModel());
         assertEquals(Map.of(), saved.config().env());
         assertEquals(List.of("TOKEN"), saved.envKeys());
-        verify(runs, org.mockito.Mockito.never()).launch(saved.id(), 0, config, "operator");
+        verify(runs, org.mockito.Mockito.never()).launchWithLockedProject(saved.id(), 0, config, "operator", null);
 
         var edited = service.update(saved.id(), update, saved.resourceVersion());
         assertEquals(1, edited.resourceVersion());
@@ -60,7 +60,7 @@ class BenchmarkDefinitionServiceTest {
         var launched = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
                 "Judge", "model", "ru", "", List.of(), List.of(), null,
                 Map.of("TOKEN", "secret"), Map.of(), "candidate-b");
-        verify(runs, org.mockito.Mockito.times(2)).launch(saved.id(), 1, launched, "operator");
+        verify(runs, org.mockito.Mockito.times(2)).launchWithLockedProject(saved.id(), 1, launched, "operator", null);
     }
     @Test
     void legacyDefinitionWithoutCandidateModelRemainsReadable() throws Exception {

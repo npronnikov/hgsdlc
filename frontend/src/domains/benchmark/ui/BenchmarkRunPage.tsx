@@ -26,6 +26,7 @@ export function BenchmarkRunPage(): JSX.Element {
   } = useBenchmarkRun(id);
 
   const cases = report?.run.cases || [];
+  const hasArchivedCases = cases.some((item) => item.errorCode === 'PROJECT_ARCHIVED');
   const latestEvaluations = useMemo(() => {
     const map = new Map<string, Report['evaluations'][number]>();
     for (const item of report?.evaluations || []) map.set(item.caseId, item);
@@ -45,7 +46,8 @@ export function BenchmarkRunPage(): JSX.Element {
     { title: t('benchRebuild.finalJudge'), key: 'judgeStatus', render: (_, item) => <BenchmarkBadge value={item.judgeStatus} /> },
     { title: t('benchRebuild.status'), key: 'status', render: (_, item) => <BenchmarkBadge value={item.status} /> },
     { title: t('benchRebuild.error'), key: 'error', render: (_, item) => {
-      const message = item.errorMessage || (item.status === 'EVIDENCE_FAILED' ? item.healthReason : null);
+      const message = item.errorCode === 'PROJECT_ARCHIVED' ? t('benchRebuild.projectArchived')
+        : item.errorMessage || (item.status === 'EVIDENCE_FAILED' ? item.healthReason : null);
       return message ? <Typography.Text type="danger">{message}</Typography.Text> : '—';
     } },
     { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, item) => {
@@ -94,6 +96,7 @@ export function BenchmarkRunPage(): JSX.Element {
       </Dropdown>
     </HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+    {hasArchivedCases && <Alert type="warning" showIcon message={t('benchRebuild.archivedCasesCancelled')} />}
     <div className="bm-layout">
       <Card className="bm-sidebar" title={t('benchRebuild.steps')}>
         {stageKeys.map((name, index) => <button type="button" key={name} className={stage === name ? 'active' : ''}

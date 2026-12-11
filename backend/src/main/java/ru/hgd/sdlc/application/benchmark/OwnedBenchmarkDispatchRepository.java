@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.util.List;
@@ -58,11 +59,12 @@ class OwnedBenchmarkDispatchRepository {
 
     @Transactional
     public Optional<Claim> claim(PendingCase item, Identity owner, PreparedRunCreation creation) {
-        if (projects.lockById(item.projectId()).filter(project -> project.getStatus() == ProjectStatus.ACTIVE).isEmpty()
-                || !registry.lockReadyIncarnations(Set.of(owner))) {
+        var project = projects.lockById(item.projectId()).orElse(null);
+        if (project == null || !registry.lockReadyIncarnations(Set.of(owner))) {
             return Optional.empty();
         }
-        var persist = creation == null ? null : creation.persistenceWithLockedWorkers();
+        boolean active = project.getStatus() == ProjectStatus.ACTIVE;
+        var persist = active && creation != null ? creation.persistenceWithLockedWorkers() : null;
         if (!lockParent(item.benchmarkRunId(), item.projectId())) {
             return Optional.empty();
         }
@@ -84,8 +86,11 @@ class OwnedBenchmarkDispatchRepository {
 
         UUID candidate = current.candidateRunId();
         if (candidate == null) {
-            if (persist == null || current.candidateRunUuid() != null) {
+            if (creation == null || current.candidateRunUuid() != null) {
                 return Optional.empty();
+            }
+            if (!active) {
+                throw new ProjectArchivedException(item.projectId());
             }
             candidate = persist.get().getId();
         } else if (!candidate.equals(current.candidateRunUuid()) || !candidateCreatedOnOwner(candidate, item, owner)) {
@@ -101,6 +106,23 @@ class OwnedBenchmarkDispatchRepository {
                 WHERE id=?
                 """, candidate, candidate, token, item.id());
         return Optional.of(new Claim(item.id(), item.benchmarkRunId(), owner, candidate, token));
+    }
+
+    @Transactional
+    public void cancelUnstartedCasesForArchivedProject(UUID benchmarkRunId, UUID projectId, Identity owner) {
+        if (projects.lockById(projectId).filter(project -> project.getStatus() == ProjectStatus.ARCHIVED).isEmpty()
+                || !registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(benchmarkRunId, projectId)) {
+            return;
+        }
+        jdbc.update("""
+                UPDATE benchmark_run_cases
+                SET status='CANCELLED', error_code=?, error_message='Project was archived',
+                    dispatch_token=NULL, dispatch_lease_until=NULL, finished_at=clock_timestamp(),
+                    resource_version=resource_version+1
+                WHERE benchmark_run_id=? AND status='PENDING'
+                    AND candidate_run_id IS NULL AND candidate_run_uuid IS NULL
+                """, ProjectArchivedException.CODE, benchmarkRunId);
+        finishParentIfTerminal(benchmarkRunId);
     }
 
     private boolean sourceOwnedBy(PendingCase item, Identity owner) {
@@ -213,6 +235,25 @@ class OwnedBenchmarkDispatchRepository {
         }
     }
 
+    @Transactional
+    public void failUnstartedPreparation(PendingCase item, Identity owner, String message) {
+        if (!registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), item.projectId())) {
+            return;
+        }
+        int failed = jdbc.update("""
+                UPDATE benchmark_run_cases
+                SET status='FAILED', error_code='PREPARATION_FAILED', error_message=?,
+                    dispatch_token=NULL, dispatch_lease_until=NULL, finished_at=clock_timestamp(),
+                    resource_version=resource_version+1
+                WHERE id=? AND benchmark_run_id=? AND worker_id=? AND status='PENDING'
+                    AND candidate_run_id IS NULL AND candidate_run_uuid IS NULL
+                    AND (dispatch_lease_until IS NULL OR dispatch_lease_until <= clock_timestamp())
+                """, message, item.id(), item.benchmarkRunId(), owner.workerId());
+        if (failed == 1) {
+            finishParentIfTerminal(item.benchmarkRunId());
+        }
+    }
+
     List<ActiveCase> active(String workerId) {
         return jdbc.query("""
                 SELECT c.id, c.benchmark_run_id FROM benchmark_run_cases c
@@ -280,7 +321,7 @@ class OwnedBenchmarkDispatchRepository {
                     WHERE c.benchmark_run_id=b.id AND c.status<>'CANCELLED')
                     THEN 'COMPLETED' ELSE 'CANCELLED' END,
                     finished_at=clock_timestamp(), resource_version=resource_version+1
-                WHERE id=? AND NOT EXISTS (
+                WHERE b.id=? AND b.status='RUNNING' AND NOT EXISTS (
                     SELECT 1 FROM benchmark_run_cases c WHERE c.benchmark_run_id=b.id AND c.status IN
                         ('PENDING','PREPARING','RUNNING','ASSISTANCE_REQUIRED','EVIDENCE_PENDING','EVIDENCE_COLLECTING','JUDGING')
                 )

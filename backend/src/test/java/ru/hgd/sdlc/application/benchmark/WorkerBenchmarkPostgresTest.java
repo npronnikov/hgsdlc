@@ -7,13 +7,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -33,9 +38,11 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
+import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.support.RunCheckoutPlan;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
@@ -53,6 +60,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.io.IOException;
@@ -70,7 +78,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -214,6 +225,236 @@ class WorkerBenchmarkPostgresTest {
 
     @Test
     void splitLaunchKeepsEachCaseOnItsOwnWorker() {
+        var second = addSecondSource();
+        var service = service();
+        service.setCaseOwnership(ownership(false));
+
+        var created = launch(service);
+
+        assertThat(jdbc.queryForList("""
+                SELECT worker_id FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal
+                """, String.class, created.id())).containsExactly(workerId, second.workerId());
+        verifyNoInteractions(processes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void archiveRejectsFreshLaunchBeforeSavingAnyParentOrCase(boolean alreadyArchived) throws Exception {
+        var json = new ObjectMapper();
+        jdbc.update("UPDATE benchmarks SET config_json=? WHERE id=?", json.writeValueAsString(config()), benchmark);
+        var definitions = new BenchmarkDefinitionService(jdbc, json, baskets, service());
+        definitions.configureLaunchTransaction(transaction.getTransactionManager());
+        var local = new Identity(workerId, incarnation);
+        if (alreadyArchived) {
+            setProjectStatus(ProjectStatus.ARCHIVED);
+        } else {
+            when(baskets.checkSource(any(RunEntity.class), eq(List.of("api")), eq(local), isNull()))
+                    .thenAnswer(call -> {
+                        assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                        setProjectStatus(ProjectStatus.ARCHIVED);
+                        return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
+                    });
+        }
+
+        assertThatThrownBy(() -> definitions.launch(benchmark, 0, 0, "actor"))
+                .isInstanceOf(ProjectArchivedException.class)
+                .hasMessage("Project is archived and cannot be launched: " + project);
+        assertNoLaunch();
+        if (alreadyArchived) {
+            verify(baskets, never()).checkSource(any(), any(), any(), any());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void archiveBeforeCandidatePreparationOrClaimCancelsUnstartedCasesOnBothWorkers(boolean beforePreparation) {
+        var second = addSecondSource();
+        var created = launch(service());
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var lifecycle = mock(RunLifecycleService.class);
+        if (beforePreparation) {
+            useRealPreparation(lifecycle);
+            setProjectStatus(ProjectStatus.ARCHIVED);
+        } else {
+            var candidate = UUID.randomUUID();
+            when(lifecycle.prepareBenchmarkRun(any(), any())).thenAnswer(call -> {
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                setProjectStatus(ProjectStatus.ARCHIVED);
+                return candidateCreation(candidate);
+            });
+        }
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET dispatch_token=?, dispatch_lease_until=clock_timestamp() + interval '1 hour'
+                WHERE benchmark_run_id=? AND worker_id=?
+                """, UUID.randomUUID(), created.id(), second.workerId());
+        var dispatcher = dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class));
+
+        dispatcher.tick();
+
+        var closed = jdbc.queryForList("""
+                SELECT status,error_code,error_message,candidate_run_id,candidate_run_uuid,
+                    dispatch_token,dispatch_lease_until,finished_at FROM benchmark_run_cases
+                WHERE benchmark_run_id=? ORDER BY ordinal
+                """, created.id());
+        assertThat(closed).hasSize(2).allSatisfy(item -> {
+            assertThat(item).containsEntry("status", "CANCELLED").containsEntry("error_code", "PROJECT_ARCHIVED")
+                    .containsEntry("error_message", "Project was archived")
+                    .containsEntry("candidate_run_id", null).containsEntry("candidate_run_uuid", null)
+                    .containsEntry("dispatch_token", null).containsEntry("dispatch_lease_until", null);
+            assertThat(item.get("finished_at")).isNotNull();
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE project_id=? AND launch_source='BENCHMARK'",
+                Integer.class, project)).isZero();
+        var parent = jdbc.queryForMap("SELECT status,finished_at,resource_version FROM benchmark_runs WHERE id=?", created.id());
+        assertThat(parent).containsEntry("status", "CANCELLED");
+        assertThat(parent.get("finished_at")).isNotNull();
+        transaction.executeWithoutResult(ignored -> dispatch.finishParentIfTerminal(created.id()));
+        assertThat(jdbc.queryForMap("SELECT status,finished_at,resource_version FROM benchmark_runs WHERE id=?", created.id()))
+                .isEqualTo(parent);
+    }
+
+    @Test
+    void archivePreservesAnExistingCandidateThroughJudgeCompletion() {
+        var second = addSecondSource();
+        var service = service();
+        var created = launch(service);
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var owner = new Identity(workerId, incarnation);
+        var item = dispatch.pending(workerId).getFirst();
+        var candidate = UUID.randomUUID();
+        transaction.execute(status -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
+        jdbc.update("UPDATE runs SET status='COMPLETED' WHERE id=?", candidate);
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET status='JUDGING', candidate_status='COMPLETED', judge_status='PENDING'
+                WHERE id=?
+                """, item.id());
+        setProjectStatus(ProjectStatus.ARCHIVED);
+        when(worker.identity()).thenReturn(second);
+        var lifecycle = mock(RunLifecycleService.class);
+        useRealPreparation(lifecycle);
+
+        dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class)).tick();
+
+        assertThat(jdbc.queryForList("""
+                SELECT status FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal
+                """, String.class, created.id())).containsExactly("JUDGING", "CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("RUNNING");
+        var judge = new OwnedBenchmarkJudgeRepository(jdbc,
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), dispatch);
+        var pending = judge.pending(workerId).getFirst();
+        var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
+        var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
+        transaction.executeWithoutResult(ignored -> judge.finish(claim, attempt,
+                new BenchmarkJudgeService.Result("{}", null, "{\"verdict\":\"PASS\"}", null)));
+
+        var json = new ObjectMapper();
+        var reports = new BenchmarkReportService(jdbc, json, service, transaction.getTransactionManager(),
+                new BenchmarkJudgeDefaults(json));
+        transaction.executeWithoutResult(status -> reports.compareIfChanged(created.id()));
+        var report = reports.get(created.id());
+        assertThat(report.run().status()).isEqualTo("COMPLETED");
+        assertThat(report.run().cases().getLast().errorCode()).isEqualTo("PROJECT_ARCHIVED");
+        assertThat(report.summary().path("comparable_cases").asInt()).isEqualTo(1);
+        assertThat(report.summary().path("total_cases").asInt()).isEqualTo(2);
+        assertThat(report.evaluations()).singleElement().satisfies(evaluation -> {
+            assertThat(evaluation.id()).isEqualTo(attempt.id());
+            assertThat(evaluation.status()).isEqualTo("VALID");
+        });
+    }
+
+    @Test
+    void restoredProjectAllowsTheNextDispatchAfterArchivedRejection() {
+        var created = launch(service());
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var lifecycle = mock(RunLifecycleService.class);
+        useRealPreparation(lifecycle);
+        setProjectStatus(ProjectStatus.ARCHIVED);
+        doAnswer(call -> {
+            try {
+                return call.callRealMethod();
+            } catch (ProjectArchivedException archived) {
+                setProjectStatus(ProjectStatus.ACTIVE);
+                throw archived;
+            }
+        }).when(lifecycle).prepareBenchmarkRun(any(), any());
+        var dispatcher = dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class));
+
+        dispatcher.tick();
+        var item = dispatch.pending(workerId).getFirst();
+        assertThat(item.benchmarkRunId()).isEqualTo(created.id());
+        assertThat(item.candidateRunId()).isNull();
+
+        var candidate = UUID.randomUUID();
+        doReturn(candidateCreation(candidate)).when(lifecycle).prepareBenchmarkRun(any(), any());
+        dispatcher.tick();
+        assertThat(jdbc.queryForMap("SELECT status,candidate_run_id,error_code FROM benchmark_run_cases WHERE id=?",
+                item.id())).containsEntry("status", "PREPARING").containsEntry("candidate_run_id", candidate)
+                .containsEntry("error_code", null);
+    }
+
+    @Test
+    void staleGenerationCannotCancelArchivedCases() {
+        var created = launch(service());
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var lifecycle = mock(RunLifecycleService.class);
+        useRealPreparation(lifecycle);
+        setProjectStatus(ProjectStatus.ARCHIVED);
+        var replacement = new Identity(workerId, UUID.randomUUID());
+        jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", replacement.incarnationId(), workerId);
+        var dispatcher = dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class));
+
+        dispatcher.tick();
+        assertThat(dispatch.pending(workerId)).hasSize(1);
+
+        when(worker.identity()).thenReturn(replacement);
+        dispatcher.tick();
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("CANCELLED");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            false | {
+            true | {
+            false | {"repository_aliases":["api"],"external_gate_bindings":{"step":{}}}
+            false | {"repository_aliases":["api"]} {
+            """)
+    void invalidFrozenConfigurationFailsOnlyTheSelectedCase(boolean candidateCreated, String frozenConfig) {
+        addSecondSource();
+        var created = launch(service());
+        var candidate = candidateCreated ? UUID.randomUUID() : null;
+        var state = mock(RunStateTxService.class);
+        var dispatch = candidateDispatch(state);
+        if (candidateCreated) {
+            var item = dispatch.pending(workerId).getFirst();
+            var owner = new Identity(workerId, incarnation);
+            var claim = transaction.execute(status -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
+            expire(claim);
+            when(runs.findById(candidate)).thenReturn(Optional.of(RunEntity.builder().id(candidate)
+                    .currentNodeId("done").status(RunStatus.CREATED).build()));
+            when(state.failOwnedWorkspacePreparation(any(), eq("BENCHMARK_PREPARATION_FAILED"), any())).thenAnswer(call ->
+                    jdbc.update("UPDATE runs SET status='FAILED' WHERE id=? AND status='CREATED'", candidate) == 1);
+        }
+        jdbc.update("UPDATE benchmark_runs SET config_json=? WHERE id=?", frozenConfig, created.id());
+        var lifecycle = mock(RunLifecycleService.class);
+
+        dispatcher(dispatch, lifecycle, mock(OwnedBenchmarkCheckout.class)).tick();
+
+        var cases = jdbc.queryForList("""
+                SELECT status,error_code,candidate_run_id,candidate_run_uuid,candidate_status FROM benchmark_run_cases
+                WHERE benchmark_run_id=? ORDER BY ordinal
+                """, created.id());
+        assertThat(cases.getFirst()).containsEntry("status", "FAILED").containsEntry("error_code", "PREPARATION_FAILED")
+                .containsEntry("candidate_run_id", candidate).containsEntry("candidate_run_uuid", candidate)
+                .containsEntry("candidate_status", candidateCreated ? "FAILED" : null);
+        assertThat(cases.getLast()).containsEntry("status", "PENDING").containsEntry("error_code", null);
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("RUNNING");
+        verifyNoInteractions(lifecycle);
+    }
+
+    private Identity addSecondSource() {
         var secondSource = UUID.randomUUID();
         var secondCase = UUID.randomUUID();
         var secondWorker = "second-" + incarnation;
@@ -243,15 +484,7 @@ class WorkerBenchmarkPostgresTest {
         when(runs.findById(secondSource)).thenReturn(Optional.of(second));
         when(runs.findByIdForUpdate(secondSource)).thenReturn(Optional.of(second));
         mockHealthySource(secondSource, secondIdentity);
-        var service = service();
-        service.setCaseOwnership(ownership(false));
-
-        var created = launch(service);
-
-        assertThat(jdbc.queryForList("""
-                SELECT worker_id FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal
-                """, String.class, created.id())).containsExactly(workerId, secondWorker);
-        verifyNoInteractions(processes);
+        return secondIdentity;
     }
 
     @Test
@@ -327,6 +560,7 @@ class WorkerBenchmarkPostgresTest {
                 Map.of("api", "a".repeat(40))), List.of(), Map.of());
         var beforeRestart = new RunWork(candidate, workerId, incarnation, 0, "done", null);
         assertThat(dispatch.isCurrent(first, beforeRestart)).isTrue();
+        setProjectStatus(ProjectStatus.ARCHIVED);
         expire(first);
         var second = transaction.execute(status -> dispatch.claim(item, originalOwner, null)).orElseThrow();
         assertThat(second.candidateRunId()).isEqualTo(candidate);
@@ -521,11 +755,49 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private OwnedBenchmarkDispatchRepository candidateDispatch(RunStateTxService state) {
-        var projects = mock(ProjectRepository.class);
-        when(projects.lockById(project)).thenReturn(Optional.of(Project.builder().id(project)
-                .status(ProjectStatus.ACTIVE).build()));
-        return new OwnedBenchmarkDispatchRepository(jdbc, projects,
+        return new OwnedBenchmarkDispatchRepository(jdbc, projectRepository(),
                 new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), state);
+    }
+
+    private ProjectRepository projectRepository() {
+        var projects = mock(ProjectRepository.class);
+        when(projects.lockById(project)).thenAnswer(call -> projectRow(" FOR UPDATE"));
+        when(projects.findById(project)).thenAnswer(call -> projectRow(""));
+        return projects;
+    }
+
+    private Optional<Project> projectRow(String lock) {
+        return jdbc.query("SELECT status FROM projects WHERE id=?" + lock, (row, index) ->
+                Project.builder().id(project).status(ProjectStatus.valueOf(row.getString(1))).build(), project)
+                .stream().findFirst();
+    }
+
+    private void setProjectStatus(ProjectStatus status) {
+        jdbc.update("UPDATE projects SET status=? WHERE id=?", status.name(), project);
+    }
+
+    private void useRealPreparation(RunLifecycleService lifecycle) {
+        ReflectionTestUtils.setField(lifecycle, "createRunValidator", new CreateRunValidator());
+        ReflectionTestUtils.setField(lifecycle, "projectRepository", projectRepository());
+        when(lifecycle.prepareBenchmarkRun(any(), any())).thenCallRealMethod();
+    }
+
+    private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
+            RunLifecycleService lifecycle, OwnedBenchmarkCheckout checkout) {
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("worker", worker);
+        beans.registerSingleton("activities", new RunActivityRegistry());
+        var settings = mock(SettingsService.class);
+        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        var transactions = new TransactionInterceptor();
+        transactions.setTransactionManager(transaction.getTransactionManager());
+        transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        var proxy = new ProxyFactory(dispatch);
+        proxy.addAdvice(transactions);
+        return new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
+                beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
+                (OwnedBenchmarkDispatchRepository) proxy.getProxy(), new BenchmarkWorkDispatcher(Runnable::run, settings),
+                runs, mock(RunRepositoryRepository.class), lifecycle, checkout, null, new ObjectMapper());
     }
 
     private PreparedRunCreation candidateCreation(UUID candidate) {
@@ -656,8 +928,9 @@ class WorkerBenchmarkPostgresTest {
     private BenchmarkRunService.RunView commitLaunch(BenchmarkRunService service,
             BenchmarkRunService.PreparedCases prepared) {
         return transaction.execute(status -> {
+            service.lockActiveLaunchProject(project);
             service.lockPreparedOwners(prepared);
-            return service.launch(benchmark, 0, config(), "actor", prepared);
+            return service.launchWithLockedProject(benchmark, 0, config(), "actor", prepared);
         });
     }
 
@@ -709,7 +982,8 @@ class WorkerBenchmarkPostgresTest {
             return List.of(new AcpModelInfo("model", "Model", ""));
         });
         var service = new BenchmarkRunService(jdbc, baskets, runs, flows, parser, paths, json,
-                new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, env, gates);
+                new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, env, gates,
+                projectRepository());
         service.setCaseOwnership(ownership(true));
         return service;
     }

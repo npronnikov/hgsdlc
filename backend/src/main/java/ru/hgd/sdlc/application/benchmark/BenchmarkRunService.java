@@ -16,9 +16,13 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectArchivedException;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -34,6 +38,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -75,6 +80,7 @@ public class BenchmarkRunService {
     private final RunModelResolutionService modelResolution;
     private final AiInstructionEnvVarScanner envVarScanner;
     private final ExternalGateBindingService externalGateBindingService;
+    private final ProjectRepository projects;
 
     private BenchmarkCaseOwnership ownership;
 
@@ -161,12 +167,30 @@ public class BenchmarkRunService {
                 .collect(Collectors.toSet()));
     }
 
-    @Transactional
-    public RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
-        return launch(benchmarkId, benchmarkVersion, request, actor, null);
+    void requireActiveLaunchProject(UUID projectId) {
+        requireActiveProject(projects.findById(projectId), projectId);
     }
 
-    RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor, PreparedCases prepared) {
+    void lockActiveLaunchProject(UUID projectId) {
+        requireActiveProject(projects.lockById(projectId), projectId);
+    }
+
+    private static void requireActiveProject(Optional<Project> found, UUID projectId) {
+        var project = found.orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
+        if (project.getStatus() != ProjectStatus.ACTIVE) {
+            throw new ProjectArchivedException(projectId);
+        }
+    }
+
+    @Transactional
+    public RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
+        lockActiveLaunchProject(launchBasket(request).projectId());
+        return launchWithLockedProject(benchmarkId, benchmarkVersion, request, actor, null);
+    }
+
+    /** The caller holds the project lock and has locked any prepared source owners in the same transaction. */
+    RunView launchWithLockedProject(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor,
+            PreparedCases prepared) {
         if (ownership != null && prepared == null) {
             throw new RunWorkerUnavailableException("Benchmark launch requires source workspace verification");
         }
@@ -176,8 +200,7 @@ public class BenchmarkRunService {
 
     private UUID createDraft(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor,
             boolean catalogChecked) {
-        if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
-        var basket = baskets.get(request.basketId());
+        var basket = launchBasket(request);
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
         FlowVersion reference = requirePublished(basket.referenceFlow());
         FlowVersion challenger = requireFlow(request.challengerFlow());
@@ -213,6 +236,11 @@ public class BenchmarkRunService {
                 encode(safeList(request.subagents())), schema, hash(schema), Timestamp.from(now));
         jdbc.update("UPDATE benchmark_runs SET judge_config_id=? WHERE id=?", configId, id);
         return id;
+    }
+
+    private BenchmarkBasketService.Basket launchBasket(DraftRequest request) {
+        if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
+        return baskets.get(request.basketId());
     }
 
     private RunView start(UUID id, long expectedVersion, PreparedCases prepared) {

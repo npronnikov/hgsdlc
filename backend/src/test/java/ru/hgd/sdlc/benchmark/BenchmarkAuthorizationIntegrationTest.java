@@ -154,6 +154,23 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM benchmark_runs", Integer.class));
     }
 
+    @Test
+    void archivedProjectRejectsLaunchAndKeepsExistingBenchmarkRuns() throws Exception {
+        var projectId = jdbcTemplate.queryForObject("SELECT project_id FROM benchmarks WHERE id=?", UUID.class, definition);
+        jdbcTemplate.update("UPDATE projects SET status='ARCHIVED' WHERE id=?", projectId);
+        var before = snapshot();
+
+        mockMvc.perform(post("/api/benchmark/benchmarks/" + definition + "/runs")
+                        .header("Authorization", "Bearer " + admin)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceVersion\":0,\"basketVersion\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value("Project is archived and cannot be launched: " + projectId));
+
+        assertEquals(before, snapshot());
+    }
+
     private MockHttpServletRequestBuilder request(String endpoint, UUID runId, UUID caseUuid, UUID evaluationId, UUID recommendationId) {
         String path = "/api/benchmark/runs/" + runId;
         return switch (endpoint) {

@@ -47,6 +47,25 @@ const report: Report = {
 describe('BenchmarkRunPage', () => {
   beforeEach(() => { vi.mocked(getBenchmarkReport).mockResolvedValue(report); });
 
+  it.each(['CANCELLED', 'COMPLETED'])('shows the archive cause after %s', async (status) => {
+    await i18n.changeLanguage('en');
+    const finished = structuredClone(report);
+    finished.run.status = status;
+    Object.assign(finished.run.cases[0]!, {
+      status: 'CANCELLED', candidateStatus: null, candidateNodeId: null,
+      errorCode: 'PROJECT_ARCHIVED', errorMessage: 'persisted archive cause',
+    });
+    vi.mocked(getBenchmarkReport).mockResolvedValue(finished);
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Cases without a candidate Run were cancelled because the project was archived.',
+    );
+    expect(screen.getByRole('cell', { name: 'Project was archived' })).toBeInTheDocument();
+  });
+
   it('deletes a completed run and returns to its benchmark', async () => {
     await i18n.changeLanguage('en');
     vi.mocked(deleteBenchmarkRun).mockReset().mockResolvedValue(undefined);

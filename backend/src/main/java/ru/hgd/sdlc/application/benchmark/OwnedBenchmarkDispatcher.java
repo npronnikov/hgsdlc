@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.benchmark;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -29,6 +30,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
@@ -41,6 +43,7 @@ import java.util.stream.Collectors;
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkDispatcher {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkDispatcher.class);
+    private static final String INVALID_CONFIGURATION = "Stored benchmark configuration is invalid";
 
     private final ObjectProvider<WorkerRegistrationSession> registration;
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
@@ -53,6 +56,9 @@ public class OwnedBenchmarkDispatcher {
     private final OwnedBenchmarkCheckout checkout;
     private final RunWorkspaceBootstrap workspace;
     private final ObjectMapper json;
+
+    private record FrozenConfig(List<String> aliases, Map<String, Object> env,
+                                Map<String, String> gateBindings, String runModel) {}
 
     @Scheduled(fixedDelayString = "${benchmark.dispatch-interval-ms:5000}",
             initialDelayString = "${benchmark.dispatch-initial-delay-ms:15000}")
@@ -79,6 +85,8 @@ public class OwnedBenchmarkDispatcher {
         }
         try {
             prepare(local, item);
+        } catch (ProjectArchivedException archived) {
+            dispatch.cancelUnstartedCasesForArchivedProject(item.benchmarkRunId(), item.projectId(), local.identity());
         } catch (RunWorkerUnavailableException | RunActivityRegistry.RunStoppingException paused) {
             log.debug("Benchmark candidate preparation deferred for case {}", item.id());
         } catch (IOException | RuntimeException failure) {
@@ -96,21 +104,49 @@ public class OwnedBenchmarkDispatcher {
         if (source == null) {
             return;
         }
-        var config = json.readTree(item.configJson());
-        var aliases = json.<List<String>>convertValue(config.path("repository_aliases"),
-                json.getTypeFactory().constructCollectionType(List.class, String.class));
         var owner = local.identity();
+        var config = readFrozenConfig(item.configJson());
+        if (config == null && item.candidateRunId() == null) {
+            dispatch.failUnstartedPreparation(item, owner, INVALID_CONFIGURATION);
+            return;
+        }
         try (var creation = item.candidateRunId() == null
-                ? runLifecycle.prepareBenchmarkRun(command(item, source, config, aliases), owner) : null) {
+                ? runLifecycle.prepareBenchmarkRun(command(item, source, config), owner)
+                : null) {
             var claim = dispatch.claim(item, owner, creation);
             if (claim.isPresent()) {
-                prepareClaim(local, claim.orElseThrow(), source, item.manifestJson(), aliases);
+                prepareClaim(local, claim.orElseThrow(), source, item.manifestJson(), config);
             }
         }
     }
 
+    private FrozenConfig readFrozenConfig(String value) {
+        try {
+            var config = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(value);
+            if (config == null || !config.path("repository_aliases").isArray()) {
+                return null;
+            }
+            var aliases = json.<List<String>>convertValue(config.path("repository_aliases"),
+                    json.getTypeFactory().constructCollectionType(List.class, String.class));
+            if (aliases.isEmpty() || aliases.stream().anyMatch(alias -> alias == null || alias.isBlank())) {
+                return null;
+            }
+            var envNode = config.path("env");
+            Map<String, Object> env = envNode.isObject()
+                    ? json.convertValue(envNode, json.getTypeFactory().constructMapType(Map.class, String.class, Object.class))
+                    : Map.of();
+            var bindingsNode = config.path("external_gate_bindings");
+            Map<String, String> bindings = bindingsNode.isObject()
+                    ? json.convertValue(bindingsNode, json.getTypeFactory().constructMapType(Map.class, String.class, String.class))
+                    : Map.of();
+            return new FrozenConfig(aliases, env, bindings, config.path("run_model").asText(null));
+        } catch (JsonProcessingException | IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
     private void prepareClaim(WorkerRegistrationSession local, Claim claim, RunEntity source,
-            String manifestJson, List<String> aliases) {
+            String manifestJson, FrozenConfig config) {
         var candidate = runs.findById(claim.candidateRunId()).orElse(null);
         if (candidate == null || candidate.getStatus() != RunStatus.CREATED) {
             return;
@@ -127,9 +163,13 @@ public class OwnedBenchmarkDispatcher {
         boolean ready;
         try (var writer = activities.getObject().enterWriter(candidate.getId())) {
             requireClaim.run();
+            if (config == null) {
+                dispatch.failPreparation(claim, work, INVALID_CONFIGURATION);
+                return;
+            }
             RunWorkspaceManifest manifest;
             try {
-                var baseShas = checkout.prepare(owner, source, candidate, manifestJson, aliases, requireClaim);
+                var baseShas = checkout.prepare(owner, source, candidate, manifestJson, config.aliases(), requireClaim);
                 requireClaim.run();
                 manifest = workspace.completeBenchmarkWorkspace(work, candidate, baseShas);
             } catch (IOException | NodeFailureException | ValidationException failure) {
@@ -145,21 +185,14 @@ public class OwnedBenchmarkDispatcher {
         }
     }
 
-    private CreateRunCommand command(PendingCase item, RunEntity source, JsonNode config, List<String> aliases)
-            throws IOException {
-        String flowAlias = BenchmarkDispatcher.flowRepositoryAlias(json, source, aliases);
+    private CreateRunCommand command(PendingCase item, RunEntity source, FrozenConfig config) throws IOException {
+        String flowAlias = BenchmarkDispatcher.flowRepositoryAlias(json, source, config.aliases());
         var branches = repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(source.getId()).stream()
                 .collect(Collectors.toMap(RunRepositoryEntity::getAlias, RunRepositoryEntity::getTargetBranch));
-        Map<String, Object> env = config.path("env").isObject()
-                ? json.convertValue(config.path("env"),
-                        json.getTypeFactory().constructMapType(Map.class, String.class, Object.class)) : Map.of();
-        Map<String, String> bindings = config.path("external_gate_bindings").isObject()
-                ? json.convertValue(config.path("external_gate_bindings"),
-                        json.getTypeFactory().constructMapType(Map.class, String.class, String.class)) : Map.of();
         return new CreateRunCommand(item.projectId(), source.getTargetBranch(), item.challengerFlow(),
                 item.featureRequest(), RunLaunchSource.BENCHMARK.apiValue(), "isolated_attempt_sessions",
-                "local", "require_all_gates", "benchmark/" + item.id(), env, List.of(), false, null, null,
-                aliases, Map.of(), flowAlias, branches, config.path("run_model").asText(null), false, List.of(),
-                List.of(), bindings);
+                "local", "require_all_gates", "benchmark/" + item.id(), config.env(), List.of(), false, null, null,
+                config.aliases(), Map.of(), flowAlias, branches, config.runModel(), false, List.of(),
+                List.of(), config.gateBindings());
     }
 }

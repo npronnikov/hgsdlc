@@ -327,7 +327,7 @@ class WorkerBenchmarkReportPostgresTest {
 
     private BenchmarkReportService reports() {
         var defaults = new BenchmarkJudgeDefaults(json);
-        var runs = new BenchmarkRunService(jdbc, null, null, null, null, null, json, defaults, null, null, null, null);
+        var runs = new BenchmarkRunService(jdbc, null, null, null, null, null, json, defaults, null, null, null, null, null);
         return new BenchmarkReportService(jdbc, json, runs, manager, defaults);
     }
 }
