@@ -8,7 +8,7 @@ import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
-class CatalogDestinationChangeGuard {
+public class CatalogDestinationChangeGuard {
     private final CatalogMirrorCleanupStore state;
 
     void requireChangeAllowed() {

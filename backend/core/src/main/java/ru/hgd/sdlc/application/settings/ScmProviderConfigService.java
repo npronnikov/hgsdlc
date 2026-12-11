@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -17,23 +18,28 @@ import java.util.UUID;
 
 @Service
 public class ScmProviderConfigService {
+    public static final String CATALOG_SCM_PROVIDER_ID_KEY = "catalog.scm.provider_id";
+
     private final ScmProviderConfigRepository repository;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ProjectRepository projectRepository;
-    private final SystemSettingStore systemSettingStore;
+    private final SettingsRepository settings;
+    private final SettingsWriteOperations writes;
     private final CatalogDestinationChangeGuard catalogDestinationGuard;
 
     public ScmProviderConfigService(
             ScmProviderConfigRepository repository,
             ScmProviderRegistry scmProviderRegistry,
             ProjectRepository projectRepository,
-            SystemSettingStore systemSettingStore,
+            SettingsRepository settings,
+            SettingsWriteOperations writes,
             CatalogDestinationChangeGuard catalogDestinationGuard
     ) {
         this.repository = repository;
         this.scmProviderRegistry = scmProviderRegistry;
         this.projectRepository = projectRepository;
-        this.systemSettingStore = systemSettingStore;
+        this.settings = settings;
+        this.writes = writes;
         this.catalogDestinationGuard = catalogDestinationGuard;
     }
 
@@ -92,7 +98,7 @@ public class ScmProviderConfigService {
             String username,
             String apiToken
     ) {
-        systemSettingStore.lockExecutionRevision();
+        writes.lockExecutionRevision();
         ScmProviderConfig entity = getStored(id);
         String normalizedName = requireName(name);
         assertNameAvailable(normalizedName, entity.getId());
@@ -114,14 +120,14 @@ public class ScmProviderConfigService {
 
     @Transactional
     public void delete(UUID id, String actorId) {
-        var revision = systemSettingStore.lockExecutionRevision();
+        var revision = writes.lockExecutionRevision();
         ScmProviderConfig entity = getStored(id);
         boolean selected = isSelectedForCatalog(id);
         catalogDestinationGuard.requireProviderChangeAllowed(id, selected);
         projectRepository.clearScmProviderId(entity.getId());
         if (selected) {
-            systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, "", actorId);
-            systemSettingStore.advanceExecutionRevision(revision, actorId);
+            writes.upsert(CATALOG_SCM_PROVIDER_ID_KEY, "", actorId);
+            writes.advanceExecutionRevision(revision, actorId);
         }
         repository.delete(entity);
     }
@@ -148,7 +154,7 @@ public class ScmProviderConfigService {
     }
 
     private boolean isSelectedForCatalog(UUID providerId) {
-        return systemSettingStore.findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
+        return settings.findById(CATALOG_SCM_PROVIDER_ID_KEY)
                 .map(setting -> TextUtil.trimToNull(setting.getSettingValue()))
                 .filter(value -> providerId.toString().equalsIgnoreCase(value))
                 .isPresent();

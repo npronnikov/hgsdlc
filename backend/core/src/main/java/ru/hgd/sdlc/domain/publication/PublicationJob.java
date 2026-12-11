@@ -15,6 +15,11 @@ import java.util.UUID;
 @Table(name = "publication_jobs")
 public class PublicationJob {
     public static final String CATALOG_PR_TARGET_PREFIX = "catalog-pr-target-v1:";
+
+    public static String catalogMirrorBinding(String repoKey) {
+        return "mirror-key:" + repoKey;
+    }
+
     public static final String PR_CLOSED_STEP = "pr_closed";
     public static final String PR_CLOSED_ERROR = "PR closed without merge";
 

@@ -10,13 +10,11 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
-import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -34,7 +32,6 @@ public class SettingsController {
     private final CatalogRepairUseCase catalogRepairUseCase;
     private final SettingsRestMapper mapper;
     private final AuthorizationService authorizationService;
-    private final ScmProviderConfigService scmProviderConfigService;
 
     @GetMapping("/runtime")
     public RuntimeSettingsResponse getRuntimeSettings(@AuthenticationPrincipal User user) {
@@ -109,63 +106,6 @@ public class SettingsController {
         return ResponseEntity.status(HttpStatus.OK).body(mapper.toRepairResponse(catalogRepairUseCase.repairCatalog(
                 mapper.toRepairCatalogCommand(user == null ? "system" : user.getUsername(), request)
         )));
-    }
-
-    @GetMapping("/scm-providers")
-    public List<ScmProviderConfigResponse> listScmProviders(@AuthenticationPrincipal User user) {
-        authorizationService.requireSettingsView(user);
-        return scmProviderConfigService.list().stream()
-                .map(ScmProviderConfigResponse::from)
-                .toList();
-    }
-
-    @PostMapping("/scm-providers")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ScmProviderConfigResponse createScmProvider(
-            @RequestBody ScmProviderConfigRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireSettingsEdit(user);
-        if (request == null) {
-            throw new ValidationException("Request body is required");
-        }
-        return ScmProviderConfigResponse.from(scmProviderConfigService.create(
-                request.name(),
-                request.scmProvider(),
-                request.apiBaseUrl(),
-                request.username(),
-                request.apiToken()
-        ));
-    }
-
-    @PatchMapping("/scm-providers/{id}")
-    public ScmProviderConfigResponse updateScmProvider(
-            @PathVariable UUID id,
-            @RequestBody ScmProviderConfigRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireSettingsEdit(user);
-        if (request == null) {
-            throw new ValidationException("Request body is required");
-        }
-        return ScmProviderConfigResponse.from(scmProviderConfigService.update(
-                id,
-                request.name(),
-                request.scmProvider(),
-                request.apiBaseUrl(),
-                request.username(),
-                request.apiToken()
-        ));
-    }
-
-    @DeleteMapping("/scm-providers/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteScmProvider(
-            @PathVariable UUID id,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireSettingsEdit(user);
-        scmProviderConfigService.delete(id, user == null ? "system" : user.getUsername());
     }
 
     // ---- Request / Response types ----
@@ -307,40 +247,4 @@ public class SettingsController {
             @JsonProperty("path") String path,
             @JsonProperty("message") String message
     ) {}
-
-    public record ScmProviderConfigRequest(
-            @JsonProperty("name") String name,
-            @JsonProperty("scm_provider") String scmProvider,
-            @JsonProperty("api_base_url") String apiBaseUrl,
-            @JsonProperty("username") String username,
-            @JsonProperty("api_token") String apiToken
-    ) {}
-
-    public record ScmProviderConfigResponse(
-            @JsonProperty("id") UUID id,
-            @JsonProperty("name") String name,
-            @JsonProperty("scm_provider") String scmProvider,
-            @JsonProperty("api_base_url") String apiBaseUrl,
-            @JsonProperty("username") String username,
-            @JsonProperty("token_masked") boolean tokenMasked,
-            @JsonProperty("enabled") boolean enabled,
-            @JsonProperty("created_at") Instant createdAt,
-            @JsonProperty("updated_at") Instant updatedAt,
-            @JsonProperty("resource_version") long resourceVersion
-    ) {
-        static ScmProviderConfigResponse from(ScmProviderConfigResult result) {
-            return new ScmProviderConfigResponse(
-                    result.id(),
-                    result.name(),
-                    result.scmProvider(),
-                    result.apiBaseUrl(),
-                    result.username(),
-                    result.tokenMasked(),
-                    result.enabled(),
-                    result.createdAt(),
-                    result.updatedAt(),
-                    result.resourceVersion()
-            );
-        }
-    }
 }

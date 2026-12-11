@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.adapters.persistence.execution.CatalogMirrorCleanupStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
@@ -21,6 +22,7 @@ import ru.hgd.sdlc.adapters.rest.settings.ApiKeySettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
 import ru.hgd.sdlc.adapters.rest.settings.McpSettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.ProjectMcpSettingsController;
+import ru.hgd.sdlc.adapters.rest.settings.ScmProviderSettingsController;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.adapters.rest.team.AdminTeamController;
 import ru.hgd.sdlc.adapters.rest.team.TeamController;
@@ -48,7 +50,10 @@ import ru.hgd.sdlc.application.project.ProjectScmProviderValidator;
 import ru.hgd.sdlc.application.project.ProjectService;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.CatalogDestinationChangeGuard;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
+import ru.hgd.sdlc.application.settings.SettingsWriteOperations;
 import ru.hgd.sdlc.application.settings.mcp.McpSecretNameExtractor;
 import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsNormalizer;
@@ -98,7 +103,8 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiKeySettingsController.class, McpSettingsController.class, ProjectMcpSettingsController.class,
         McpRendererConfiguration.class, McpSettingsService.class, McpSettingsNormalizer.class,
         McpSettingsValidator.class, McpSecretNameExtractor.class, McpServerPreviewService.class,
-        McpServerSecretRepositoryImpl.class,
+        McpServerSecretRepositoryImpl.class, ScmProviderSettingsController.class, ScmProviderConfigService.class,
+        CatalogDestinationChangeGuard.class, CatalogMirrorCleanupStoreImpl.class, SettingsWriteOperations.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

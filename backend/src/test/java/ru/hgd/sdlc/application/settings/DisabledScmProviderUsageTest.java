@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.BitbucketScmApiClient;
 import ru.hgd.sdlc.application.publication.ScmApiClientRouter;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
@@ -29,10 +30,11 @@ class DisabledScmProviderUsageTest {
     private final ScmProviderConfigRepository repository = mock(ScmProviderConfigRepository.class);
     private final ProjectRepository projects = mock(ProjectRepository.class);
     private final SystemSettingStore settings = mock(SystemSettingStore.class);
+    private final SettingsRepository scmSettings = mock(SettingsRepository.class);
     private final ScmApiClientRouter registry = new ScmApiClientRouter(List.of(
             new BitbucketScmApiClient(ScmProviderTestProperties.create())));
     private final CatalogDestinationChangeGuard catalogGuard = mock(CatalogDestinationChangeGuard.class);
-    private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry, projects, settings, catalogGuard);
+    private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry, projects, scmSettings, mock(SettingsWriteOperations.class), catalogGuard);
 
     @Test
     void savedDisabledConnectionCannotBeResolvedForUse() {

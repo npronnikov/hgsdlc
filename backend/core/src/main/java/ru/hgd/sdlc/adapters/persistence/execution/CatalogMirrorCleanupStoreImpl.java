@@ -8,7 +8,7 @@ import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl.RegistryLock;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 
 import java.util.HashMap;
@@ -21,7 +21,7 @@ import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_ERROR;
 import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_STEP;
 
 @Repository
-class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore {
+public class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore {
     private static final String OWNER = """
             SELECT worker_id, incarnation_id, workspace_root, state FROM run_workers WHERE catalog_owner
             """;
@@ -29,7 +29,7 @@ class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore {
     private final NamedParameterJdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;
 
-    CatalogMirrorCleanupStoreImpl(NamedParameterJdbcTemplate jdbc) {
+    public CatalogMirrorCleanupStoreImpl(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
         dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
     }
@@ -53,7 +53,7 @@ class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore {
                     OR split_part(j.log_excerpt, chr(10), 2) = :binding)
                 """;
         var args = repoKey == null ? Map.<String, String>of()
-                : Map.of("binding", CatalogMirrorAccess.publicationMirrorBinding(repoKey));
+                : Map.of("binding", PublicationJob.catalogMirrorBinding(repoKey));
         return hasUnresolvedPublication(binding, args, false);
     }
 

@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
@@ -54,7 +55,7 @@ public class CatalogMirrorAccess {
     }
 
     public static String publicationMirrorBinding(String repoKey) {
-        return "mirror-key:" + repoKey;
+        return PublicationJob.catalogMirrorBinding(repoKey);
     }
 
     public static Path resolvePath(String workspaceRoot, String repoUrl) {

@@ -65,7 +65,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CATALOG_GIT_SSH_PASSPHRASE = "catalog.git.ssh_passphrase";
     public static final String CATALOG_GIT_CERTIFICATE = "catalog.git.certificate";
     public static final String CATALOG_GIT_CERTIFICATE_KEY = "catalog.git.certificate_key";
-    public static final String CATALOG_SCM_PROVIDER_ID_KEY = "catalog.scm.provider_id";
+    public static final String CATALOG_SCM_PROVIDER_ID_KEY = ScmProviderConfigService.CATALOG_SCM_PROVIDER_ID_KEY;
     public static final String GIT_LOCAL_IDENTITY_NAME_KEY = RunGitIdentitySettings.USERNAME_KEY;
     public static final String GIT_LOCAL_IDENTITY_EMAIL_KEY = RunGitIdentitySettings.EMAIL_KEY;
 

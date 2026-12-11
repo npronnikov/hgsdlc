@@ -1,16 +1,12 @@
 package ru.hgd.sdlc.application.settings;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
@@ -37,18 +33,17 @@ public class SystemSettingStore implements ServerMetricSettings {
     private final AgentTemplateLoader agentTemplateLoader;
     private final AgentWorkspaceSettings agentWorkspaceSettings;
     private final WorkspaceRetentionSettings workspaceRetention;
+    private final SettingsWriteOperations writes;
 
     public SystemSettingStore(SettingsRepository repository, SettingsNormalizer normalizer,
-            AgentTemplateLoader agentTemplateLoader, AgentWorkspaceSettings agentWorkspaceSettings) {
+            AgentTemplateLoader agentTemplateLoader, AgentWorkspaceSettings agentWorkspaceSettings, SettingsWriteOperations writes) {
         this.repository = repository;
         this.normalizer = normalizer;
         this.agentTemplateLoader = agentTemplateLoader;
         this.agentWorkspaceSettings = agentWorkspaceSettings;
+        this.writes = writes;
         this.workspaceRetention = new WorkspaceRetentionSettings(repository, normalizer);
     }
-
-    @Autowired
-    private ApplicationEventPublisher eventPublisher;
 
     public Optional<SystemSetting> findSetting(String key) {
         return repository.findById(key);
@@ -465,41 +460,15 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public SystemSetting upsert(String key, String value, String actorId) {
-        String normalizedValue = value == null ? "" : value;
-        SystemSetting setting = repository.findById(key).orElse(null);
-        // частичный PUT с null=keep резолвит и перезаписывает все ключи разом —
-        // не трогаем updated_at/by настроек, чьё значение не изменилось
-        if (setting != null && normalizedValue.equals(setting.getSettingValue())) {
-            return setting;
-        }
-        if (setting == null) {
-            setting = SystemSetting.builder().settingKey(key).build();
-        }
-        setting.setSettingValue(normalizedValue);
-        setting.setUpdatedAt(Instant.now());
-        setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
-        return repository.save(setting);
+        return writes.upsert(key, value, actorId);
     }
 
-    /** Serializes settings writes with catalog publication admission until their transaction commits. */
     public SystemSetting lockExecutionRevision() {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            return null;
-        }
-        return repository.lockById(SETTINGS_REVISION_KEY)
-                .orElseThrow(() -> new IllegalStateException("Execution settings revision is unavailable"));
+        return writes.lockExecutionRevision();
     }
 
     void advanceExecutionRevision(SystemSetting revision, String actorId) {
-        if (revision == null) {
-            return;
-        }
-        long next = Math.incrementExact(ExecutionSettingsRevisions.parse(revision));
-        revision.setSettingValue(Long.toString(next));
-        revision.setUpdatedAt(Instant.now());
-        revision.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
-        repository.save(revision);
-        eventPublisher.publishEvent(new ExecutionSettingsChangedEvent());
+        writes.advanceExecutionRevision(revision, actorId);
     }
 
     public Map<String, SystemSetting> loadAll() {

@@ -136,6 +136,7 @@ class ApiModuleContextTest {
             UUID projectId = createLaunchInputs(context);
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
             assertMcpSettings(http, mapper, base, headers, projectId);
+            assertScmProviderSettings(http, mapper, base, headers);
             var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
             var project = mapper.readTree(projects.getBody()).at("/data/0");
@@ -519,6 +520,27 @@ class ApiModuleContextTest {
                 """, admin), String.class);
         assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(preview.getBody()).contains("role-fixture-mcp").contains("echo");
+    }
+
+    private static void assertScmProviderSettings(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin) throws Exception {
+        String providers = base + "/api/settings/scm-providers";
+        var created = http.postForEntity(providers, new HttpEntity<>("""
+                {"name":"Role HTTP provider","scm_provider":"github","api_base_url":"https://api.github.com",
+                 "username":"test-account","api_token":"role-http-test-token"}
+                """, admin), String.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var provider = mapper.readTree(created.getBody()).path("data");
+        assertThat(provider.path("name").asText()).isEqualTo("Role HTTP provider");
+        assertThat(provider.path("token_masked").asBoolean()).isTrue();
+        assertThat(created.getBody()).doesNotContain("role-http-test-token");
+        String providerId = provider.path("id").asText();
+
+        var list = http.exchange(providers, HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(list.getBody()).contains(providerId).doesNotContain("role-http-test-token");
+        assertThat(http.exchange(providers + "/" + providerId, HttpMethod.DELETE, new HttpEntity<>(admin),
+                String.class).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
     }
 
     private static UUID createLaunchInputs(ApplicationContext context) {
