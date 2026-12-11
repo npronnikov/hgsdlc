@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
@@ -20,7 +21,7 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase {
+public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider {
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
@@ -147,6 +148,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return runtimeSettingsAssembler.getRuntimeSettings();
     }
 
+    @Override
     public String getWorkspaceRoot() {
         return systemSettingStore.getWorkspaceRoot();
     }

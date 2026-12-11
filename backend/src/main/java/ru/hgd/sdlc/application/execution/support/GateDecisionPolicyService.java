@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.support;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -46,11 +45,7 @@ public class GateDecisionPolicyService {
     }
 
     public FlowModel parseFlowSnapshot(RunEntity run) {
-        try {
-            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Invalid run flow_snapshot_json");
-        }
+        return RunFlowSnapshot.parse(objectMapper, run);
     }
 
     public NodeModel requireNode(FlowModel flowModel, String nodeId) {

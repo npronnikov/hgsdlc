@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -15,11 +16,10 @@ import java.util.Set;
  * {@code produced_artifacts}. Used to highlight (badge) produced files in the code tree and gate
  * changes list (see {@code docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md}).
  *
- * <p>Flow-from-run resolution: reuses {@link GateDecisionPolicyService#parseFlowSnapshot(RunEntity)},
- * the same mechanism already used by {@code GateTransitionService}, {@code HumanTakeoverService} and
- * {@code GateDecisionService} to deserialize {@code run.getFlowSnapshotJson()} into a {@link FlowModel}.
+ * <p>Flow-from-run resolution: uses {@link RunFlowSnapshot} to deserialize
+ * {@code run.getFlowSnapshotJson()} into a {@link FlowModel}.
  *
- * <p>Scope-to-path mapping for each declared {@link PathRequirement} (see {@link ArtifactPathResolver},
+ * <p>Scope-to-path mapping for each declared {@link PathRequirement} (see {@code ArtifactPathResolver},
  * {@link RunWorkspacePaths}):
  * <ul>
  *   <li>{@code scope=project} — the declared {@code path} is already workspace-root-relative
@@ -37,15 +37,15 @@ import java.util.Set;
 @Component
 public class ProducedArtifactPaths {
 
-    private final GateDecisionPolicyService gateDecisionPolicyService;
+    private final ObjectMapper objectMapper;
 
-    public ProducedArtifactPaths(GateDecisionPolicyService gateDecisionPolicyService) {
-        this.gateDecisionPolicyService = gateDecisionPolicyService;
+    public ProducedArtifactPaths(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
     }
 
     public Set<String> declaredForRun(RunEntity run) {
         Set<String> result = new LinkedHashSet<>();
-        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
+        FlowModel flowModel = RunFlowSnapshot.parse(objectMapper, run);
         List<NodeModel> nodes = flowModel.getNodes();
         if (nodes == null) {
             return result;

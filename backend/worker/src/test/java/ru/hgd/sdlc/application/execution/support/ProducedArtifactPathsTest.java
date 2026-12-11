@@ -7,27 +7,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 class ProducedArtifactPathsTest {
 
-    private GateDecisionPolicyService gateDecisionPolicyService;
-    private ProducedArtifactPaths producedArtifactPaths;
-
-    @BeforeEach
-    void setUp() {
-        ExecutionNodeExecutionRepository nodeExecutionRepository =
-                Mockito.mock(ExecutionNodeExecutionRepository.class);
-        gateDecisionPolicyService = new GateDecisionPolicyService(new ObjectMapper(), nodeExecutionRepository);
-        producedArtifactPaths = new ProducedArtifactPaths(gateDecisionPolicyService);
-    }
+    private final ProducedArtifactPaths producedArtifactPaths = new ProducedArtifactPaths(new ObjectMapper());
 
     @Test
     void declaredForRun_unionsProducedPathsAcrossNodes() {

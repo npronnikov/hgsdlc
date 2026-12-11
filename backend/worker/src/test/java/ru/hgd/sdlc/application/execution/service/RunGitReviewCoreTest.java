@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -31,15 +31,14 @@ class RunGitReviewCoreTest {
             ProcessExecutionPort processExecutionPort,
             ProducedArtifactPaths producedArtifactPaths
     ) {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        WorkspaceRootProvider workspaceRootProvider = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         ObjectMapper objectMapper = new ObjectMapper();
         return new RunGitReviewCore(
                 gitProperties(30),
-                new RunWorkspacePaths(settingsService, workspaceFs),
+                new RunWorkspacePaths(workspaceRootProvider, workspaceFs),
                 processExecutionPort,
                 workspacePort,
                 objectMapper,

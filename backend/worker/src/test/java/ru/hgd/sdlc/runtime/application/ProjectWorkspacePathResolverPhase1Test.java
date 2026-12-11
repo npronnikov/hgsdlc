@@ -11,7 +11,6 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.nio.file.Path;
@@ -60,9 +59,8 @@ class ProjectWorkspacePathResolverPhase1Test {
     }
 
     private TestFixture fixture(List<String> aliases) {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(new DefaultWorkspaceAdapter());
-        RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         Path runRoot = tempDir.resolve("run");
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())

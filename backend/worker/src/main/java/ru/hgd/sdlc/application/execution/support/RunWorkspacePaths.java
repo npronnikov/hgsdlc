@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -15,11 +15,11 @@ public class RunWorkspacePaths {
 
     public static final String PRIMARY_REPOSITORY_SLUG = "main";
 
-    private final SettingsService settingsService;
+    private final WorkspaceRootProvider workspaceRootProvider;
     private final WorkspaceFs workspaceFs;
 
-    public RunWorkspacePaths(SettingsService settingsService, WorkspaceFs workspaceFs) {
-        this.settingsService = settingsService;
+    public RunWorkspacePaths(WorkspaceRootProvider workspaceRootProvider, WorkspaceFs workspaceFs) {
+        this.workspaceRootProvider = workspaceRootProvider;
         this.workspaceFs = workspaceFs;
     }
 
@@ -36,7 +36,7 @@ public class RunWorkspacePaths {
         if (storedRoot != null) {
             return Path.of(storedRoot).toAbsolutePath().normalize();
         }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
+        return resolveRunWorkspaceRoot(workspaceRootProvider.getWorkspaceRoot(), runId);
     }
 
     public Path resolveProjectScopeRoot(Path runWorkspaceRoot) {

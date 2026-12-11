@@ -2,6 +2,7 @@ package ru.hgd.sdlc;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -12,6 +13,8 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 
@@ -24,6 +27,13 @@ class ArchitectureTest {
 
     /** Max tolerated constructor parameter count in the assistant module (god-class prevention, #12). */
     private static final int GOD_CLASS_CTOR_CEILING = 12;
+
+    @Test
+    void architectureScanIncludesAllBackendModules() {
+        assertTrue(CLASSES.contain(RunEntity.class));
+        assertTrue(CLASSES.contain(WorkerWakeHttpClient.class));
+        assertTrue(CLASSES.contain(RunCodeViewService.class));
+    }
 
     @Test
     void domainMustNotDependOnSpringJacksonOrOuterLayers() {

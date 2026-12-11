@@ -3,11 +3,9 @@ package ru.hgd.sdlc.runtime.application;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.nio.file.Files;
@@ -45,9 +43,14 @@ class RunWorkspacePathsContainerTest {
                 paths.resolveProjectRoot(newRun));
     }
 
+    @Test
+    void missingStoredRootUsesConfiguredWorkspaceParent() {
+        RunEntity run = runEntityWithWorkspaceRoot(" ");
+        Assertions.assertEquals(tempDir.resolve(run.getId().toString()), paths().resolveRunWorkspaceRoot(run));
+    }
+
     private RunWorkspacePaths paths() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        return new RunWorkspacePaths(settingsService, new WorkspaceFs(new DefaultWorkspaceAdapter()));
+        return new RunWorkspacePaths(tempDir::toString, new WorkspaceFs(new DefaultWorkspaceAdapter()));
     }
 
     private RunEntity runEntityWithWorkspaceRoot(String workspaceRoot) {

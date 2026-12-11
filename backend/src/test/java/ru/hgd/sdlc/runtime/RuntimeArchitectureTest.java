@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -10,6 +11,9 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 
 class RuntimeArchitectureTest {
     private static final JavaClasses RUNTIME_CLASSES = new ClassFileImporter()
@@ -21,9 +25,18 @@ class RuntimeArchitectureTest {
     // their relationship and is not tripped by unrelated pre-existing cycles
     // between other application modules.
     private static final JavaClasses ASSISTANT_EXECUTION = new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages(
                     "ru.hgd.sdlc.application.assistant",
                     "ru.hgd.sdlc.application.execution");
+
+    @Test
+    void architectureScanIncludesAllBackendModules() {
+        assertTrue(RUNTIME_CLASSES.contain(RunEntity.class));
+        assertTrue(RUNTIME_CLASSES.contain(WorkerWakeHttpClient.class));
+        assertTrue(RUNTIME_CLASSES.contain(RunCodeViewService.class));
+        assertTrue(ASSISTANT_EXECUTION.contain(RunCodeViewService.class));
+    }
 
     @Test
     void apiDependsOnlyOnRuntimeCommandAndQueryServices() {

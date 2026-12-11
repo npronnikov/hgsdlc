@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,6 +67,7 @@ class WorkerRoleContextTest {
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(ExternalGateDispatchWorker.class)).isEmpty();
         assertThat(context.getBeansOfType(ProcessExecutionPort.class)).hasSize(1);
+        assertThat(context.getBeansOfType(LocalRunCodeReader.class)).hasSize(1);
         assertThat(context.getBeansOfType(SeedUserInitializer.class)).isEmpty();
         assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();
         assertThat(context.getBeansOfType(CatalogSettingsSeedInitializer.class)).isEmpty();

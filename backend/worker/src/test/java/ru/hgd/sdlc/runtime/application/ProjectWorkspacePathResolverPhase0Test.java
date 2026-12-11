@@ -3,14 +3,12 @@ package ru.hgd.sdlc.runtime.application;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.nio.file.Path;
@@ -92,9 +90,8 @@ class ProjectWorkspacePathResolverPhase0Test {
     }
 
     private TestFixture fixture() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(new DefaultWorkspaceAdapter());
-        RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .workspaceRoot(tempDir.resolve("run").toString())
