@@ -258,6 +258,10 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
                 record.type(UserActivityType.ADMIN_SETTINGS_CHANGED)
                         .action("settings." + UserActivityRoutes.action(method, pattern.substring(SETTINGS_PREFIX.length())))
                         .details(merged(request, details));
+                // сохранение, ничего не менявшее, — не изменение; неуспешный ответ записывается и без разницы
+                if (status < 400 && failure == null && !tracked && record.build().getDetails().isEmpty()) {
+                    return;
+                }
                 if (tracked) {
                     record.entityType(entityType).entityId(entityId);
                 }
