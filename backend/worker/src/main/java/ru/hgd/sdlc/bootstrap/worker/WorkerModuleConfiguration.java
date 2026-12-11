@@ -18,12 +18,20 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpSessionResumeProperties;
+import ru.hgd.sdlc.adapters.plugin.agent.usage.ClaudeTokenUsageParser;
+import ru.hgd.sdlc.adapters.plugin.agent.usage.CodexTokenUsageParser;
+import ru.hgd.sdlc.adapters.plugin.agent.usage.FallbackTokenUsageParser;
+import ru.hgd.sdlc.adapters.plugin.agent.usage.GigacodeTokenUsageParser;
+import ru.hgd.sdlc.adapters.plugin.agent.usage.QwenTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
+import ru.hgd.sdlc.application.execution.TokenUsageTxService;
+import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
@@ -49,6 +57,7 @@ import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
+import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
@@ -94,6 +103,7 @@ import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -107,6 +117,7 @@ import java.util.stream.Collectors;
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
         WorkerHttpConfiguration.class,
+        WorkerNodeExecutionConfiguration.class,
         ProcessExecutionConfiguration.class,
         AcpProcessLauncher.class,
         AcpProcessManager.class,
@@ -118,6 +129,15 @@ import java.util.stream.Collectors;
         OwnedAcpAttemptStart.class,
         OwnedAcpClarification.class,
         AiClarificationGateService.class,
+        ClaudeTokenUsageParser.class,
+        CodexTokenUsageParser.class,
+        FallbackTokenUsageParser.class,
+        GigacodeTokenUsageParser.class,
+        QwenTokenUsageParser.class,
+        TokenUsageCaptureService.class,
+        TokenUsageTxService.class,
+        AiRetryContinuationProperties.class,
+        AiClarificationPaths.class,
         ExternalGateDispatchRecovery.class,
         ExternalGateDispatchRecoveryRepositoryImpl.class,
         ExternalGateCallbackConfiguration.class,
