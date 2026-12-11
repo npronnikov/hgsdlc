@@ -211,7 +211,7 @@ public class ExternalGateDispatchWorker {
                 txService.triggerAccepted(execution.getId(), outcome.queueUrl(), nextPollAt);
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
                         "ACCEPTED", null, durationMs);
-                recordCall(execution, true, "http_" + response.statusCode(), null);
+                recordCall(execution, run, true, "http_" + response.statusCode(), null);
             } else {
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
                         "ERROR", outcome.errorCode(), durationMs);
@@ -222,7 +222,7 @@ public class ExternalGateDispatchWorker {
                 } else {
                     resolutionService.technicalFailure(execution.getId(),
                             outcome.errorCode(), outcome.errorMessage());
-                    recordCall(execution, false, "http_" + response.statusCode(), outcome.errorMessage());
+                    recordCall(execution, run, false, "http_" + response.statusCode(), outcome.errorMessage());
                 }
             }
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
@@ -232,7 +232,7 @@ public class ExternalGateDispatchWorker {
                 txService.markDeliveryUnknown(execution.getId(), ex.getMessage());
                 ExternalGateExchangeJournalHelper.appendTriggerError(txService, execution, journalRequest,
                         ex.getMessage());
-                recordCall(execution, false, "delivery_unknown", ex.getMessage());
+                recordCall(execution, run, false, "delivery_unknown", ex.getMessage());
             } else {
                 try {
                     txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
@@ -245,6 +245,7 @@ public class ExternalGateDispatchWorker {
                     log.warn("external_gate_trigger_journal_failed executionId={}", execution.getId(),
                             journalFailure);
                 }
+                recordCall(execution, run, false, "transport_error", ex.getMessage());
                 txService.scheduleDispatchRetry(execution.getId(),
                         Instant.now().plus(properties.getDispatchRetryDelay()));
             }
@@ -252,15 +253,17 @@ public class ExternalGateDispatchWorker {
             // После начала POST любой неожиданный сбой оставляет доставку неизвестной.
             txService.markDeliveryUnknown(execution.getId(), ex.getMessage() == null
                     ? ex.getClass().getSimpleName() : ex.getMessage());
+            recordCall(execution, run, false, "delivery_unknown", ex.getMessage());
             throw ex;
         }
     }
 
     /** Отправка задания во внешний шлюз — событие журнала; имя адаптера без адреса и заголовков. */
-    private void recordCall(ExternalGateExecutionEntity execution, boolean success, String status, String message) {
+    private void recordCall(ExternalGateExecutionEntity execution, RunEntity run,
+                            boolean success, String status, String message) {
         if (integrationCalls != null) {
-            integrationCalls.call("external_gate", execution.getAdapterId(), execution.getRunId(), null,
-                    success, status, message);
+            integrationCalls.call("external_gate", execution.getAdapterId(), execution.getRunId(),
+                    run == null ? null : run.getProjectId(), success, status, message);
         }
     }
 

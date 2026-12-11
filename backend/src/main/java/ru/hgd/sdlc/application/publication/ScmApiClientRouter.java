@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -107,10 +108,23 @@ public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
             recordCall(scmProvider, true, "ok", null);
             return result;
         } catch (RuntimeException ex) {
-            recordCall(scmProvider, false, ex instanceof ValidationException ? "rejected" : "transport_error",
-                    ex.getMessage());
+            recordCall(scmProvider, false, statusOf(ex), ex.getMessage());
             throw ex;
         }
+    }
+
+    private static final Pattern HTTP_STATUS = Pattern.compile("HTTP (\\d{3})");
+
+    /**
+     * Клиенты заворачивают и отказ хранилища, и сбой транспорта в ValidationException; код состояния
+     * ответа остаётся только в тексте {@code HTTP 502}. Иначе — отклонение на нашей стороне.
+     */
+    private static String statusOf(RuntimeException ex) {
+        if (!(ex instanceof ValidationException)) {
+            return "transport_error";
+        }
+        Matcher http = HTTP_STATUS.matcher(String.valueOf(ex.getMessage()));
+        return http.find() ? "http_" + http.group(1) : "rejected";
     }
 
     /** Создание merge request в хранилище исходников — событие журнала без адреса и токена. */

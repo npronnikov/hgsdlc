@@ -15,6 +15,9 @@ import ru.hgd.sdlc.application.publication.port.out.ScmProviderOption;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.testsupport.ScmProviderTestProperties;
 
+import static org.mockito.ArgumentMatchers.any;
+
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -148,6 +151,48 @@ class ScmApiClientRoutingTest {
         @Bean
         ScmApiClientRouter scmApiClientRouter(java.util.List<ScmApiClient> clients) {
             return new ScmApiClientRouter(clients);
+        }
+    }
+
+    @Test
+    void pullRequestCallIsJournaledWithTheStatusCodeOfTheRepositoryAnswer() {
+        ScmApiClient client = org.mockito.Mockito.mock(ScmApiClient.class);
+        org.mockito.Mockito.when(client.provider()).thenReturn("github");
+        ScmApiClientRouter router = new ScmApiClientRouter(List.of(client));
+        ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder integrationCalls =
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(router, "integrationCalls", integrationCalls);
+        org.mockito.Mockito.doThrow(new ru.hgd.sdlc.domain.shared.ValidationException(
+                        "PR creation failed: HTTP 502 upstream unavailable"))
+                .when(client).createOrFindPullRequest(any(), any(), any(), any(), any(), any(), any(), any(), any());
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class, () -> router
+                .createOrFindPullRequest("https://github.com/team/catalog.git", "main", "github", null, null,
+                        "bot", "feature/x", "t", "b"));
+
+        org.mockito.Mockito.verify(integrationCalls).call("scm", "github", null, null, false, "http_502",
+                "PR creation failed: HTTP 502 upstream unavailable");
+    }
+
+    @Test
+    void pullRequestCallRejectedBeforeItIsSentStaysARejection() {
+        ScmApiClientRouter router = new ScmApiClientRouter(List.of(
+                contextBean()));
+        ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder integrationCalls =
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(router, "integrationCalls", integrationCalls);
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class, () -> router
+                .createOrFindPullRequest("https://github.com/team/catalog.git", "main", "github", null, "",
+                        "bot", "feature/x", "t", "b"));
+
+        org.mockito.Mockito.verify(integrationCalls).call("scm", "github", null, null, false, "rejected",
+                "scm_api_token is required for PR mode");
+    }
+
+    private static GithubScmApiClient contextBean() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(TestConfig.class)) {
+            return context.getBean(GithubScmApiClient.class);
         }
     }
 }
