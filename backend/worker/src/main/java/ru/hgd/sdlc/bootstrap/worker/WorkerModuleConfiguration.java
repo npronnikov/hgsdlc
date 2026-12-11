@@ -45,6 +45,7 @@ import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunTerminalService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
+import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
@@ -110,6 +111,7 @@ import java.util.stream.Collectors;
         AcpProcessManager.class,
         AcpRuntimeStatusService.class,
         AcpRuntimeAdapter.class,
+        RuntimeExecutorSizing.class,
         AcpSessionResumeProperties.class,
         OwnedAcpProcessState.class,
         OwnedAcpAttemptStart.class,

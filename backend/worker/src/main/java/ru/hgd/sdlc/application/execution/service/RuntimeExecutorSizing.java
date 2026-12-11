@@ -6,22 +6,22 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 
 @Component
 public class RuntimeExecutorSizing {
     private final ThreadPoolTaskExecutor executor;
-    private final SettingsService settings;
+    private final AcpProcessSettings settings;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RuntimeExecutorSizing(
             @org.springframework.beans.factory.annotation.Qualifier("applicationTaskExecutor")
             org.springframework.beans.factory.ObjectProvider<ThreadPoolTaskExecutor> executor,
-            SettingsService settings) {
+            AcpProcessSettings settings) {
         this(executor.getIfAvailable(), settings);
     }
 
-    public RuntimeExecutorSizing(ThreadPoolTaskExecutor executor, SettingsService settings) {
+    public RuntimeExecutorSizing(ThreadPoolTaskExecutor executor, AcpProcessSettings settings) {
         this.executor = executor;
         this.settings = settings;
     }
