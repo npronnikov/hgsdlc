@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
+import ru.hgd.sdlc.application.settings.port.out.GateConversationTimeoutSettings;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
@@ -21,7 +22,8 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider {
+public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
+        GateConversationTimeoutSettings {
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
@@ -201,6 +203,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getAgentLoginShellEnabledSetting();
     }
 
+    @Override
     public int getAiTimeoutSeconds() {
         return systemSettingStore.getAiTimeoutSeconds();
     }
@@ -250,6 +253,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getAssistantMaxSessionsSetting();
     }
 
+    @Override
     public int getAssistantTurnTimeoutSeconds() {
         return systemSettingStore.getAssistantTurnTimeoutSeconds();
     }

@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 
-public interface ExecutionGateReviewUseCase {
+public interface ExecutionGateReviewUseCase extends GateAssistantMutationAccess {
     GateReviewReadResult getReview(UUID gateId, User actor);
     GateReviewStateViewResult startReview(UUID gateId, StartGateReviewCommand command, User actor);
     GateReviewStateViewResult reviewDecision(UUID gateId, SubmitGateReviewDecisionCommand command, User actor);
@@ -23,5 +23,4 @@ public interface ExecutionGateReviewUseCase {
     List<GateReviewCommentResult> listComments(UUID gateId, User actor);
     GateReviewDiscussionResult readDiscussion(UUID gateId, User actor);
     boolean requireDecisionAccess(UUID gateId, User actor);
-    void requireAssistantMutationAccess(UUID gateId, User actor);
 }

@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.execution.port.in;
 
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
@@ -16,7 +15,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-public interface ExecutionStartUseCase {
+public interface ExecutionStartUseCase extends GateConversationUseCase {
     RunEntity createRun(CreateRunCommand command, User user);
 
     ru.hgd.sdlc.application.execution.service.PreparedRunCreation prepareRun(CreateRunCommand command, User user);
@@ -53,11 +52,6 @@ public interface ExecutionStartUseCase {
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model, String sessionId);
 
-    GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor);
-
-    void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor,
-            Consumer<GateAskStreamEvent> eventConsumer);
-
     void streamGateAsk(
             UUID gateId,
             String question,
@@ -78,8 +72,6 @@ public interface ExecutionStartUseCase {
     List<GateChatMessageView> getGateChatHistory(UUID gateId);
 
     GateChatModelStateResult getGateChatModelState(UUID gateId);
-
-    GateChatModelStateResult getGateChatModelState(UUID gateId, String sessionId);
 
     GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String sessionId, String authorization);
 }

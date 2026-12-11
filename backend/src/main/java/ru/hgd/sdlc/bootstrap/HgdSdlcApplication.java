@@ -14,6 +14,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkJudgeLogController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkSourceController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
@@ -91,6 +93,8 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         ApiAssistantConfiguration.class, AssistantStreamController.class,
                         WorkerAssistantConversationClient.class, WorkerAssistantExecutionConfiguration.class,
                         WorkerAssistantConversationController.class,
+                        ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,
+                        WorkerGateConversationClient.class, WorkerGateConversationController.class,
                         BenchmarkOwnerReadQueriesConfiguration.class, ApiBenchmarkReadConfiguration.class,
                         WorkerBenchmarkReadConfiguration.class, BenchmarkJudgeLogController.class,
                         WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class
@@ -100,6 +104,7 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
         ApiRunWorkspaceConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,
+        ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,
         ApiBenchmarkReadConfiguration.class, WorkerBenchmarkReadConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {

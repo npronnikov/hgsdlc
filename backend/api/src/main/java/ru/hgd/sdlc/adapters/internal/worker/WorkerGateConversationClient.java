@@ -22,7 +22,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.port.out.GateConversationTimeoutSettings;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.BufferedReader;
@@ -58,7 +58,7 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
 
     @Autowired
     public WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper,
-            SettingsService settings, @Value(WorkerExecutionMode.V2_EXPRESSION) boolean ownedGateBinding) {
+            GateConversationTimeoutSettings settings, @Value(WorkerExecutionMode.V2_EXPRESSION) boolean ownedGateBinding) {
         this(queue, routes, mapper, sessionId -> responseHeaderTimeout(settings, ownedGateBinding, sessionId));
     }
 
@@ -70,7 +70,8 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         this.responseHeaderTimeout = responseHeaderTimeout;
     }
 
-    private static Duration responseHeaderTimeout(SettingsService settings, boolean ownedGateBinding, String sessionId) {
+    private static Duration responseHeaderTimeout(GateConversationTimeoutSettings settings, boolean ownedGateBinding,
+            String sessionId) {
         if (ownedGateBinding && TextUtil.trimToNull(sessionId) == null) {
             var turnTimeout = Duration.ofSeconds(settings.getAssistantTurnTimeoutSeconds());
             // A cold dedicated session can initialize and open a session before selecting a model and prompting.
