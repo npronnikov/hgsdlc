@@ -6,6 +6,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -95,7 +96,8 @@ class MacOsProcessGroupsTest {
         Path volume = temp.toRealPath();
         UUID instanceId = UUID.randomUUID();
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
-        String classpath = Stream.of(CrashedLauncher.class, LaunchTicket.class, com.sun.jna.Native.class,
+        String classpath = Stream.of(CrashedLauncher.class, LaunchTicket.class, ChecksumUtil.class,
+                        com.sun.jna.Native.class,
                         ObjectMapper.class, com.fasterxml.jackson.core.JsonFactory.class,
                         com.fasterxml.jackson.annotation.JsonProperty.class)
                 .map(type -> type.getProtectionDomain().getCodeSource().getLocation().getPath())

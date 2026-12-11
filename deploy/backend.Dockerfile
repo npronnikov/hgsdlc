@@ -8,6 +8,7 @@ COPY backend/api/build.gradle.kts ./api/
 COPY backend/worker/build.gradle.kts ./worker/
 COPY backend/core/src ./core/src
 COPY backend/api/src ./api/src
+COPY backend/worker/src ./worker/src
 COPY backend/src ./src
 
 ARG HGSDLC_BUILD_COMMIT

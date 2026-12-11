@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.plugin.shared;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.File;
 import java.io.IOException;
@@ -90,7 +91,8 @@ class WorkerWorkspaceLeaseTest {
     @Test
     void holdsTheNameAcrossJvmProcessesAndRecoversAfterForcedExit() throws Exception {
         Path ready = volume.resolve("child-ready");
-        String classpath = classLocation(Probe.class) + File.pathSeparator + classLocation(WorkerWorkspaceLease.class);
+        String classpath = String.join(File.pathSeparator, classLocation(Probe.class),
+                classLocation(WorkerWorkspaceLease.class), classLocation(ChecksumUtil.class));
         var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", classpath, Probe.class.getName(), volume.toString(), volumeId.toString(), ready.toString())
                 .redirectError(volume.resolve("child-error.log").toFile()).start();
