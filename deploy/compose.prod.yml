@@ -22,6 +22,8 @@ services:
   backend:
     image: ${BACKEND_IMAGE_REPO}:${BACKEND_TAG}
     restart: unless-stopped
+    # Писатель журнала дописывает накопленное до 15 секунд после SIGTERM (docs/user-guide/operations/activity-journal.md)
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +62,14 @@ services:
       AUDIT_USER_ACTIVITY_ARCHIVE_DIR: ${AUDIT_USER_ACTIVITY_ARCHIVE_DIR:-}
       AUDIT_USER_ACTIVITY_SPOOL_DIR: ${AUDIT_USER_ACTIVITY_SPOOL_DIR:-}
       AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS: ${AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS:-0}
+      # Узел, который записывает события. Пусто — имя контейнера.
+      AUDIT_USER_ACTIVITY_SOURCE_NODE: ${AUDIT_USER_ACTIVITY_SOURCE_NODE:-}
+      # Хранилище событий: jdbc (таблица в базе) или kafka (топик; брокер задаётся SPRING_KAFKA_*).
+      AUDIT_USER_ACTIVITY_SINK: ${AUDIT_USER_ACTIVITY_SINK:-jdbc}
+      AUDIT_USER_ACTIVITY_KAFKA_TOPIC: ${AUDIT_USER_ACTIVITY_KAFKA_TOPIC:-user-activity-events}
+      AUDIT_USER_ACTIVITY_KAFKA_CONSUMER_ENABLED: ${AUDIT_USER_ACTIVITY_KAFKA_CONSUMER_ENABLED:-false}
+      AUDIT_USER_ACTIVITY_KAFKA_GROUP_ID: ${AUDIT_USER_ACTIVITY_KAFKA_GROUP_ID:-user-activity-audit}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:-}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport}
       HOME: /home/app
       QWEN_BIN: ${QWEN_BIN:-qwen}
@@ -69,6 +79,12 @@ services:
     volumes:
       - ${QWEN_SETTINGS_FILE}:/home/app/.qwen/settings.json:ro
       - ${WORKSPACE_HOST_PATH:-/opt/hgsdlc/workspace}:/tmp/workspace
+      # Журнал действий: пакеты архива и локальный буфер переживают пересоздание контейнера.
+      # Каталоги внутри контейнера — /var/lib/hgsdlc/audit-archive и /var/lib/hgsdlc/audit-spool:
+      # их указывают в AUDIT_USER_ACTIVITY_ARCHIVE_DIR и AUDIT_USER_ACTIVITY_SPOOL_DIR. Именованный
+      # том буфера общий у реплик сервиса — при нескольких экземплярах подключите каждой свой путь хоста.
+      - audit_archive:/var/lib/hgsdlc/audit-archive
+      - audit_spool:/var/lib/hgsdlc/audit-spool
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health >/dev/null || exit 1"]
       interval: 15s
@@ -93,3 +109,5 @@ services:
 
 volumes:
   postgres_data:
+  audit_archive:
+  audit_spool:
