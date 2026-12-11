@@ -3,10 +3,25 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.boot.task.ThreadPoolTaskExecutorCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
+import ru.hgd.sdlc.adapters.plugin.shared.SystemClockAdapter;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+
 import java.util.concurrent.ThreadPoolExecutor;
 
 @Configuration
-public class RuntimeExecutorConfig {
+public class CoreRuntimeSupportConfiguration {
+    @Bean
+    public ClockPort clockPort() {
+        return new SystemClockAdapter();
+    }
+
+    @Bean
+    public IdentityPort identityPort() {
+        return new DefaultIdentityAdapter();
+    }
+
     /** Customize Boot's shared applicationTaskExecutor, preserving its MVC wiring and aliases. */
     @Bean
     public ThreadPoolTaskExecutorCustomizer runtimeExecutorCustomizer() {

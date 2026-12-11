@@ -9,30 +9,16 @@ import ru.hgd.sdlc.adapters.plugin.agent.OpenCodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.executor.*;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultDiskSpaceAdapter;
-import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
-import ru.hgd.sdlc.adapters.plugin.shared.SystemClockAdapter;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
-import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
 @Configuration
 public class PluginAdaptersConfig {
-    @Bean
-    public ClockPort clockPort() {
-        return new SystemClockAdapter();
-    }
-
-    @Bean
-    public IdentityPort identityPort() {
-        return new DefaultIdentityAdapter();
-    }
-
     @Bean
     public WorkspacePort workspacePort() {
         return new DefaultWorkspaceAdapter();
