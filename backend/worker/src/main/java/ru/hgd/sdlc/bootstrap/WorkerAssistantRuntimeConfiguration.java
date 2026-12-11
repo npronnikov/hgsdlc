@@ -26,6 +26,7 @@ import java.util.UUID;
 
 @Configuration(proxyBeanMethods = false)
 @Import({AssistantConversationConfiguration.class, WorkerAssistantExecutionConfiguration.class,
+        WorkerAssistantCleanupConfiguration.class,
         AssistantAcpAdapter.class, AssistantAcpSessionStore.class, WorkerAssistantSessionSettings.class,
         AssistantModelCatalog.class, AssistantPromptBuilder.class, PromptAssembler.class,
         RunContextFetcher.class, AssistantPageContextService.class, AppLogTailService.class, AppLogsProperties.class,

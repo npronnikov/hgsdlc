@@ -262,6 +262,27 @@ class WorkerWorkspaceCleanupExecutorTest {
     }
 
     @Test
+    void assistantOnlyPollKeepsTheCurrentIncarnationFence() throws Exception {
+        var id = UUID.randomUUID();
+        var path = volume.resolve("assistant").resolve(id.toString());
+        var job = new Job(worker.workerId(), Kind.ASSISTANT_CONVERSATION, id.toString(), path);
+        var target = write(path.resolve("chat.json"));
+        when(queue.pendingForKind(eq(worker.workerId()), eq(Kind.ASSISTANT_CONVERSATION), eq(null), anyInt()))
+                .thenReturn(List.of(job));
+        when(registry.lockCurrentIncarnation(worker)).thenReturn(false);
+        var assistantOnly = WorkerWorkspaceCleanupExecutor.forAssistantConversations(queue, session, registry, lease,
+                processes, volume, jdbc, transactions);
+
+        assistantOnly.poll();
+
+        verify(registry).lockCurrentIncarnation(worker);
+        verify(queue, never()).pending(anyString(), any(), anyInt());
+        verify(processes, never()).stopCleanupProcesses(any(), any());
+        verify(queue, never()).complete(any());
+        assertThat(target).hasContent("keep");
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX)
     void stopsOnlyConversationActivityEvenWhenRunHasSameUuid() throws Exception {
         var id = UUID.randomUUID();

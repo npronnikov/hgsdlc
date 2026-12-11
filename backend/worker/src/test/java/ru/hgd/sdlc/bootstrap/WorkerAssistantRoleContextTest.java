@@ -4,14 +4,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 
 import java.nio.file.Path;
@@ -52,6 +56,23 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(AssistantTurnHistory.class)).isInstanceOf(AssistantChatService.class);
             assertThat(context.getBean(AssistantAcpPort.class)).isInstanceOf(AssistantAcpAdapter.class);
             assertThat(context.getBean(WorkerAssistantConversationController.class)).isNotNull();
+            assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
+
+            var jdbc = context.getBean(JdbcTemplate.class);
+            var queue = context.getBean(WorkspaceCleanupQueue.class);
+            String owner = processes.identity().workerId();
+            UUID conversationId = UUID.randomUUID();
+            UUID runId = UUID.randomUUID();
+            for (var entry : java.util.Map.of(Kind.ASSISTANT_CONVERSATION, conversationId, Kind.RUN, runId).entrySet()) {
+                jdbc.update("""
+                        INSERT INTO workspace_cleanup_jobs (worker_id, target_kind, target_key, path)
+                        VALUES (?, ?, ?, ?)
+                        """, owner, entry.getKey().name(), entry.getValue().toString(), workspace.resolve(entry.getValue().toString()).toString());
+            }
+            var pending = queue.pendingForKind(owner, Kind.ASSISTANT_CONVERSATION, null, 32);
+            assertThat(pending).singleElement().satisfies(job -> assertThat(job.targetKey()).isEqualTo(conversationId.toString()));
+            assertThat(queue.pendingForKind(owner, Kind.ASSISTANT_CONVERSATION, pending.getFirst(), 32)).isEmpty();
+            assertThat(queue.pending(owner, null, 32)).hasSize(2);
         }
     }
 }

@@ -13,7 +13,6 @@ import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
@@ -21,9 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 
 @Component
-public class CatalogMirrorAccess {
-    // Catalog launches share one activity identity distinct from generated Run IDs.
-    static final UUID ACTIVITY_ID = UUID.nameUUIDFromBytes("hgsdlc/catalog-mirror".getBytes(StandardCharsets.UTF_8));
+public class CatalogMirrorAccess implements CatalogMirrorCleanupAccess {
 
     private final WorkerRegistryRepository registry;
     private final SystemSettingStore settings;
@@ -90,6 +87,7 @@ public class CatalogMirrorAccess {
     }
 
     /** Shares the writer lock through filesystem deletion and queue acknowledgement. */
+    @Override
     public Optional<Lease> tryAcquireCleanup(Identity addressed, Path path) {
         if (cleanup.isEmpty() || addressed == null || path == null || path.getFileName() == null) {
             return Optional.empty();
@@ -143,7 +141,7 @@ public class CatalogMirrorAccess {
                 .orElseThrow(CatalogOwnerUnavailableException::new).workspaceRoot();
     }
 
-    public final class Lease implements AutoCloseable {
+    public final class Lease implements Permit {
         private final String workspaceRoot;
         private final RunActivityRegistry.Permit writer;
 
