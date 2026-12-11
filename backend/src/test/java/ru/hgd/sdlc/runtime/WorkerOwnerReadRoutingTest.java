@@ -3,6 +3,7 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -34,6 +35,7 @@ import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
@@ -46,7 +48,6 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -96,7 +97,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ExtendWith(MockitoExtension.class)
 class WorkerOwnerReadRoutingTest {
     @Mock AuthorizationService authorization;
-    @Mock RunCodeViewService localFiles;
+    @Mock LocalRunCodeReader localFiles;
     @Mock ExecutionRunRepository runs;
     @Mock RunPrStateService localPrStates;
     @Mock RunCodeEditService localEdits;
@@ -107,6 +108,11 @@ class WorkerOwnerReadRoutingTest {
     @InjectMocks RuntimeQueryService queries;
     @InjectMocks RuntimeCommandService commands;
     @InjectMocks GateReviewQueryService reviews;
+
+    @BeforeEach
+    void setLocalRunCodeReader() {
+        ReflectionTestUtils.setField(queries, "localRunCodeReader", localFiles);
+    }
 
     @AfterEach
     void clearAuthentication() {

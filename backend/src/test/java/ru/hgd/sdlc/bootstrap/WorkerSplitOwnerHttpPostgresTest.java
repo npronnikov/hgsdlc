@@ -187,6 +187,38 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void treeReadsTheSameRunThroughSplitAndStandalone() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), remote);
+        var team = createTeam("tree routing team");
+        var project = createProject(remote, team.getId());
+        var flow = createPublishedFlow("split-tree", waitingInputFlow().replace("split-http", "split-tree"), "prepare");
+        String token = loginOverHttp("admin", "admin");
+        String workerId = "tree-worker";
+        Path root;
+        UUID runId;
+        JsonNode splitTree;
+
+        try (var worker = startWorker(workerId, true)) {
+            runId = launch(token, project.getId(), flow.getCanonicalName());
+            awaitOwnedWorkspace(worker, runId, "file on the owner's volume");
+            root = worker.root();
+            splitTree = tree(apiPort, token, runId);
+            assertThat(splitTree.path("workspace_ready").asBoolean()).isTrue();
+            assertThat(splitTree.path("nodes"))
+                    .anySatisfy(node -> assertThat(node.path("path").asText()).isEqualTo(OWNER_FILE));
+            assertThat(request("GET", "/api/runs/" + runId + "/tree?path=missing-repo", token, null, null).statusCode())
+                    .isEqualTo(404);
+        }
+
+        assertThat(request("GET", treePath(runId), token, null, null).statusCode()).isEqualTo(503);
+        UUID volumeId = UUID.fromString(Files.readString(root.resolve(".hgsdlc-volume-id")));
+        try (var standalone = startLocalOwner(workerId, root, volumeId, true, "standalone")) {
+            assertThat(tree(port(standalone.context()), token, runId)).isEqualTo(splitTree);
+        }
+    }
+
+    @Test
     void operatorShutdownRetiresOnlySelectedWorkerAndRoutesNewRunsToTheOther() throws Exception {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), remote);
@@ -413,6 +445,10 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private WorkerNode startWorker(String name, Path root, UUID volumeId, boolean localWake) throws Exception {
+        return startLocalOwner(name, root, volumeId, localWake, "worker");
+    }
+
+    private WorkerNode startLocalOwner(String name, Path root, UUID volumeId, boolean localWake, String role) throws Exception {
         var identity = new Identity(name, UUID.randomUUID());
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, name);
         ConfigurableApplicationContext context = null;
@@ -437,7 +473,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                            "--hgsdlc.application.role=worker", "--hgsdlc.test.worker-fixture=v2",
+                            "--hgsdlc.application.role=" + role, "--hgsdlc.test.worker-fixture=v2",
                             "--hgsdlc.worker.local-wake-enabled=" + localWake,
                             "--server.forward-headers-strategy=none",
                             "--hgsdlc.worker.execution-profile-key=split-http",
@@ -500,9 +536,17 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private void assertTree(int port, String token, UUID runId) throws Exception {
-        var tree = data(request(port, "GET", "/api/runs/" + runId + "/tree?path=main", token, null, null), 200);
+        var tree = tree(port, token, runId);
         assertThat(tree.path("workspace_ready").asBoolean()).isTrue();
         assertThat(tree.path("nodes")).anySatisfy(node -> assertThat(node.path("name").asText()).isEqualTo("owner.txt"));
+    }
+
+    private JsonNode tree(int port, String token, UUID runId) throws Exception {
+        return data(request(port, "GET", treePath(runId), token, null, null), 200);
+    }
+
+    private String treePath(UUID runId) {
+        return "/api/runs/" + runId + "/tree?path=main";
     }
 
     private JsonNode file(String token, UUID runId) throws Exception {

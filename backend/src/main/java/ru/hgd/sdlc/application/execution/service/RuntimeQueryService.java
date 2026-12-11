@@ -64,7 +64,6 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final GitReviewService gitReviewService;
     private final NodeLogService nodeLogService;
     private final WorkspacePort workspacePort;
-    private final RunCodeViewService runCodeViewService;
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
     private final RuntimeRetryProperties runtimeRetryProperties;
@@ -81,12 +80,18 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final HumanApprovalContract approvalContract;
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
+    private LocalRunCodeReader localRunCodeReader;
     private RunOwnerWorkspaceReader ownerWorkspaceReader;
     private RunWorkerQueueRepository workerQueue;
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean workerSchemaV2;
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
+
+    @Autowired(required = false)
+    void setLocalRunCodeReader(LocalRunCodeReader localRunCodeReader) {
+        this.localRunCodeReader = localRunCodeReader;
+    }
 
     @Autowired(required = false)
     void setOwnerWorkspaceReader(RunOwnerWorkspaceReader ownerWorkspaceReader) {
@@ -476,8 +481,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     @Transactional(readOnly = true)
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);
-        requireLocalWorkspaceRead();
-        return runCodeViewService.listTree(runId, path);
+        return requireLocalRunCodeReader().listTree(runId, path);
     }
 
     @Override
@@ -493,32 +497,28 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     @Transactional(readOnly = true)
     public RunCodeChangesResult findRunCodeChanges(UUID runId, User user) {
         authorizationService.requireRunView(runId, user);
-        requireLocalWorkspaceRead();
-        return runCodeViewService.listChanges(runId);
+        return requireLocalRunCodeReader().listChanges(runId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);
-        requireLocalWorkspaceRead();
-        return runCodeViewService.buildFileDiff(runId, path);
+        return requireLocalRunCodeReader().buildFileDiff(runId, path);
     }
 
     @Override
     @Transactional(readOnly = true)
     public RunFileContentResult findRunFileContent(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);
-        requireLocalWorkspaceRead();
-        return runCodeViewService.readFile(runId, path);
+        return requireLocalRunCodeReader().readFile(runId, path);
     }
 
     @Override
     @Transactional(readOnly = true)
     public RunRawFileResult findRunRawFile(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);
-        requireLocalWorkspaceRead();
-        return runCodeViewService.readRawFile(runId, path);
+        return requireLocalRunCodeReader().readRawFile(runId, path);
     }
 
     @Override
@@ -555,6 +555,14 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         }
         authorizationService.requireRunView(runId, user);
         return ownerWorkspaceReader.readRawFile(runId, path, authorization);
+    }
+
+    private LocalRunCodeReader requireLocalRunCodeReader() {
+        requireLocalWorkspaceRead();
+        if (localRunCodeReader == null) {
+            throw new RunWorkerUnavailableException("Worker workspace is unavailable");
+        }
+        return localRunCodeReader;
     }
 
     private void requireLocalWorkspaceRead() {

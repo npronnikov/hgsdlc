@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
@@ -46,7 +47,7 @@ import java.util.function.Function;
  * adds run-scoped base resolution, directory traversal, and size/binary guards.
  */
 @Service
-public class RunCodeViewService {
+public class RunCodeViewService implements LocalRunCodeReader {
 
     public static final long MAX_CONTENT_BYTES = 1_000_000L;
     public static final int MAX_CHANGES = 2000;
@@ -117,6 +118,7 @@ public class RunCodeViewService {
         );
     }
 
+    @Override
     @Transactional(readOnly = true)
     public RunCodeChangesResult listChanges(UUID runId) {
         RunEntity run = getRun(runId);
@@ -145,6 +147,7 @@ public class RunCodeViewService {
         );
     }
 
+    @Override
     @Transactional(readOnly = true)
     public RunCodeTreeResult listTree(UUID runId, String dirPath) {
         RunEntity run = getRun(runId);
@@ -252,6 +255,7 @@ public class RunCodeViewService {
         return directory ? gitIgnored.contains(relPath + "/") : gitIgnored.contains(relPath);
     }
 
+    @Override
     @Transactional(readOnly = true)
     public RunFileDiffResult buildFileDiff(UUID runId, String path) {
         RunEntity run = getRun(runId);
@@ -305,6 +309,7 @@ public class RunCodeViewService {
         );
     }
 
+    @Override
     @Transactional(readOnly = true)
     public RunFileContentResult readFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
@@ -352,6 +357,7 @@ public class RunCodeViewService {
         return RAW_CONTENT_TYPES.getOrDefault(ext, "application/octet-stream");
     }
 
+    @Override
     @Transactional(readOnly = true)
     public RunRawFileResult readRawFile(UUID runId, String path) {
         RunEntity run = getRun(runId);

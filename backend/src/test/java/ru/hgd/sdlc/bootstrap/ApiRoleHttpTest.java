@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -43,8 +45,15 @@ class ApiRoleHttpTest {
     TestRestTemplate http;
     @Autowired
     ObjectMapper json;
+    @Autowired
+    ApplicationContext context;
     @SpyBean
     AssistantStreamHandler assistantStream;
+
+    @Test
+    void apiDoesNotRegisterTheLocalRunCodeReader() {
+        assertThat(context.getBeansOfType(RunCodeViewService.class)).isEmpty();
+    }
 
     @Test
     void authenticatedNdjsonStreamUsesMvcAsyncInApiRole() throws Exception {

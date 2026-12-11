@@ -117,6 +117,14 @@ class RuntimeArchitectureTest {
     }
 
     @Test
+    void runtimeQueriesDoNotDependOnLocalRunCodeImplementation() {
+        noClasses()
+                .that().haveSimpleName("RuntimeQueryService")
+                .should().dependOnClassesThat().haveSimpleName("RunCodeViewService")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
     void ownedGateAdmissionDoesNotDependOnBenchmarkCases() {
         noClasses()
                 .that().haveSimpleName("OwnedGateAdmission")
