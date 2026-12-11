@@ -9,12 +9,14 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpClient;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
 import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
@@ -22,7 +24,9 @@ import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -91,6 +95,23 @@ class ApiRoleHttpTest {
     }
 
     @Test
+    void observabilityRespondsWithUnavailableWhenTheApiIsAddressedAsAnOwner() throws Exception {
+        assertThat(context.getBeansOfType(WorkerObservabilityHttpClient.class)).hasSize(1);
+        assertThat(context.getBeansOfType(LocalWorkerObservability.class)).isEmpty();
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(login());
+        headers.set("X-HGSDLC-Worker-Protocol-Version", "1");
+        headers.set("X-HGSDLC-Worker-Id", "addressed-worker");
+        headers.set("X-HGSDLC-Worker-Incarnation", UUID.randomUUID().toString());
+        var response = http.exchange("/internal/worker/observability/disk", HttpMethod.GET,
+                new HttpEntity<>(headers), String.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getHeaders().getFirst("X-HGSDLC-Worker-Protocol-Version")).isEqualTo("1");
+        assertThat(json.readTree(response.getBody()).path("error").path("code").asText())
+                .isEqualTo("run_worker_unavailable");
+    }
+
+    @Test
     void authenticatedNdjsonStreamUsesMvcAsyncInApiRole() throws Exception {
         var streamThread = new AtomicReference<String>();
         doAnswer(call -> {
@@ -100,15 +121,7 @@ class ApiRoleHttpTest {
 
         var headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        var login = http.postForEntity("/api/auth/login", new HttpEntity<>(
-                """
-                {"username":"test","password":"test"}
-                """, headers), String.class);
-        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
-        var token = json.readTree(login.getBody()).path("data").path("token");
-        assertThat(token.isTextual()).isTrue();
-        assertThat(token.asText()).isNotBlank();
-        headers.setBearerAuth(token.asText());
+        headers.setBearerAuth(login());
 
         var conversation = http.postForEntity("/api/assistant/conversations", new HttpEntity<>("{}", headers),
                 String.class);
@@ -123,5 +136,19 @@ class ApiRoleHttpTest {
         assertThat(error.path("type").asText()).isEqualTo("error");
         assertThat(error.path("code").asText()).isEqualTo("validation_error");
         assertThat(streamThread.get()).startsWith("runtime-");
+    }
+
+    private String login() throws Exception {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        var login = http.postForEntity("/api/auth/login", new HttpEntity<>(
+                """
+                {"username":"test","password":"test"}
+                """, headers), String.class);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var token = json.readTree(login.getBody()).path("data").path("token");
+        assertThat(token.isTextual()).isTrue();
+        assertThat(token.asText()).isNotBlank();
+        return token.asText();
     }
 }

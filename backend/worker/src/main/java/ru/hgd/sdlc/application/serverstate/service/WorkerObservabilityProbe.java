@@ -1,0 +1,91 @@
+package ru.hgd.sdlc.application.serverstate.service;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimeStatusPort;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
+import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
+import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
+import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
+
+import java.nio.file.Path;
+import java.util.function.Supplier;
+
+public final class WorkerObservabilityProbe implements LocalWorkerObservability {
+    private final WorkerRegistrationSession registration;
+    private final WorkerRegistryRepository registry;
+    private final ServerMetricSampleRepository samples;
+    private final AcpRuntimeStatusPort acp;
+    private final ObjectProvider<ThreadPoolTaskExecutor> executor;
+    private final DiskSpacePort disks;
+    private final ClockPort clock;
+
+    public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
+            ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
+            ObjectProvider<ThreadPoolTaskExecutor> executor, DiskSpacePort disks, ClockPort clock) {
+        this.registration = registration;
+        this.registry = registry;
+        this.samples = samples;
+        this.acp = acp;
+        this.executor = executor;
+        this.disks = disks;
+        this.clock = clock;
+    }
+
+    @Override
+    public boolean isLocal(Identity identity) {
+        return identity.equals(registration.identity());
+    }
+
+    @Override
+    public boolean isCurrent(Identity identity) {
+        return isLocal(identity) && registration.canAccessOwnedWorkspace()
+                && samples.findWorker(identity.workerId()).filter(worker -> worker.online()
+                        && identity.incarnationId().equals(worker.incarnationId())).isPresent();
+    }
+
+    @Override
+    public WorkerObservation<AcpRuntimeStatusSnapshot> acp(Identity identity) {
+        return observe(identity, () -> {
+            var snapshot = acp.snapshot();
+            var pool = executor.getIfAvailable();
+            return pool == null ? snapshot : snapshot.withConfiguredThreads(pool.getCorePoolSize());
+        });
+    }
+
+    @Override
+    public WorkerObservation<DiskSpaceInfo> disk(Identity identity) {
+        return observe(identity, () -> {
+            var current = registry.findByWorkerId(identity.workerId())
+                    .filter(entry -> entry.registration().identity().equals(identity))
+                    .orElseThrow(this::unavailable);
+            var space = disks.of(Path.of(current.registration().workspaceRoot()));
+            return new DiskSpaceInfo(space.usableBytes(), space.totalBytes());
+        });
+    }
+
+    private <T> WorkerObservation<T> observe(Identity identity, Supplier<T> read) {
+        requireCurrent(identity);
+        T value = read.get();
+        var capturedAt = clock.now();
+        requireCurrent(identity);
+        return new WorkerObservation<>(identity.workerId(), identity.incarnationId(), capturedAt, value);
+    }
+
+    private void requireCurrent(Identity identity) {
+        if (!isCurrent(identity)) {
+            throw unavailable();
+        }
+    }
+
+    private RunWorkerUnavailableException unavailable() {
+        return new RunWorkerUnavailableException("The selected worker is unavailable");
+    }
+}
