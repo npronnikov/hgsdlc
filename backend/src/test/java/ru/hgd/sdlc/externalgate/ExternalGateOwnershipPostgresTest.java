@@ -20,7 +20,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
@@ -29,7 +29,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
-import ru.hgd.sdlc.bootstrap.CombinedWorkerRecoveryConfiguration;
 import ru.hgd.sdlc.domain.execution.ActorType;
 
 import javax.sql.DataSource;
@@ -224,7 +223,7 @@ class ExternalGateOwnershipPostgresTest {
 
     @Configuration(proxyBeanMethods = false)
     @Import({OwnedRunStartupRecovery.class, WorkerRegistryRepositoryImpl.class, RunWorkerQueueRepositoryImpl.class,
-            ExternalGateDispatchRecovery.class, CombinedWorkerRecoveryConfiguration.class})
+            ExternalGateDispatchRecovery.class})
     static class Config {
         @Bean DataSource dataSource() {
             return new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
@@ -247,7 +246,7 @@ class ExternalGateOwnershipPostgresTest {
         }
 
         @Bean AuditTxService audit() { return mock(AuditTxService.class); }
-        @Bean RunStateTxService state() { return mock(RunStateTxService.class); }
+        @Bean OwnedRunRecoveryState state() { return mock(OwnedRunRecoveryState.class); }
         @Bean PublishPipelineTxService publish() { return mock(PublishPipelineTxService.class); }
         @Bean OwnedRunStopFinalizer stops() { return mock(OwnedRunStopFinalizer.class); }
         @Bean DebugContinuationTxService debugContinuations() { return mock(DebugContinuationTxService.class); }

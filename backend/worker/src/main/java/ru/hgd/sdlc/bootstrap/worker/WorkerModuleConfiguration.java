@@ -56,6 +56,7 @@ import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.OwnedRunRecoveryConfiguration;
 import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
@@ -84,6 +85,7 @@ import java.util.stream.Collectors;
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
         RunWorkerApplicationService.class,
+        OwnedRunRecoveryConfiguration.class,
         OwnedRunStartupRecovery.class,
         WorkerOwnedDispatchConfiguration.class,
         WorkerRuntimeTimersConfiguration.class,

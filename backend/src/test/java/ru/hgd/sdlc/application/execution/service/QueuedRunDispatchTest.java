@@ -7,6 +7,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.adapters.plugin.executor.LocalRunWorkerAdapter;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -51,7 +52,8 @@ class QueuedRunDispatchTest {
                 mock(ClockPort.class), mock(AfterCommitHookDispatcher.class), mock(GateReviewOutcomeTxService.class),
                 mock(GateReviewRequestReceiptService.class), new HumanApprovalContract(json),
                 mock(RunExternalGateBindingRepository.class),
-                mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class)));
+                mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class),
+                mock(RunRecoveryTxService.class)));
         runtime = runtimeWith(task -> {
             if (rejecting) throw new RejectedExecutionException("full");
             tasks.add(task);

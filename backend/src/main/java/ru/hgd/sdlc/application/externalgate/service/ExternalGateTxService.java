@@ -442,26 +442,6 @@ public class ExternalGateTxService {
         }
     }
 
-    /** Joins the current owner's Stop transaction and leaves any accepted result pinned. */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void cancelOwnedExternalGate(RunEntity run) {
-        if (run.getCurrentNodeId() == null) return;
-        nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), run.getCurrentNodeId())
-                .filter(attempt -> NodeKind.EXTERNAL_GATE.equals(attempt.getNodeKind()))
-                .flatMap(attempt -> executionRepository.findByNodeExecutionId(attempt.getId()))
-                .flatMap(gate -> executionRepository.findByIdForUpdate(gate.getId()))
-                .filter(gate -> run.getId().equals(gate.getRunId())
-                        && run.getCurrentNodeId().equals(gate.getNodeId())
-                        && run.getDebugContinuationEpoch() == gate.getDebugContinuationEpoch() && !isTerminal(gate))
-                .ifPresent(gate -> {
-                    gate.setStatus(ExternalGateExecutionStatus.CANCELLED);
-                    gate.setFinishedAt(ownedCallbacks == null ? Instant.now() : ownedCallbacks.databaseNow());
-                    gate.setNextPollAt(null);
-                    gate.setNextDispatchAt(null);
-                    executionRepository.save(gate);
-                });
-    }
-
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity markCancelled(UUID executionId) {
         ExternalGateExecutionEntity execution = requireExecution(executionId);
@@ -496,13 +476,6 @@ public class ExternalGateTxService {
         auditTxService.appendAudit(execution.getRunId(), execution.getNodeExecutionId(), null,
                 "external_gate_claim_recovered", ActorType.SYSTEM, "runtime",
                 Map.of("external_gate_id", executionId.toString(), "reason", reason));
-    }
-
-    private static boolean isTerminal(ExternalGateExecutionEntity execution) {
-        return execution.getStatus() == ExternalGateExecutionStatus.RESOLVED
-                || execution.getStatus() == ExternalGateExecutionStatus.TIMED_OUT
-                || execution.getStatus() == ExternalGateExecutionStatus.FAILED
-                || execution.getStatus() == ExternalGateExecutionStatus.CANCELLED;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

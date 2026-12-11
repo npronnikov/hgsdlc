@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -108,7 +109,8 @@ class RunStateTxServiceQueueTest {
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService.class)
         , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class),
-                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class));
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class),
+                Mockito.mock(RunRecoveryTxService.class));
         return new Fixture(service, runRepository, auditRepository);
     }
 

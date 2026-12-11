@@ -13,6 +13,7 @@ import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
+import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -244,6 +245,17 @@ class RuntimeArchitectureTest {
                 .dependOnClassesThat()
                 .haveSimpleName("RunLifecycleService")
                 .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("RunStateTxService")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
+    void ownedRunRecoveryIsIndependentOfCombinedRuntimeState() {
+        noClasses()
+                .that()
+                .implement(OwnedRunRecoveryState.class)
+                .should()
                 .dependOnClassesThat()
                 .haveSimpleName("RunStateTxService")
                 .check(RUNTIME_CLASSES);

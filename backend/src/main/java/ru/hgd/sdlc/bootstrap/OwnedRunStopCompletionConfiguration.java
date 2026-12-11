@@ -4,7 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -18,7 +18,7 @@ class OwnedRunStopCompletionConfiguration {
     @Bean
     OwnedRunStopFinalizer ownedRunStopFinalizer(RunWorkerQueueRepository queue, ExecutionRunRepository runs,
             OwnedGateInputRepository inputs, OwnedGateInputApplier applier, OwnedGateInputTransitions transitions,
-            RunStateTxService state, PlatformTransactionManager transactions) {
+            RunRecoveryTxService state, PlatformTransactionManager transactions) {
         return new OwnedRunStopFinalizer(queue, runs, inputs, applier::observeForStop,
                 transitions::finishStoppedCommand, state::completeOwnedStop, transactions);
     }
