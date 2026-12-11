@@ -400,12 +400,14 @@ class AcpProcessManagerTest {
     }
 
     @Test
-    void unconfirmedStopRetainsSlotAndPreventsWorkspaceReuse() throws Exception {
+    void unconfirmedStopFreesCapacitySlotButPreventsWorkspaceReuse() throws Exception {
         var settings = Mockito.mock(SettingsService.class);
         var repository = Mockito.mock(ExecutionRunRepository.class);
         var launcher = Mockito.mock(AcpProcessLauncher.class);
         var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), repository,
                 new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
+        Mockito.lenient().when(settings.getAcpCapacityLimits())
+                .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(1, 1, 1));
         UUID runId = UUID.randomUUID();
         Process process = Mockito.mock(Process.class);
         var connection = Mockito.mock(AcpClientSideConnection.class);
@@ -417,9 +419,13 @@ class AcpProcessManagerTest {
         Mockito.doThrow(error).when(launcher).stop(Mockito.any());
         org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
                 () -> manager.stop(runId, "completion failed"));
-        org.junit.jupiter.api.Assertions.assertEquals(1, manager.liveCount());
+        // The unconfirmed stop frees the capacity slot: repeated cancels must not
+        // accumulate into acp_capacity saturation (sber/hgsdlc#117).
+        org.junit.jupiter.api.Assertions.assertEquals(0, manager.liveCount());
+        org.junit.jupiter.api.Assertions.assertTrue(manager.hasCapacity(UUID.randomUUID()));
         RunEntity run = new RunEntity();
         run.setId(runId);
+        // But the workspace is never reused after an unconfirmed stop.
         org.junit.jupiter.api.Assertions.assertSame(error,
                 org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
                         () -> manager.ensureRunProcess(run, "qwen")));

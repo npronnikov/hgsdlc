@@ -215,7 +215,7 @@ public class AcpProcessLauncher {
 
     private boolean waitForExit(List<ProcessHandle> processTree, Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
-        while (processTree.stream().anyMatch(ProcessHandle::isAlive)) {
+        while (processTree.stream().anyMatch(AcpProcessLauncher::isBlockingExit)) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
                 return false;
@@ -228,6 +228,30 @@ public class AcpProcessLauncher {
             }
         }
         return true;
+    }
+
+    // A defunct (zombie) child is already dead: only its parent can reap it, and
+    // SIGKILL cannot remove it. Waiting for it would always end in
+    // ACP_COMPLETION_STOP_UNCONFIRMED, leaking the capacity slot (sber/hgsdlc#117).
+    private static boolean isBlockingExit(ProcessHandle handle) {
+        return handle.isAlive() && !isZombie(handle);
+    }
+
+    private static boolean isZombie(ProcessHandle handle) {
+        try {
+            return statStateIsZombie(Files.readString(Path.of("/proc/" + handle.pid() + "/stat")));
+        } catch (IOException | RuntimeException ex) {
+            // No /proc (non-Linux) or the process vanished between checks: fall back
+            // to isAlive() so a genuinely live process still blocks the exit wait.
+            return false;
+        }
+    }
+
+    // /proc/<pid>/stat: "pid (comm) state ..." — comm may contain spaces and
+    // parentheses, so the state field is taken after the LAST closing paren.
+    static boolean statStateIsZombie(String stat) {
+        int commEnd = stat == null ? -1 : stat.lastIndexOf(')');
+        return commEnd >= 0 && stat.length() > commEnd + 2 && stat.charAt(commEnd + 2) == 'Z';
     }
 
     public record StartedAcpProcess(

@@ -358,13 +358,21 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
         if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
         AcpRunProcess process = processes.get(runId);
+        RuntimeException destroyFailure = null;
         if (process != null) {
             try {
                 destroy(process);
             } catch (RuntimeException ex) {
+                // Capacity must not leak on an unconfirmed stop: unconfirmedStops is
+                // the workspace-reuse guard, not a capacity slot. Free the bookkeeping
+                // below even though the tree kill could not be confirmed (sber/hgsdlc#117).
                 unconfirmedStops.put(runId, ex);
-                throw ex;
+                destroyFailure = ex;
+                // persistStopped/markProcessMarkerStopped are skipped: the process may
+                // still be alive, so STOPPED telemetry would be a lie.
             }
+        }
+        if (destroyFailure == null && process != null) {
             persistStopped(runId, status);
             markProcessMarkerStopped(process, status, reason);
         }
@@ -373,6 +381,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         benchmarkProcesses.remove(runId);
         // ACP may restart a judge process during a retry. Its worker still owns the slot.
         if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
+        if (destroyFailure != null) throw destroyFailure;
         return process;
     }
 
