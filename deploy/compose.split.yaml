@@ -1,0 +1,206 @@
+name: ${COMPOSE_PROJECT_NAME:-hgsdlc-split}
+
+x-build-args: &build-args
+  HGSDLC_BUILD_COMMIT: ${HGSDLC_BUILD_COMMIT:?Set the Git revision used to build the images}
+
+x-backend-environment: &backend-environment
+  SPRING_PROFILES_ACTIVE: prod,postgres
+  DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+  DB_USERNAME: ${POSTGRES_USER}
+  DB_PASSWORD: ${POSTGRES_PASSWORD}
+  HGSDLC_SECRET_STORE_ENCRYPTION_KEY: ${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:?Set a persistent Base64-encoded 32-byte key}
+  HGSDLC_WORKER_MODEL_CATALOG_ENABLED: "true"
+  HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: ${HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL:-}
+  HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT: ${HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT:-15s}
+  HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS: ${HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS:-3}
+  HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY: ${HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY:-10s}
+
+x-worker-environment: &worker-environment
+  <<: *backend-environment
+  HGSDLC_APPLICATION_ROLE: worker
+  HGSDLC_WORKER_WORKSPACE_ROOT: /tmp/workspace
+  HGSDLC_WORKER_WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:?Set a persistent workspace UUID}
+  HGSDLC_WORKER_LOCAL_CONTROL_ENABLED: "true"
+  SERVER_FORWARD_HEADERS_STRATEGY: none
+  SERVER_SHUTDOWN: graceful
+  RUNTIME_WORKER_SHUTDOWN_DRAIN_TIMEOUT: 120s
+  QWEN_SETTINGS_PATH: /home/app/.qwen/settings.json
+
+x-worker: &worker
+  image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
+  restart: unless-stopped
+  stop_grace_period: 180s
+  pre_stop:
+    - command:
+        - curl
+        - --fail
+        - --silent
+        - --show-error
+        - --max-time
+        - "125"
+        - --request
+        - POST
+        - --header
+        - "X-HGSDLC-Worker-Protocol-Version: 1"
+        - http://127.0.0.1:8080/internal/worker/control/drain
+  depends_on:
+    backend:
+      condition: service_healthy
+    workspace-init:
+      condition: service_completed_successfully
+  volumes:
+    - type: volume
+      source: workspace
+      target: /tmp/workspace
+      volume:
+        nocopy: true
+    - type: bind
+      source: ${QWEN_SETTINGS_FILE:?Set the path to the Qwen settings.json file}
+      target: /home/app/.qwen/settings.json
+      read_only: true
+      bind:
+        create_host_path: false
+  healthcheck: &backend-healthcheck
+    test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health/readiness >/dev/null"]
+    interval: 15s
+    timeout: 5s
+    retries: 10
+    start_period: 40s
+
+services:
+  postgres:
+    image: postgres:${POSTGRES_VERSION:-16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    image: hgsdlc-worker-v2/api-runtime:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+      target: api-runtime
+      args: *build-args
+    scale: 2
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *backend-environment
+      HGSDLC_APPLICATION_ROLE: api
+      AUTH_INITIALIZATION_MODE: bootstrap
+      AUTH_OIDC_JWK_SET_URI: ${AUTH_OIDC_JWK_SET_URI:-}
+      AUTH_OIDC_ISSUER_URI: ${AUTH_OIDC_ISSUER_URI:-}
+      AUTH_OIDC_AUDIENCE: ${AUTH_OIDC_AUDIENCE:-hgsdlc-backend}
+      AUTH_OIDC_CLIENT_ID: ${AUTH_OIDC_CLIENT_ID:-hgsdlc-frontend}
+      AUTH_OIDC_JIT_PROVISION_ENABLED: ${AUTH_OIDC_JIT_PROVISION_ENABLED:-true}
+    healthcheck: *backend-healthcheck
+
+  frontend:
+    image: hgsdlc-worker-v2/frontend:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    volumes:
+      - ./nginx-compose.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  workspace-init:
+    image: *worker-image
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - |
+        if [[ ! "$$WORKSPACE_VOLUME_ID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$$ ]]; then
+          echo 'The workspace volume ID must be a canonical UUID' >&2
+          exit 1
+        fi
+        marker=/workspace/.hgsdlc-volume-id
+        if [[ ! -e "$$marker" && ! -L "$$marker" ]]; then
+          first_entry=$$(find /workspace -mindepth 1 -maxdepth 1 -print -quit)
+          if [[ -n "$$first_entry" ]]; then
+            echo 'Workspace volume has data but no identity marker' >&2
+            exit 1
+          fi
+          pending=$$(mktemp /workspace/.volume-id.XXXXXXXX)
+          trap 'rm -f -- "$$pending"' EXIT
+          printf '%s\n' "$$WORKSPACE_VOLUME_ID" > "$$pending"
+          chown 10001:10001 "$$pending"
+          sync "$$pending"
+          ln -T "$$pending" "$$marker"
+          rm -- "$$pending"
+          sync -f /workspace
+        fi
+        if [[ -L "$$marker" || ! -f "$$marker" || $$(<"$$marker") != "$$WORKSPACE_VOLUME_ID" ]]; then
+          echo 'Workspace volume identity does not match the configured UUID' >&2
+          exit 1
+        fi
+        chown 10001:10001 /workspace
+        chmod u+rwx /workspace
+        for runtime_dir in /workspace/.qwen-runtime{,/worker-1,/worker-2}; do
+          if [[ -L "$$runtime_dir" ]]; then
+            echo 'The Qwen runtime directory must not be a symbolic link' >&2
+            exit 1
+          fi
+          install -d -o 10001 -g 10001 -m 0700 "$$runtime_dir"
+        done
+    environment:
+      WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:?Set a persistent workspace UUID}
+    volumes:
+      - type: volume
+        source: workspace
+        target: /workspace
+        volume:
+          nocopy: true
+
+  worker-1:
+    <<: *worker
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+      target: worker-runtime
+      args:
+        <<: *build-args
+        QWEN_CLI_VERSION: "0.20.1"
+    environment:
+      <<: *worker-environment
+      HGSDLC_WORKER_ID: worker-1
+      HGSDLC_WORKER_ENDPOINT: http://worker-1:8080
+      QWEN_RUNTIME_DIR: /tmp/workspace/.qwen-runtime/worker-1
+
+  worker-2:
+    <<: *worker
+    environment:
+      <<: *worker-environment
+      HGSDLC_WORKER_ID: worker-2
+      HGSDLC_WORKER_ENDPOINT: http://worker-2:8080
+      QWEN_RUNTIME_DIR: /tmp/workspace/.qwen-runtime/worker-2
+
+volumes:
+  postgres_data:
+  workspace:

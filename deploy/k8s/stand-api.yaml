@@ -3,6 +3,7 @@ kind: Deployment
 metadata:
   name: hgsdlc-api
 spec:
+  replicas: 2
   template:
     spec:
       nodeSelector:
