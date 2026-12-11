@@ -1,25 +1,71 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.ScmApiClient;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.bootstrap.ScmReadConfiguration;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 class ScmProviderEnablementTest {
     private static final List<String> PROVIDERS = List.of("github", "gitea", "bitbucket", "bitbucket-cloud", "source-control", "gitlab");
+
+    @Test
+    void packagedApplicationConfigEnablesTheDefaultProviders() {
+        configDataRunner().run(context -> {
+            assertThat(context).hasNotFailed();
+            ScmProviderRegistry registry = context.getBean(ScmProviderRegistry.class);
+            assertThat(registry.availableProviders()).extracting("value")
+                    .containsExactlyInAnyOrder("github", "gitlab", "gitea", "bitbucket", "bitbucket-cloud");
+            assertThat(registry.defaultProvider()).isEqualTo("github");
+        });
+    }
+
+    @Test
+    void replacingApplicationConfigEnablesOnlyTheExplicitProviders(@TempDir Path tempDir) throws IOException {
+        var config = Files.writeString(tempDir.resolve("scm.properties"), """
+                scm.providers.gitlab.enabled=true
+                scm.providers.gitlab.ui-pr-path=.*
+                scm.providers.gitlab.api-pr-path=.*
+                """);
+        configDataRunner().withPropertyValues("spring.config.location=" + config.toUri()).run(context -> {
+            assertThat(context).hasNotFailed();
+            ScmProviderRegistry registry = context.getBean(ScmProviderRegistry.class);
+            assertThat(registry.availableProviders()).extracting("value").containsExactly("gitlab");
+            assertThat(registry.defaultProvider()).isEqualTo("gitlab");
+        });
+    }
+
+    private ApplicationContextRunner configDataRunner() {
+        return new ApplicationContextRunner()
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withUserConfiguration(ScmReadConfiguration.class, PropertyBinding.class)
+                .withBean(ScmProviderConfigRepository.class, () -> mock(ScmProviderConfigRepository.class));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties
+    static class PropertyBinding {
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"github", "gitea", "bitbucket", "bitbucket-cloud", "source-control", "gitlab"})

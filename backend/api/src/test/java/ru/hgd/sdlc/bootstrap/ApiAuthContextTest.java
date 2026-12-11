@@ -30,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = ApiAuthContextTest.TestApplication.class, properties = {
         "hgsdlc.application.role=api",
+        "spring.config.import=classpath:scm-defaults.properties",
         "spring.datasource.url=jdbc:h2:mem:api_auth;MODE=PostgreSQL",
         "spring.datasource.username=sa",
         "spring.jpa.hibernate.ddl-auto=validate"
