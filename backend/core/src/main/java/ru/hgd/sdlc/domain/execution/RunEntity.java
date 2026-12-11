@@ -178,6 +178,14 @@ public class RunEntity {
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;
 
+    public void markExecutionFailed(String errorCode, String message, Instant finishedAt) {
+        this.status = RunStatus.FAILED;
+        this.publishStatus = RunPublishStatus.SKIPPED;
+        this.errorCode = errorCode;
+        this.errorMessage = message;
+        this.finishedAt = finishedAt;
+    }
+
     public boolean usesPerAttemptCheckpoints() {
         return "PER_ATTEMPT".equals(checkpointMode);
     }

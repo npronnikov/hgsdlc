@@ -5,7 +5,6 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -18,7 +17,6 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Component
-@RequiredArgsConstructor
 public class SystemSettingStore implements ServerMetricSettings {
     public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
     public static final String EXECUTION_PROFILES_KEY = ExecutionModelProfiles.SETTING_KEY;
@@ -42,6 +40,16 @@ public class SystemSettingStore implements ServerMetricSettings {
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
     private final AgentWorkspaceSettings agentWorkspaceSettings;
+    private final WorkspaceRetentionSettings workspaceRetention;
+
+    public SystemSettingStore(SettingsRepository repository, SettingsNormalizer normalizer,
+            AgentTemplateLoader agentTemplateLoader, AgentWorkspaceSettings agentWorkspaceSettings) {
+        this.repository = repository;
+        this.normalizer = normalizer;
+        this.agentTemplateLoader = agentTemplateLoader;
+        this.agentWorkspaceSettings = agentWorkspaceSettings;
+        this.workspaceRetention = new WorkspaceRetentionSettings(repository, normalizer);
+    }
 
     @Autowired
     private ApplicationEventPublisher eventPublisher;
@@ -150,27 +158,15 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public int getDiskMinFreeGb() {
-        return normalizer.resolveDiskMinFreeGb(
-                repository.findById(SettingsService.DISK_MIN_FREE_GB_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
+        return workspaceRetention.getDiskMinFreeGb();
     }
 
     public int getWorkspaceRetentionDaysTerminal() {
-        return normalizer.resolveWorkspaceRetentionDaysTerminal(
-                repository.findById(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
+        return workspaceRetention.getWorkspaceRetentionDaysTerminal();
     }
 
     public int getWorkspaceRetentionDaysActive() {
-        return normalizer.resolveWorkspaceRetentionDaysActive(
-                repository.findById(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
+        return workspaceRetention.getWorkspaceRetentionDaysActive();
     }
 
     @Override
@@ -421,11 +417,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getWorkspaceCleanupCron() {
-        return normalizer.resolveWorkspaceCleanupCron(
-                repository.findById(SettingsService.WORKSPACE_CLEANUP_CRON_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
+        return workspaceRetention.getWorkspaceCleanupCron();
     }
 
     public SystemSetting updateWorkspaceCleanupCron(String cron, String actorId) {

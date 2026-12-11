@@ -19,7 +19,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterSecretCleanupJob;
@@ -58,7 +58,6 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             OwnedRunStartupRecovery.class.getName(),
             PublicationPrPollService.class.getName(),
             RunScheduleDispatchJob.class.getName(),
-            RunWorkspaceCleanupJob.class.getName(),
             RuntimeExecutorSizing.class.getName(),
             RuntimeRecoveryInitializer.class.getName(),
             RuntimeSchedulingConfig.class.getName());
@@ -69,8 +68,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             AcpCapacityScheduler.class.getName(),
             ExternalGateDispatchWorker.class.getName(),
             ExternalGatePollingWorker.class.getName(),
-            RunScheduleDispatchJob.class.getName(),
-            RunWorkspaceCleanupJob.class.getName());
+            RunScheduleDispatchJob.class.getName());
 
     private ApplicationRole role;
     private boolean ownedRuntime;
@@ -86,6 +84,9 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
     @Override
     public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
         String name = reader.getClassMetadata().getClassName();
+        if (name.equals(OwnedAcpAttemptStart.class.getName())) {
+            return role == ApplicationRole.API || !ownedRuntime;
+        }
         if (workerSchema && name.equals(RunScheduleDispatchJob.class.getName())) {
             return role == ApplicationRole.API;
         }

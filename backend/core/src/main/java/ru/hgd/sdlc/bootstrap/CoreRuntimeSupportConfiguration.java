@@ -3,9 +3,11 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.boot.task.ThreadPoolTaskExecutorCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultDiskSpaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.SystemClockAdapter;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 
 import java.util.concurrent.ThreadPoolExecutor;
@@ -20,6 +22,11 @@ public class CoreRuntimeSupportConfiguration {
     @Bean
     public IdentityPort identityPort() {
         return new DefaultIdentityAdapter();
+    }
+
+    @Bean
+    public DiskSpacePort diskSpacePort() {
+        return new DefaultDiskSpaceAdapter();
     }
 
     /** Customize Boot's shared applicationTaskExecutor, preserving its MVC wiring and aliases. */

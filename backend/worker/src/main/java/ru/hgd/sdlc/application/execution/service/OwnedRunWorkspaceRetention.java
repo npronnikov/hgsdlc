@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class OwnedRunWorkspaceRetention {
     private static final Logger log = LoggerFactory.getLogger(OwnedRunWorkspaceRetention.class);
@@ -40,15 +41,16 @@ public class OwnedRunWorkspaceRetention {
     private final RunActivityRegistry activities;
     private final OwnedWorkspaceRetentionStore store;
     private final OwnedWorkspaceRetentionArea area;
-    private final SystemSettingStore settings;
+    private final WorkspaceRetentionSettings settings;
     private final DiskSpacePort disks;
     private final ClockPort clock;
     private final RunWorkspaceCleanupLogRepository logs;
     private final TransactionTemplate claimTransaction;
+    private final AtomicBoolean running = new AtomicBoolean();
 
     public OwnedRunWorkspaceRetention(WorkerRegistrationSession session, WorkerRegistryRepository registry,
             RunActivityRegistry activities, OwnedWorkspaceRetentionStore store, OwnedWorkspaceRetentionArea area,
-            SystemSettingStore settings, DiskSpacePort disks, ClockPort clock,
+            WorkspaceRetentionSettings settings, DiskSpacePort disks, ClockPort clock,
             RunWorkspaceCleanupLogRepository logs, PlatformTransactionManager transactions) {
         this.session = session;
         this.registry = registry;
@@ -66,6 +68,17 @@ public class OwnedRunWorkspaceRetention {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CleanupWorkspaceResult cleanup(String actor, boolean onlyWhenLowDisk) {
+        if (!running.compareAndSet(false, true)) {
+            return skipped();
+        }
+        try {
+            return cleanupWorkspace(actor, onlyWhenLowDisk);
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private CleanupWorkspaceResult cleanupWorkspace(String actor, boolean onlyWhenLowDisk) {
         if (!canUseWorkspace()) {
             return skipped();
         }

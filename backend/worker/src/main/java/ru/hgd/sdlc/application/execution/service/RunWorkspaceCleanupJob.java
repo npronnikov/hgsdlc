@@ -6,34 +6,31 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.support.CronTrigger;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
-import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.util.concurrent.ScheduledFuture;
+import java.util.function.Supplier;
 
-@Component
 public class RunWorkspaceCleanupJob {
     private static final Logger log = LoggerFactory.getLogger(RunWorkspaceCleanupJob.class);
     static final String FALLBACK_CRON = "0 0 * * * *";
 
-    private final RunWorkspaceCleanupService cleanupService;
-    private final SystemSettingStore settingStore;
+    private final Supplier<CleanupWorkspaceResult> cleanup;
+    private final Supplier<String> cleanupCron;
     private final TaskScheduler taskScheduler;
     private ScheduledFuture<?> scheduled;
     private String activeCron;
 
     public RunWorkspaceCleanupJob(
-            RunWorkspaceCleanupService cleanupService,
-            SystemSettingStore settingStore,
+            Supplier<CleanupWorkspaceResult> cleanup,
+            Supplier<String> cleanupCron,
             TaskScheduler taskScheduler
     ) {
-        this.cleanupService = cleanupService;
-        this.settingStore = settingStore;
+        this.cleanup = cleanup;
+        this.cleanupCron = cleanupCron;
         this.taskScheduler = taskScheduler;
     }
 
@@ -41,7 +38,7 @@ public class RunWorkspaceCleanupJob {
     public synchronized void reschedule() {
         String cron = FALLBACK_CRON;
         try {
-            cron = settingStore.getWorkspaceCleanupCron();
+            cron = cleanupCron.get();
         } catch (RuntimeException ex) {
             log.warn("workspace_cleanup_invalid_cron_fallback cron={}", FALLBACK_CRON, ex);
         }
@@ -70,7 +67,7 @@ public class RunWorkspaceCleanupJob {
 
     void cleanupWorkspaces() {
         try {
-            CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("system"));
+            CleanupWorkspaceResult result = cleanup.get();
             log.info("workspace_cleanup_completed runs={} bytes_freed={}", result.deletedRunCount(), result.bytesFreed());
         } catch (RuntimeException ex) {
             log.warn("workspace_cleanup_failed", ex);

@@ -8,13 +8,11 @@ import ru.hgd.sdlc.adapters.plugin.agent.GigacodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.OpenCodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.executor.*;
-import ru.hgd.sdlc.adapters.plugin.shared.DefaultDiskSpaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
 @Configuration
@@ -22,11 +20,6 @@ public class PluginAdaptersConfig {
     @Bean
     public WorkspacePort workspacePort() {
         return new DefaultWorkspaceAdapter();
-    }
-
-    @Bean
-    public DiskSpacePort diskSpacePort() {
-        return new DefaultDiskSpaceAdapter();
     }
 
     @Bean

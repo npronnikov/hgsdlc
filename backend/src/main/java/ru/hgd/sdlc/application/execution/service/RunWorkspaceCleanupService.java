@@ -162,14 +162,8 @@ public class RunWorkspaceCleanupService {
     }
 
     private CleanupWorkspaceResult cleanupOwned(String actor, boolean onlyWhenLowDisk) {
-        if (ownedRetention == null || !running.compareAndSet(false, true)) {
-            return new CleanupWorkspaceResult(0, 0, true);
-        }
-        try {
-            return ownedRetention.cleanup(actor, onlyWhenLowDisk);
-        } finally {
-            running.set(false);
-        }
+        return ownedRetention == null ? new CleanupWorkspaceResult(0, 0, true)
+                : ownedRetention.cleanup(actor, onlyWhenLowDisk);
     }
 
     // дешёвая предпроверка: полный проход cleanupWorkspaces только при нехватке места

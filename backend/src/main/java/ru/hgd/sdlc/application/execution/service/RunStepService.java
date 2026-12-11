@@ -117,7 +117,7 @@ public class RunStepService {
     }
 
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnedWorkspace(OwnedRunWorkspacePreparation ownedWorkspace) {
         this.ownedWorkspace = ownedWorkspace;
     }

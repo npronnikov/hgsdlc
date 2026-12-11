@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -29,7 +29,7 @@ class OwnedBenchmarkDispatchRepository {
     private final JdbcTemplate jdbc;
     private final ProjectRepository projects;
     private final WorkerRegistryRepository registry;
-    private final RunStateTxService runState;
+    private final OwnedRunWorkspaceTxService runState;
 
     record PendingCase(UUID id, UUID benchmarkRunId, UUID sourceRunId, UUID candidateRunId, String manifestJson,
                        String featureRequest, String challengerFlow, UUID projectId, String configJson) {}

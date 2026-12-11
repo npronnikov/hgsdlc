@@ -42,6 +42,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
@@ -192,6 +193,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
     @SpyBean RunStateTxService state;
+    @SpyBean OwnedRunWorkspaceTxService workspaceState;
     @Autowired PublishPipelineTxService publication;
     @Autowired RunPublishService runPublication;
     @Autowired RunRepositoryWorkspaceService publicationWorkspaces;
@@ -666,7 +668,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var accepted = createdData(submit());
         UUID runId = UUID.fromString(accepted.path("run_id").asText());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        RunStateTxService tx = AopTestUtils.getUltimateTargetObject(state);
+        OwnedRunWorkspaceTxService tx = AopTestUtils.getUltimateTargetObject(workspaceState);
         var disconnected = new IllegalStateException("Injected readiness connection loss");
         doAnswer(call -> {
             boolean published = (boolean) call.callRealMethod();

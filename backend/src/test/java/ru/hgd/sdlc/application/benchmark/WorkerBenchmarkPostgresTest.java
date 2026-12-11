@@ -31,7 +31,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -279,7 +279,7 @@ class WorkerBenchmarkPostgresTest {
     void archiveBeforeCandidatePreparationOrClaimCancelsUnstartedCasesOnBothWorkers(boolean beforePreparation) {
         var second = addSecondSource();
         var created = launch(service());
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var lifecycle = mock(RunLifecycleService.class);
         if (beforePreparation) {
             useRealPreparation(lifecycle);
@@ -327,7 +327,7 @@ class WorkerBenchmarkPostgresTest {
         var second = addSecondSource();
         var service = service();
         var created = launch(service);
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var owner = new Identity(workerId, incarnation);
         var item = dispatch.pending(workerId).getFirst();
         var candidate = UUID.randomUUID();
@@ -375,7 +375,7 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void restoredProjectAllowsTheNextDispatchAfterArchivedRejection() {
         var created = launch(service());
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var lifecycle = mock(RunLifecycleService.class);
         useRealPreparation(lifecycle);
         setProjectStatus(ProjectStatus.ARCHIVED);
@@ -405,7 +405,7 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void staleGenerationCannotCancelArchivedCases() {
         var created = launch(service());
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var lifecycle = mock(RunLifecycleService.class);
         useRealPreparation(lifecycle);
         setProjectStatus(ProjectStatus.ARCHIVED);
@@ -433,7 +433,7 @@ class WorkerBenchmarkPostgresTest {
         addSecondSource();
         var created = launch(service());
         var candidate = candidateCreated ? UUID.randomUUID() : null;
-        var state = mock(RunStateTxService.class);
+        var state = mock(OwnedRunWorkspaceTxService.class);
         var dispatch = candidateDispatch(state);
         if (candidateCreated) {
             var item = dispatch.pending(workerId).getFirst();
@@ -574,7 +574,7 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void replacementClaimReusesCandidateAndRejectsLateTokenAndIncarnation() {
         var benchmarkRun = launch(service());
-        var state = mock(RunStateTxService.class);
+        var state = mock(OwnedRunWorkspaceTxService.class);
         var dispatch = candidateDispatch(state);
         var originalOwner = new Identity(workerId, incarnation);
         var item = dispatch.pending(workerId).getFirst();
@@ -637,7 +637,7 @@ class WorkerBenchmarkPostgresTest {
     @ValueSource(booleans = {false, true})
     void candidateCheckoutFailureRequiresTheCurrentClaim(boolean expireLease) throws IOException {
         var benchmarkRun = launch(service());
-        var state = mock(RunStateTxService.class);
+        var state = mock(OwnedRunWorkspaceTxService.class);
         var dispatch = candidateDispatch(state);
         var owner = new Identity(workerId, incarnation);
         var item = dispatch.pending(workerId).getFirst();
@@ -693,7 +693,7 @@ class WorkerBenchmarkPostgresTest {
     void operatorShutdownClosesOnlyOwnedCasesAfterTheirCandidateStops(String stage) {
         var created = launch(service());
         var owner = new Identity(workerId, incarnation);
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var candidate = UUID.randomUUID();
         var item = dispatch.pending(workerId).getFirst();
         var claim = transaction.execute(ignored -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
@@ -756,7 +756,7 @@ class WorkerBenchmarkPostgresTest {
         var missingSource = launch(service());
         var missingCandidate = launch(service());
         var owner = new Identity(workerId, incarnation);
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var pending = dispatch.pending(workerId);
         var atPreparation = pending.stream().filter(item -> item.benchmarkRunId().equals(missingCandidate.id()))
                 .findFirst().orElseThrow();
@@ -786,7 +786,7 @@ class WorkerBenchmarkPostgresTest {
     void resolvedAssistanceClearsItsGateWithoutFinishingTheCase() {
         var benchmarkRun = launch(service());
         var owner = new Identity(workerId, incarnation);
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var candidate = UUID.randomUUID();
         var pending = dispatch.pending(workerId).getFirst();
         var claim = transaction.execute(status -> dispatch.claim(pending, owner, candidateCreation(candidate)))
@@ -812,7 +812,7 @@ class WorkerBenchmarkPostgresTest {
     void onlyCurrentCaseOwnerOffersAssistanceForTheCurrentAutomaticGate() {
         var benchmarkRun = launch(service());
         var owner = new Identity(workerId, incarnation);
-        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
         var candidate = UUID.randomUUID();
         var pending = dispatch.pending(workerId).getFirst();
         var claim = transaction.execute(status -> dispatch.claim(pending, owner, candidateCreation(candidate)))
@@ -851,7 +851,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(gates.pending(workerId)).isEmpty();
     }
 
-    private OwnedBenchmarkDispatchRepository candidateDispatch(RunStateTxService state) {
+    private OwnedBenchmarkDispatchRepository candidateDispatch(OwnedRunWorkspaceTxService state) {
         return new OwnedBenchmarkDispatchRepository(jdbc, projectRepository(),
                 new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), state);
     }
@@ -942,7 +942,7 @@ class WorkerBenchmarkPostgresTest {
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
                 new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
-                candidateDispatch(mock(RunStateTxService.class)));
+                candidateDispatch(mock(OwnedRunWorkspaceTxService.class)));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         assertThat(judge.pending(owner.workerId())).containsExactly(pending);
         assertThat(transaction.execute(ignored -> judge.claim(pending, other)).isEmpty()).isTrue();
@@ -987,7 +987,7 @@ class WorkerBenchmarkPostgresTest {
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
                 new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
-                candidateDispatch(mock(RunStateTxService.class)));
+                candidateDispatch(mock(OwnedRunWorkspaceTxService.class)));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));

@@ -43,10 +43,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String ASSISTANT_TURN_TIMEOUT_SECONDS_KEY = "runtime.assistant_turn_timeout_seconds";
     public static final String ASSISTANT_CHARS_PER_TOKEN_KEY = "runtime.assistant_chars_per_token";
     public static final String ASSISTANT_STALENESS_MARGIN_TOKENS_KEY = "runtime.assistant_staleness_margin_tokens";
-    public static final String DISK_MIN_FREE_GB_KEY = "runtime.disk_min_free_gb";
-    public static final String WORKSPACE_RETENTION_DAYS_TERMINAL_KEY = "runtime.workspace_retention_days_terminal";
-    public static final String WORKSPACE_RETENTION_DAYS_ACTIVE_KEY = "runtime.workspace_retention_days_active";
-    public static final String WORKSPACE_CLEANUP_CRON_KEY = "runtime.workspace_cleanup_cron";
+    public static final String DISK_MIN_FREE_GB_KEY = WorkspaceRetentionSettings.DISK_MIN_FREE_GB_KEY;
+    public static final String WORKSPACE_RETENTION_DAYS_TERMINAL_KEY = WorkspaceRetentionSettings.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY;
+    public static final String WORKSPACE_RETENTION_DAYS_ACTIVE_KEY = WorkspaceRetentionSettings.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY;
+    public static final String WORKSPACE_CLEANUP_CRON_KEY = WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY;
     public static final String SERVER_METRIC_INTERVAL_SECONDS_KEY = "runtime.server_metric_interval_seconds";
     public static final String SERVER_METRIC_RETENTION_DAYS_KEY = "runtime.server_metric_retention_days";
     public static final String ALLOW_PARALLEL_RUNS_KEY = RunParallelismSetting.KEY;

@@ -6,6 +6,7 @@ import org.mockito.Mockito;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.support.CronTrigger;
+import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.util.List;
@@ -31,7 +32,9 @@ class RunWorkspaceCleanupJobTest {
         ScheduledFuture<Void> future = Mockito.mock(ScheduledFuture.class);
         when(taskScheduler.schedule(any(Runnable.class), any(Trigger.class))).thenAnswer(inv -> future);
         when(settingStore.getWorkspaceCleanupCron()).thenReturn("0 0 3 * * *");
-        RunWorkspaceCleanupJob job = new RunWorkspaceCleanupJob(cleanupService, settingStore, taskScheduler);
+        RunWorkspaceCleanupJob job = new RunWorkspaceCleanupJob(
+                () -> cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("system")),
+                settingStore::getWorkspaceCleanupCron, taskScheduler);
 
         job.reschedule();
 
@@ -62,7 +65,9 @@ class RunWorkspaceCleanupJobTest {
         SystemSettingStore settingStore = Mockito.mock(SystemSettingStore.class);
         TaskScheduler taskScheduler = Mockito.mock(TaskScheduler.class);
         when(settingStore.getWorkspaceCleanupCron()).thenReturn("0 0 * * * *");
-        RunWorkspaceCleanupJob job = new RunWorkspaceCleanupJob(cleanupService, settingStore, taskScheduler);
+        RunWorkspaceCleanupJob job = new RunWorkspaceCleanupJob(
+                () -> cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("system")),
+                settingStore::getWorkspaceCleanupCron, taskScheduler);
         when(cleanupService.cleanupWorkspaces(any()))
                 .thenThrow(new RuntimeException("cleanup boom"));
 

@@ -35,6 +35,8 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
@@ -59,6 +61,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
@@ -165,6 +168,13 @@ public class CorePersistenceConfiguration {
     @Bean
     public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
         return new SettingsRepositoryImpl(settingsRepository);
+    }
+
+    @Bean
+    public RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository(
+            RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository
+    ) {
+        return new RunWorkspaceCleanupLogRepositoryImpl(runWorkspaceCleanupLogRepository);
     }
 
     @Bean

@@ -31,7 +31,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 
@@ -349,7 +349,7 @@ class WorkerPartialRetentionPostgresTest {
 
     private OwnedRunWorkspaceRetention retention(Worker worker, OwnedWorkspaceRetentionArea area, int diskMinimum,
             DiskSpacePort disk) {
-        var settings = mock(SystemSettingStore.class);
+        var settings = mock(WorkspaceRetentionSettings.class);
         when(settings.getDiskMinFreeGb()).thenReturn(diskMinimum);
         when(settings.getWorkspaceRetentionDaysActive()).thenReturn(7);
         when(settings.getWorkspaceRetentionDaysTerminal()).thenReturn(7);
