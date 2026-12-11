@@ -109,7 +109,7 @@ class RunPrStateServiceTest {
         Mockito.verify(fx.publishPipelineTxService).markPublishCompleted(
                 ArgumentMatchers.eq(runId),
                 ArgumentMatchers.eq("publish_pr_group_merged"),
-                ArgumentMatchers.eq(Map.of("repositories", 2)));
+                ArgumentMatchers.eq(Map.of("repositories", List.of("api", "web"))));
         Mockito.verify(fx.publishPipelineTxService, Mockito.never())
                 .appendPublishAuditEvent(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
     }

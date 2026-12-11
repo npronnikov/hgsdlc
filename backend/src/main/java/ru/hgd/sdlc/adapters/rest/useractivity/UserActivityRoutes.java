@@ -263,6 +263,12 @@ final class UserActivityRoutes {
         return pattern != null && pattern.startsWith("/api/publications/");
     }
 
+    /** Последний сегмент шаблона пути: {@code …/versions/{version}/approve} → {@code approve}. */
+    static String lastSegment(String pattern) {
+        int slash = pattern.lastIndexOf('/');
+        return slash < 0 ? pattern : pattern.substring(slash + 1);
+    }
+
     /**
      * Для заявки на публикацию сущность — сам сценарий, навык или субагент (первая переменная
      * пути), а не версия: изменение версии — это деталь события.

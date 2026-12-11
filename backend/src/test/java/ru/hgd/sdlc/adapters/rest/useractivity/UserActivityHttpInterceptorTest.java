@@ -526,6 +526,15 @@ class UserActivityHttpInterceptorTest {
         assertThat(event.getEntityId()).isEqualTo(RUN_ID);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"approve", "withdraw", "retry"})
+    void publicationDecisionWithoutBodyIsNamedByTheRoute(String decision) throws Exception {
+        complete("POST", "/api/publications/flows/{flowId}/versions/{version}/" + decision,
+                Map.of("flowId", "flow-1", "version", "3"), 200, null);
+
+        assertThat(lastRecorded(1).getDetails()).containsEntry("decision", decision);
+    }
+
     @Test
     void auditFailureInAfterCompletionNeverEscapes() throws Exception {
         doThrow(new IllegalStateException("audit down")).when(recorder).recordAfterRequest(any());

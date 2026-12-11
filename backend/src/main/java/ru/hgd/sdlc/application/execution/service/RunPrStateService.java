@@ -79,7 +79,7 @@ public class RunPrStateService {
             publishPipelineTxService.markPublishCompleted(
                     run.getId(),
                     "publish_pr_group_merged",
-                    Map.of("repositories", states.size())
+                    Map.of("repositories", states.stream().map(RunPrStateView::alias).sorted().toList())
             );
             return;
         }

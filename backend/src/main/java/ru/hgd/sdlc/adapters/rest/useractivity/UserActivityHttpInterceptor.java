@@ -183,6 +183,8 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
                 if (publication) {
                     details.put("version", String.valueOf(variables.get("version")));
                     details.put("kind", entityType);
+                    // approve, withdraw и retry уходят без тела — advice не вызывается
+                    details.put("decision", UserActivityRoutes.lastSegment(pattern));
                 }
                 String version = ActivityResponseFacts.version(request);
                 if (version != null) {
