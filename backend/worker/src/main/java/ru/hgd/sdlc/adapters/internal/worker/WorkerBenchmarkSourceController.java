@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
@@ -24,11 +24,11 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 public class WorkerBenchmarkSourceController {
     private final WorkerRunAccess access;
-    private final BenchmarkBasketService baskets;
+    private final BenchmarkSourceInspector sources;
 
-    public WorkerBenchmarkSourceController(WorkerRunAccess access, BenchmarkBasketService baskets) {
+    public WorkerBenchmarkSourceController(WorkerRunAccess access, BenchmarkSourceInspector sources) {
         this.access = access;
-        this.baskets = baskets;
+        this.sources = sources;
     }
 
     @PostMapping(WorkerBenchmarkSourceRequest.PATH)
@@ -41,7 +41,7 @@ public class WorkerBenchmarkSourceController {
             if (access.findOwnedRun(runId, identity.workerId(), identity.incarnationId(), actor).isEmpty()) {
                 return staleOwner();
             }
-            return ResponseEntity.ok(baskets.inspectOwnedSource(runId, identity, sourceVersion, aliases, actor));
+            return ResponseEntity.ok(sources.inspectOwnedSource(runId, identity, sourceVersion, aliases, actor));
         } catch (RunWorkerUnavailableException stale) {
             return staleOwner();
         }

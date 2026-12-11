@@ -45,7 +45,7 @@ class BenchmarkBasketCopyTest {
                 caseId, basketId, sourceId, sourceId, "hash", "{}", "Feature", now, "HEALTHY", now);
         jdbc.update("INSERT INTO benchmarks(id,basket_id) VALUES(?,?)", UUID.randomUUID(), basketId);
 
-        BenchmarkBasketService service = new BenchmarkBasketService(jdbc, null, null, null, new ObjectMapper());
+        BenchmarkBasketService service = new BenchmarkBasketService(jdbc, null, null, new ObjectMapper());
         var copy = service.copy(basketId, "actor");
         assertNotEquals(basketId, copy.id());
         assertEquals(sourceId, copy.cases().getFirst().sourceRunId());

@@ -10,7 +10,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogFiles;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogChunk;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
@@ -24,10 +25,12 @@ import java.util.UUID;
 @Conditional(WorkerExecutionMode.V2Schema.class)
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 public class WorkerBenchmarkJudgeLogController {
-    private final BenchmarkJudgeLogService logs;
+    private final BenchmarkJudgeLogFiles logs;
+    private final BenchmarkJudgeLogLookup lookup;
 
-    public WorkerBenchmarkJudgeLogController(BenchmarkJudgeLogService logs) {
+    public WorkerBenchmarkJudgeLogController(BenchmarkJudgeLogFiles logs, BenchmarkJudgeLogLookup lookup) {
         this.logs = logs;
+        this.lookup = lookup;
     }
 
     @PostMapping(WorkerBenchmarkJudgeLogRequest.PATH)
@@ -39,8 +42,8 @@ public class WorkerBenchmarkJudgeLogController {
             throw new ValidationException("Judge log offset is required");
         }
         try {
-            return ResponseEntity.ok(logs.readOwned(runId, caseId, evaluationId, request.source(), request.offset(),
-                    identity, actor));
+            var location = lookup.locateAuthorized(runId, caseId, evaluationId, request.source(), request.offset(), actor);
+            return ResponseEntity.ok(logs.readOwned(runId, location, identity, request.source(), request.offset()));
         } catch (RunWorkerUnavailableException stale) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .header(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE).build();

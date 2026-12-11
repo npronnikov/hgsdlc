@@ -1,18 +1,10 @@
 package ru.hgd.sdlc.application.benchmark;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Conditional;
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -24,45 +16,21 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
-/** Admits source inspection only inside the current owner's workspace on the DB2 schema. */
-@Component
-@RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
-class BenchmarkCaseOwnership {
+/** Resolves Benchmark workspaces and runs local Git on the assigned worker. */
+public class BenchmarkSourceWorkspace {
+    private final BenchmarkCaseOwnership ownership;
     private final ObjectProvider<WorkerRegistrationSession> localWorkers;
-    private final WorkerRegistryRepository registry;
-    private final RunWorkerQueueRepository queue;
     private final RunWorkspacePaths paths;
     private final ProcessExecutionPort processes;
 
-    Identity sourceOwner(UUID sourceRunId) {
-        return queue.findOwner(sourceRunId).flatMap(registry::findByWorkerId)
-                .filter(row -> row.state() == State.READY)
-                .map(row -> row.registration().identity())
-                .orElseThrow(BenchmarkCaseOwnership::unavailable);
-    }
-
-    void requireRunOwner(UUID runId, Identity identity) {
-        if (queue.findOwner(runId).filter(identity.workerId()::equals).isEmpty()) {
-            throw unavailable();
-        }
-    }
-
-    void lockOwners(Set<Identity> identities) {
-        if (!registry.lockReadyIncarnations(identities)) {
-            throw unavailable();
-        }
-    }
-
-    void lockReadyWorker(String workerId) {
-        var identity = registry.findByWorkerId(workerId)
-                .filter(row -> row.state() == State.READY)
-                .map(row -> row.registration().identity())
-                .orElseThrow(BenchmarkCaseOwnership::unavailable);
-        lockOwners(Set.of(identity));
+    public BenchmarkSourceWorkspace(BenchmarkCaseOwnership ownership, ObjectProvider<WorkerRegistrationSession> localWorkers,
+            RunWorkspacePaths paths, ProcessExecutionPort processes) {
+        this.ownership = ownership;
+        this.localWorkers = localWorkers;
+        this.paths = paths;
+        this.processes = processes;
     }
 
     Path workspace(RunEntity source, Identity identity) throws IOException {
@@ -70,20 +38,14 @@ class BenchmarkCaseOwnership {
         if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {
             throw unavailable();
         }
-        requireRunOwner(source.getId(), identity);
-        var registered = requireReadyRegistration(identity).registration();
+        ownership.requireRunOwner(source.getId(), identity);
+        var registered = ownership.requireReadyRegistration(identity).registration();
         var expected = paths.resolveRunWorkspaceRoot(registered.workspaceRoot(), source.getId());
         if (!expected.equals(paths.resolveRunWorkspaceRoot(source))) {
             throw new IOException("Source Run workspace does not match the registered worker");
         }
         requireCanonicalDirectory(expected);
         return expected;
-    }
-
-    private Entry requireReadyRegistration(Identity identity) {
-        return registry.findByWorkerId(identity.workerId())
-                .filter(row -> row.state() == State.READY && row.registration().identity().equals(identity))
-                .orElseThrow(BenchmarkCaseOwnership::unavailable);
     }
 
     void requireCanonicalDirectory(Path path) throws IOException {

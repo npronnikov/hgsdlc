@@ -20,7 +20,7 @@ class BenchmarkJdbcTimeBindingTest {
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
         ObjectMapper json = new ObjectMapper();
 
-        new BenchmarkBasketService(jdbc, null, null, null, json)
+        new BenchmarkBasketService(jdbc, null, null, json)
                 .create(UUID.randomUUID(), "reference@1", List.of("api"), "operator");
         new BenchmarkDispatcher(jdbc, null, null, null, null, null, null, null, null, null, json)
                 .tick();

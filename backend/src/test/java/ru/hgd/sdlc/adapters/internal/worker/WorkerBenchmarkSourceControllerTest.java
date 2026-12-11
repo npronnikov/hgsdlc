@@ -23,7 +23,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
@@ -72,7 +72,7 @@ class WorkerBenchmarkSourceControllerTest {
             mvc.perform(post(PATH, runId).contentType(MediaType.APPLICATION_JSON).content(
                     validBody().replace("\"source_version\":0", "\"source_version\":0.5")))
                     .andExpect(status().isBadRequest());
-            verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkBasketService.class));
+            verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkSourceInspector.class));
         }
     }
 
@@ -85,7 +85,7 @@ class WorkerBenchmarkSourceControllerTest {
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(header().string(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE));
             verify(context.getBean(WorkerRunAccess.class)).findOwnedRun(runId, "worker-0", incarnation, actor);
-            verifyNoInteractions(context.getBean(BenchmarkBasketService.class));
+            verifyNoInteractions(context.getBean(BenchmarkSourceInspector.class));
         }
     }
 
@@ -97,15 +97,15 @@ class WorkerBenchmarkSourceControllerTest {
             when(context.getBean(WorkerRunAccess.class).findOwnedRun(runId, "worker-0", incarnation, actor))
                     .thenReturn(Optional.of(new OwnedRun(
                             new RunWork(runId, identity.workerId(), incarnation, 0, "done", null), RunStatus.COMPLETED)));
-            var baskets = context.getBean(BenchmarkBasketService.class);
-            when(baskets.inspectOwnedSource(runId, identity, 0, List.of("api"), actor))
+            var sources = context.getBean(BenchmarkSourceInspector.class);
+            when(sources.inspectOwnedSource(runId, identity, 0, List.of("api"), actor))
                     .thenReturn(new BenchmarkSourceHealth(Instant.EPOCH, "HEALTHY", null, Map.of()));
 
             MockMvcBuilders.webAppContextSetup(context).build().perform(post(PATH, runId)
                             .contentType(MediaType.APPLICATION_JSON).content(validBody()))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("HEALTHY"));
-            verify(baskets).inspectOwnedSource(runId, identity, 0, List.of("api"), actor);
+            verify(sources).inspectOwnedSource(runId, identity, 0, List.of("api"), actor);
         }
     }
 
@@ -116,7 +116,7 @@ class WorkerBenchmarkSourceControllerTest {
             MockMvcBuilders.webAppContextSetup(context).build().perform(post(PATH, runId)
                             .contentType(MediaType.APPLICATION_JSON).content(validBody()))
                     .andExpect(status().isForbidden());
-            verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkBasketService.class));
+            verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkSourceInspector.class));
         }
     }
 
@@ -127,7 +127,7 @@ class WorkerBenchmarkSourceControllerTest {
             try (var context = open(role, !"worker".equals(role))) {
                 var mappings = context.getBean(RequestMappingHandlerMapping.class).getHandlerMethods().keySet();
                 assertThat(mappings).noneMatch(mapping -> mapping.getPatternValues().contains(PATH));
-                verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkBasketService.class));
+                verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkSourceInspector.class));
             }
         }
     }
@@ -167,8 +167,8 @@ class WorkerBenchmarkSourceControllerTest {
         }
 
         @Bean
-        static BeanFactoryPostProcessor registerBasketServiceMock() {
-            return factory -> factory.registerSingleton("baskets", mock(BenchmarkBasketService.class));
+        static BeanFactoryPostProcessor registerSourceInspectorMock() {
+            return factory -> factory.registerSingleton("sources", mock(BenchmarkSourceInspector.class));
         }
 
         @Override

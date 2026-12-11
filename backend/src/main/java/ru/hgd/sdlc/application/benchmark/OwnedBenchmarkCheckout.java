@@ -27,10 +27,11 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class OwnedBenchmarkCheckout {
+public class OwnedBenchmarkCheckout {
     private static final String LAUNCH_BASE_REF = "refs/hgsdlc/launch-base";
 
     private final BenchmarkCaseOwnership ownership;
+    private final BenchmarkSourceWorkspace sourceWorkspace;
     private final BenchmarkBasketService baskets;
     private final RunWorkspacePaths paths;
     private final ObjectMapper json;
@@ -45,7 +46,7 @@ class OwnedBenchmarkCheckout {
         var normalizedAliases = BenchmarkBasketService.normalizeAliases(aliases);
         requireCurrentClaim.run();
         ownership.requireRunOwner(candidate.getId(), owner);
-        Path sourceRoot = ownership.workspace(source, owner);
+        Path sourceRoot = sourceWorkspace.workspace(source, owner);
         Path candidateRoot = paths.resolveRunWorkspaceRoot(sourceRoot.getParent().toString(), candidate.getId());
         if (!sourceRoot.toString().equals(source.getWorkspaceRoot())
                 || !candidateRoot.toString().equals(candidate.getWorkspaceRoot())) {
@@ -78,7 +79,7 @@ class OwnedBenchmarkCheckout {
         } catch (FileAlreadyExistsException retry) {
             // A previous claim may have created the Run root and published some checkouts.
         }
-        ownership.requireCanonicalDirectory(candidateRoot);
+        sourceWorkspace.requireCanonicalDirectory(candidateRoot);
         for (var entry : bases.entrySet()) {
             requireCurrentClaim.run();
             String alias = entry.getKey();
@@ -112,7 +113,7 @@ class OwnedBenchmarkCheckout {
                     candidate.getWorkBranch(), base);
             requirePrepared(candidate, staged, base, requireCurrentClaim);
             requireCurrentClaim.run();
-            ownership.requireCanonicalDirectory(destination.getParent());
+            sourceWorkspace.requireCanonicalDirectory(destination.getParent());
             Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | RuntimeException failure) {
             try {
@@ -148,12 +149,12 @@ class OwnedBenchmarkCheckout {
     private void requireLocalObjectStore(Path repo) throws IOException {
         Path git = repo.resolve(".git");
         Path objects = git.resolve("objects");
-        ownership.requireCanonicalDirectory(repo);
-        ownership.requireCanonicalDirectory(git);
-        ownership.requireCanonicalDirectory(objects);
+        sourceWorkspace.requireCanonicalDirectory(repo);
+        sourceWorkspace.requireCanonicalDirectory(git);
+        sourceWorkspace.requireCanonicalDirectory(objects);
         for (Path directory : List.of(objects.resolve("info"), objects.resolve("pack"))) {
             if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-                ownership.requireCanonicalDirectory(directory);
+                sourceWorkspace.requireCanonicalDirectory(directory);
             }
         }
         if (Files.exists(git.resolve("commondir"), LinkOption.NOFOLLOW_LINKS)
@@ -169,6 +170,6 @@ class OwnedBenchmarkCheckout {
                 "-c", "core.hooksPath=" + repo.resolve(".git/disabled-hooks")};
         var arguments = new ArrayList<>(List.of(localOptions));
         arguments.addAll(List.of(args));
-        return ownership.git(candidate.getId(), repo, 120, true, arguments.toArray(String[]::new));
+        return sourceWorkspace.git(candidate.getId(), repo, 120, true, arguments.toArray(String[]::new));
     }
 }

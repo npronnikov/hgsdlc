@@ -26,6 +26,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -54,14 +56,19 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionResult;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -227,7 +234,7 @@ class WorkerBenchmarkPostgresTest {
     void splitLaunchKeepsEachCaseOnItsOwnWorker() {
         var second = addSecondSource();
         var service = service();
-        service.setCaseOwnership(ownership(false));
+        service.setCaseOwnership(ownership());
 
         var created = launch(service);
 
@@ -489,9 +496,9 @@ class WorkerBenchmarkPostgresTest {
 
     @Test
     void apiWithoutAnOwnerTransportCannotProbeTheLocalWorkspace() {
-        var service = new BenchmarkBasketService(jdbc, runs, mock(RunRepositoryRepository.class), paths(),
+        var service = new BenchmarkBasketService(jdbc, runs, mock(RunRepositoryRepository.class),
                 new ObjectMapper());
-        service.setCaseOwnership(ownership(false));
+        service.setCaseOwnership(ownership());
 
         assertThatThrownBy(() -> service.health(source, List.of("api")))
                 .isInstanceOf(RunWorkerUnavailableException.class);
@@ -516,15 +523,40 @@ class WorkerBenchmarkPostgresTest {
             var value = arguments.contains("--is-shallow-repository") ? "false" : sha;
             return new ProcessExecutionResult(0, value, "", null, null);
         });
-        var service = new BenchmarkBasketService(jdbc, runs, repositories, paths(), new ObjectMapper());
-        service.setCaseOwnership(ownership(true));
+        var service = new BenchmarkBasketService(jdbc, runs, repositories, new ObjectMapper());
+        var ownership = ownership();
+        service.setCaseOwnership(ownership);
+        var beans = new StaticListableBeanFactory(Map.of("worker", worker));
+        var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
+                beans.getBeanProvider(WorkerRegistrationSession.class), paths(), processes);
+        var authorization = mock(AuthorizationService.class);
+        var users = mock(UserRepository.class);
+        var actor = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.FLOW_CONFIGURATOR).enabled(true).build();
+        var run = sourceRun();
+        run.setProjectId(project);
+        run.setLaunchSource(RunLaunchSource.RUN_CONSOLE);
+        when(runs.findById(source)).thenReturn(Optional.of(run));
+        when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
+        var inspector = new BenchmarkSourceInspector(runs, repositories, paths(),
+                new BenchmarkSourceAccess(authorization, users), workspaceAccess);
+        service.setLocalSourceReader(inspector);
 
-        assertThat(service.health(source, List.of("api")).status()).isEqualTo("HEALTHY");
-        verify(processes, times(5)).execute(any());
+        var owner = new Identity(workerId, incarnation);
+        var aliases = List.of("api");
+        var version = run.getResourceVersion();
+        assertThat(service.health(source, aliases).status()).isEqualTo("HEALTHY");
+        assertThat(inspector.inspectOwnedSource(source, owner, version, aliases, actor).status()).isEqualTo("HEALTHY");
+        verify(authorization).requireProjectView(project, actor);
+
+        assertThatThrownBy(() -> inspector.inspectOwnedSource(source, owner, version + 1, aliases, actor))
+                .isInstanceOf(ConflictException.class);
+        when(users.findById(actor.getId())).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> inspector.inspectOwnedSource(source, owner, version, aliases, actor))
+                .isInstanceOf(ForbiddenException.class);
+
         jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", UUID.randomUUID(), workerId);
-        assertThatThrownBy(() -> service.health(source, List.of("api")))
-                .isInstanceOf(RunWorkerUnavailableException.class);
-        verify(processes, times(5)).execute(any());
+        assertThatThrownBy(() -> service.health(source, aliases)).isInstanceOf(RunWorkerUnavailableException.class);
+        verify(processes, times(10)).execute(any());
     }
 
     @Test
@@ -1014,15 +1046,10 @@ class WorkerBenchmarkPostgresTest {
         return new RunWorkspacePaths(null, null);
     }
 
-    private BenchmarkCaseOwnership ownership(boolean local) {
-        var beans = new StaticListableBeanFactory();
-        if (local) {
-            beans.addBean("worker", worker);
-        }
+    private BenchmarkCaseOwnership ownership() {
         var named = new NamedParameterJdbcTemplate(jdbc);
         var registry = new WorkerRegistryRepositoryImpl(named);
-        return new BenchmarkCaseOwnership(beans.getBeanProvider(WorkerRegistrationSession.class),
-                registry, new RunWorkerQueueRepositoryImpl(named, registry), paths(), processes);
+        return new BenchmarkCaseOwnership(registry, new RunWorkerQueueRepositoryImpl(named, registry));
     }
 
     private BenchmarkRunService service() {
@@ -1047,7 +1074,7 @@ class WorkerBenchmarkPostgresTest {
         var service = new BenchmarkRunService(jdbc, baskets, runs, flows, parser, paths, json,
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, env, gates,
                 projectRepository());
-        service.setCaseOwnership(ownership(true));
+        service.setCaseOwnership(ownership());
         return service;
     }
 

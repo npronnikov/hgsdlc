@@ -110,8 +110,9 @@ class OwnedBenchmarkCheckoutTest {
         when(runs.findById(sourceId)).thenReturn(Optional.of(source));
         var processes = new DefaultProcessExecutionAdapter(runs);
         var paths = new RunWorkspacePaths(null, null);
-        var ownership = new BenchmarkCaseOwnership(beans.getBeanProvider(WorkerRegistrationSession.class),
-                registry, queue, paths, request -> {
+        var ownership = new BenchmarkCaseOwnership(registry, queue);
+        var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
+                beans.getBeanProvider(WorkerRegistrationSession.class), paths, request -> {
                     var result = processes.execute(request);
                     if (request.command().contains("fetch") && expireAfterFetch.get()) {
                         assertThat(request.runId()).isEqualTo(candidateId);
@@ -119,12 +120,13 @@ class OwnedBenchmarkCheckoutTest {
                     }
                     return result;
                 });
-        var baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), runs, runRepositories, paths, json);
+        var baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), runs, runRepositories, json);
         baskets.setCaseOwnership(ownership);
+        baskets.setLocalSourceReader(new BenchmarkSourceInspector(runs, runRepositories, paths, null, workspaceAccess));
         var health = baskets.health(sourceId, ALIASES);
         assertThat(health.status()).as(health.reason()).isEqualTo("HEALTHY");
         frozen = json.writeValueAsString(health.manifest());
-        checkout = new OwnedBenchmarkCheckout(ownership, baskets, paths, json);
+        checkout = new OwnedBenchmarkCheckout(ownership, workspaceAccess, baskets, paths, json);
     }
 
     @Test

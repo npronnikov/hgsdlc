@@ -183,11 +183,11 @@ public class OwnedBenchmarkEvidenceServiceTest {
         var settings = mock(SettingsService.class);
         when(settings.getBenchmarkMaxSessions()).thenReturn(2);
         var paths = new RunWorkspacePaths(settings, null);
-        var ownership = new BenchmarkCaseOwnership(local, registry, queue, paths, processes);
+        var workspaceAccess = new BenchmarkSourceWorkspace(new BenchmarkCaseOwnership(registry, queue), local, paths, processes);
         var tx = new DataSourceTransactionManager(jdbc.getDataSource());
         var files = new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json, tx);
         var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, null, registry, null);
-        evidence = new OwnedBenchmarkEvidenceService(jdbc, tx, local, activityProvider, registry, ownership,
+        evidence = new OwnedBenchmarkEvidenceService(jdbc, tx, local, activityProvider, registry, workspaceAccess,
                 runs, repositories, baskets, files, processes, new BenchmarkWorkDispatcher(Runnable::run, settings), dispatch, json);
     }
 

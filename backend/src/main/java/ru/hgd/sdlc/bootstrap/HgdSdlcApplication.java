@@ -12,6 +12,8 @@ import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkJudgeLogController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkSourceController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
@@ -23,6 +25,7 @@ import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
+import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkJudgeLogController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
@@ -87,13 +90,17 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         RunGitCommandRunner.class, ScmGitAuthService.class, ArtifactPathResolver.class, CurrentRunLineService.class,
                         ApiAssistantConfiguration.class, AssistantStreamController.class,
                         WorkerAssistantConversationClient.class, WorkerAssistantExecutionConfiguration.class,
-                        WorkerAssistantConversationController.class
+                        WorkerAssistantConversationController.class,
+                        BenchmarkOwnerReadQueriesConfiguration.class, ApiBenchmarkReadConfiguration.class,
+                        WorkerBenchmarkReadConfiguration.class, BenchmarkJudgeLogController.class,
+                        WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class
                 })
 })
 @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
         ApiRunWorkspaceConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
-        ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class})
+        ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,
+        ApiBenchmarkReadConfiguration.class, WorkerBenchmarkReadConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var arguments = new DefaultApplicationArguments(args);

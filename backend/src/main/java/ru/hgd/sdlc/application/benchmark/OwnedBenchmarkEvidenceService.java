@@ -62,7 +62,7 @@ public class OwnedBenchmarkEvidenceService {
     private final ObjectProvider<WorkerRegistrationSession> registration;
     private final ObjectProvider<RunActivityRegistry> activities;
     private final WorkerRegistryRepository registry;
-    private final BenchmarkCaseOwnership ownership;
+    private final BenchmarkSourceWorkspace sourceWorkspace;
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository repositories;
     private final BenchmarkBasketService baskets;
@@ -199,8 +199,8 @@ public class OwnedBenchmarkEvidenceService {
                     || !candidateRoot.toString().equals(candidate.getWorkspaceRoot())) {
                 throw new IOException("Benchmark Run workspace does not match the registered worker");
             }
-            ownership.workspace(source, owner);
-            ownership.workspace(candidate, owner);
+            sourceWorkspace.workspace(source, owner);
+            sourceWorkspace.workspace(candidate, owner);
             requireRealDirectory(sourceRoot.resolve(".hgsdlc"));
             requireRealDirectory(candidateRoot.resolve(".hgsdlc"));
             List<String> aliases = requireAliases(item, candidate);

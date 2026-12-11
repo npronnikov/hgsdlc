@@ -6,7 +6,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantLogs;
-import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogFiles;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,7 +30,7 @@ class BenchmarkAssistantLogsTest {
         jdbc.update("INSERT INTO benchmark_evaluations VALUES(?,?,2,'RUNNING')", evaluation, caseId);
         jdbc.update("INSERT INTO benchmark_case_evidence VALUES(?,?)", caseId, root.toString());
         Files.createDirectories(root.resolve("judge"));
-        return new BenchmarkAssistantLogs(new BenchmarkJudgeLogService(jdbc));
+        return new BenchmarkAssistantLogs(new BenchmarkJudgeLogFiles(new BenchmarkJudgeLogLookup(jdbc, null), null, null));
     }
 
     @Test

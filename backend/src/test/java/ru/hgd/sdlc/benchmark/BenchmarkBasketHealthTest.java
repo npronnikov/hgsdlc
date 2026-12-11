@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -33,7 +35,7 @@ class BenchmarkBasketHealthTest {
     @Test
     void comparesManifestContentsAcrossDifferentJsonKeyOrders() {
         BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null,
-                null, null, new ObjectMapper());
+                null, new ObjectMapper());
         var health = new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null,
                 Map.of("repositories", Map.of("api", Map.of("base_sha", "base", "head_sha", "head")),
                         "source_run_uuid", "source"));
@@ -79,7 +81,9 @@ class BenchmarkBasketHealthTest {
         when(bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(id)).thenReturn(List.of(binding));
         when(paths.resolveRunWorkspaceRoot(run)).thenReturn(root);
         BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), runs,
-                bindings, paths, new ObjectMapper());
+                bindings, new ObjectMapper());
+        ReflectionTestUtils.invokeMethod(service, "setLocalSourceReader",
+                new BenchmarkSourceInspector(runs, bindings, paths, null, null));
 
         var healthy = service.health(id, List.of("api"));
         assertEquals("HEALTHY", healthy.status());

@@ -22,6 +22,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -75,20 +76,34 @@ class BenchmarkJudgeLogServiceTest {
         var registration = new Registration(owner, URI.create("http://worker.invalid"), volume.toString(), "local", 1);
         when(registry.findByWorkerId("owner")).thenReturn(Optional.of(
                 new Entry(registration, State.READY, Instant.now(), 0, false, false, null)));
-        var service = new BenchmarkJudgeLogService(jdbc, workers.getBeanProvider(BenchmarkJudgeLogReader.class),
-                workers.getBeanProvider(WorkerRegistrationSession.class), registry, auth);
-        ReflectionTestUtils.setField(service, "ownerSchemaEnabled", true);
+        var lookup = new BenchmarkJudgeLogLookup(jdbc, auth);
+        ReflectionTestUtils.setField(lookup, "ownerSchemaEnabled", true);
+        var local = new BenchmarkJudgeLogFiles(lookup, workers.getBeanProvider(WorkerRegistrationSession.class), registry);
+        var service = new BenchmarkJudgeLogService(lookup, workers.getBeanProvider(BenchmarkJudgeLogReader.class),
+                workers.getBeanProvider(BenchmarkLocalJudgeLogReader.class));
 
         service.read(runId, caseId, evaluationId, "stderr", 0, "Bearer provided");
         verify(remote).readLog("owner", runId, caseId, evaluationId, "stderr", 0, "Bearer provided");
-        assertEquals("still on the case volume",
-                service.readOwned(runId, caseId, evaluationId, "stderr", 0, owner, actor).content());
+        var location = lookup.locateAuthorized(runId, caseId, evaluationId, "stderr", 0, actor);
         verify(auth).requireProjectView(projectId, actor);
-        assertThrows(RunWorkerUnavailableException.class, () -> service.readOwned(runId, caseId, evaluationId,
-                "stderr", 0, new Identity("owner", UUID.randomUUID()), actor));
+        assertEquals("still on the case volume", local.readOwned(runId, location, owner, "stderr", 0).content());
+        assertThrows(RunWorkerUnavailableException.class, () -> local.readOwned(runId, location,
+                new Identity("owner", UUID.randomUUID()), "stderr", 0));
+
+        when(registry.findByWorkerId("owner")).thenReturn(Optional.of(
+                new Entry(registration, State.DRAINING, Instant.now(), 0, false, false, null)));
+        assertEquals("still on the case volume", local.readOwned(runId, location, owner, "stderr", 0).content());
+
+        var noRemote = new StaticListableBeanFactory();
+        var apiWithoutTransport = new BenchmarkJudgeLogService(lookup,
+                noRemote.getBeanProvider(BenchmarkJudgeLogReader.class),
+                noRemote.getBeanProvider(BenchmarkLocalJudgeLogReader.class));
+        assertThrows(RunWorkerUnavailableException.class, () -> apiWithoutTransport.read(runId, caseId, evaluationId,
+                "stderr", 0));
+
         jdbc.update("UPDATE benchmark_case_evidence SET root_path=?", volume.toString());
-        assertThrows(ValidationException.class,
-                () -> service.readOwned(runId, caseId, evaluationId, "stderr", 0, owner, actor));
+        var redirected = lookup.locateAuthorized(runId, caseId, evaluationId, "stderr", 0, actor);
+        assertThrows(ValidationException.class, () -> local.readOwned(runId, redirected, owner, "stderr", 0));
     }
 
     @Test
@@ -106,7 +121,11 @@ class BenchmarkJudgeLogServiceTest {
         Path judge = Files.createDirectory(temp.resolve("judge"));
         Files.writeString(judge.resolve("attempt-2.stdout.log"), "first\nsecond\n");
         Files.writeString(judge.resolve("attempt-2.stderr.log"), "warning\n");
-        BenchmarkJudgeLogService service = new BenchmarkJudgeLogService(jdbc);
+        var lookup = new BenchmarkJudgeLogLookup(jdbc, null);
+        var local = new BenchmarkJudgeLogFiles(lookup, null, null);
+        var beans = new StaticListableBeanFactory(Map.of("local", local));
+        var service = new BenchmarkJudgeLogService(lookup, beans.getBeanProvider(BenchmarkJudgeLogReader.class),
+                beans.getBeanProvider(BenchmarkLocalJudgeLogReader.class));
 
         var first = service.read(runId, caseId, evaluationId, "stdout", 0);
         assertEquals("first\nsecond\n", first.content());

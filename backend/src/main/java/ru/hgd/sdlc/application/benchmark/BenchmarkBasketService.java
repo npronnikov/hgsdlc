@@ -10,62 +10,41 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 /** Persistent basket whose cases are completed production Runs verified by their owners. */
 @Service
 @RequiredArgsConstructor
 public class BenchmarkBasketService {
-    private static final Set<RunLaunchSource> SOURCE_TYPES = Set.of(
-            RunLaunchSource.PRODUCT_UI, RunLaunchSource.RUN_CONSOLE,
-            RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
-
     private final JdbcTemplate jdbc;
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository runRepositories;
-    private final RunWorkspacePaths paths;
     private final ObjectMapper json;
 
     private BenchmarkCaseOwnership ownership;
     private BenchmarkSourceReader sourceReader;
-    private AuthorizationService authorization;
-    private UserRepository users;
+    private BenchmarkLocalSourceReader localSourceReader;
+    private BenchmarkSourceAccess sourceAccess;
     private TransactionTemplate caseWrites;
 
     @Autowired
@@ -83,10 +62,14 @@ public class BenchmarkBasketService {
         this.sourceReader = sourceReader;
     }
 
+    @Autowired(required = false)
+    void setLocalSourceReader(BenchmarkLocalSourceReader localSourceReader) {
+        this.localSourceReader = localSourceReader;
+    }
+
     @Autowired
-    void configureAuthorization(AuthorizationService authorization, UserRepository users) {
-        this.authorization = authorization;
-        this.users = users;
+    void configureAuthorization(BenchmarkSourceAccess sourceAccess) {
+        this.sourceAccess = sourceAccess;
     }
 
     public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
@@ -231,29 +214,8 @@ public class BenchmarkBasketService {
                 : sourceReader.inspectSource(run.getId(), owner, run.getResourceVersion(), aliases, callerCredential);
     }
 
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public BenchmarkSourceHealth inspectOwnedSource(UUID runId, Identity owner, long sourceVersion, List<String> aliases, User actor) {
-        if (ownership == null) {
-            throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
-        }
-        RunEntity run = runs.findById(runId)
-                .orElseThrow(() -> new NotFoundException("Source Run not found: " + runId));
-        requireCurrentProjectAccess(run.getProjectId(), actor.getId());
-        if (run.getResourceVersion() != sourceVersion) {
-            throw new ConflictException("Benchmark source changed before verification");
-        }
-        if (run.isDebugMode() || !SOURCE_TYPES.contains(run.getLaunchSource())) {
-            throw new ValidationException("Benchmark source must be a production Run");
-        }
-        return inspect(run, normalizeAliases(aliases), owner);
-    }
-
     void requireCurrentProjectAccess(UUID projectId, UUID actorId) {
-        var actor = users.findById(actorId)
-                .filter(User::isEnabled)
-                .filter(user -> user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR))
-                .orElseThrow(() -> new ForbiddenException("Benchmark access is required"));
-        authorization.requireProjectView(projectId, actor);
+        sourceAccess.requireCurrentProjectAccess(projectId, actorId);
     }
 
     public String manifestChangeReason(String savedManifestJson, BenchmarkSourceHealth health) {
@@ -314,142 +276,22 @@ public class BenchmarkBasketService {
 
     private boolean isEligible(RunEntity run, UUID projectId, String flow, List<String> aliases) {
         if (!run.getProjectId().equals(projectId) || !flow.equals(run.getFlowCanonicalName())
-                || run.getStatus() != RunStatus.COMPLETED || run.isDebugMode()
-                || !SOURCE_TYPES.contains(run.getLaunchSource()) || run.getClearedAt() != null) return false;
+                || run.getStatus() != RunStatus.COMPLETED
+                || !BenchmarkSourceAccess.isProductionSource(run) || run.getClearedAt() != null) return false;
         List<String> actual = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId()).stream()
                 .map(RunRepositoryEntity::getAlias).sorted().toList();
         return actual.equals(aliases);
     }
 
     BenchmarkSourceHealth inspect(RunEntity run, List<String> aliases, Identity owner) {
-        Instant checkedAt = Instant.now();
-        try {
-            if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
-                throw new ConflictException("Source Run is not complete or workspace was cleaned");
-            }
-            Path root = ownership == null ? paths.resolveRunWorkspaceRoot(run) : ownership.workspace(run, owner);
-            Path runtime = root.resolve(".hgsdlc");
-            if (!Files.isDirectory(runtime, LinkOption.NOFOLLOW_LINKS)) {
-                throw new ConflictException("Source Run .hgsdlc directory is missing");
-            }
-            List<RunRepositoryEntity> repositories = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
-            if (!repositories.stream().map(RunRepositoryEntity::getAlias).sorted().toList().equals(aliases)) {
-                throw new ConflictException("Source Run repository aliases changed");
-            }
-            Map<String, Object> repositoryManifest = new LinkedHashMap<>();
-            for (RunRepositoryEntity repository : repositories) {
-                String alias = repository.getAlias();
-                Path repo = root.resolve(alias).normalize();
-                Path git = repo.resolve(".git");
-                if (!repo.startsWith(root)) {
-                    throw new ConflictException("Repository path is outside the source Run: " + alias);
-                }
-                if (ownership != null) {
-                    ownership.requireCanonicalDirectory(repo);
-                    ownership.requireCanonicalDirectory(git);
-                }
-                if (!Files.isDirectory(git, LinkOption.NOFOLLOW_LINKS)
-                        || Files.exists(git.resolve("objects/info/alternates"))) {
-                    throw new ConflictException("Missing or non-self-contained local Git checkout: " + alias);
-                }
-                String base = repository.getBaseHeadSha();
-                if (base == null || !base.matches("[0-9a-fA-F]{40,64}")) {
-                    throw new ConflictException("Missing B[" + alias + "] base SHA");
-                }
-                git(run.getId(), repo, "cat-file", "-e", base + "^{commit}");
-                String head = git(run.getId(), repo, "rev-parse", "HEAD");
-                git(run.getId(), repo, "cat-file", "-e", head + "^{commit}");
-                git(run.getId(), repo, "fsck", "--full", "--no-reflogs", "--no-dangling");
-                if (!"false".equals(git(run.getId(), repo, "rev-parse", "--is-shallow-repository"))) {
-                    throw new ConflictException("Shallow Git checkout is unsupported: " + alias);
-                }
-                repositoryManifest.put(alias, Map.of("base_sha", base, "head_sha", head,
-                        "repository_path", repo.toString(),
-                        "project_tree_sha256", checksumProjectTree(repo)));
-            }
-            Map<String, Object> manifest = new LinkedHashMap<>();
-            manifest.put("source_run_uuid", run.getId().toString());
-            manifest.put("flow_snapshot_sha256", sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)));
-            manifest.put("repositories", repositoryManifest);
-            manifest.put("runtime_artifacts_sha256", checksumTree(runtime));
-            return new BenchmarkSourceHealth(checkedAt, "HEALTHY", null, manifest);
-        } catch (RunWorkerUnavailableException unavailable) {
-            throw unavailable;
-        } catch (IOException | RuntimeException ex) {
-            return new BenchmarkSourceHealth(checkedAt, "UNAVAILABLE", ex.getMessage(), Map.of());
+        if (localSourceReader == null) {
+            throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
         }
-    }
-
-    private static Map<String, String> checksumTree(Path root) throws IOException {
-        Map<String, String> checksums = new LinkedHashMap<>();
-        try (var files = Files.walk(root)) {
-            for (Path file : files.sorted(Comparator.comparing(Path::toString)).toList()) {
-                if (Files.isSymbolicLink(file)) throw new IOException("Symlink in runtime artifacts: " + file);
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
-                try (InputStream input = Files.newInputStream(file)) {
-                    MessageDigest digest = digest();
-                    byte[] buffer = new byte[8192];
-                    int length;
-                    while ((length = input.read(buffer)) >= 0) digest.update(buffer, 0, length);
-                    checksums.put(root.relativize(file).toString(), hex(digest.digest()));
-                }
-            }
-        }
-        return checksums;
-    }
-
-    private static String checksumProjectTree(Path root) throws IOException {
-        MessageDigest tree = digest();
-        try (var paths = Files.walk(root)) {
-            for (Path file : paths.sorted(Comparator.comparing(Path::toString)).toList()) {
-                Path relative = root.relativize(file);
-                if (relative.getNameCount() == 0 || relative.startsWith(".git") || relative.startsWith(".hgsdlc")) continue;
-                if (Files.isSymbolicLink(file)) throw new IOException("Project checkout contains a symlink: " + file);
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
-                tree.update(relative.toString().getBytes(StandardCharsets.UTF_8));
-                try (InputStream input = Files.newInputStream(file)) {
-                    byte[] buffer = new byte[8192]; int n;
-                    while ((n = input.read(buffer)) >= 0) tree.update(buffer, 0, n);
-                }
-            }
-        }
-        return hex(tree.digest());
-    }
-
-    private String git(UUID sourceRunId, Path repo, String... arguments) throws IOException {
-        if (ownership != null) {
-            return ownership.git(sourceRunId, repo, arguments);
-        }
-        List<String> command = new ArrayList<>();
-        command.add("git");
-        command.add("-C");
-        command.add(repo.toString());
-        command.addAll(List.of(arguments));
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        try {
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IOException("Local Git validation timed out: " + repo);
-            }
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (process.exitValue() != 0) throw new IOException("Local Git validation failed: " + output);
-            return output;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Local Git validation interrupted", ex);
-        }
+        return localSourceReader.inspect(run, aliases, owner);
     }
 
     static List<String> normalizeAliases(List<String> aliases) {
-        if (aliases == null || aliases.isEmpty()) throw new ValidationException("repository_aliases are required");
-        TreeSet<String> result = new TreeSet<>();
-        for (String alias : aliases) {
-            if (alias == null || !alias.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")) {
-                throw new ValidationException("Invalid repository alias: " + alias);
-            }
-            if (!result.add(alias)) throw new ValidationException("Duplicate repository alias: " + alias);
-        }
-        return List.copyOf(result);
+        return BenchmarkSourceAccess.normalizeAliases(aliases);
     }
 
     private String encode(Object value) {

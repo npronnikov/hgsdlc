@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 @Configuration(proxyBeanMethods = false)
 @Import({
         CorePersistenceConfiguration.class,
+        BenchmarkOwnerReadQueriesConfiguration.class,
         ScmReadConfiguration.class,
         WorkerWriterFenceHealthIndicator.class,
         SecurityConfig.class,

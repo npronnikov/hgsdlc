@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogUseCase;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -15,7 +15,7 @@ import java.util.UUID;
 public class BenchmarkAssistantLogs {
     private static final int MAX_PAGES = 16;
     private static final int PREVIEW_CHARS = 3000;
-    private final BenchmarkJudgeLogService logs;
+    private final BenchmarkJudgeLogUseCase logs;
 
     public Map<String, Object> preview(UUID runId, UUID caseId, UUID evaluationId) {
         Map<String, Object> result = new LinkedHashMap<>();

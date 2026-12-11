@@ -1,0 +1,53 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+
+public class BenchmarkSourceAccess {
+    private static final Set<RunLaunchSource> SOURCE_TYPES = Set.of(
+            RunLaunchSource.PRODUCT_UI, RunLaunchSource.RUN_CONSOLE,
+            RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
+
+    private final AuthorizationService authorization;
+    private final UserRepository users;
+
+    public BenchmarkSourceAccess(AuthorizationService authorization, UserRepository users) {
+        this.authorization = authorization;
+        this.users = users;
+    }
+
+    static boolean isProductionSource(RunEntity run) {
+        return !run.isDebugMode() && SOURCE_TYPES.contains(run.getLaunchSource());
+    }
+
+    static List<String> normalizeAliases(List<String> aliases) {
+        if (aliases == null || aliases.isEmpty()) throw new ValidationException("repository_aliases are required");
+        TreeSet<String> result = new TreeSet<>();
+        for (String alias : aliases) {
+            if (alias == null || !alias.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")) {
+                throw new ValidationException("Invalid repository alias: " + alias);
+            }
+            if (!result.add(alias)) throw new ValidationException("Duplicate repository alias: " + alias);
+        }
+        return List.copyOf(result);
+    }
+
+    void requireCurrentProjectAccess(UUID projectId, UUID actorId) {
+        var actor = users.findById(actorId)
+                .filter(User::isEnabled)
+                .filter(user -> user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR))
+                .orElseThrow(() -> new ForbiddenException("Benchmark access is required"));
+        authorization.requireProjectView(projectId, actor);
+    }
+}
