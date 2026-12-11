@@ -76,15 +76,21 @@ class RunStatusClassificationTest {
 
     @Test
     void runStatusGroupsAreNotRedefinedOutsideRunStatus() throws IOException {
-        Path sourceRoot = Path.of("src/main/java/ru/hgd/sdlc");
-        try (Stream<Path> paths = Files.walk(sourceRoot)) {
-            List<Path> offenders = paths
-                    .filter(path -> path.toString().endsWith(".java"))
-                    .filter(path -> !path.endsWith("RunStatus.java"))
-                    .filter(RunStatusClassificationTest::containsLocalRunStatusGroup)
-                    .toList();
+        List<Path> sourceRoots = List.of(
+                Path.of("src/main/java/ru/hgd/sdlc"),
+                Path.of("core/src/main/java/ru/hgd/sdlc"),
+                Path.of("api/src/main/java/ru/hgd/sdlc"),
+                Path.of("worker/src/main/java/ru/hgd/sdlc"));
+        for (Path sourceRoot : sourceRoots) {
+            try (Stream<Path> paths = Files.walk(sourceRoot)) {
+                List<Path> offenders = paths
+                        .filter(path -> path.toString().endsWith(".java"))
+                        .filter(path -> !path.endsWith("RunStatus.java"))
+                        .filter(RunStatusClassificationTest::containsLocalRunStatusGroup)
+                        .toList();
 
-            Assertions.assertEquals(List.of(), offenders);
+                Assertions.assertEquals(List.of(), offenders);
+            }
         }
     }
 

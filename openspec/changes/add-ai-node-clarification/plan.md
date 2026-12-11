@@ -45,7 +45,7 @@
 
 В строках с обычным промптом узел с самого начала исполняется как при выключенной галке: runtime не подготавливает форму, не создаёт гейт и не переводит Run в ожидание. Действуют обычные требования к выходам и маршруту шага. Выбор режима пропуска сам по себе ошибку не вызывает. [Режимы гейтов Run](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunGateOrchestrationService.java).
 
-Опорные точки в репозитории — [правила назначения ролей](../../../backend/src/main/java/ru/hgd/sdlc/domain/auth/RoleAssignments.java), [валидатор Flow](../../../backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/FlowValidator.java), [каталог ролей](../../../backend/src/main/java/ru/hgd/sdlc/application/auth/RoleCatalogService.java), [сериализатор редактора](../../../frontend/src/domains/runtime/lib/flowSerializer.ts), [спецификация серверных ролей](../../specs/backend-role-authority/spec.md).
+Опорные точки в репозитории — [правила назначения ролей](../../../backend/core/src/main/java/ru/hgd/sdlc/domain/auth/RoleAssignments.java), [валидатор Flow](../../../backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/FlowValidator.java), [каталог ролей](../../../backend/src/main/java/ru/hgd/sdlc/application/auth/RoleCatalogService.java), [сериализатор редактора](../../../frontend/src/domains/runtime/lib/flowSerializer.ts), [спецификация серверных ролей](../../specs/backend-role-authority/spec.md).
 
 ## 2. Добавить формат формы и инструкцию прямо в промпт
 
@@ -112,7 +112,7 @@
 
 Команда ответа проверяет текущий открытый `gateId` и режим эксперимента. При опросе диспетчер определяет состояние помощи по открытому гейту, в том числе если гейт сменился между опросами. Пока принятый ответ ждёт в очереди, кандидат в `QUEUED`, а кейс возвращается в `RUNNING` при следующем опросе. Просроченный ответ на первый вопрос не влияет на второй. Бездействие человека само по себе не считается проигрышем кейса. При успешном завершении кандидата начинаются сбор результатов и Final Judge. [Текущие режимы benchmark](../../../docs/user-guide/benchmarks/benchmark-runs.md) · [Доступ к запуску эксперимента](../../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/benchmark/BenchmarkDefinitionController.java) · [Политика допуска к ответу](../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchGatePolicyService.java).
 
-Опорные точки — [типы гейтов runtime](../../../backend/src/main/java/ru/hgd/sdlc/domain/execution/GateKind.java), [исполнитель AI-ноды](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java), [открытие гейта](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/GateTxService.java), [диспетчер benchmark](../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDispatcher.java).
+Опорные точки — [типы гейтов runtime](../../../backend/core/src/main/java/ru/hgd/sdlc/domain/execution/GateKind.java), [исполнитель AI-ноды](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java), [открытие гейта](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/GateTxService.java), [диспетчер benchmark](../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDispatcher.java).
 
 ## 4. Добавить API и экран ответа
 
