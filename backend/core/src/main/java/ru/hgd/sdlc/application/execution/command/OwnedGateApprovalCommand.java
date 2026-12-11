@@ -20,4 +20,7 @@ public record OwnedGateApprovalCommand(
         ApprovalIdentity approvalIdentity, Map<String, String> reviewBaseHeadShas, Map<String, String> reviewTreeShas,
         @JsonInclude(JsonInclude.Include.NON_NULL) GateReviewVerdict verdict,
         @JsonInclude(JsonInclude.Include.NON_NULL) GateDecisionExecution reviewExecution
-) {}
+) {
+    public static final String REVIEW_HEAD_SHAS = "review_head_shas";
+    public static final String REVIEW_TREE_SHAS = "review_tree_shas";
+}

@@ -7,7 +7,7 @@ import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({CoreModuleConfiguration.class, ApiModuleConfiguration.class})
+@Import({CoreModuleConfiguration.class, ApiModuleConfiguration.class, ApiGateCommandConfiguration.class})
 public class ApiApplication {
     public static void main(String[] args) {
         RoleApplication.run(ApiApplication.class, ApplicationRole.API, args);

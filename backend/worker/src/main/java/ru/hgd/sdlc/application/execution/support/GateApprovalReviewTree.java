@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.support;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
+import ru.hgd.sdlc.application.execution.command.OwnedGateApprovalCommand;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -22,8 +23,8 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 public class GateApprovalReviewTree {
-    public static final String REVIEW_HEAD_SHAS = "review_head_shas";
-    public static final String REVIEW_TREE_SHAS = "review_tree_shas";
+    public static final String REVIEW_HEAD_SHAS = OwnedGateApprovalCommand.REVIEW_HEAD_SHAS;
+    public static final String REVIEW_TREE_SHAS = OwnedGateApprovalCommand.REVIEW_TREE_SHAS;
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;

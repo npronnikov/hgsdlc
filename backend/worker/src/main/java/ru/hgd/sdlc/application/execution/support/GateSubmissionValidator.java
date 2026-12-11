@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -177,29 +176,11 @@ public class GateSubmissionValidator {
     }
 
     public void validateSubmittedArtifact(SubmittedArtifact artifact) {
-        if (artifact == null) {
-            throw new ValidationException("artifact entry is required");
-        }
-        if (artifact.artifactKey() == null || artifact.artifactKey().isBlank()) {
-            throw new ValidationException("artifact_key is required");
-        }
-        if (artifact.path() == null || artifact.path().isBlank()) {
-            throw new ValidationException("path is required");
-        }
-        if (artifact.scope() == null || artifact.scope().isBlank()) {
-            throw new ValidationException("scope is required");
-        }
-        if (artifact.contentBase64() == null || artifact.contentBase64().isBlank()) {
-            throw new ValidationException("content_base64 is required");
-        }
+        GateInputArtifactValidation.validateSubmittedArtifact(artifact);
     }
 
     public byte[] decodeBase64(String value) {
-        try {
-            return Base64.getDecoder().decode(value);
-        } catch (IllegalArgumentException ex) {
-            throw new ValidationException("Invalid content_base64");
-        }
+        return GateInputArtifactValidation.decodeBase64(value);
     }
 
     public void recordArtifactVersion(

@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
@@ -27,10 +25,8 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,7 +50,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSna
     private final GateReviewSlotRepository gateReviewSlotRepository;
     private final GateReviewPolicyService reviewPolicy;
     private final AiClarificationGateService clarifications;
-    private final JsonPayloads json;
+    private final GateCommandStatusReader gateCommandStatus;
     private final RunWorkspaceQueryUseCase workspaceQueries;
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
@@ -238,25 +234,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSna
     @Override
     @Transactional(readOnly = true)
     public GateCommandStatusResult findGateCommandStatus(UUID gateId, UUID commandId, User user) {
-        var gate = ownerData.requireGateView(gateId, user);
-        if (gate.getPayloadJson() != null && !gate.getPayloadJson().isBlank()) {
-            var payload = json.parse(gate.getPayloadJson(), JsonNode.class);
-            if (payload != null) {
-                for (var entry : payload.path("worker_commands")) {
-                    if (commandId.toString().equals(entry.path("command_id").asText())) {
-                        return new GateCommandStatusResult(gateId, gate.getRunId(), commandId,
-                                entry.path("status").asText().toLowerCase(Locale.ROOT),
-                                readCommandTime(entry, "accepted_at"), readCommandTime(entry, "finished_at"));
-                    }
-                }
-            }
-        }
-        throw new NotFoundException("Gate command not found");
-    }
-
-    private Instant readCommandTime(JsonNode command, String field) {
-        String value = command.path(field).asText(null);
-        return value == null ? null : Instant.parse(value);
+        return gateCommandStatus.find(gateId, commandId, user);
     }
 
     @Override

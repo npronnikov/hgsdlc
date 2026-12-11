@@ -40,13 +40,13 @@ public class GateInputTxService {
     private final JsonPayloads jsonPayloads;
     private final AuditTxService audit;
     private final AfterCommitHookDispatcher hooks;
+    private final GateCommandStateWriter commandState;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void saveGateRunState(RunEntity run, GateInstanceEntity gate, String event,
             ActorType actorType, String actor, Map<String, Object> details) {
-        runRepository.save(run);
-        RunScheduleStatus.updateLastRunStatus(runScheduleRepository, run, clockPort);
-        appendAudit(run.getId(), gate.getNodeExecutionId(), gate.getId(), event, actorType, actor, details);
+        commandState.save(run, gate, event, actorType, actor, details);
+        WebhookEvent.fromAuditEvent(event).ifPresent(hook -> hooks.dispatch(run.getId(), hook));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

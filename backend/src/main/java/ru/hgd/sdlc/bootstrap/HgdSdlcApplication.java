@@ -82,6 +82,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunMcpPreflightController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunModelPreflightController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.GateCommandController;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
@@ -93,6 +94,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
                         ApiApplication.class, ApiModuleConfiguration.class,
+                        ApiGateCommandConfiguration.class, GateCommandController.class,
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
                         WorkerApplication.class, WorkerModuleConfiguration.class, WorkerHttpConfiguration.class,
                         WorkerOwnedDispatchConfiguration.class, WorkerRuntimeTimersConfiguration.class,

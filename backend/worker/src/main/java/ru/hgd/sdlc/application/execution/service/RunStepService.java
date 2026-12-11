@@ -6,6 +6,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.command.OwnedGateReworkCommand;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
@@ -47,7 +48,7 @@ import static ru.hgd.sdlc.application.execution.support.RunFlowSnapshot.normaliz
 @Service
 @RequiredArgsConstructor
 public class RunStepService {
-    public static final String REWORK_ACCEPTED = "gate_rework_accepted";
+    public static final String REWORK_ACCEPTED = OwnedGateReworkCommand.REWORK_ACCEPTED;
 
     private final RunWorkerQueueRepository workerQueue;
     private final ExecutionRunRepository runRepository;

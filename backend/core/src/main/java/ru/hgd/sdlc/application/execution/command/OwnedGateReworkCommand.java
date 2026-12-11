@@ -20,4 +20,6 @@ public record OwnedGateReworkCommand(
         RevisitCheckpoint checkpoint, String targetAgentSessionId, String runSessionId,
         @JsonInclude(JsonInclude.Include.NON_NULL) GateReviewVerdict verdict,
         @JsonInclude(JsonInclude.Include.NON_NULL) GateDecisionExecution reviewExecution
-) {}
+) {
+    public static final String REWORK_ACCEPTED = "gate_rework_accepted";
+}
