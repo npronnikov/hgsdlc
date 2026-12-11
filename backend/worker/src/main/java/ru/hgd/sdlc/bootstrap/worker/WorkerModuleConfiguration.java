@@ -4,10 +4,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import ru.hgd.sdlc.adapters.externalgate.JdkExternalHttpTransport;
+import ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabExternalGateProvider;
+import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConfig;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
@@ -49,7 +53,9 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterRuntimeAccess;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
@@ -62,6 +68,7 @@ import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.ExternalGateCallbackConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunRecoveryConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunStopCompletionConfiguration;
 import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
@@ -89,7 +96,14 @@ import java.util.stream.Collectors;
         OwnedAcpProcessState.class,
         ExternalGateDispatchRecovery.class,
         ExternalGateDispatchRecoveryRepositoryImpl.class,
-        OwnedExternalGateCallbackRepositoryImpl.class,
+        ExternalGateCallbackConfiguration.class,
+        ExternalGateRequestParameterService.class,
+        ExternalGateSecretRepositoryImpl.class,
+        ExternalGateSecretStoreConfig.class,
+        ExternalAdapterRuntimeAccess.class,
+        JdkExternalHttpTransport.class,
+        JenkinsExternalGateProvider.class,
+        GitLabExternalGateProvider.class,
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
         OwnedRunStopCompletionConfiguration.class,

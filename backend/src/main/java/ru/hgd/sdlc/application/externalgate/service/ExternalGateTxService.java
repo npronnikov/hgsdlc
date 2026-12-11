@@ -313,36 +313,6 @@ public class ExternalGateTxService {
         }
     }
 
-    @Transactional(propagation = Propagation.MANDATORY)
-    void recordAbandonedOwnedTrigger(UUID executionId, String reason) {
-        exchangeRepository.findByExecutionIdOrderBySequenceNoDesc(executionId).stream()
-                .filter(row -> "TRIGGER".equals(row.getExchangeType()))
-                .findFirst()
-                .filter(row -> "PENDING".equals(row.getObservation()))
-                .ifPresent(row -> recordOwnedTriggerResponse(executionId, row.getId(), null,
-                        "DELIVERY_UNKNOWN", "DELIVERY_UNKNOWN", reason, 0));
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    void recordOwnedTriggerResponse(UUID executionId, UUID exchangeId, ExternalGateHttpResponse response,
-            String observation, String errorCode, String message, long durationMs) {
-        var exchange = exchangeRepository.findById(exchangeId)
-                .filter(row -> executionId.equals(row.getExecutionId()) && "TRIGGER".equals(row.getExchangeType())
-                        && "PENDING".equals(row.getObservation()))
-                .orElseThrow(() -> new IllegalStateException("The fenced trigger request exchange is missing"));
-        if (response != null) {
-            exchange.setResponseCode(response.statusCode());
-            exchange.setResponseHeadersJson(ExternalGateRedactor.cap(toJson(ExternalGateRedactor.redactHeaders(
-                    response.headers())), properties.getHeadersCapBytes()));
-        }
-        exchange.setResponseBody(ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(
-                response == null ? message : response.body()), properties.getBodyCapBytes()));
-        exchange.setObservation(observation);
-        exchange.setErrorCode(errorCode);
-        exchange.setDurationMs(durationMs);
-        exchangeRepository.save(exchange);
-    }
-
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity completeResolved(
             UUID executionId,

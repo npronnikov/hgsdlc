@@ -54,7 +54,7 @@ public class OwnedExternalGateWork {
     private final ExecutionNodeExecutionRepository attempts;
     private final ExternalGateExecutionRepository gates;
     private final OwnedExternalGateCallbackRepository inbox;
-    private final ExternalGateTxService transactions;
+    private final ExternalGateExchangeJournal journal;
     private final OwnedExternalGateCallbackResolver resolver;
     private final ExternalGateProperties properties;
     private final AuditTxService audit;
@@ -75,7 +75,7 @@ public class OwnedExternalGateWork {
         var current = lockCurrent(work);
         if (!sameCandidate(current, expected) || current.action() != Action.TRIGGER) return Optional.empty();
         var gate = current.gate();
-        var exchange = transactions.appendExchange(exchange(gate, "TRIGGER", request, null, "PENDING", null));
+        var exchange = journal.appendExchange(exchange(gate, "TRIGGER", request, null, "PENDING", null));
         gate.setStatus(ExternalGateExecutionStatus.DISPATCHING);
         gate.setDispatchAttempts(gate.getDispatchAttempts() + 1);
         gate.setNextDispatchAt(null);
@@ -95,7 +95,7 @@ public class OwnedExternalGateWork {
         if (!sameCandidate(current, expected) || current.action() != Action.RECOVER_DISPATCH) return;
         String reason = "The owner did not record the trigger outcome";
         var gate = current.gate();
-        transactions.recordAbandonedOwnedTrigger(gate.getId(), reason);
+        journal.recordAbandonedOwnedTrigger(gate.getId(), reason);
         markDeliveryUnknown(work, gate, reason);
         gates.save(gate);
     }
@@ -111,7 +111,7 @@ public class OwnedExternalGateWork {
             case UNKNOWN -> "DELIVERY_UNKNOWN";
             case DEFINITELY_UNSENT, REJECTED -> "ERROR";
         };
-        transactions.recordOwnedTriggerResponse(gate.getId(), claim.exchangeId(), observed.response(),
+        journal.recordOwnedTriggerResponse(gate.getId(), claim.exchangeId(), observed.response(),
                 observation, observed.code(), observed.message(), observed.durationMs());
         // A callback that arrived during the POST is authoritative even when that POST had an uncertain response.
         if (current.action() == Action.APPLY_RESULT) return;
@@ -148,7 +148,7 @@ public class OwnedExternalGateWork {
             ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
         var current = lockCurrent(work);
         if (!sameCandidate(current, expected)) return;
-        if (request != null) transactions.appendExchange(exchange(current.gate(), pollType(current.gate()),
+        if (request != null) journal.appendExchange(exchange(current.gate(), pollType(current.gate()),
                 request, response, "ERROR", code));
         resolver.finishFailure(work, current.run(), current.gate(), code, message);
     }
@@ -167,7 +167,7 @@ public class OwnedExternalGateWork {
         var current = lockCurrent(work);
         if (!sameCandidate(current, expected) || current.action() != Action.POLL) return;
         var gate = current.gate();
-        if (response != null) transactions.appendExchange(exchange(gate, pollType(gate), request, response, "PENDING", null));
+        if (response != null) journal.appendExchange(exchange(gate, pollType(gate), request, response, "PENDING", null));
         if (pending != null) {
             gate.setExternalPhase(pending.phase());
             if (pending.locator() != null && !pending.locator().isBlank()) gate.setExternalLocator(pending.locator());
@@ -183,7 +183,7 @@ public class OwnedExternalGateWork {
         var current = lockCurrent(work);
         if (!sameCandidate(current, expected) || current.action() != Action.POLL) return false;
         var gate = current.gate();
-        var exchange = transactions.appendExchange(exchange(gate, pollType(gate), request, response, "TERMINAL", null));
+        var exchange = journal.appendExchange(exchange(gate, pollType(gate), request, response, "TERMINAL", null));
         if (!inbox.saveFirstResult(gate.getId(), exchange.getId(), json.toJson(ExternalGateCallbackResult.polled(result)))) {
             throw new IllegalStateException("A different result filled the locked External Gate slot");
         }
