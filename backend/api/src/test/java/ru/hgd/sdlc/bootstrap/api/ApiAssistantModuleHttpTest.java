@@ -29,6 +29,7 @@ class ApiAssistantModuleHttpTest {
     void createsConversationAndRoutesAuthenticatedStreamToTheStoredOwner() throws Exception {
         var application = SpringApplication.from(ApiApplication::main).run(
                 "--server.address=127.0.0.1",
+                "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "--server.port=0",
                 "--spring.datasource.url=jdbc:h2:mem:assistant_api;MODE=PostgreSQL",
                 "--spring.datasource.username=sa",

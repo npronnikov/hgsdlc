@@ -1,10 +1,10 @@
 package ru.hgd.sdlc.adapters.rest.externalgate;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
@@ -21,12 +21,18 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/projects/{projectId}/external-gates/adapters")
-@RequiredArgsConstructor
 public class ExternalGateAdapterController {
 
     private final ExternalAdapterConfigService configService;
     private final AuthorizationService authorizationService;
-    private final ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties properties;
+    private final ExternalGateProperties properties;
+
+    public ExternalGateAdapterController(ExternalAdapterConfigService configService, AuthorizationService authorizationService,
+            ExternalGateProperties properties) {
+        this.configService = configService;
+        this.authorizationService = authorizationService;
+        this.properties = properties;
+    }
 
     @GetMapping("/callback-info")
     public Map<String, Object> callbackInfo(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {

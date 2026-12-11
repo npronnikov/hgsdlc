@@ -62,6 +62,7 @@ class ApiModuleContextTest {
     void productionMainStartsApiWithAuthAndWorkerDirectory() throws Exception {
         var application = SpringApplication.from(ApiApplication::main).run(
                 "--server.address=127.0.0.1",
+                "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "--server.port=0",
                 "--spring.datasource.url=jdbc:h2:mem:production_api;MODE=PostgreSQL",
                 "--spring.datasource.username=sa",
@@ -138,6 +139,10 @@ class ApiModuleContextTest {
             assertMcpSettings(http, mapper, base, headers, projectId);
             assertScmProviderSettings(http, mapper, base, headers);
             assertScheduleManagement(http, mapper, base, headers, projectId);
+            var adapterSettings = http.exchange(base + "/api/projects/" + projectId
+                    + "/external-gates/adapters/callback-info", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(adapterSettings.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(adapterSettings.getBody()).at("/data/public_base_url").isTextual()).isTrue();
             var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
             var project = mapper.readTree(projects.getBody()).at("/data/0");

@@ -177,7 +177,8 @@ class ApiGateCommandHttpTest {
 
     private static ServletWebServerApplicationContext startApi(String database) {
         var application = SpringApplication.from(ApiApplication::main).run(
-                "--server.address=127.0.0.1", "--server.port=0",
+                "--server.address=127.0.0.1",
+                "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "--server.port=0",
                 "--spring.datasource.url=jdbc:h2:mem:" + database + ";MODE=PostgreSQL",
                 "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
                 "--spring.config.import=classpath:scm-defaults.properties",
