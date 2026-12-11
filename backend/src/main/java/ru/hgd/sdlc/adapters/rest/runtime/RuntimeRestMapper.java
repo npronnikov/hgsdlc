@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -195,7 +195,7 @@ public class RuntimeRestMapper {
     }
 
     private List<String> userFiles(RunEntity run) {
-        return RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson());
+        return RunUserFileManifest.parseUserFileEntries(run.getContextFileManifestJson());
     }
 
     private List<RuntimeController.RunRepositoryResponse> runRepositories(List<RunRepositoryEntity> repositories) {

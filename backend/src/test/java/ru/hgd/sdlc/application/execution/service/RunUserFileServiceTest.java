@@ -485,18 +485,6 @@ class RunUserFileServiceTest {
     }
 
     @Test
-    void parseManifestEntriesIsTolerant() {
-        Assertions.assertEquals(List.of(), RunUserFileService.parseManifestEntries(null));
-        Assertions.assertEquals(List.of(), RunUserFileService.parseManifestEntries(""));
-        Assertions.assertEquals(List.of(), RunUserFileService.parseManifestEntries("   "));
-        Assertions.assertEquals(List.of(), RunUserFileService.parseManifestEntries("not json"));
-        Assertions.assertEquals(List.of(), RunUserFileService.parseManifestEntries("{\"a\":1}"));
-        Assertions.assertEquals(List.of(".hgsdlc/user_ctx/a.md", "b"),
-                RunUserFileService.parseManifestEntries(
-                        "[\".hgsdlc/user_ctx/a.md\", 7, null, \"\", \"b\"]"));
-    }
-
-    @Test
     void resolvePromptEntriesInlinesSmallFile() {
         RunEntity run = runWithManifest("[\".hgsdlc/user_ctx/spec.md\"]");
         stubSecureRead(".hgsdlc/user_ctx/spec.md", 3000L, "content");

@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -210,7 +209,7 @@ public class RunWorkspaceBootstrap {
         var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         var plan = readCheckoutPlan(work, run, scope.resolve("checkout-plan.json"), repositories);
         if (ready == null || ready.schemaVersion() != 1 || !plan.equals(ready.checkout())
-                || !ready.contextPaths().equals(RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()))) {
+                || !ready.contextPaths().equals(RunUserFileManifest.parseManifestEntries(run.getContextFileManifestJson()))) {
             throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace manifest disagrees with the Run");
         }
         List<String> mandatoryPaths = new ArrayList<>(ready.contextPaths());
@@ -325,7 +324,7 @@ public class RunWorkspaceBootstrap {
             );
         }
         materializeWorkspaceSupport(run, project, runWorkspaceRoot, runScopeRoot, repositories,
-                RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()), workspaceFs::writeFile);
+                RunUserFileManifest.parseManifestEntries(run.getContextFileManifestJson()), workspaceFs::writeFile);
         auditTxService.appendAudit(
                 run.getId(), null, null, "workspace_prepared", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(

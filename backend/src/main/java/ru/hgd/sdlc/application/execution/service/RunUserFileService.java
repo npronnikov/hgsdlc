@@ -1,11 +1,11 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository.LaunchInput;
 import ru.hgd.sdlc.application.execution.command.UserFilePayload;
+import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -30,13 +30,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import static ru.hgd.sdlc.application.execution.support.RunUserFileManifest.USER_CTX_PREFIX;
+
 @Service
 public class RunUserFileService {
 
-    public static final String USER_CTX_PREFIX = ".hgsdlc/user_ctx/";
-
     private static final Logger log = LoggerFactory.getLogger(RunUserFileService.class);
-    private static final ObjectMapper MANIFEST_OBJECT_MAPPER = new ObjectMapper();
 
     private static final int MAX_FILES = 10;
     private static final int MAX_BASE64_CHARS = 7_000_000;
@@ -180,7 +179,7 @@ public class RunUserFileService {
     }
 
     public List<UserFilePromptEntry> resolvePromptEntries(RunEntity run) {
-        List<String> entries = parseUserFileEntries(run.getContextFileManifestJson());
+        List<String> entries = RunUserFileManifest.parseUserFileEntries(run.getContextFileManifestJson());
         if (entries.isEmpty()) {
             return List.of();
         }
@@ -225,30 +224,6 @@ public class RunUserFileService {
             result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, file.size(), false));
         }
         return result;
-    }
-
-    public static List<String> parseUserFileEntries(String manifestJson) {
-        return parseManifestEntries(manifestJson).stream()
-                .filter(entry -> entry.startsWith(USER_CTX_PREFIX))
-                .toList();
-    }
-
-    public static List<String> parseManifestEntries(String manifestJson) {
-        if (manifestJson == null || manifestJson.isBlank()) {
-            return List.of();
-        }
-        try {
-            List<?> values = MANIFEST_OBJECT_MAPPER.readValue(manifestJson, List.class);
-            List<String> result = new ArrayList<>();
-            for (Object value : values) {
-                if (value instanceof String stringValue && !stringValue.isBlank()) {
-                    result.add(stringValue);
-                }
-            }
-            return result;
-        } catch (Exception ex) {
-            return List.of();
-        }
     }
 
     private static void validateFileName(String name) {

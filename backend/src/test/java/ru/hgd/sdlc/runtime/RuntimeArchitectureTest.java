@@ -73,11 +73,13 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.command")) {
                     return true;
                 }
+                if (input.getName().equals("ru.hgd.sdlc.application.execution.support.RunUserFileManifest")) {
+                    return true;
+                }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.service")) {
                     return "RuntimeCommandService".equals(simpleName)
                             || "RuntimeQueryService".equals(simpleName)
-                            || "RunScheduleService".equals(simpleName)
-                            || "RunUserFileService".equals(simpleName);
+                            || "RunScheduleService".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.serverstate.service")) {
                     return "ServerMetricSamplerService".equals(simpleName)

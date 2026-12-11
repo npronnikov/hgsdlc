@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot;
+import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -79,7 +80,7 @@ public class RunLaunchParamsService {
                 snapshot.repositoryAliasMapping(),
                 snapshot.runModel(),
                 snapshot.externalGateBindings() == null ? Map.of() : snapshot.externalGateBindings(),
-                RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
+                RunUserFileManifest.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
 
@@ -134,7 +135,7 @@ public class RunLaunchParamsService {
                                 ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity::getNodeId,
                                 ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity::getAdapterId,
                                 (left, right) -> right)),
-                RunUserFileService.parseUserFileEntries(run.getContextFileManifestJson())
+                RunUserFileManifest.parseUserFileEntries(run.getContextFileManifestJson())
         );
     }
 
