@@ -12,9 +12,10 @@ import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRe
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.LegacyExternalGateCallbackResolution;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
@@ -59,9 +60,8 @@ public class ExternalGateCallbackService {
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
     private final ExternalGateProviderRegistry providerRegistry;
-    private final ExternalGateTxService txService;
-    private final ExternalGateResolutionService resolutionService;
-    private final ExternalGateProperties properties;
+    private final ExternalGateExchangeJournal exchangeJournal;
+    private final Optional<LegacyExternalGateCallbackResolution> legacyResolution;
     private final ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository;
@@ -88,9 +88,8 @@ public class ExternalGateCallbackService {
             ExternalGateExecutionRepository executionRepository,
             RunExternalGateBindingRepository bindingRepository,
             ExternalGateProviderRegistry providerRegistry,
-            ExternalGateTxService txService,
-            ExternalGateResolutionService resolutionService,
-            ExternalGateProperties properties,
+            ExternalGateExchangeJournal exchangeJournal,
+            Optional<LegacyExternalGateCallbackResolution> legacyResolution,
             ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository,
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository,
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository,
@@ -104,9 +103,8 @@ public class ExternalGateCallbackService {
         this.runRepository = runRepository;
         this.bindingRepository = bindingRepository;
         this.providerRegistry = providerRegistry;
-        this.txService = txService;
-        this.resolutionService = resolutionService;
-        this.properties = properties;
+        this.exchangeJournal = exchangeJournal;
+        this.legacyResolution = legacyResolution;
         this.callbackRepository = callbackRepository;
         this.exchangeRepository = exchangeRepository;
         this.objectMapper = objectMapper;
@@ -179,7 +177,7 @@ public class ExternalGateCallbackService {
             }
             journalCallbackProtocolError(execution, body, ex);
             try {
-                resolutionService.technicalFailure(execution.getId(), ex.code(), ex.getMessage());
+                legacyResolution.orElseThrow().technicalFailure(execution.getId(), ex.code(), ex.getMessage());
             } catch (RuntimeException failureEx) {
                 // claim мог остаться висеть в RESOLVING — его вернёт sweepStuckResolving;
                 // внешней системе уже отдан успешный приём: событие потреблено
@@ -189,7 +187,7 @@ public class ExternalGateCallbackService {
         }
 
         if (outcome instanceof ExternalGateProviderPort.CallbackIgnored ignored) {
-            var receiptIgnored = recordDelivery(authorizationHeader, null, null, new ExternalGateTxService.AppendExchangeRequest(
+            var receiptIgnored = recordDelivery(authorizationHeader, null, null, new AppendExchangeRequest(
                     execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
                     "POST", "/api/external-gates/callback/" + providerType,
                     Map.of("Authorization", "<redacted>"), body,
@@ -219,12 +217,12 @@ public class ExternalGateCallbackService {
                     || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
                     || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCHING
                     || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
-                resolutionService.resolveTerminal(fresh.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
+                legacyResolution.orElseThrow().resolveCallback(fresh.getId(), terminal.terminal(), exchange.getId());
                 return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
             }
             return new Accepted(AcceptResult.DUPLICATE, execution.getId(), execution.getRoute());
         }
-        resolutionService.resolveTerminal(execution.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
+        legacyResolution.orElseThrow().resolveCallback(execution.getId(), terminal.terminal(), exchange.getId());
         return new Accepted(AcceptResult.ACCEPTED, execution.getId(), "terminal");
     }
 
@@ -288,28 +286,28 @@ public class ExternalGateCallbackService {
                     || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
                     || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCHING
                     || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
-                resolutionService.resolveTerminal(fresh.getId(),
+                legacyResolution.orElseThrow().resolveCallback(fresh.getId(),
                         new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
-                        "CALLBACK", exchange.getId());
+                        exchange.getId());
                 return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
             }
             return new Accepted(AcceptResult.DUPLICATE, gateId, execution.getRoute());
         }
-        resolutionService.resolveTerminal(gateId,
+        legacyResolution.orElseThrow().resolveCallback(gateId,
                 new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
-                "CALLBACK", exchange.getId());
+                exchange.getId());
         return new Accepted(AcceptResult.ACCEPTED, gateId, "terminal");
     }
 
     private void requireAvailableCallbackPath() {
-        if (ownedCallbacks == null && "api".equalsIgnoreCase(applicationRole.trim())) {
+        if (ownedCallbacks == null && ("api".equalsIgnoreCase(applicationRole.trim()) || legacyResolution.isEmpty())) {
             throw new CallbackRejectedException(503, "Durable External Gate callback storage is unavailable");
         }
     }
 
-    private ExternalGateTxService.AppendExchangeRequest callbackRequest(UUID gateId, String dedupeKey,
+    private AppendExchangeRequest callbackRequest(UUID gateId, String dedupeKey,
             String route, String body, String observation, String errorCode) {
-        return new ExternalGateTxService.AppendExchangeRequest(gateId, ExternalGateExchangeDirection.INBOUND,
+        return new AppendExchangeRequest(gateId, ExternalGateExchangeDirection.INBOUND,
                 "CALLBACK", dedupeKey, "POST", route, Map.of("Authorization", "<redacted>"), body,
                 202, Map.of(), "{\"accepted\":true}", observation, errorCode, null);
     }
@@ -319,8 +317,8 @@ public class ExternalGateCallbackService {
                 .filter(exchange -> Integer.valueOf(202).equals(exchange.getResponseCode())).isPresent();
     }
 
-    private ExternalGateTxService.AppendExchangeRequest duplicateRequest(UUID executionId, String key, String route) {
-        return new ExternalGateTxService.AppendExchangeRequest(executionId, ExternalGateExchangeDirection.INBOUND,
+    private AppendExchangeRequest duplicateRequest(UUID executionId, String key, String route) {
+        return new AppendExchangeRequest(executionId, ExternalGateExchangeDirection.INBOUND,
                 "CALLBACK", key, "POST", route, Map.of(), null, 202, Map.of(), null, "PENDING", null, null);
     }
 
@@ -330,12 +328,12 @@ public class ExternalGateCallbackService {
 
     /** Only DB admission and journal writes run under this lock; parsing, I/O and resolution stay outside. */
     private Receipt recordDelivery(String authorizationHeader, String genericStatus, Object details,
-            ExternalGateTxService.AppendExchangeRequest request) {
+            AppendExchangeRequest request) {
         return recordDelivery(authorizationHeader, genericStatus, details, request, null);
     }
 
     private Receipt recordDelivery(String authorizationHeader, String genericStatus, Object details,
-            ExternalGateTxService.AppendExchangeRequest request, ExternalGateCallbackResult result) {
+            AppendExchangeRequest request, ExternalGateCallbackResult result) {
         if (ownedCallbacks != null) {
             return recordOwnedDelivery(authorizationHeader, genericStatus, details, request, result);
         }
@@ -352,7 +350,7 @@ public class ExternalGateCallbackService {
                     // Increment the existing journal counter under the same lock, if retention kept it.
                     var existing = exchangeRepository.findDuplicate(execution.getId(), ExternalGateExchangeDirection.INBOUND,
                             request.dedupeKey());
-                    var exchange = existing.isPresent() ? txService.appendExchange(request) : null;
+                    var exchange = existing.isPresent() ? exchangeJournal.appendExchange(request) : null;
                     return new Receipt(execution, exchange, true, null);
                 }
             } catch (CallbackRejectedException rejection) {
@@ -360,14 +358,14 @@ public class ExternalGateCallbackService {
                 return new Receipt(execution, null, false, rejection);
             }
             if (genericStatus != null) recordCallback(execution, request.dedupeKey(), genericStatus, details);
-            return new Receipt(execution, txService.appendExchange(request), false, null);
+            return new Receipt(execution, exchangeJournal.appendExchange(request), false, null);
         });
         if (receipt.rejection() != null) throw receipt.rejection();
         return receipt;
     }
 
     private Receipt recordOwnedDelivery(String authorizationHeader, String genericStatus, Object details,
-            ExternalGateTxService.AppendExchangeRequest request, ExternalGateCallbackResult result) {
+            AppendExchangeRequest request, ExternalGateCallbackResult result) {
         var receipt = recording.execute(transaction -> {
             var runId = ownedCallbacks.findRunId(request.executionId())
                     .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
@@ -381,7 +379,7 @@ public class ExternalGateCallbackService {
             boolean duplicate = journalDuplicate
                     || callbackRepository.findByExecutionIdAndDedupeKey(execution.getId(), request.dedupeKey()).isPresent();
             if (duplicate) {
-                var exchange = journalDuplicate ? txService.appendExchange(request) : null;
+                var exchange = journalDuplicate ? exchangeJournal.appendExchange(request) : null;
                 return new Receipt(execution, exchange, true, null);
             }
             if (!isCurrentAttempt(run, execution) || isTerminal(execution.getStatus())) {
@@ -401,9 +399,9 @@ public class ExternalGateCallbackService {
             if (result != null && alreadyRecorded) {
                 var ignored = callbackRequest(execution.getId(), request.dedupeKey(), request.requestUrl(),
                         request.requestBody(), "PENDING", request.errorCode());
-                return new Receipt(execution, txService.appendExchange(ignored), true, null);
+                return new Receipt(execution, exchangeJournal.appendExchange(ignored), true, null);
             }
-            var exchange = txService.appendExchange(request);
+            var exchange = exchangeJournal.appendExchange(request);
             if (result != null && !ownedCallbacks.saveFirstResult(execution.getId(), exchange.getId(), encode(result))) {
                 throw new IllegalStateException("The locked External Gate callback slot was already filled");
             }
@@ -542,7 +540,7 @@ public class ExternalGateCallbackService {
     private void journalLateCallback(
             ExternalGateExecutionEntity execution, String dedupeKey, String reason, String route) {
         try {
-            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+            exchangeJournal.appendExchange(new AppendExchangeRequest(
                     execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
                     "POST", route,
                     Map.of("Authorization", "<redacted>"), null,
@@ -563,7 +561,7 @@ public class ExternalGateCallbackService {
             ExternalGateProviderPort.ProtocolException ex
     ) {
         try {
-            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+            exchangeJournal.appendExchange(new AppendExchangeRequest(
                     execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", null,
                     "POST", "/api/external-gates/callback/" + execution.getProviderType(),
                     Map.of("Authorization", "<redacted>"), body,

@@ -36,7 +36,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.config.import=classpath:scm-defaults.properties",
         "spring.datasource.url=jdbc:h2:mem:api_auth;MODE=PostgreSQL",
         "spring.datasource.username=sa",
-        "spring.jpa.hibernate.ddl-auto=validate"
+        "spring.jpa.hibernate.ddl-auto=validate",
+        "runtime.external-gate.inbound-body-cap-bytes=128"
 })
 @AutoConfigureMockMvc
 class ApiAuthContextTest {
@@ -88,6 +89,26 @@ class ApiAuthContextTest {
     }
 
     @Test
+    void callbackRoutesLoadWithTheApiAndCoreClasspath() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        mvc.perform(post("/api/external-gates/callback/{providerType}", "jenkins")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("gate_id", gateId))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("unknown gate"));
+        mvc.perform(post("/api/external-gates/callback/{runId}/{gateId}", UUID.randomUUID(), gateId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"success\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("unknown gate"));
+        mvc.perform(post("/api/external-gates/callback/{providerType}", "jenkins")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(" ".repeat(129)))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.error").value("body too large"));
+    }
+
+    @Test
     void apiExposesThePublicAuthenticationConfig() throws Exception {
         mvc.perform(get("/api/auth/config"))
                 .andExpect(status().isOk())
@@ -127,7 +148,7 @@ class ApiAuthContextTest {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
-            ApiRunWorkspaceConfiguration.class})
+            ApiRunWorkspaceConfiguration.class, ApiExternalGateCallbackConfiguration.class})
     static class TestApplication {
     }
 }

@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
@@ -25,7 +26,6 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
@@ -34,21 +34,20 @@ import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Транзакционное ядро внешнего гейта: парковка рана, журнал exchange с
- * redaction/retention, CAS-переходы статусов execution. Переходы — в REQUIRES_NEW;
- * журнал присоединяется к короткой транзакции callback или открывает свою.
+ * Транзакционное ядро исполнения внешнего гейта: парковка рана и CAS-переходы
+ * статусов execution. Переходы — в REQUIRES_NEW.
  */
 @Service
 public class ExternalGateTxService {
 
     private final ExternalGateExecutionRepository executionRepository;
     private final ExternalGateExchangeRepository exchangeRepository;
+    private final ExternalGateExchangeJournal exchangeJournal;
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final AuditTxService auditTxService;
@@ -78,10 +77,12 @@ public class ExternalGateTxService {
             AuditTxService auditTxService,
             ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher hookDispatcher,
             ObjectMapper objectMapper,
-            ExternalGateProperties properties
+            ExternalGateProperties properties,
+            ExternalGateExchangeJournal exchangeJournal
     ) {
         this.executionRepository = executionRepository;
         this.exchangeRepository = exchangeRepository;
+        this.exchangeJournal = exchangeJournal;
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.auditTxService = auditTxService;
@@ -184,79 +185,8 @@ public class ExternalGateTxService {
     }
 
 
-    // Standalone writers start a short transaction; callback + exchange share their owning transaction.
-    @Transactional
     public ExternalGateExchangeEntity appendExchange(AppendExchangeRequest request) {
-        ExternalGateExecutionEntity execution = executionRepository.findByIdForUpdate(request.executionId())
-                .orElseThrow(() -> new IllegalArgumentException("External gate not found: " + request.executionId()));
-        // Дедупликация входящих событий по ключу
-        if (request.dedupeKey() != null) {
-            Optional<ExternalGateExchangeEntity> existing = exchangeRepository.findDuplicate(
-                    request.executionId(), ExternalGateExchangeDirection.INBOUND, request.dedupeKey());
-            if (request.direction() == ExternalGateExchangeDirection.INBOUND && existing.isPresent()) {
-                ExternalGateExchangeEntity duplicate = existing.get();
-                duplicate.setDuplicateCount(duplicate.getDuplicateCount() + 1);
-                return exchangeRepository.save(duplicate);
-            }
-        }
-        int sequenceNo = exchangeRepository.findMaxSequenceNo(request.executionId()) + 1;
-        ExternalGateExchangeEntity exchange = exchangeRepository.save(ExternalGateExchangeEntity.builder()
-                .id(UUID.randomUUID())
-                .executionId(request.executionId())
-                .sequenceNo(sequenceNo)
-                .direction(request.direction())
-                .exchangeType(request.exchangeType())
-                .dedupeKey(request.dedupeKey())
-                .requestMethod(request.requestMethod())
-                .requestUrl(request.requestUrl())
-                .requestHeadersJson(ExternalGateRedactor.cap(
-                        toJson(ExternalGateRedactor.redactHeaders(request.requestHeaders())),
-                        properties.getHeadersCapBytes()))
-                .requestBody(ExternalGateRedactor.cap(
-                        ExternalGateRedactor.redactBody(request.requestBody()), properties.getBodyCapBytes()))
-                .responseCode(request.responseCode())
-                .responseHeadersJson(ExternalGateRedactor.cap(
-                        toJson(ExternalGateRedactor.redactHeaders(request.responseHeaders())),
-                        properties.getHeadersCapBytes()))
-                .responseBody(ExternalGateRedactor.cap(
-                        ExternalGateRedactor.redactBody(request.responseBody()), properties.getBodyCapBytes()))
-                .observation(request.observation())
-                .errorCode(request.errorCode())
-                .durationMs(request.durationMs())
-                .createdAt(Instant.now())
-                .build());
-        pruneRetention(execution);
-        return exchange;
-    }
-
-    /** Keep first/newest records plus terminal evidence that may still be used after this commit. */
-    private void pruneRetention(ExternalGateExecutionEntity execution) {
-        UUID executionId = execution.getId();
-        UUID firstId = exchangeRepository.findFirstByExecutionId(executionId)
-                .map(ExternalGateExchangeEntity::getId).orElse(null);
-        List<ExternalGateExchangeEntity> all = exchangeRepository.findByExecutionIdOrderBySequenceNoDesc(executionId);
-        boolean unsettled = execution.getStatus() != ExternalGateExecutionStatus.RESOLVED
-                && execution.getStatus() != ExternalGateExecutionStatus.TIMED_OUT
-                && execution.getStatus() != ExternalGateExecutionStatus.FAILED
-                && execution.getStatus() != ExternalGateExecutionStatus.CANCELLED;
-        var protectedIds = new java.util.HashSet<UUID>();
-        protectedIds.add(firstId);
-        protectedIds.add(execution.getTerminalExchangeId());
-        if (!all.isEmpty()) protectedIds.add(all.getFirst().getId()); // never reuse a sequence number
-        for (var exchange : all) {
-            // The commit-to-claim window and evidence I/O must not invalidate a resolver's reference.
-            if (unsettled && ("TERMINAL".equals(exchange.getObservation())
-                    || ("TRIGGER".equals(exchange.getExchangeType()) && "PENDING".equals(exchange.getObservation())))) {
-                protectedIds.add(exchange.getId());
-            }
-        }
-        protectedIds.remove(null);
-        int remaining = Math.max(0, Math.max(2, properties.getMaxExchanges()) - protectedIds.size());
-        for (var exchange : all) {
-            if (protectedIds.contains(exchange.getId())) continue;
-            if (remaining > 0) { remaining--; continue; }
-            exchangeRepository.deleteById(exchange.getId());
-        }
+        return exchangeJournal.appendExchange(request);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -386,7 +316,7 @@ public class ExternalGateTxService {
         execution.setNextPollAt(null);
         execution.setNextDispatchAt(null);
         var saved = executionRepository.save(execution);
-        pruneRetention(saved);
+        exchangeJournal.pruneRetention(saved);
         if (errorCode == null && !timedOut) {
             hookDispatcher.dispatch(execution.getRunId(),
                     ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_RESOLVED);
@@ -438,7 +368,7 @@ public class ExternalGateTxService {
         execution.setFinishedAt(Instant.now());
         execution.setNextPollAt(null);
         ExternalGateExecutionEntity saved = executionRepository.save(execution);
-        pruneRetention(saved);
+        exchangeJournal.pruneRetention(saved);
         hookDispatcher.dispatch(execution.getRunId(),
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_RESOLVED);
         return saved;
@@ -621,23 +551,5 @@ public class ExternalGateTxService {
     private static String extractProviderType(String adapterId) {
         int at = adapterId.indexOf('@');
         return at > 0 ? adapterId.substring(0, at) : adapterId;
-    }
-
-    public record AppendExchangeRequest(
-            UUID executionId,
-            ExternalGateExchangeDirection direction,
-            String exchangeType,
-            String dedupeKey,
-            String requestMethod,
-            String requestUrl,
-            Map<String, String> requestHeaders,
-            String requestBody,
-            Integer responseCode,
-            Map<String, String> responseHeaders,
-            String responseBody,
-            String observation,
-            String errorCode,
-            Long durationMs
-    ) {
     }
 }

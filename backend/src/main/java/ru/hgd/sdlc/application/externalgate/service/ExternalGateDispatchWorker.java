@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigReposi
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
@@ -226,7 +227,7 @@ public class ExternalGateDispatchWorker {
                         ex.getMessage());
             } else {
                 try {
-                    txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                    txService.appendExchange(new AppendExchangeRequest(
                             execution.getId(),
                             ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
                             "TRIGGER", null, journalRequest.method(), journalRequest.url(), journalRequest.headers(),
@@ -277,7 +278,7 @@ public class ExternalGateDispatchWorker {
                 long durationMs
         ) {
             try {
-            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+            txService.appendExchange(new AppendExchangeRequest(
                     execution.getId(),
                     ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
                     "TRIGGER",
@@ -309,7 +310,7 @@ public class ExternalGateDispatchWorker {
                 String message
         ) {
             try {
-                txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                txService.appendExchange(new AppendExchangeRequest(
                         execution.getId(),
                         ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
                         "TRIGGER",

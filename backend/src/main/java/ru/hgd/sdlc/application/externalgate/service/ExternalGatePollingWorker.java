@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigReposi
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
@@ -211,7 +212,7 @@ public class ExternalGatePollingWorker {
             String errorCode
     ) {
         try {
-            return txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+            return txService.appendExchange(new AppendExchangeRequest(
                     execution.getId(),
                     ExternalGateExchangeDirection.OUTBOUND,
                     "QUEUE".equals(execution.getExternalPhase()) ? "QUEUE_POLL" : "BUILD_POLL",

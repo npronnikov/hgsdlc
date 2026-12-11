@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.PollPe
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.TerminalResult;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -255,10 +256,10 @@ public class OwnedExternalGateWork {
         return "QUEUE".equals(gate.getExternalPhase()) ? "QUEUE_POLL" : "BUILD_POLL";
     }
 
-    private static ExternalGateTxService.AppendExchangeRequest exchange(ExternalGateExecutionEntity gate, String type,
+    private static AppendExchangeRequest exchange(ExternalGateExecutionEntity gate, String type,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response, String observation, String errorCode) {
         Objects.requireNonNull(request);
-        return new ExternalGateTxService.AppendExchangeRequest(gate.getId(), ExternalGateExchangeDirection.OUTBOUND,
+        return new AppendExchangeRequest(gate.getId(), ExternalGateExchangeDirection.OUTBOUND,
                 type, null, request.method(), request.url(), request.headers(), request.body(),
                 response == null ? null : response.statusCode(), response == null ? null : response.headers(),
                 response == null ? null : response.body(), observation, errorCode, null);

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.out.*;
 import ru.hgd.sdlc.application.externalgate.service.*;
@@ -32,8 +31,8 @@ class ExternalGateCallbackServiceTest {
     private final String token = new ExternalGateCallbackTokenService().issue().plaintext();
     private ExternalGateExecutionRepository executions;
     private ExternalAdapterConfigRepository adapters;
-    private ExternalGateTxService tx;
-    private ExternalGateResolutionService resolutions;
+    private ExternalGateExchangeJournal journal;
+    private LegacyExternalGateCallbackResolution resolutions;
     private ExternalGateCallbackService service;
     private ExternalGateProviderPort provider;
     private ExternalGateExecutionEntity execution;
@@ -44,8 +43,8 @@ class ExternalGateCallbackServiceTest {
     void setUp() {
         executions = mock(ExternalGateExecutionRepository.class);
         adapters = mock(ExternalAdapterConfigRepository.class);
-        tx = mock(ExternalGateTxService.class);
-        resolutions = mock(ExternalGateResolutionService.class);
+        journal = mock(ExternalGateExchangeJournal.class);
+        resolutions = mock(LegacyExternalGateCallbackResolution.class);
         provider = mock(ExternalGateProviderPort.class);
         when(provider.type()).thenReturn("jenkins");
         ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
@@ -65,14 +64,14 @@ class ExternalGateCallbackServiceTest {
         when(executions.findByIdForUpdate(gateId)).thenReturn(Optional.of(execution));
         when(adapters.findById("jenkins@a")).thenReturn(Optional.of(adapter(projectId,
                 ExternalAdapterStatus.ACTIVE, new ExternalGateCallbackTokenService().hash(token))));
-        when(tx.appendExchange(any())).thenReturn(ExternalGateExchangeEntity.builder()
+        when(journal.appendExchange(any())).thenReturn(ExternalGateExchangeEntity.builder()
                 .id(UUID.randomUUID()).executionId(gateId).duplicateCount(0).build());
         callbacks = mock(ExternalGateCallbackRepository.class);
         exchanges = mock(ExternalGateExchangeRepository.class);
         when(callbacks.findByExecutionIdAndDedupeKey(any(), any())).thenReturn(Optional.empty());
         service = new ExternalGateCallbackService(executions, bindings,
-                new ExternalGateProviderRegistry(List.of(provider)), tx, resolutions,
-                new ExternalGateProperties(), runs, callbacks, exchanges, new ObjectMapper(), adapters, mock(org.springframework.transaction.PlatformTransactionManager.class));
+                new ExternalGateProviderRegistry(List.of(provider)), journal, Optional.of(resolutions),
+                runs, callbacks, exchanges, new ObjectMapper(), adapters, mock(org.springframework.transaction.PlatformTransactionManager.class));
     }
 
     private ExternalAdapterConfigEntity adapter(UUID owner, ExternalAdapterStatus status, String hash) {
@@ -88,7 +87,7 @@ class ExternalGateCallbackServiceTest {
                 .isInstanceOf(ExternalGateCallbackService.CallbackRejectedException.class)
                 .satisfies(ex -> assertThat(((ExternalGateCallbackService.CallbackRejectedException) ex).status())
                         .isEqualTo(status));
-        verify(resolutions, never()).resolveTerminal(any(), any(), any(), any());
+        verify(resolutions, never()).resolveCallback(any(), any(), any());
     }
 
     @Test
@@ -98,7 +97,7 @@ class ExternalGateCallbackServiceTest {
                         ExternalGateProviderPort.GateOutcome.SUCCESS, "SUCCESS", 1, null)));
         var accepted = service.accept("jenkins", header(), "evt", body());
         assertThat(accepted.result()).isEqualTo(ExternalGateCallbackService.AcceptResult.ACCEPTED);
-        verify(resolutions).resolveTerminal(eq(gateId), any(), eq("CALLBACK"), any());
+        verify(resolutions).resolveCallback(eq(gateId), any(), any());
     }
 
     @Test
@@ -114,7 +113,7 @@ class ExternalGateCallbackServiceTest {
                     .accept("jenkins", header(), "provider", body()));
             rejectedWith(503, () -> context.getBean(ExternalGateCallbackService.class)
                     .acceptGeneric(runId, gateId, header(), "generic", "success", null, "{\"status\":\"success\"}"));
-            verify(tx, never()).appendExchange(any());
+            verify(journal, never()).appendExchange(any());
         }
     }
 
@@ -132,7 +131,7 @@ class ExternalGateCallbackServiceTest {
         var accepted = service.acceptGeneric(runId, gateId, header(), "evt", "success",
                 java.util.Map.of("tests", 5), "{\"status\":\"success\"}");
         assertThat(accepted.result()).isEqualTo(ExternalGateCallbackService.AcceptResult.ACCEPTED);
-        verify(resolutions).resolveTerminal(eq(gateId), any(), eq("CALLBACK"), any());
+        verify(resolutions).resolveCallback(eq(gateId), any(), any());
     }
 
     @Test
@@ -142,7 +141,7 @@ class ExternalGateCallbackServiceTest {
         rejectedWith(401, () -> service.accept("jenkins", "Callback " + token, "evt", body()));
         rejectedWith(401, () -> service.accept("jenkins", token, "evt", body()));
         rejectedWith(401, () -> service.accept("jenkins", "ApiKey hgd_abc", "evt", body()));
-        verify(tx, never()).appendExchange(any());
+        verify(journal, never()).appendExchange(any());
     }
 
     @Test
@@ -184,7 +183,7 @@ class ExternalGateCallbackServiceTest {
                 .isEqualTo(ExternalGateCallbackService.AcceptResult.DUPLICATE);
         assertThat(service.accept("jenkins", header(), "evt", body()).result())
                 .isEqualTo(ExternalGateCallbackService.AcceptResult.DUPLICATE);
-        verify(resolutions, never()).resolveTerminal(any(), any(), any(), any());
+        verify(resolutions, never()).resolveCallback(any(), any(), any());
     }
 
     @Test
@@ -192,7 +191,7 @@ class ExternalGateCallbackServiceTest {
         execution.setStatus(ExternalGateExecutionStatus.RESOLVED);
         rejectedWith(410, () -> service.acceptGeneric(runId, gateId, header(), "new-event",
                 "success", null, "{\"status\":\"success\"}"));
-        verify(tx).appendExchange(any());
+        verify(journal).appendExchange(any());
     }
 
     @Test
@@ -200,7 +199,7 @@ class ExternalGateCallbackServiceTest {
         execution.setDeadlineAt(Instant.now().minusSeconds(1));
         rejectedWith(410, () -> service.acceptGeneric(runId, gateId, header(), "late",
                 "success", null, "{\"status\":\"success\"}"));
-        verify(tx).appendExchange(any());
+        verify(journal).appendExchange(any());
     }
 
     @Test
@@ -212,7 +211,7 @@ class ExternalGateCallbackServiceTest {
         assertThat(service.acceptGeneric(runId, gateId, header(), "queued", "queued", null,
                 "{\"status\":\"queued\"}").result())
                 .isEqualTo(ExternalGateCallbackService.AcceptResult.NON_TERMINAL);
-        verify(resolutions, never()).resolveTerminal(any(), any(), any(), any());
+        verify(resolutions, never()).resolveCallback(any(), any(), any());
     }
 
     @Test
@@ -220,7 +219,7 @@ class ExternalGateCallbackServiceTest {
         service.acceptGeneric(runId, gateId, header(), "failed", "failure", null,
                 "{\"status\":\"failure\"}");
         var terminal = org.mockito.ArgumentCaptor.forClass(ExternalGateProviderPort.TerminalResult.class);
-        verify(resolutions).resolveTerminal(eq(gateId), terminal.capture(), eq("CALLBACK"), any());
+        verify(resolutions).resolveCallback(eq(gateId), terminal.capture(), any());
         assertThat(terminal.getValue().outcome()).isEqualTo(ExternalGateProviderPort.GateOutcome.REWORK);
     }
 }

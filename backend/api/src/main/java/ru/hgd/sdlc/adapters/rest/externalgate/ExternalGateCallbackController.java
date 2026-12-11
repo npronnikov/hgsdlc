@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.externalgate;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,12 +16,18 @@ import java.util.UUID;
  * гейт, 410 терминальный/просроченный.
  */
 @RestController
-@RequiredArgsConstructor
 public class ExternalGateCallbackController {
 
     private final ExternalGateCallbackService callbackService;
     private final ExternalGateProperties properties;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    public ExternalGateCallbackController(ExternalGateCallbackService callbackService,
+            ExternalGateProperties properties, com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        this.callbackService = callbackService;
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+    }
 
     @PostMapping("/api/external-gates/callback/{providerType}")
     public ResponseEntity<Map<String, Object>> callback(

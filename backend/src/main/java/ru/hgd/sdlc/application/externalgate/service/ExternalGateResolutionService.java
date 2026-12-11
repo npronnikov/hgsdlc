@@ -29,6 +29,7 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigReposi
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -518,7 +519,7 @@ public class ExternalGateResolutionService {
                     ExternalGateProviderPort.ExternalGateHttpResponse response =
                             transport.execute(request, properties.getEvidenceTimeout());
                     evidence.put(request.url(), response);
-                    txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                    txService.appendExchange(new AppendExchangeRequest(
                             execution.getId(),
                             ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
                             evidenceType(request.url()),
@@ -547,7 +548,7 @@ public class ExternalGateResolutionService {
                     ExternalGateProviderPort.ExternalGateHttpResponse response =
                             transport.execute(request, properties.getEvidenceTimeout());
                     evidence.put(request.url(), response);
-                    txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                    txService.appendExchange(new AppendExchangeRequest(
                             execution.getId(),
                             ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
                             evidenceType(request.url()),

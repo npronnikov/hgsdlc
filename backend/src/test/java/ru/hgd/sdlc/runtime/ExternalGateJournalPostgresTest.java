@@ -217,8 +217,8 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
                 "{\"gate_id\":\"" + gateId + "\",\"result\":\"SUCCESS\"}");
     }
 
-    private ExternalGateTxService.AppendExchangeRequest outbound(UUID id) {
-        return new ExternalGateTxService.AppendExchangeRequest(id, ExternalGateExchangeDirection.OUTBOUND,
+    private ExternalGateExchangeJournal.AppendExchangeRequest outbound(UUID id) {
+        return new ExternalGateExchangeJournal.AppendExchangeRequest(id, ExternalGateExchangeDirection.OUTBOUND,
                 "TRIGGER", null, "POST", "https://example.test", Map.of(), null, 200, Map.of(), null,
                 "ACCEPTED", null, 1L);
     }

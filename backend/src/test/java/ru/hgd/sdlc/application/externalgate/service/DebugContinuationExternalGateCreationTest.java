@@ -29,7 +29,7 @@ class DebugContinuationExternalGateCreationTest {
         ExternalGateTxService tx = new ExternalGateTxService(gates, null,
                 mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class),
                 mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class),
-                new ObjectMapper(), mock(ExternalGateProperties.class));
+                new ObjectMapper(), mock(ExternalGateProperties.class), mock(ExternalGateExchangeJournal.class));
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).debugContinuationEpoch(2).build();
         NodeExecutionEntity node = NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate").build();
         RunExternalGateBindingEntity binding = RunExternalGateBindingEntity.builder().id(UUID.randomUUID())

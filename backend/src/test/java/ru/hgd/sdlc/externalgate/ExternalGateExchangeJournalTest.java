@@ -4,13 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
 
@@ -34,7 +30,7 @@ class ExternalGateExchangeJournalTest {
     private static final int HEADERS_CAP = 16384;
 
     private ExternalGateExchangeRepository exchangeRepository;
-    private ExternalGateTxService txService;
+    private ExternalGateExchangeJournal journal;
     private final UUID executionId = UUID.randomUUID();
 
     @BeforeEach
@@ -49,20 +45,13 @@ class ExternalGateExchangeJournalTest {
         when(executions.findByIdForUpdate(executionId)).thenReturn(Optional.of(
                 ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity.builder().id(executionId)
                         .status(ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.WAITING).build()));
-        txService = new ExternalGateTxService(
-                executions,
-                exchangeRepository,
-                mock(ExecutionRunRepository.class),
-                mock(ExecutionNodeExecutionRepository.class),
-                mock(AuditTxService.class),
-                mock(AfterCommitHookDispatcher.class),
-                new ObjectMapper(),
-                new ExternalGateProperties());
+        journal = new ExternalGateExchangeJournal(executions, exchangeRepository,
+                new ObjectMapper(), new ExternalGateProperties());
     }
 
     @Test
     void oversizedHeadersAndBodyAreCappedInJournal() {
-        txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+        journal.appendExchange(new ExternalGateExchangeJournal.AppendExchangeRequest(
                 executionId,
                 ExternalGateExchangeDirection.OUTBOUND,
                 "TRIGGER",

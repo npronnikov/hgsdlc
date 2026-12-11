@@ -24,7 +24,7 @@ class ExternalGateSettingsSnapshotTest {
         var tx = new ExternalGateTxService(executions, mock(ExternalGateExchangeRepository.class),
                 mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class),
                 mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class),
-                new ObjectMapper(), new ExternalGateProperties());
+                new ObjectMapper(), new ExternalGateProperties(), mock(ExternalGateExchangeJournal.class));
         var binding = binding();
         var adapter = ExternalAdapterConfigEntity.builder().completionMode(ExternalGateCompletionMode.POLLING)
                 .completionTimeoutSeconds(3600).pollIntervalSeconds(60).build();
