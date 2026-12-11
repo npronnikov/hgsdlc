@@ -192,7 +192,8 @@ public class NodeExecutionTxService {
                 "node_execution_cancelled",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf("reason", trimmedReason)
+                jsonPayloads.mapOf("node_id", execution.getNodeId(),
+                        "node_kind", execution.getNodeKind(), "reason", trimmedReason)
         );
         return execution;
     }

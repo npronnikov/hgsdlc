@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -178,5 +179,84 @@ class RunAuditJournalBridgeTest {
         org.mockito.Mockito.doThrow(new IllegalStateException("audit down")).when(recorder).record(any());
         assertThatCode(() -> bridge.forward(audit("run_started", ActorType.SYSTEM, "runtime", "{}")))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    void runCreationIsCarriedOnlyForALaunchSourceWithoutItsOwnCapturePoint() {
+        bridge.forward(audit("run_created", ActorType.HUMAN, "admin", "{\"launch_source\":\"product_ui\"}"));
+        bridge.forward(audit("run_created", ActorType.HUMAN, "system", "{\"launch_source\":\"schedule\"}"));
+        bridge.forward(audit("run_created", ActorType.HUMAN, "api-client", "{\"launch_source\":\"external_api\"}"));
+        verify(recorder, never()).record(any());
+
+        bridge.forward(audit("run_created", ActorType.HUMAN, "system", "{\"launch_source\":\"benchmark\"}"));
+
+        assertThat(recorded().getAction()).isEqualTo("run.created");
+        assertThat(recorded().getDetails()).containsEntry("launch_source", "benchmark");
+    }
+
+    @Test
+    void transitionToTheFailureHandlerIsAFailureWithTheFailedNode() {
+        bridge.forward(audit("transition_applied", ActorType.SYSTEM, "runtime",
+                "{\"transition\":\"implicit_failure\",\"target_node_id\":\"done\","
+                        + "\"error_code\":\"COMMAND_EXECUTION_FAILED\",\"error_message\":\"exit 1\","
+                        + "\"failed_node_id\":\"build\"}"));
+
+        UserActivityRecord event = recorded();
+        assertThat(event.getAction()).isEqualTo("run.stage_changed");
+        assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getErrorCode()).isEqualTo("COMMAND_EXECUTION_FAILED");
+        assertThat(event.getDetails()).containsEntry("failed_node_id", "build");
+    }
+
+    @Test
+    void ordinaryTransitionStaysASuccess() {
+        bridge.forward(audit("transition_applied", ActorType.SYSTEM, "runtime",
+                "{\"transition\":\"on_success\",\"target_node_id\":\"review\"}"));
+
+        assertThat(recorded().getResult()).isEqualTo(ActivityResult.SUCCESS);
+    }
+
+    @Test
+    void missingTokenAccountingAndExternalGateDecisionsReachTheJournal() {
+        bridge.forward(audit("token_usage_unavailable", ActorType.SYSTEM, "runtime",
+                "{\"node_id\":\"ai\",\"coding_agent\":\"claude\",\"turn_no\":1,\"source\":\"unavailable\"}"));
+        bridge.forward(audit("token_usage_capture_failed", ActorType.SYSTEM, "runtime", "{\"coding_agent\":\"claude\"}"));
+        bridge.forward(audit("external_gate_resolved", ActorType.SYSTEM, "runtime",
+                "{\"external_gate_id\":\"e1\",\"route\":\"on_success\",\"resolution_source\":\"callback\","
+                        + "\"reason_code\":\"ok\"}"));
+        bridge.forward(audit("external_gate_timed_out", ActorType.SYSTEM, "runtime", "{\"external_gate_id\":\"e1\"}"));
+        bridge.forward(audit("transition_not_found", ActorType.SYSTEM, "runtime",
+                "{\"node_id\":\"ai\",\"requested_route\":\"on_fire\"}"));
+
+        ArgumentCaptor<UserActivityRecord> captor = ArgumentCaptor.forClass(UserActivityRecord.class);
+        verify(recorder, times(5)).record(captor.capture());
+        List<UserActivityRecord> events = captor.getAllValues();
+        assertThat(events.get(0).getType()).isEqualTo(UserActivityType.AGENT_EVENT);
+        assertThat(events.get(0).getAction()).isEqualTo("agent.token_usage_unavailable");
+        assertThat(events.get(0).getResult()).isEqualTo(ActivityResult.SUCCESS);
+        assertThat(events.get(1).getAction()).isEqualTo("agent.token_usage_capture_failed");
+        assertThat(events.get(1).getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(events.get(2).getType()).isEqualTo(UserActivityType.GATE_EVENT);
+        assertThat(events.get(2).getAction()).isEqualTo("gate.external_resolved");
+        assertThat(events.get(2).getDetails()).containsEntry("route", "on_success").containsEntry("resolution_source", "callback");
+        assertThat(events.get(3).getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(events.get(4).getType()).isEqualTo(UserActivityType.AGENT_EVENT);
+        assertThat(events.get(4).getAction()).isEqualTo("agent.action_unmatched");
+        assertThat(events.get(4).getResult()).isEqualTo(ActivityResult.FAILURE);
+    }
+
+    @Test
+    void cancelledNodeCarriesTheNodeAndACrashedRunCarriesTheNodeAndCode() {
+        bridge.forward(audit("node_execution_cancelled", ActorType.SYSTEM, "runtime",
+                "{\"node_id\":\"build\",\"node_kind\":\"command\",\"reason\":\"run cancelled\"}"));
+        bridge.forward(audit("run_crashed", ActorType.SYSTEM, "runtime",
+                "{\"previous_run_status\":\"running\",\"current_node_id\":\"build\",\"error_code\":\"RUNTIME_CRASHED\"}"));
+
+        ArgumentCaptor<UserActivityRecord> captor = ArgumentCaptor.forClass(UserActivityRecord.class);
+        verify(recorder, times(2)).record(captor.capture());
+        assertThat(captor.getAllValues().get(0).getDetails())
+                .containsEntry("node_id", "build").containsEntry("node_kind", "command");
+        assertThat(captor.getAllValues().get(1).getDetails()).containsEntry("current_node_id", "build");
+        assertThat(captor.getAllValues().get(1).getErrorCode()).isEqualTo("RUNTIME_CRASHED");
     }
 }

@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Мост из аудита запуска в журнал действий. Платформа уже пишет аудит запуска — жизненный
@@ -27,16 +28,16 @@ import java.util.Optional;
  * системные события журнала, чтобы расследование не прыгало между двумя хранилищами.
  * <p>
  * Переносятся факт и параметры, не содержимое: из полезной нагрузки аудита берутся только
- * ключи действия — вывод агента, тексты промптов и диффы не уходят. Действия человека мост
- * не дублируют: запрос уже записан перехватчиком. Исключение — отмена запуска: событие аудита
- * подтверждает, что отмена подействовала.
+ * ключи действия — вывод агента, тексты промптов и диффы не уходят. Создание запуска мост
+ * переносит только для источников без своего события (benchmark): запрос человека, внешний API
+ * и расписание уже записаны точкой захвата.
  */
 @Service
 public class RunAuditJournalBridge {
 
     private static final Logger log = LoggerFactory.getLogger(RunAuditJournalBridge.class);
     private static final String SYSTEM_ACTOR = "system";
-    private static final String SCHEDULE_LAUNCH = "schedule";
+    private static final String BENCHMARK_LAUNCH = "benchmark";
     private static final int MAX_LIST_ITEMS = 20;
     private static final int MAX_TEXT = 500;
 
@@ -48,31 +49,103 @@ public class RunAuditJournalBridge {
             Map.entry("run_resumed", List.of("queued_reason")),
             Map.entry("run_completed", List.of("terminal_status")),
             Map.entry("run_failed", List.of("terminal_status", "error_code", "error_message")),
-            Map.entry("run_crashed", List.of("previous_run_status", "error_code", "reason")),
+            Map.entry("run_crashed", List.of("previous_run_status", "current_node_id", "error_code", "reason")),
             Map.entry("run_cancelled", List.of("from_status")),
-            Map.entry("transition_applied", List.of("transition", "target_node_id")),
+            Map.entry("transition_applied", List.of("transition", "target_node_id", "failed_node_id")),
+            Map.entry("run_waiting_publish", List.of("publish_mode", "work_branch")),
+            Map.entry("run_retry_requested", List.of("reason", "node_id", "previous_attempt_no")),
+            Map.entry("run_crash_recovery_requested", List.of("previous_status", "resumed_node_id")),
+            Map.entry("debug_continuation_committed", List.of("checkpoint_node_execution_id", "excluded_execution_ids")),
+            Map.entry("node_execution_succeeded", List.of("node_id", "node_kind")),
+            Map.entry("node_auto_retry_scheduled", List.of("node_id", "error_code", "attempts", "used_retries", "retry_no")),
+            Map.entry("node_auto_retry_exhausted", List.of("node_id", "error_code", "attempts", "used_retries")),
+            Map.entry("node_validation_failed", List.of("error_code", "error_message")),
+            Map.entry("checkpoint_creation_failed", List.of("error_code", "error_message")),
+            Map.entry("workspace_rollback_applied", List.of("target_node_id", "pre_attempt_sha")),
+            Map.entry("failure_snapshot_push_result", List.of("alias", "outcome", "error_code")),
             Map.entry("node_execution_started", List.of("node_id", "node_kind", "attempt_no")),
             Map.entry("node_execution_failed", List.of("node_id", "node_kind", "error_code", "error_message")),
             Map.entry("node_execution_cancelled", List.of("node_id", "node_kind", "reason")),
             Map.entry("gate_opened", List.of("gate_kind", "assignee_role", "turn_no")),
+            Map.entry("gate_approved", List.of("comment", "reviewed_artifact_version_ids", "decision_actor_type",
+                    "decision_actor_id")),
+            Map.entry("gate_rework_requested", List.of("mode", "comment", "session_policy_effective")),
+            Map.entry("gate_input_submitted", List.of("comment")),
+            Map.entry("gate_auto_skipped", List.of("node_id", "gate_kind", "allowed_roles")),
+            Map.entry("gate_approve_commit_created", List.of("commit_sha")),
+            Map.entry("external_gate_opened", List.of("external_gate_id", "adapter_id", "provider_type", "completion_mode")),
+            Map.entry("external_gate_resolved", List.of("external_gate_id", "route", "resolution_source", "reason_code")),
+            Map.entry("external_gate_timed_out", List.of("external_gate_id", "deadline_at")),
+            Map.entry("external_gate_technical_failure", List.of("error_code", "error_message")),
+            Map.entry("external_gate_delivery_unknown", List.of("external_gate_id", "reason")),
+            Map.entry("human_takeover_started", List.of("completion_mode", "comment")),
+            Map.entry("human_takeover_continue_requested", List.of("completion_mode", "comment")),
+            Map.entry("human_takeover_completed", List.of("completion_mode", "comment")),
+            Map.entry("human_takeover_validation_failed", List.of("completion_mode", "error_code", "error_category",
+                    "repository_alias")),
+            Map.entry("human_takeover_fetch_failed", List.of("completion_mode", "error_code", "error_category",
+                    "repository_alias")),
             Map.entry("agent_invocation_started", List.of("node_id", "node_model", "session_mode")),
             Map.entry("agent_invocation_finished", List.of("node_id", "status", "stop_reason", "turn_no")),
             Map.entry("agent_session_selected", List.of("node_id", "requested_model", "effective_model", "session_mode")),
             Map.entry("token_usage_captured", List.of("node_id", "usage")),
+            Map.entry("token_usage_unavailable", List.of("node_id", "coding_agent", "turn_no", "source")),
+            Map.entry("token_usage_capture_failed", List.of("coding_agent")),
+            Map.entry("ai_retry_continuation_requested", List.of("node_id", "turn_no", "continuation_no")),
+            Map.entry("ai_retry_continuation_succeeded", List.of("node_id", "turn_no", "continuation_no")),
+            Map.entry("ai_retry_continuation_failed", List.of("node_id", "turn_no", "continuation_no", "error_code",
+                    "error_message")),
+            Map.entry("transition_not_found", List.of("node_id", "requested_route", "available_routes")),
+            Map.entry("ai_static_route_ignored", List.of("node_id", "route", "routing_type")),
             Map.entry("publish_started", List.of("publish_mode")),
             Map.entry("publish_commit_succeeded", List.of("publish_commit_sha")),
             Map.entry("publish_pr_succeeded", List.of("pr_url", "pr_number")),
             Map.entry("publish_push_succeeded", List.of("work_branch")),
             Map.entry("publish_pr_group_merged", List.of("repositories")),
             Map.entry("publish_pr_group_rejected", List.of("rejected_repositories")),
-            Map.entry("publish_failed", List.of("step", "error_code", "error_message")));
+            Map.entry("publish_failed", List.of("step", "error_code", "error_message")),
+            Map.entry("publish_commit_skipped", List.of("reason")),
+            Map.entry("publish_awaiting_pr_merge", List.of("publish_mode", "merge_hint")),
+            Map.entry("publish_retry_requested", List.of("failed_step")),
+            Map.entry("publish_stale_pr_recreated", List.of("stale_pr_url")),
+            Map.entry("publish_target_sync_finished", List.of("target_branch")),
+            Map.entry("publish_target_push_finished", List.of("target_branch")));
+
+    /** Типы, событие которых в журнале — неудача. */
+    private static final Set<String> FAILED_TYPES = Set.of(
+            "run_failed", "run_crashed", "node_execution_failed", "publish_failed", "publish_pr_group_rejected",
+            "node_auto_retry_exhausted", "node_validation_failed", "checkpoint_creation_failed",
+            "token_usage_capture_failed", "ai_retry_continuation_failed", "transition_not_found",
+            "external_gate_timed_out", "external_gate_technical_failure", "external_gate_delivery_unknown",
+            "human_takeover_validation_failed", "human_takeover_fetch_failed");
 
     private static final Map<String, String> ACTIONS = Map.ofEntries(
             Map.entry("transition_applied", "run.stage_changed"),
             Map.entry("node_execution_started", "run.node_started"),
             Map.entry("node_execution_failed", "run.node_failed"),
             Map.entry("node_execution_cancelled", "run.node_cancelled"),
-            Map.entry("token_usage_captured", "agent.token_usage"));
+            Map.entry("node_execution_succeeded", "run.node_succeeded"),
+            Map.entry("node_auto_retry_scheduled", "run.node_retry_scheduled"),
+            Map.entry("node_auto_retry_exhausted", "run.node_retry_exhausted"),
+            Map.entry("token_usage_captured", "agent.token_usage"),
+            Map.entry("token_usage_unavailable", "agent.token_usage_unavailable"),
+            Map.entry("token_usage_capture_failed", "agent.token_usage_capture_failed"),
+            Map.entry("ai_retry_continuation_requested", "agent.retry_continuation_requested"),
+            Map.entry("ai_retry_continuation_succeeded", "agent.retry_continuation_succeeded"),
+            Map.entry("ai_retry_continuation_failed", "agent.retry_continuation_failed"),
+            Map.entry("transition_not_found", "agent.action_unmatched"),
+            Map.entry("ai_static_route_ignored", "agent.static_route_ignored"),
+            Map.entry("external_gate_opened", "gate.external_opened"),
+            Map.entry("external_gate_resolved", "gate.external_resolved"),
+            Map.entry("external_gate_timed_out", "gate.external_timed_out"),
+            Map.entry("external_gate_technical_failure", "gate.external_technical_failure"),
+            Map.entry("external_gate_delivery_unknown", "gate.external_delivery_unknown"),
+            Map.entry("human_takeover_started", "run.human_takeover_started"),
+            Map.entry("human_takeover_continue_requested", "run.human_takeover_continue_requested"),
+            Map.entry("human_takeover_completed", "run.human_takeover_completed"),
+            Map.entry("human_takeover_validation_failed", "run.human_takeover_validation_failed"),
+            Map.entry("human_takeover_fetch_failed", "run.human_takeover_fetch_failed"),
+            Map.entry("failure_snapshot_push_result", "failure_snapshot.push_result"));
 
     private final UserActivityRecorder recorder;
     private final ExecutionRunRepository runs;
@@ -105,9 +178,8 @@ public class RunAuditJournalBridge {
     private void forwardQuietly(AuditEventEntity event) {
         String eventType = event.getEventType();
         JsonNode payload = parse(event.getPayloadJson());
-        // создание человеком уже записано запросом, по расписанию — службой расписаний
-        if ("run_created".equals(eventType)
-                && (event.getActorType() == ActorType.HUMAN || SCHEDULE_LAUNCH.equals(text(payload, "launch_source")))) {
+        // запуск benchmark не приходит по HTTP — другого события о его создании нет
+        if ("run_created".equals(eventType) && !BENCHMARK_LAUNCH.equals(text(payload, "launch_source"))) {
             return;
         }
         Optional<RunEntity> run = event.getRunId() == null ? Optional.empty() : runs.findById(event.getRunId());
@@ -126,7 +198,7 @@ public class RunAuditJournalBridge {
                 .entityId(event.getRunId() == null ? null : event.getRunId().toString())
                 .projectId(run.map(RunEntity::getProjectId).orElse(null))
                 .entityTitle(run.map(RunEntity::getFlowCanonicalName).orElse(null))
-                .result(failed(eventType) ? ActivityResult.FAILURE : ActivityResult.SUCCESS)
+                .result(failed(eventType, payload) ? ActivityResult.FAILURE : ActivityResult.SUCCESS)
                 .errorCode(text(payload, "error_code"))
                 .errorMessage(text(payload, "error_message"))
                 .details(details)
@@ -139,10 +211,11 @@ public class RunAuditJournalBridge {
     }
 
     private static UserActivityType typeOf(String eventType) {
-        if (eventType.startsWith("gate_")) {
+        if (eventType.startsWith("gate_") || eventType.startsWith("external_gate_")) {
             return UserActivityType.GATE_EVENT;
         }
-        if (eventType.startsWith("agent_") || eventType.startsWith("token_")) {
+        if (eventType.startsWith("agent_") || eventType.startsWith("token_")
+                || eventType.startsWith("ai_") || eventType.equals("transition_not_found")) {
             return UserActivityType.AGENT_EVENT;
         }
         if (eventType.startsWith("publish_")) {
@@ -163,9 +236,12 @@ public class RunAuditJournalBridge {
     }
 
     private static boolean failed(String eventType) {
-        return eventType.equals("run_failed") || eventType.equals("run_crashed")
-                || eventType.equals("node_execution_failed") || eventType.equals("publish_failed")
-                || eventType.equals("publish_pr_group_rejected");
+        return FAILED_TYPES.contains(eventType);
+    }
+
+    /** Уход на узел обработки сбоя — неудача, даже если смена стадии формально прошла. */
+    private static boolean failed(String eventType, JsonNode payload) {
+        return failed(eventType) || eventType.equals("transition_applied") && text(payload, "error_code") != null;
     }
 
     /** Ключи действия из полезной нагрузки; контейнеры сжимаются до имён и числа элементов. */

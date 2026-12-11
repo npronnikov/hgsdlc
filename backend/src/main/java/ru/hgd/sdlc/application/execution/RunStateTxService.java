@@ -988,7 +988,9 @@ public class RunStateTxService {
         syncScheduleLastRunStatus(run);
         String auditEventType = terminalStatus == RunStatus.FAILED ? AuditEvent.RUN_FAILED : AuditEvent.RUN_COMPLETED;
         appendAuditInternal(runId, executionId, null, auditEventType, ActorType.SYSTEM, "runtime",
-                Map.of("terminal_status", terminalStatus.name().toLowerCase()));
+                jsonPayloads.mapOf("terminal_status", terminalStatus.name().toLowerCase(),
+                        "error_code", terminalStatus == RunStatus.FAILED ? run.getErrorCode() : null,
+                        "error_message", terminalStatus == RunStatus.FAILED ? run.getErrorMessage() : null));
         return run;
     }
 
@@ -1434,6 +1436,7 @@ public class RunStateTxService {
                 jsonPayloads.mapOf(
                         "previous_run_status", RunStatus.RUNNING.name().toLowerCase(Locale.ROOT),
                         "current_node_id", run.getCurrentNodeId(),
+                        "error_code", run.getErrorCode(),
                         "crashed_node_execution_id", crashedExecution == null ? null : crashedExecution.getId(),
                         "reason", TextUtil.trimToNull(reason) == null ? "backend_restart_reconciliation" : TextUtil.trimToNull(reason)
                 )
@@ -1466,6 +1469,7 @@ public class RunStateTxService {
                 ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
                         "previous_run_status", RunStatus.WAITING_EXTERNAL_GATE.name().toLowerCase(Locale.ROOT),
                         "current_node_id", run.getCurrentNodeId(),
+                        "error_code", run.getErrorCode(),
                         "reason", reason));
         return run;
     }
