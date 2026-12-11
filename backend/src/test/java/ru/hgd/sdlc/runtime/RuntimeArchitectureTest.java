@@ -78,6 +78,7 @@ class RuntimeArchitectureTest {
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.RuntimeMonitoringQuery$")
                         || "ExecutionRunReadUseCase".equals(simpleName)
                         || "RunFailureSnapshotAvailability".equals(simpleName)
+                        || "RunFailureSnapshotUseCase".equals(simpleName)
                         || "RunWorkspaceQueryUseCase".equals(simpleName)
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase")

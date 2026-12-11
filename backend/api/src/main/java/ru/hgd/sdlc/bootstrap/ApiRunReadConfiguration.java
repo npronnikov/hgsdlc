@@ -3,6 +3,7 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.adapters.rest.runtime.FailureSnapshotController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCancellationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
@@ -12,7 +13,8 @@ import ru.hgd.sdlc.application.execution.service.RunReadQueryService;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
-@Import({RuntimeController.class, RunCancellationController.class, RunContinuationController.class, RunReadQueryService.class, RunLaunchParamsService.class,
+@Import({RuntimeController.class, RunCancellationController.class, RunContinuationController.class,
+        FailureSnapshotController.class, RunReadQueryService.class, RunLaunchParamsService.class,
         RuntimeRetryProperties.class, WebhookPersistenceConfiguration.class})
 public class ApiRunReadConfiguration {
 }

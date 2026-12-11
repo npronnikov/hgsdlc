@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -30,6 +31,8 @@ import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
+import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -260,8 +263,44 @@ class ApiModuleContextTest {
                     .isEqualTo("PUBLISH_ALREADY_STARTED");
 
             assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers);
+            assertFailureSnapshotReceipts(context, http, mapper, base, headers, runId);
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
         }
+    }
+
+    private static void assertFailureSnapshotReceipts(ApplicationContext context, TestRestTemplate http,
+            ObjectMapper mapper, String base, HttpHeaders headers, UUID runId) throws Exception {
+        String snapshots = base + "/api/runs/" + runId + "/failure-snapshots";
+        var missing = http.exchange(snapshots + "/latest", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        UUID operationId = UUID.randomUUID();
+        String requestKey = UUID.randomUUID().toString();
+        Instant now = Instant.now();
+        context.getBean(FailureSnapshotRepository.class).createIfAbsent(FailureSnapshotOperationEntity.builder()
+                .id(operationId).runId(runId).requestKey(requestKey).branchName("failure/test")
+                .requestedBy("role_test_admin").status(FailureSnapshotStatus.SUCCEEDED)
+                .repositoryStatesJson("""
+                        {"main":{"status":"PUSHED","snapshot_sha":"snapshot","push_status":"PUSHED"}}
+                        """)
+                .hasUnresolvedLocalSnapshot(false).createdAt(now).updatedAt(now).build());
+        for (String path : List.of("/latest", "/by-request/" + requestKey)) {
+            var persisted = http.exchange(snapshots + path, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(persisted.getStatusCode()).isEqualTo(HttpStatus.OK);
+            var result = mapper.readTree(persisted.getBody()).path("data");
+            assertThat(result.path("operation_id").asText()).isEqualTo(operationId.toString());
+            assertThat(result.at("/repositories/0/snapshot_sha").asText()).isEqualTo("snapshot");
+        }
+
+        headers.set("Idempotency-Key", requestKey);
+        var capture = http.postForEntity(snapshots, new HttpEntity<>(headers), String.class);
+        assertThat(capture.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(capture.getBody()).at("/data/snapshot/operation_id").asText())
+                .isEqualTo(operationId.toString());
+        var retry = http.postForEntity(snapshots + "/" + operationId + "/retry-push", new HttpEntity<>(headers), String.class);
+        assertThat(retry.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(retry.getBody()).at("/data/status").asText()).isEqualTo("succeeded");
+        headers.remove("Idempotency-Key");
     }
 
     private static void assertRunContinuation(ApplicationContext context, TestRestTemplate http, ObjectMapper mapper,

@@ -7,14 +7,12 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
-import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.FailureSnapshotController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -30,14 +28,12 @@ import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
-import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.execution.service.RoutedFailureSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
@@ -131,35 +127,25 @@ class WorkerOwnerFailureSnapshotRoutingTest {
         try {
             var endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
             when(registry.findRoutes()).thenReturn(List.of(new Route(identity, endpoint, State.READY)));
-            var workspace = mock(WorkspacePort.class);
             var runs = mock(ExecutionRunRepository.class);
             when(runs.findById(runId)).thenReturn(Optional.of(run));
             var operations = mock(FailureSnapshotRepository.class);
             when(operations.findByRunIdAndRequestKey(runId, requestKey)).thenReturn(Optional.of(operation));
             when(operations.findByIdAndRunId(operationId, runId)).thenReturn(Optional.of(operation));
-            var snapshots = new FailureSnapshotService(runs, null, operations, null, null, null, null, workspace,
-                    new JsonPayloads(mapper));
             var snapshotClient = new WorkerFailureSnapshotClient(
                     new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
-            ReflectionTestUtils.invokeMethod(snapshots, "setOwnerRouting", snapshotClient);
+            var snapshots = new RoutedFailureSnapshots(runs, operations, new JsonPayloads(mapper), snapshotClient);
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunView(runId, actor)).thenReturn(run);
             when(apiAuthorization.resolveProjectTeamRef(run.getProjectId())).thenReturn(AuthorizationService.ProjectTeamRef.empty());
-            var commands = new RuntimeCommandService(null, null, null, null, null, null, null, apiAuthorization, null);
-            ReflectionTestUtils.setField(commands, "failureSnapshotService", snapshots);
-            var queries = mock(RuntimeQueryService.class, CALLS_REAL_METHODS);
-            ReflectionTestUtils.setField(queries, "failureSnapshotService", snapshots);
-            doReturn(run).when(queries).findRun(runId);
-            doReturn(Optional.empty()).when(queries).findCurrentGate(runId);
             var repositories = List.of(RunRepositoryEntity.builder().alias("main")
                     .repoUrl("https://example.test/repo.git").build());
-            doReturn(repositories).when(queries).findRunRepositories(runId);
             var read = mock(ExecutionRunReadUseCase.class);
             when(read.findRun(runId)).thenReturn(run);
             when(read.findCurrentGate(runId)).thenReturn(Optional.empty());
             when(read.findRunRepositories(runId)).thenReturn(repositories);
-            var api = mvc(new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), apiAuthorization,
-                    mapper, null, null, null), new RuntimeController(read, mapper, apiAuthorization,
+            var api = mvc(new FailureSnapshotController(snapshots, read, apiAuthorization),
+                    new RuntimeController(read, mapper, apiAuthorization,
                             new RoutedRunFailureSnapshotAvailability(snapshotClient)));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
@@ -182,7 +168,20 @@ class WorkerOwnerFailureSnapshotRoutingTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
             verify(workerSnapshots).captureOwned(owner, requestKey, "operator");
             verify(workerSnapshots).retryPushOwned(owner, operationId, "operator");
-            verifyNoInteractions(workspace);
+            var completed = FailureSnapshotOperationEntity.builder().id(operationId).runId(runId).requestKey(requestKey)
+                    .branchName(outcome.branch()).status(FailureSnapshotStatus.SUCCEEDED).repositoryStatesJson("{}").build();
+            when(operations.findByRunIdAndRequestKey(runId, requestKey))
+                    .thenReturn(Optional.of(operation))
+                    .thenReturn(Optional.of(completed));
+            api.perform(post(PUBLIC_SNAPSHOT, runId).header("Authorization", AUTHORIZATION)
+                            .header("Idempotency-Key", requestKey))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.snapshot.status").value("succeeded"));
+            when(operations.findByIdAndRunId(operationId, runId))
+                    .thenReturn(Optional.of(operation))
+                    .thenReturn(Optional.of(completed));
+            api.perform(post(PUBLIC_SNAPSHOT + "/{operationId}/retry-push", runId, operationId)
+                            .header("Authorization", AUTHORIZATION))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("succeeded"));
         } finally {
             SecurityContextHolder.clearContext();
             server.stop(0);

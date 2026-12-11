@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap.worker;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerDrainConfiguration;
@@ -14,6 +15,7 @@ import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
         WorkerHttpProtocolConfiguration.class,
         WorkerRunWorkspaceConfiguration.class,
         WorkerRunLifecycleConfiguration.class,
+        WorkerFailureSnapshotController.class,
         WorkerBenchmarkReadConfiguration.class,
         WorkerDrainConfiguration.class,
         WorkerWakeConfiguration.class

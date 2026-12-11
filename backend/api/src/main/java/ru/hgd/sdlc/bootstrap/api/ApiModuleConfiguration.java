@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementController;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementRestMapper;
@@ -30,6 +31,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.RoutedFailureSnapshots;
 import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
@@ -77,6 +79,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, WorkerFailureSnapshotClient.class,
+        FailureSnapshotRepositoryImpl.class, RoutedFailureSnapshots.class,
         RoutedRunFailureSnapshotAvailability.class, RoutedRunContinuation.class,
         FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,
         ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,

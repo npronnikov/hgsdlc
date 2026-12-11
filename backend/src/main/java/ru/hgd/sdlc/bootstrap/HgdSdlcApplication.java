@@ -77,6 +77,7 @@ import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGatePreflightController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunLifecycleController;
+import ru.hgd.sdlc.adapters.rest.runtime.FailureSnapshotController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCancellationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunMcpPreflightController;
@@ -116,7 +117,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiRunCreationConfiguration.class, RunCreationController.class,
                         ApiRunPreflightConfiguration.class, RunModelPreflightController.class,
                         RunMcpPreflightController.class, ExternalGatePreflightController.class,
-                        ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class,
+                        ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class, FailureSnapshotController.class,
                         RunContinuationController.class, WorkerRunLifecycleController.class,
                         WorkerRunLifecycleConfiguration.class,
                         ApiServerStateConfiguration.class, ServerStateController.class, RuntimeMonitoringController.class,
