@@ -8,6 +8,7 @@ import java.util.OptionalLong;
 import java.util.function.Function;
 
 public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> settings) {
+    public static final String PROFILES_KEY = "_internal.execution_profiles";
     public static final String REVISION_KEY = "_internal.settings_revision";
 
     public static final String DEFAULT_CODING_MODEL_KEY = "runtime.default_coding_model";
