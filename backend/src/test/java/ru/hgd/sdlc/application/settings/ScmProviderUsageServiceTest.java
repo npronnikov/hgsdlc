@@ -32,7 +32,7 @@ class ScmProviderUsageServiceTest {
     @Test
     void sshRunLaunchDoesNotRequireApiTokenForBranchMode() {
         UUID providerId = UUID.randomUUID();
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("", ""));
         ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
 
@@ -46,7 +46,7 @@ class ScmProviderUsageServiceTest {
     @Test
     void httpsRunLaunchRequiresUsernameAndToken() {
         UUID providerId = UUID.randomUUID();
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("", ""));
         ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
 
@@ -62,7 +62,7 @@ class ScmProviderUsageServiceTest {
     @Test
     void prRunLaunchRequiresApiTokenEvenForSshRepository() {
         UUID providerId = UUID.randomUUID();
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("", ""));
         ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
 
@@ -78,7 +78,7 @@ class ScmProviderUsageServiceTest {
     @Test
     void prAvailabilityUsesSelectedProjectProviderCredentials() {
         UUID providerId = UUID.randomUUID();
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("git-user", "token"));
         ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
 
@@ -88,7 +88,7 @@ class ScmProviderUsageServiceTest {
     @Test
     void prAvailabilityRejectsIncompleteSelectedProjectProvider() {
         UUID providerId = UUID.randomUUID();
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("git-user", ""));
         ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
 
@@ -98,7 +98,7 @@ class ScmProviderUsageServiceTest {
     @Test
     void validateProjectPublishModeAcceptsCompleteSelectedProvider() {
         UUID providerId = UUID.randomUUID();
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = provider("git-user", "token");
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider);
         ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
@@ -107,7 +107,7 @@ class ScmProviderUsageServiceTest {
     }
 
     private ScmProviderUsageService service() {
-        return new ScmProviderUsageService(Mockito.mock(ScmProviderConfigService.class), new ScmGitAuthService());
+        return new ScmProviderUsageService(Mockito.mock(ScmProviderConfigReader.class), new ScmGitAuthService());
     }
 
     private Project project(UUID scmProviderId) {

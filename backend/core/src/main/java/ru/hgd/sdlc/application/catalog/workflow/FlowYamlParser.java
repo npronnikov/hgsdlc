@@ -148,7 +148,7 @@ public class FlowYamlParser {
                     values.add(role.asText());
                 }
                 var normalized = yamlMapper.createArrayNode();
-                FlowValidator.normalizeInputRoles(id, values).forEach(normalized::add);
+                FlowRoleValidation.normalizeInputRoles(id, values).forEach(normalized::add);
                 ((ObjectNode) node).set("allowed_roles", normalized);
             }
             if (!NodeKind.HUMAN_APPROVAL.equals(normalize(kind))) continue;
@@ -163,7 +163,7 @@ public class FlowYamlParser {
                 if (!role.isTextual()) {
                     throw assignmentError(id, "assignee", role);
                 }
-                ((ObjectNode) node).put("assignee", FlowValidator.normalizeTeamRole(id, "assignee", role.asText()));
+                ((ObjectNode) node).put("assignee", FlowRoleValidation.normalizeTeamRole(id, "assignee", role.asText()));
             }
             if (node.has("reviewers")) {
                 JsonNode reviewers = node.get("reviewers");
@@ -177,7 +177,7 @@ public class FlowYamlParser {
                 }
                 String assignee = node.has("assignee") ? node.get("assignee").asText() : null;
                 var normalized = yamlMapper.createArrayNode();
-                FlowValidator.normalizeApprovalReviewers(id, assignee, values).forEach(normalized::add);
+                FlowRoleValidation.normalizeApprovalReviewers(id, assignee, values).forEach(normalized::add);
                 ((ObjectNode) node).set("reviewers", normalized);
             }
         }
@@ -196,7 +196,7 @@ public class FlowYamlParser {
             if (!role.isTextual()) {
                 throw assignmentError(id, "clarification.assignee", role);
             }
-            config.put("assignee", FlowValidator.normalizeTeamRole(id, "clarification.assignee", role.textValue()));
+            config.put("assignee", FlowRoleValidation.normalizeTeamRole(id, "clarification.assignee", role.textValue()));
         }
     }
 

@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.List;
@@ -13,7 +14,7 @@ import java.util.List;
 public class FlowSnapshotPathNormalizer {
 
     public FlowModel normalize(FlowModel flowModel) {
-        return normalize(flowModel, RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG);
+        return normalize(flowModel, RepositoryAlias.PRIMARY);
     }
 
     public FlowModel normalize(FlowModel flowModel, String repositoryAlias) {
@@ -71,14 +72,14 @@ public class FlowSnapshotPathNormalizer {
         if (normalized.equals(alias) || normalized.startsWith(alias + "/")) {
             return normalized;
         }
-        if (normalized.equals(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG)) {
+        if (normalized.equals(RepositoryAlias.PRIMARY)) {
             return alias;
         }
-        if (normalized.startsWith(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/")) {
-            if (RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG.equals(alias)) {
+        if (normalized.startsWith(RepositoryAlias.PRIMARY + "/")) {
+            if (RepositoryAlias.PRIMARY.equals(alias)) {
                 return normalized;
             }
-            return alias + "/" + normalized.substring((RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/").length());
+            return alias + "/" + normalized.substring((RepositoryAlias.PRIMARY + "/").length());
         }
         return alias + "/" + normalized;
     }

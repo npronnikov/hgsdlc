@@ -10,9 +10,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
-import ru.hgd.sdlc.domain.auth.TeamRole;
-import ru.hgd.sdlc.domain.auth.Role;
-import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
@@ -487,36 +484,6 @@ public class FlowValidator {
         }
     }
 
-    static List<String> normalizeInputRoles(String id, List<String> roles) {
-        if (roles == null) return null;
-        try {
-            return roles.stream().map(role -> RoleAssignments.normalize(
-                    Role.valueOf(RoleAssignments.normalizeName(role))).name()).toList();
-        } catch (IllegalArgumentException | NullPointerException exception) {
-            throw new ValidationException("Node " + id + ": invalid allowed_roles value=" + roles);
-        }
-    }
-
-    static String normalizeTeamRole(String id, String field, String role) {
-        try {
-            return TeamRole.valueOf(role.trim().toUpperCase(Locale.ROOT)).name();
-        } catch (IllegalArgumentException | NullPointerException ex) {
-            throw new ValidationException("Node " + id + ": invalid " + field + " value=" + role);
-        }
-    }
-
-    static List<String> normalizeApprovalReviewers(String id, String assignee, List<String> reviewers) {
-        if (reviewers == null) return null;
-        String effectiveAssignee = assignee == null ? RoleAssignments.DEFAULT_APPROVAL_ASSIGNEE.name() : assignee;
-        var normalized = new ArrayList<String>();
-        for (String role : reviewers) normalized.add(normalizeTeamRole(id, "reviewers", role));
-        if (normalized.isEmpty() || new HashSet<>(normalized).size() != normalized.size()
-                || normalized.contains(effectiveAssignee)) {
-            throw new ValidationException("Node " + id + ": invalid reviewers value=" + reviewers);
-        }
-        return normalized;
-    }
-
     private void validateClarification(NodeModel node, String nodeKind, List<String> errors) {
         AiClarificationConfig clarification = node.getClarification();
         if (clarification == null) {
@@ -531,7 +498,7 @@ public class FlowValidator {
         }
         if (clarification.assignee() != null) {
             try {
-                String role = normalizeTeamRole(node.getId(), "clarification.assignee", clarification.assignee());
+                String role = FlowRoleValidation.normalizeTeamRole(node.getId(), "clarification.assignee", clarification.assignee());
                 node.setClarification(new AiClarificationConfig(clarification.enabled(), role));
             } catch (ValidationException ex) {
                 errors.add(ex.getMessage());
@@ -545,13 +512,13 @@ public class FlowValidator {
         }
         if (node.getAssignee() != null) {
             try {
-                node.setAssignee(normalizeTeamRole(node.getId(), "assignee", node.getAssignee()));
+                node.setAssignee(FlowRoleValidation.normalizeTeamRole(node.getId(), "assignee", node.getAssignee()));
             } catch (ValidationException ex) {
                 errors.add(ex.getMessage());
             }
         }
         try {
-            node.setReviewers(normalizeApprovalReviewers(node.getId(), node.getAssignee(), node.getReviewers()));
+            node.setReviewers(FlowRoleValidation.normalizeApprovalReviewers(node.getId(), node.getAssignee(), node.getReviewers()));
         } catch (ValidationException ex) {
             errors.add(ex.getMessage());
         }
@@ -567,7 +534,7 @@ public class FlowValidator {
         validateCustomGateHandlerTargets(node, nodesById, errors);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
             try {
-                node.setAllowedRoles(normalizeInputRoles(node.getId(), node.getAllowedRoles()));
+                node.setAllowedRoles(FlowRoleValidation.normalizeInputRoles(node.getId(), node.getAllowedRoles()));
             } catch (ValidationException exception) {
                 errors.add(exception.getMessage());
             }

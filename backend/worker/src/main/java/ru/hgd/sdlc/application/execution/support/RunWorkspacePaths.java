@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
@@ -13,7 +14,7 @@ import java.util.UUID;
 @Component
 public class RunWorkspacePaths {
 
-    public static final String PRIMARY_REPOSITORY_SLUG = "main";
+    public static final String PRIMARY_REPOSITORY_SLUG = RepositoryAlias.PRIMARY;
 
     private final WorkspaceRootProvider workspaceRootProvider;
     private final WorkspaceFs workspaceFs;

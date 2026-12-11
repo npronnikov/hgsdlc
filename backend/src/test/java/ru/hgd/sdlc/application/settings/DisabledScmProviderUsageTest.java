@@ -47,13 +47,13 @@ class DisabledScmProviderUsageTest {
         Project project = project(provider);
         ProjectRepositoryEntity remote = new ProjectRepositoryEntity();
         remote.setRepoUrl("git@github.com:org/repo.git");
-        ScmProviderUsageService usage = new ScmProviderUsageService(service, new ScmGitAuthService());
+        ScmProviderUsageService usage = new ScmProviderUsageService(new ScmProviderConfigReader(repository, registry), new ScmGitAuthService());
         assertThrows(ValidationException.class, () -> usage.validateProjectRun(project, List.of(remote), mode));
     }
 
     @Test
     void prAvailabilityReturnsFalseForSavedDisabledConnection() {
-        ScmProviderUsageService usage = new ScmProviderUsageService(service, new ScmGitAuthService());
+        ScmProviderUsageService usage = new ScmProviderUsageService(new ScmProviderConfigReader(repository, registry), new ScmGitAuthService());
         assertFalse(usage.isPrPublishingAvailable(project(savedGithub())));
     }
 

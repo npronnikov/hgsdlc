@@ -9,6 +9,8 @@ dependencies {
 
     implementation("com.fasterxml.jackson.core:jackson-annotations")
     implementation("com.fasterxml.jackson.core:jackson-databind")
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.1")
+    implementation("com.networknt:json-schema-validator:1.0.87")
     implementation("org.freemarker:freemarker:2.3.34")
     implementation("org.yaml:snakeyaml")
 

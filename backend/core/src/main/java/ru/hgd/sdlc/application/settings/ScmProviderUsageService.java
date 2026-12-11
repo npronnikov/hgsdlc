@@ -13,14 +13,14 @@ import java.util.List;
 
 @Service
 public class ScmProviderUsageService {
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderConfigReader scmProviderConfigs;
     private final ScmGitAuthService scmGitAuthService;
 
     public ScmProviderUsageService(
-            ScmProviderConfigService scmProviderConfigService,
+            ScmProviderConfigReader scmProviderConfigs,
             ScmGitAuthService scmGitAuthService
     ) {
-        this.scmProviderConfigService = scmProviderConfigService;
+        this.scmProviderConfigs = scmProviderConfigs;
         this.scmGitAuthService = scmGitAuthService;
     }
 
@@ -42,7 +42,7 @@ public class ScmProviderUsageService {
         if (project == null || project.getScmProviderId() == null) {
             throw new ValidationException("SCM provider must be selected for project before launching a run");
         }
-        ScmProviderConfig provider = scmProviderConfigService.getRequired(project.getScmProviderId());
+        ScmProviderConfig provider = scmProviderConfigs.getRequired(project.getScmProviderId());
         if (publishMode == RunPublishMode.PR && !hasPrCredentials(provider)) {
             throw new ValidationException("API base URL and API token are required for PR publishing");
         }
@@ -54,7 +54,7 @@ public class ScmProviderUsageService {
             return false;
         }
         try {
-            return hasPrCredentials(scmProviderConfigService.getRequired(project.getScmProviderId()));
+            return hasPrCredentials(scmProviderConfigs.getRequired(project.getScmProviderId()));
         } catch (NotFoundException | ValidationException ex) {
             return false;
         }

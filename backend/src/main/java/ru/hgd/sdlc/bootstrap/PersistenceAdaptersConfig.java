@@ -19,8 +19,6 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositor
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
@@ -29,10 +27,6 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.webhook.*;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
@@ -46,10 +40,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
 @Configuration
@@ -58,13 +49,6 @@ public class PersistenceAdaptersConfig {
     public CatalogTextLength catalogTextLength(JdbcConnectionDetails connectionDetails) {
         return DatabaseDriver.fromJdbcUrl(connectionDetails.getJdbcUrl()) == DatabaseDriver.H2
                 ? CatalogTextLength.UTF16_UNITS : CatalogTextLength.CODE_POINTS;
-    }
-
-    @Bean
-    public McpServerSettingsRepository mcpServerSettingsRepository(
-            McpServerSettingsJpaRepository mcpServerSettingsRepository
-    ) {
-        return new McpServerSettingsRepositoryImpl(mcpServerSettingsRepository);
     }
 
     @Bean
@@ -102,13 +86,6 @@ public class PersistenceAdaptersConfig {
             ProjectPublicationTemplatesJpaRepository repository
     ) {
         return new ProjectPublicationTemplatesRepositoryImpl(repository);
-    }
-
-    @Bean
-    public ProjectRepositoryRefRepository projectRepositoryRefRepository(
-            ProjectRepositoryRefJpaRepository projectRepository
-    ) {
-        return new ProjectRepositoryRefRepositoryImpl(projectRepository);
     }
 
     @Bean
@@ -168,11 +145,6 @@ public class PersistenceAdaptersConfig {
             ru.hgd.sdlc.adapters.persistence.execution.GateReviewReplyJpaRepository replies
     ) {
         return new GateReviewCommentRepositoryImpl(repository, replies);
-    }
-
-    @Bean
-    public WorkflowRepository workflowRepository(WorkflowJpaRepository workflowRepository) {
-        return new WorkflowRepositoryImpl(workflowRepository);
     }
 
     @Bean

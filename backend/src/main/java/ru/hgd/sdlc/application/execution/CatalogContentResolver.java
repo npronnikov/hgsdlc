@@ -9,7 +9,6 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -24,6 +23,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+
+import static ru.hgd.sdlc.application.execution.StoredCatalogContent.hasInlineContent;
+import static ru.hgd.sdlc.application.execution.StoredCatalogContent.requireChecksum;
+import static ru.hgd.sdlc.application.execution.StoredCatalogContent.requireContent;
 
 @Component
 public class CatalogContentResolver {
@@ -43,13 +46,7 @@ public class CatalogContentResolver {
     }
 
     public String resolveRuntimeFlowYaml(FlowVersion version) {
-        String content = requireContent(version.getFlowYaml(), "stored flow_yaml", version.getCanonicalName());
-        String checksum = version.getChecksum();
-        // Saved Flow drafts intentionally have no checksum until publication.
-        if (version.getStatus() != FlowStatus.DRAFT || hasInlineContent(checksum)) {
-            requireChecksum(checksum, ChecksumUtil.sha256(content), version.getCanonicalName());
-        }
-        return content;
+        return StoredCatalogContent.resolveFlowYaml(version);
     }
 
     public String resolveRuntimeSubagentDefinition(SubagentVersion version) {
@@ -92,17 +89,6 @@ public class CatalogContentResolver {
             }
         }
         requireChecksum(version.getChecksum(), skillPackages.computePackageChecksum(packageFiles), canonicalName);
-    }
-
-    private void requireChecksum(String storedChecksum, String actualChecksum, String canonicalName) {
-        String expected = hasInlineContent(storedChecksum)
-                ? storedChecksum.trim().toLowerCase(Locale.ROOT) : "";
-        if (expected.startsWith("sha256:")) {
-            expected = expected.substring("sha256:".length());
-        }
-        if (!actualChecksum.equals(expected)) {
-            throw new ValidationException("Stored catalog content checksum is missing or mismatched for " + canonicalName);
-        }
     }
 
     public String resolveFlowYaml(FlowVersion flowVersion) {
@@ -182,18 +168,6 @@ public class CatalogContentResolver {
             throw new ValidationException("source_path is required");
         }
         return fallbackPath;
-    }
-
-    private boolean hasInlineContent(String content) {
-        return content != null && !content.isBlank();
-    }
-
-    private String requireContent(String content, String fieldName, String canonicalName) {
-        if (content == null || content.isBlank()) {
-            String target = canonicalName == null || canonicalName.isBlank() ? "catalog entity" : canonicalName;
-            throw new ValidationException(fieldName + " is empty for " + target);
-        }
-        return content;
     }
 
     private boolean isTeamScope(String scopeRaw) {
