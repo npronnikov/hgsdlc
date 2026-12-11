@@ -29,7 +29,6 @@ public class SystemSettingStore implements ServerMetricSettings {
     private static final int DEFAULT_ASSISTANT_TURN_TIMEOUT_SECONDS = 600;
     private static final int DEFAULT_ASSISTANT_CHARS_PER_TOKEN = 3;
     private static final int DEFAULT_ASSISTANT_STALENESS_MARGIN_TOKENS = 130000;
-    private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
     private static final String DEFAULT_CATALOG_REPO_URL = "";
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
@@ -245,11 +244,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getPromptLanguage() {
-        return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .map(normalizer::normalizePromptLanguage)
-                .orElse(DEFAULT_PROMPT_LANGUAGE);
+        return new WorkerExecutionSettings(repository::findById).promptLanguage(normalizer);
     }
 
     public String getDefaultCodingModel() {

@@ -29,7 +29,8 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 
@@ -41,7 +42,7 @@ class AgentPromptBuilderTest {
     @ParameterizedTest
     @ValueSource(strings = {"en", "ru"})
     void clarificationPromptUsesAttemptPathsAndIncludesParseableExamples(String language) throws IOException {
-        SettingsService settings = Mockito.mock(SettingsService.class);
+        PromptTestSettings settings = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settings.getPromptLanguage()).thenReturn(language);
         AgentPromptBuilder builder = clarificationPromptBuilder(settings);
         RunWorkspacePaths paths = new RunWorkspacePaths(settings, new WorkspaceFs(new DefaultWorkspaceAdapter()));
@@ -92,7 +93,7 @@ class AgentPromptBuilderTest {
     @ParameterizedTest
     @ValueSource(strings = {"en", "ru"})
     void clarificationPromptMatchesRunGateMode(String language) {
-        SettingsService settings = Mockito.mock(SettingsService.class);
+        PromptTestSettings settings = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settings.getPromptLanguage()).thenReturn(language);
         AgentPromptBuilder builder = clarificationPromptBuilder(settings);
         FlowModel flow = FlowModel.builder().startNodeId("implement").build();
@@ -122,7 +123,7 @@ class AgentPromptBuilderTest {
         }
     }
 
-    private AgentPromptBuilder clarificationPromptBuilder(SettingsService settings) {
+    private AgentPromptBuilder clarificationPromptBuilder(PromptTestSettings settings) {
         return new AgentPromptBuilder(new ClassPathResource("runtime/prompt-template.md"),
                 new ClassPathResource("runtime/prompt-texts.en.yaml"), new ClassPathResource("runtime/prompt-texts.ru.yaml"),
                 settings, runUserFileService(settings));
@@ -130,7 +131,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildConvertsAbsoluteInputPathToWorkspaceRelativePath() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -187,7 +188,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildDoesNotRelativizeInputPathThatEscapesWorkspace() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -237,7 +238,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildFallsBackToRunScopePrefixWhenWorkspaceRootMissing() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -286,7 +287,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildDoesNotMentionSkillsWhenNoSkillsAreAttached() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -327,7 +328,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildUsesNormalizedProjectScopePathsFromSnapshotWhenMultirepositoryDisabled() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -373,7 +374,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildKeepsProjectScopePathsAsWorkspaceRelativeWhenMultirepositoryEnabled() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -413,7 +414,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildMentionsSubagentsWhenAttachedWithoutSkills() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -456,7 +457,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildInlinesSmallMdAndDocxExtractUserFilesBySize() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -488,7 +489,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildAppendsTruncationMarkerOnOwnLineAfterClosingFence() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -513,7 +514,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildDegradesUserFileOverReadCapToRefLineWithoutInlineBlock() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -538,7 +539,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildKeepsPlaceholderTokensInUserFileNamesLiteral() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -561,7 +562,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildKeepsPlaceholderTokensLiteralInRefPathsAndInlinedContent() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -592,7 +593,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildLengthensInlineFenceWhenAttachmentContainsBacktickRuns() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -618,7 +619,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildDegradesLaterUserFilesToPathOnlyWhenInlineBudgetIsExhausted() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -646,7 +647,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildRendersUserFileLinesInRussian() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -672,7 +673,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildResolvesUserFilesThroughSettingsFallbackWhenWorkspaceRootIsNull() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn(tempDir.toString());
         AgentPromptBuilder builder = new AgentPromptBuilder(
@@ -697,7 +698,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildRendersRefLineWithoutContentForSymlinkedUserFile() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -725,7 +726,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildSkipsUserFileManifestEntryThatEscapesRunRoot() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         AgentPromptBuilder builder = new AgentPromptBuilder(
                 new ClassPathResource("runtime/prompt-template.md"),
@@ -747,7 +748,7 @@ class AgentPromptBuilderTest {
 
     @Test
     void buildKeepsPromptByteIdenticalWhenNoUserFilesAreAttached() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        PromptTestSettings settingsService = Mockito.mock(PromptTestSettings.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         RunUserFileService stubbed = Mockito.mock(RunUserFileService.class);
         Mockito.when(stubbed.resolvePromptEntries(Mockito.any(RunEntity.class))).thenReturn(List.of());
@@ -800,7 +801,10 @@ class AgentPromptBuilderTest {
                 withUserFileSupport);
     }
 
-    private RunUserFileService runUserFileService(SettingsService settingsService) {
+    private interface PromptTestSettings extends PromptLanguageSettings, WorkspaceRootProvider {
+    }
+
+    private RunUserFileService runUserFileService(PromptTestSettings settingsService) {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         return new RunUserFileService(

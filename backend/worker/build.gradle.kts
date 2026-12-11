@@ -10,6 +10,7 @@ springBoot {
 dependencies {
     implementation(project(":core"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     implementation("net.java.dev.jna:jna:5.13.0")
     implementation("org.slf4j:slf4j-api")
     implementation("org.springframework.boot:spring-boot-starter-web")

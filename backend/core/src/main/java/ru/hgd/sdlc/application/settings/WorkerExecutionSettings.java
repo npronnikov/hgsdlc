@@ -8,6 +8,7 @@ import java.util.OptionalLong;
 import java.util.function.Function;
 
 public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> settings) {
+    public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
     public static final String PROFILES_KEY = "_internal.execution_profiles";
     public static final String REVISION_KEY = "_internal.settings_revision";
@@ -20,6 +21,11 @@ public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> 
                 .filter(value -> !value.isBlank())
                 .map(TextUtil::trimToNull)
                 .orElse(null);
+    }
+
+    public String promptLanguage(SettingsNormalizer normalizer) {
+        return normalizer.normalizePromptLanguage(settings.apply(PROMPT_LANGUAGE_KEY)
+                .map(SystemSetting::getSettingValue).orElse(null));
     }
 
     public int aiTimeoutSeconds() {

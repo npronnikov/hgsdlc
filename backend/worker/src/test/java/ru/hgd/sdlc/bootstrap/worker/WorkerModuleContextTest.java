@@ -35,6 +35,15 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void promptBuilderAndLocalizedResourcesAreOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/AgentPromptBuilder.class")).isNotNull();
+        assertThat(loader.getResource("runtime/prompt-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/prompt-texts.en.yaml")).isNotNull();
+        assertThat(loader.getResource("runtime/prompt-texts.ru.yaml")).isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
