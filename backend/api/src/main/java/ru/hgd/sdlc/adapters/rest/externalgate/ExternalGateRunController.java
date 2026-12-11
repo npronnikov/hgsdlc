@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.externalgate;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -9,10 +8,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
@@ -28,15 +29,26 @@ import java.util.UUID;
  * эндпоинтов: просмотр через requireRunView, retry через requireRunOperate.
  */
 @RestController
-@RequiredArgsConstructor
 public class ExternalGateRunController {
 
     private final ExternalGateExecutionRepository executionRepository;
     private final ExternalGateExchangeRepository exchangeRepository;
-    private final ExternalGateTxService txService;
-    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigs;
+    private final ExternalGateDispatchRetry dispatchRetry;
+    private final ExternalAdapterConfigRepository adapterConfigs;
     private final AuthorizationService authorizationService;
-    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper;
+
+    public ExternalGateRunController(ExternalGateExecutionRepository executionRepository,
+            ExternalGateExchangeRepository exchangeRepository, ExternalGateDispatchRetry dispatchRetry,
+            ExternalAdapterConfigRepository adapterConfigs, AuthorizationService authorizationService,
+            ObjectMapper objectMapper) {
+        this.executionRepository = executionRepository;
+        this.exchangeRepository = exchangeRepository;
+        this.dispatchRetry = dispatchRetry;
+        this.adapterConfigs = adapterConfigs;
+        this.authorizationService = authorizationService;
+        this.objectMapper = objectMapper;
+    }
 
     @GetMapping("/api/runs/{runId}/external-gates")
     public List<Map<String, Object>> runGates(
@@ -77,7 +89,7 @@ public class ExternalGateRunController {
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException(
                         "External gate execution not found: " + executionId));
         authorizationService.requireRunOperate(execution.getRunId(), user);
-        var retried = txService.retryDispatch(executionId, user == null ? null : user.getUsername());
+        var retried = dispatchRetry.retryDispatch(executionId, user == null ? null : user.getUsername());
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", retried.getId().toString());
         view.put("status", retried.getStatus().name().toLowerCase());

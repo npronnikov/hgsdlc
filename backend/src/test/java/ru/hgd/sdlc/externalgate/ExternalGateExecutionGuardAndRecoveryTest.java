@@ -5,11 +5,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateOpenTxService;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
@@ -49,7 +49,7 @@ class ExternalGateExecutionGuardAndRecoveryTest {
                 executionRepository,
                 mock(ExternalGateExchangeRepository.class),
                 mock(ExecutionRunRepository.class),
-                mock(ExecutionNodeExecutionRepository.class),
+                mock(ExternalGateDispatchRetry.class),
                 auditTxService,
                 mock(AfterCommitHookDispatcher.class),
                 new ObjectMapper(),

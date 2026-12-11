@@ -264,6 +264,17 @@ class ApiModuleContextTest {
             assertThat(mapper.readTree(publishingCancel.getBody()).at("/error/message").asText())
                     .isEqualTo("PUBLISH_ALREADY_STARTED");
 
+            var external = http.exchange(base + "/api/runs/" + runId + "/external-gates", HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            assertThat(external.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(external.getBody()).at("/data").isEmpty()).isTrue();
+            UUID unknown = UUID.randomUUID();
+            var retryExternal = http.postForEntity(base + "/api/external-gates/executions/" + unknown
+                    + "/retry-dispatch", new HttpEntity<>(headers), String.class);
+            assertThat(retryExternal.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+            assertThat(mapper.readTree(retryExternal.getBody()).at("/error/message").asText())
+                    .isEqualTo("External gate execution not found: " + unknown);
+
             assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers);
             assertFailureSnapshotReceipts(context, http, mapper, base, headers, runId);
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);

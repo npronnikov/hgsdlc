@@ -35,6 +35,8 @@ import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkJudgeLogController;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateCallbackController;
+import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateRunController;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
@@ -141,6 +143,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         WorkerBenchmarkReadConfiguration.class, BenchmarkJudgeLogController.class,
                         WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class,
                         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackController.class,
+                        ExternalGateRunController.class, ExternalGateDispatchRetry.class,
                         ExternalGateCallbackConfiguration.class, ExternalGateCallbackService.class,
                         ExternalGateExchangeJournal.class, ExternalGateProperties.class,
                         ExternalGateCallbackTokenService.class, ExternalGateProviderRegistry.class,
