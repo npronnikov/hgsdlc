@@ -46,25 +46,11 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ApiGateCommandHttpTest {
+    private static final String APPROVAL_MARKER = "{\"human_approval_contract\":\"role_review_v1\"}";
+
     @Test
     void submitInputChecksAccessAndReplaysOnePersistedCommand() throws Exception {
-        var application = SpringApplication.from(ApiApplication::main).run(
-                "--server.address=127.0.0.1", "--server.port=0",
-                "--spring.datasource.url=jdbc:h2:mem:gate_http;MODE=PostgreSQL",
-                "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
-                "--spring.config.import=classpath:scm-defaults.properties",
-                "--hgsdlc.worker.execution-profile-key=default",
-                "--app.version=99.1.0",
-                "--auth.initialization.mode=seed",
-                "--auth.seed-users[0].username=gate_test_admin",
-                "--auth.seed-users[0].display-name=Gate fixture admin",
-                "--auth.seed-users[0].password=gate-test-password",
-                "--auth.seed-users[0].global-role=ADMIN",
-                "--auth.seed-users[1].username=gate_test_qa",
-                "--auth.seed-users[1].display-name=Gate fixture QA",
-                "--auth.seed-users[1].password=gate-test-password",
-                "--auth.seed-users[1].team-role=QA");
-        try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
+        try (var context = startApi("gate_http")) {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             long gateVersion = createInputGate(context, runId, gateId);
@@ -128,6 +114,94 @@ class ApiGateCommandHttpTest {
         }
     }
 
+    @Test
+    void reviewCycleAndDiscussionCompleteWithoutAnOnlineWorker() throws Exception {
+        try (var context = startApi("gate_review_http")) {
+            UUID runId = UUID.randomUUID();
+            UUID gateId = UUID.randomUUID();
+            String sha = "a".repeat(40);
+            long gateVersion = createGate(context, runId, gateId, "review", NodeKind.HUMAN_APPROVAL,
+                    GateKind.HUMAN_APPROVAL, GateStatus.AWAITING_ASSIGNEE_DECISION, "DEV", """
+                            {"nodes":[{"id":"review","node_kind":"human_approval","assignee":"DEV",
+                              "reviewers":["QA"],"on_approve":{"transition":"done"}},
+                              {"id":"done","node_kind":"terminal"}]}
+                            """, APPROVAL_MARKER, """
+                            {"human_approval_contract":"role_review_v1","reviewers":["QA"],
+                             "review_base_head_shas":{"main":"%1$s"},"review_tree_shas":{"main":"%1$s"}}
+                            """.formatted(sha));
+            String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+            String reviewUrl = base + "/api/runtime/gates/" + gateId;
+            var http = new TestRestTemplate();
+            var mapper = context.getBean(ObjectMapper.class);
+            String startKey = UUID.randomUUID().toString();
+            var admin = login(http, mapper, base, "gate_test_admin", startKey);
+            var qa = login(http, mapper, base, "gate_test_qa", startKey);
+            var review = get(http, mapper, reviewUrl + "/review", admin);
+            assertThat(review.at("/gate/id").asText()).isEqualTo(gateId.toString());
+            assertThat(review.at("/permissions/can_start_review").asBoolean()).isTrue();
+            String start = """
+                    {"expected_gate_version":%d,"initial_verdict":"APPROVE","client_request_id":"%s"}
+                    """.formatted(gateVersion, startKey);
+            var forbidden = http.postForEntity(reviewUrl + "/start-review", new HttpEntity<>(start, qa), String.class);
+            assertThat(forbidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            var started = post(http, mapper, reviewUrl + "/start-review", admin, startKey, start, HttpStatus.OK);
+            assertThat(started.path("phase").asText()).isEqualTo("REVIEW_IN_PROGRESS");
+            assertThat(post(http, mapper, reviewUrl + "/start-review", admin, startKey, start, HttpStatus.OK))
+                    .isEqualTo(started);
+
+            String commentKey = UUID.randomUUID().toString();
+            String commentBody = "{\"body\":\"Fixture comment\",\"client_request_id\":\"%s\"}".formatted(commentKey);
+            var comment = post(http, mapper, reviewUrl + "/review-comments", admin, commentKey, commentBody, HttpStatus.OK);
+            assertThat(post(http, mapper, reviewUrl + "/review-comments", admin, commentKey, commentBody, HttpStatus.OK))
+                    .isEqualTo(comment);
+            String replyKey = UUID.randomUUID().toString();
+            post(http, mapper, reviewUrl + "/review-comments/" + comment.path("id").asText() + "/replies", qa,
+                    replyKey, "{\"body\":\"Fixture reply\",\"client_request_id\":\"%s\"}".formatted(replyKey), HttpStatus.OK);
+            qa.set("X-Include-Discussion-Version", "true");
+            var discussion = get(http, mapper, reviewUrl + "/review-comments", qa);
+            assertThat(discussion.path("discussion_version").asText()).isNotBlank();
+            assertThat(discussion.path("confirmed_context_required").asBoolean()).isTrue();
+            assertThat(discussion.at("/comments/0/replies/0/body").asText()).isEqualTo("Fixture reply");
+
+            String voteKey = UUID.randomUUID().toString();
+            String vote = """
+                    {"expected_cycle_version":%d,"reviewer_role":"QA","verdict":"APPROVE","client_request_id":"%s"}
+                    """.formatted(started.at("/cycle/version").asLong(), voteKey);
+            var accepted = post(http, mapper, reviewUrl + "/review-decision", qa, voteKey, vote, HttpStatus.ACCEPTED);
+            assertThat(accepted.path("command_id").asText()).isNotBlank();
+            assertThat(post(http, mapper, reviewUrl + "/review-decision", qa, voteKey, vote, HttpStatus.ACCEPTED))
+                    .isEqualTo(accepted);
+            assertThat(context.getBean(OwnedGateInputRepository.class).pendingGateId(runId)).contains(gateId);
+        }
+    }
+
+    private static ServletWebServerApplicationContext startApi(String database) {
+        var application = SpringApplication.from(ApiApplication::main).run(
+                "--server.address=127.0.0.1", "--server.port=0",
+                "--spring.datasource.url=jdbc:h2:mem:" + database + ";MODE=PostgreSQL",
+                "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
+                "--spring.config.import=classpath:scm-defaults.properties",
+                "--hgsdlc.worker.execution-profile-key=default", "--app.version=99.1.0",
+                "--auth.initialization.mode=seed",
+                "--auth.seed-users[0].username=gate_test_admin",
+                "--auth.seed-users[0].display-name=Gate fixture admin",
+                "--auth.seed-users[0].password=gate-test-password",
+                "--auth.seed-users[0].global-role=ADMIN",
+                "--auth.seed-users[1].username=gate_test_qa",
+                "--auth.seed-users[1].display-name=Gate fixture QA",
+                "--auth.seed-users[1].password=gate-test-password",
+                "--auth.seed-users[1].team-role=QA");
+        return (ServletWebServerApplicationContext) application.getApplicationContext();
+    }
+
+    private static JsonNode post(TestRestTemplate http, ObjectMapper mapper, String url, HttpHeaders headers,
+            String key, String body, HttpStatus expected) throws Exception {
+        headers.set("Idempotency-Key", key);
+        var response = http.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+        assertThat(response.getStatusCode()).as("Gate write %s response %s", url, response.getBody()).isEqualTo(expected);
+        return mapper.readTree(response.getBody()).path("data");
+    }
+
     private static JsonNode get(TestRestTemplate http, ObjectMapper mapper, String url, HttpHeaders headers)
             throws Exception {
         var response = http.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), String.class);
@@ -165,6 +239,18 @@ class ApiGateCommandHttpTest {
     }
 
     private static long createInputGate(ServletWebServerApplicationContext context, UUID runId, UUID gateId) {
+        return createGate(context, runId, gateId, "answer", NodeKind.HUMAN_INPUT, GateKind.HUMAN_INPUT,
+                GateStatus.AWAITING_INPUT, null, """
+                        {"nodes":[{"id":"answer","type":"human_input","allowed_roles":["DEVELOPER"]}]}
+                        """, null, """
+                        {"human_input_artifacts":[{"artifact_key":"answer","path":"answer.txt","scope":"run",
+                          "workspace_path":".hgsdlc/nodes/answer/attempt-1/answer.txt","expected_previous_sha":null}]}
+                        """);
+    }
+
+    private static long createGate(ServletWebServerApplicationContext context, UUID runId, UUID gateId,
+            String nodeId, String nodeKind, GateKind kind, GateStatus gateStatus, String assignee,
+            String flow, String launchParams, String payload) {
         Instant now = Instant.now();
         UUID projectId = UUID.randomUUID();
         UUID attemptId = UUID.randomUUID();
@@ -183,20 +269,15 @@ class ApiGateCommandHttpTest {
         return transactions.execute(status -> {
             context.getBean(OwnedRunCreationRepository.class).insertRun(RunEntity.builder().id(runId).projectId(projectId)
                     .status(RunStatus.WAITING_GATE).flowCanonicalName("gate@1.0").targetBranch("main")
-                    .flowSnapshotJson("""
-                            {"nodes":[{"id":"answer","type":"human_input","allowed_roles":["DEVELOPER"]}]}
-                            """)
-                    .currentNodeId("answer").featureRequest("Supply test input").createdBy("gate_test_admin")
+                    .flowSnapshotJson(flow).launchParamsJson(launchParams)
+                    .currentNodeId(nodeId).featureRequest("Gate fixture").createdBy("gate_test_admin")
                     .createdAt(now).build(), workerId);
             context.getBean(ExecutionNodeExecutionRepository.class).save(NodeExecutionEntity.builder()
-                    .id(attemptId).runId(runId).nodeId("answer").nodeKind(NodeKind.HUMAN_INPUT).attemptNo(1)
+                    .id(attemptId).runId(runId).nodeId(nodeId).nodeKind(nodeKind).attemptNo(1)
                     .status(NodeExecutionStatus.WAITING_GATE).currentLine(true).startedAt(now).build());
             return gates.save(GateInstanceEntity.builder().id(gateId).runId(runId).nodeExecutionId(attemptId)
-                    .nodeId("answer").gateKind(GateKind.HUMAN_INPUT).status(GateStatus.AWAITING_INPUT).openedAt(now)
-                    .payloadJson("""
-                            {"human_input_artifacts":[{"artifact_key":"answer","path":"answer.txt","scope":"run",
-                              "workspace_path":".hgsdlc/nodes/answer/attempt-1/answer.txt","expected_previous_sha":null}]}
-                            """).build()).getResourceVersion();
+                    .nodeId(nodeId).gateKind(kind).status(gateStatus).assigneeRole(assignee).openedAt(now)
+                    .payloadJson(payload).build()).getResourceVersion();
         });
     }
 }

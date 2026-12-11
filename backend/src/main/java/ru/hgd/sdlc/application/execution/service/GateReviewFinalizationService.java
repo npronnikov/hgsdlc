@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewFinalizer;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateFinalizationIntent;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -20,7 +21,7 @@ import java.util.UUID;
 /** Restarts frozen outcomes, never reviewer votes. External effects are serialized only within this JVM. */
 @Service
 @RequiredArgsConstructor
-public class GateReviewFinalizationService {
+public class GateReviewFinalizationService implements GateReviewFinalizer {
     private static final Logger log = LoggerFactory.getLogger(GateReviewFinalizationService.class);
     private final GateReviewCycleRepository cycles;
     private final ExecutionGateInstanceRepository gates;
@@ -40,6 +41,7 @@ public class GateReviewFinalizationService {
         });
     }
 
+    @Override
     public void tryFinalize(UUID cycleId) {
         try { finalizeIfReady(cycleId); }
         catch (RuntimeException ex) { log.warn("gate_review_finalization_pending cycle_id={} reason={}", cycleId, ex.getMessage()); }

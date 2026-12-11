@@ -11,7 +11,9 @@ import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartGateReviewCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitGateReviewDecisionCommand;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewFinalizer;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
@@ -22,7 +24,6 @@ import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
-import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -57,17 +58,17 @@ public class GateReviewService {
     }
     private final GateReviewPolicyService policy;
     private final GateDecisionPolicyService decisions;
-    private final GateTransitionService transitions;
     private final GateReviewRequestReceiptService receipts;
     private final RunWorkflowLockService workflowLocks;
     private final ObjectMapper mapper;
-    private final GateReviewFinalizationService finalizer;
+    private final Optional<GateReviewFinalizer> finalizer;
     private final GateReviewStateResultAssembler stateResults;
 
     public GateReviewService(ExecutionGateInstanceRepository gates, GateReviewCycleRepository cycles,
             GateReviewSlotRepository slots, GateReviewCommentRepository reviewComments,
-            GateReviewPolicyService policy, GateDecisionPolicyService decisions, GateTransitionService transitions,
-            GateReviewRequestReceiptService receipts, RunWorkflowLockService workflowLocks, ObjectMapper mapper, GateReviewFinalizationService finalizer,
+            GateReviewPolicyService policy, GateDecisionPolicyService decisions,
+            GateReviewRequestReceiptService receipts, RunWorkflowLockService workflowLocks, ObjectMapper mapper,
+            Optional<GateReviewFinalizer> finalizer,
             GateReviewStateResultAssembler stateResults, HumanApprovalContract approvalContract,
             GateReviewDiscussionSnapshot discussionSnapshot, GateReworkInstructionService reworkInstructions) {
         this.approvalContract = approvalContract;
@@ -79,7 +80,6 @@ public class GateReviewService {
         this.reworkInstructions = reworkInstructions;
         this.policy = policy;
         this.decisions = decisions;
-        this.transitions = transitions;
         this.receipts = receipts;
         this.workflowLocks = workflowLocks;
         this.mapper = mapper;
@@ -142,7 +142,7 @@ public class GateReviewService {
             }
             decisions.requireKeepChangesForFileComments(effective, discussion);
             String target = node.getHandlerTransition(TransitionName.ON_REWORK);
-            transitions.validateTransition(run, target, TransitionName.ON_REWORK);
+            decisions.validateTransition(run, target, TransitionName.ON_REWORK);
             decisions.resolveReworkPlan(run, flow, target, effective);
             if (ownedAdmission != null) {
                 var frozen = reworkInstructions.freezeSelected(gate, effective, discussion);
@@ -181,6 +181,8 @@ public class GateReviewService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateReviewStateResult reviewDecision(UUID gateId, SubmitGateReviewDecisionCommand command, User actor) {
+        var localFinalizer = finalizer.orElseThrow(
+                () -> new RunWorkerUnavailableException("Worker-owned review admission is unavailable"));
         var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         policy.requireMutationAccess(gate.getRunId(), actor);
         validateVote(command, actor);
@@ -188,7 +190,7 @@ public class GateReviewService {
         var result = receipts.executeInTransactionWithFlush(gateId, "decision", actor.getId(), command.clientRequestId(),
                 command, GateReviewStateResult.class, flush -> decideGuarded(gateId, command, actor, flush));
         if (result.cycle().status() == GateReviewCycleStatus.COMPLETED_UNANIMOUS) {
-            finalizer.tryFinalize(result.cycle().id());
+            localFinalizer.tryFinalize(result.cycle().id());
         }
         return result;
     }

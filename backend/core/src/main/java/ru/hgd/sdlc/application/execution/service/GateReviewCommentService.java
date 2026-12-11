@@ -3,29 +3,25 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentContext;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
-import ru.hgd.sdlc.application.execution.result.RunArtifactContext;
 import ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
-import ru.hgd.sdlc.application.execution.support.RunArtifactSourceReader;
-import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
-import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
-import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -36,10 +32,7 @@ public class GateReviewCommentService {
     private final GateReviewCommentRepository comments;
     private final GateReviewPolicyService policy;
     private final GateReviewRequestReceiptService receipts;
-    private final RunRepositoryWorkspaceService workspaces;
-    private final RunBranchSyncService git;
-    private final GitReviewService sources;
-    private final GateTxService gateTransactions;
+    private final Optional<GateReviewCommentContext> localContext;
     private final GateReviewCommentContextSnapshot contexts;
     private OwnedGateAdmission ownedAdmission;
 
@@ -54,18 +47,15 @@ public class GateReviewCommentService {
 
     public GateReviewCommentService(ExecutionGateInstanceRepository gates, GateReviewCycleRepository cycles,
             GateReviewSlotRepository slots, GateReviewCommentRepository comments, GateReviewPolicyService policy,
-            GateReviewRequestReceiptService receipts, RunRepositoryWorkspaceService workspaces, RunBranchSyncService git,
-            GitReviewService sources, GateTxService gateTransactions, GateReviewCommentContextSnapshot contexts) {
+            GateReviewRequestReceiptService receipts, Optional<GateReviewCommentContext> localContext,
+            GateReviewCommentContextSnapshot contexts) {
         this.gates = gates;
         this.cycles = cycles;
         this.slots = slots;
         this.comments = comments;
         this.policy = policy;
         this.receipts = receipts;
-        this.workspaces = workspaces;
-        this.git = git;
-        this.sources = sources;
-        this.gateTransactions = gateTransactions;
+        this.localContext = localContext;
         this.contexts = contexts;
     }
 
@@ -73,32 +63,13 @@ public class GateReviewCommentService {
     public String confirmContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
         var gate = getGate(gateId);
         var run = requireContextAccess(gate, actor);
-        if (selection == null || selection.selectedText() == null || selection.range() == null
-                || actor.getId() == null) {
-            throw new ValidationException("A file selection and actor identity are required");
-        }
-        var artifact = validateContext(selection, gate, run, actor);
-        String contentSha;
-        if (artifact != null) {
-            contentSha = artifact.contentSha256();
-        } else {
-            var diff = sources.buildGateDiff(gateId, selection.repositoryAlias() + "/" + selection.filePath(), null, actor);
-            String content = "BASE".equals(selection.diffSide()) ? diff.originalContent() : diff.modifiedContent();
-            if (diff.binary() || diff.tooLarge() || content == null
-                    || !selection.repositoryAlias().equals(diff.repositoryAlias())
-                    || !selection.filePath().equals(diff.filePath())
-                    || !selection.baseSha().equals(diff.baseSha()) || !selection.headSha().equals(diff.headSha())) {
-                throw new ConflictException("The selected file is no longer at the displayed diff");
-            }
-            RunArtifactSourceReader.requireSelection(content, selection.range(), selection.selectedText());
-            contentSha = ChecksumUtil.sha256(content);
-        }
-        var proof = contexts.confirm(gateId, actor.getId(), selection, contentSha, artifact);
-        String signature = contexts.signature(proof);
-        gateTransactions.confirmCommentContext(run.getId(), gateId, signature, proof,
+        return requireLocalContext().confirmContext(gate, run, selection, actor,
                 (currentRun, currentGate) -> policy.requireDiscussionAction(currentGate, currentRun,
                         discussionSlots(gateId), actor));
-        return signature;
+    }
+
+    private GateReviewCommentContext requireLocalContext() {
+        return localContext.orElseThrow(() -> new RunWorkerUnavailableException("Worker workspace is unavailable"));
     }
 
     @Transactional(readOnly = true)
@@ -146,7 +117,7 @@ public class GateReviewCommentService {
         policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
         if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
         var artifact = requiresConfirmedContext() ? contexts.requireConfirmed(gate, actor.getId(), command)
-                : validateContext(command, gate, run, actor);
+                : requireLocalContext().validateContext(command, gate, run, actor);
         var cycle = cycles.findByGateId(gateId).orElse(null);
         var range = command.range();
         return comments.save(GateReviewCommentEntity.builder().id(UUID.randomUUID()).gateId(gateId)
@@ -217,64 +188,6 @@ public class GateReviewCommentService {
         return cycles.findByGateId(gateId).map(cycle -> slots.findByCycleId(cycle.getId())).orElse(List.of());
     }
 
-    private RunArtifactContext validateContext(
-            CreateGateReviewCommentCommand command, GateInstanceEntity gate, RunEntity run, User actor) {
-        if (command.artifactContext() != null) {
-            if (command.repositoryAlias() != null || command.filePath() != null || command.diffSide() != null
-                    || command.baseSha() != null || command.headSha() != null) throw new ValidationException("Mixed Git and artifact context");
-            var context = command.artifactContext();
-            String path = context.workspacePath();
-            if (path == null || path.length() > 2048 || !path.startsWith(".hgsdlc/") || !path.equals(path.trim())
-                    || path.contains("\\") || path.contains(":") || path.indexOf('\0') >= 0
-                    || java.util.Arrays.stream(path.split("/", -1)).anyMatch(segment -> segment.isEmpty() || segment.equals(".") || segment.equals(".."))
-                    || context.contentSha256() == null || !context.contentSha256().matches("[0-9a-f]{64}")) {
-                throw new ValidationException("Invalid artifact path or content_sha256");
-            }
-            var source = sources.buildGateDiff(gate.getId(), path, null, actor);
-            var saved = source.artifactContext();
-            if (saved == null) throw new ValidationException("Artifact Source is not commentable");
-            if (!saved.contentSha256().equals(context.contentSha256())) {
-                throw new ru.hgd.sdlc.domain.shared.ConflictException("STALE_ARTIFACT_SOURCE: Source changed; refresh and select current text");
-            }
-            RunArtifactSourceReader.requireSelection(source.modifiedContent(), command.range(), command.selectedText());
-            return saved;
-        }
-        if (command.repositoryAlias() == null && command.filePath() == null && command.diffSide() == null
-                && command.baseSha() == null && command.headSha() == null && command.range() == null
-                && command.selectedText() == null) return null;
-
-        String alias = command.repositoryAlias();
-        String path = command.filePath();
-        if (alias == null || alias.isBlank() || alias.length() > 255
-                || path == null || path.isBlank() || path.length() > 2048 || !path.equals(path.trim())
-                || path.startsWith("/") || path.contains("\\") || path.contains(":" ) || path.indexOf('\0') >= 0) {
-            throw new ValidationException("Repository alias and repository-relative file_path are required");
-        }
-        for (String segment : path.split("/", -1)) {
-            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) throw new ValidationException("Invalid repository-relative file_path");
-        }
-        if (!"BASE".equals(command.diffSide()) && !"HEAD".equals(command.diffSide())) throw new ValidationException("diff_side must be BASE or HEAD");
-        var range = command.range();
-        if (range == null || !positive(range.startLine()) || !positive(range.startColumn())
-                || !positive(range.endLine()) || !positive(range.endColumn()) || range.endLine() < range.startLine()
-                || (range.endLine().equals(range.startLine()) && range.endColumn() <= range.startColumn())) {
-            throw new ValidationException("Invalid selection range");
-        }
-        if (command.selectedText() == null || command.selectedText().isEmpty()) {
-            throw new ValidationException("selected_text is required");
-        }
-        if (!fullSha(command.baseSha()) || !fullSha(command.headSha())) throw new ValidationException("base_sha and head_sha must be full commit SHA");
-        var repository = workspaces.repositoriesForRun(run).stream().filter(repo -> repo.alias().equals(alias)).findFirst()
-                .orElseThrow(() -> new ValidationException("repository_alias does not belong to this run"));
-        if (!git.isCommitObjectId(run, repository, command.baseSha()) || !git.isCommitObjectId(run, repository, command.headSha())) {
-            throw new ValidationException("base_sha and head_sha must be actual commits in the selected repository");
-        }
-        // Do not compare against current file text: HEAD selections may be uncommitted and the modal can outlive a file change.
-        return null;
-    }
-
-    private boolean positive(Integer value) { return value != null && value > 0; }
-    private boolean fullSha(String value) { return value != null && value.matches("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})"); }
     private GateInstanceEntity getGate(UUID id) {
         return gates.findById(id).orElseThrow(() -> new NotFoundException("Gate not found: " + id));
     }

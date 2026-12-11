@@ -52,7 +52,6 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     @Autowired ExecutionNodeExecutionRepository executions;
     @SpyBean GateReviewPolicyService policy;
     @Autowired GateDecisionPolicyService decisions;
-    @Autowired GateTransitionService transitions;
     @Autowired RunWorkflowLockService workflowLocks;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired IdempotencyRepository receipts;
@@ -334,7 +333,8 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
         var boundary = new GateReviewRequestReceiptService(receipts, mapper, transactionManager);
         var json = new ru.hgd.sdlc.application.execution.support.JsonPayloads(objectMapper);
         var failing = new GateReviewService(gateInstanceRepository, cycles, slots, comments,
-                policy, decisions, transitions, boundary, workflowLocks, objectMapper, org.mockito.Mockito.mock(GateReviewFinalizationService.class),
+                policy, decisions, boundary, workflowLocks, objectMapper,
+                java.util.Optional.of(org.mockito.Mockito.mock(GateReviewFinalizationService.class)),
                 new GateReviewStateResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.auth.port.out.UserRepository.class))),
                 new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(json),
