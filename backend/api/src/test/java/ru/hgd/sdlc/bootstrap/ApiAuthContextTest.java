@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -14,6 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -30,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = ApiAuthContextTest.TestApplication.class, properties = {
         "hgsdlc.application.role=api",
+        "hgsdlc.worker.execution-profile-key=api-auth",
         "spring.config.import=classpath:scm-defaults.properties",
         "spring.datasource.url=jdbc:h2:mem:api_auth;MODE=PostgreSQL",
         "spring.datasource.username=sa",
@@ -51,6 +54,14 @@ class ApiAuthContextTest {
 
     @Autowired
     private RequestMappingHandlerMapping mappings;
+
+    @Autowired
+    private ApplicationContext context;
+
+    @Test
+    void apiLoadsDurableRunAdmission() {
+        assertThat(context.getBeansOfType(OwnedRunAdmission.class)).hasSize(1);
+    }
 
     @Test
     void apiExposesRunOwnerLogAndArtifactRoutes() {
@@ -115,7 +126,8 @@ class ApiAuthContextTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class})
+    @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
+            ApiRunWorkspaceConfiguration.class})
     static class TestApplication {
     }
 }

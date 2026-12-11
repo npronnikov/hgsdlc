@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
+import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
 import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
@@ -38,6 +39,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
         RunOwnerDataQueryService.class,
         RunFileEditService.class,
         RunUserFilePreparation.class,
+        WorkerPlacementService.class,
         GateAssigneePolicy.class,
         HumanApprovalContract.class,
         JsonPayloads.class,

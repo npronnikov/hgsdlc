@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 
 import java.time.Duration;
 import java.util.Optional;

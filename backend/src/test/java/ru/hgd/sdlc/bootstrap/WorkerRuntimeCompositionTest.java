@@ -40,6 +40,7 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.net.URI;
@@ -306,11 +307,11 @@ class WorkerRuntimeCompositionTest {
 
     @Test
     void apiPlacementRequiresTheCurrentRevisionAndHonorsWorkerFreshnessSetting() {
-        var settings = mock(SystemSettingStore.class);
+        var settings = mock(SettingsRepository.class);
         var requirements = new OwnedRunAdmissionConfiguration().ownedPlacementRequirements(PROFILE, settings);
         assertThatThrownBy(requirements::current).isInstanceOf(RunWorkerUnavailableException.class);
-        when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17")).thenReturn(setting("18"));
-        when(settings.findSetting("runtime.worker.heartbeat-stale-after")).thenReturn(setting("37s"));
+        when(settings.findById(REVISION_SETTING)).thenReturn(setting("17")).thenReturn(setting("18"));
+        when(settings.findById("runtime.worker.heartbeat-stale-after")).thenReturn(setting("37s"));
         var first = requirements.current();
         assertThat(first.profileKey()).isEqualTo(PROFILE);
         assertThat(first.heartbeatTimeout()).isEqualTo(Duration.ofSeconds(37));

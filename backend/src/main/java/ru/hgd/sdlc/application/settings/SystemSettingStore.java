@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 public class SystemSettingStore {
-    public static final String SETTINGS_REVISION_KEY = "_internal.settings_revision";
+    public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
     public static final String EXECUTION_PROFILES_KEY = "_internal.execution_profiles";
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";

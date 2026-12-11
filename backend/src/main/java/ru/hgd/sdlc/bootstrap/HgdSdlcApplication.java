@@ -38,6 +38,7 @@ import ru.hgd.sdlc.application.execution.service.NodeLogService;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
+import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
 import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
 import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
@@ -61,6 +62,7 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
+                        OwnedRunAdmissionConfiguration.class, WorkerPlacementService.class,
                         BitbucketCloudScmApiClient.class, BitbucketScmApiClient.class, GitVerseScmApiClient.class,
                         GithubScmApiClient.class, GitlabScmApiClient.class, ScmApiClientRouter.class,
                         ScmProviderProperties.class, SourceControlScmApiClient.class,
@@ -88,9 +90,9 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         WorkerAssistantConversationController.class
                 })
 })
-@Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class,
-        WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class, WorkerWakeConfiguration.class,
-        ApiWorkerDrainConfiguration.class,
+@Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
+        ApiRunWorkspaceConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
+        WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {

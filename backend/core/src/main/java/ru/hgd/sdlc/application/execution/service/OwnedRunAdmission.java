@@ -1,11 +1,11 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
-import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation.PreparedUserFile;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation.PreparedUserFile;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.time.Duration;
@@ -20,13 +20,13 @@ public class OwnedRunAdmission {
     private final WorkerPlacementService placement;
     private final WorkerRegistryRepository registry;
     private final OwnedRunCreationRepository repository;
-    private final RunWorkspacePaths paths;
     private final PlacementRequirements requirements;
 
     public Requirements preflight() {
         return requirements.current();
     }
 
+    /** Acquire the owner locks after the project lock, then insert the Run and attachments in that transaction. */
     public Supplier<Consumer<RunEntity>> prepareInsert(Requirements preflight,
             List<PreparedUserFile> files) {
         var preparedFiles = List.copyOf(files);
@@ -73,7 +73,7 @@ public class OwnedRunAdmission {
 
     private void insertOnOwner(RunEntity run, WorkerRegistryRepository.Registration registration,
             List<PreparedUserFile> files) {
-        run.setWorkspaceRoot(paths.resolveRunWorkspaceRoot(registration.workspaceRoot(), run.getId()).toString());
+        run.setWorkspaceRoot(RunWorkspaceRoot.resolve(registration.workspaceRoot(), run.getId()).toString());
         repository.insertRun(run, registration.identity().workerId());
         for (int ordinal = 0; ordinal < files.size(); ordinal++) {
             var file = files.get(ordinal);

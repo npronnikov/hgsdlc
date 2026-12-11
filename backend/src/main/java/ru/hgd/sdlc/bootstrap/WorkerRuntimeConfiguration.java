@@ -41,6 +41,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Duration;
@@ -67,7 +68,7 @@ class WorkerRuntimeConfiguration {
             OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, SystemSettingStore settings,
             WorkerSettingsApplier applier, WorkerShutdownWork shutdownWork) {
         return new WorkerRuntimeLifecycle(session, processes, recovery, registry,
-                new WorkerExecutionSettings(settings)::revision, applier::refresh, shutdownWork);
+                new WorkerExecutionSettings(settings::findSetting)::revision, applier::refresh, shutdownWork);
     }
 
     @Bean
@@ -127,7 +128,7 @@ class WorkerRuntimeConfiguration {
     FailureSnapshotOwnerRecovery failureSnapshotOwnerRecovery(WorkerRegistrationSession session,
             SystemSettingStore settings, FailureSnapshotRepository operations, RunWorkerQueueRepository queue,
             RunActivityRegistry activities, FailureSnapshotService snapshots) {
-        return new FailureSnapshotOwnerRecovery(session, new WorkerExecutionSettings(settings)::revision,
+        return new FailureSnapshotOwnerRecovery(session, new WorkerExecutionSettings(settings::findSetting)::revision,
                 operations, queue, activities, snapshots);
     }
 
