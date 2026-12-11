@@ -615,6 +615,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         if (launchWorker) {
             command.addAll(List.of("--hgsdlc.test.worker-fixture=v2", "--hgsdlc.worker.local-wake-enabled=true",
                     "--server.forward-headers-strategy=none", "--hgsdlc.worker.execution-profile-key=split-http"));
+        } else {
+            command.add("--spring.config.import=classpath:scm-defaults.properties");
         }
         var builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().put("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
