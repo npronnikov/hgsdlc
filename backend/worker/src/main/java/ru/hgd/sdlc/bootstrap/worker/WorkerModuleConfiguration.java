@@ -38,16 +38,20 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.RunTerminalService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -141,6 +145,10 @@ import java.util.stream.Collectors;
         AuditTxService.class,
         NodeExecutionTxService.class,
         RunNodeTransitionTxService.class,
+        RunTerminalService.class,
+        CheckpointService.class,
+        RevisitWorkspaceService.class,
+        RunGitCommandRunner.class,
         WorkspaceFs.class,
         RunWorkspacePaths.class,
         RunRepositoryWorkspaceService.class,

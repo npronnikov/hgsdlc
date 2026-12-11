@@ -1,17 +1,10 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
@@ -21,7 +14,6 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -39,14 +31,6 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 @Service
 public class RunGateOrchestrationService {
 
-    // on_timeout внешнего гейта ведёт в терминал «не успели» — это провальный
-    // исход рана, а не успех: без него resolveTerminalStatus посчитает COMPLETED
-    private static final Set<String> FAILURE_TRANSITIONS = Set.of(
-            TransitionName.ON_FAILURE,
-            TransitionName.IMPLICIT_FAILURE,
-            TransitionName.ON_TIMEOUT
-    );
-
     private final HumanApprovalContract approvalContract;
     private final GateTxService gateTxService;
     private final NodeExecutionTxService nodeExecutionTxService;
@@ -56,8 +40,7 @@ public class RunGateOrchestrationService {
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final GatePayloadBuilder gatePayloadBuilder;
-    private final ExecutionAuditEventRepository auditEventRepository;
-    private final ObjectMapper objectMapper;
+    private final RunTerminalService runTerminals;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
 
     public RunGateOrchestrationService(
@@ -69,8 +52,7 @@ public class RunGateOrchestrationService {
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             GatePayloadBuilder gatePayloadBuilder,
-            ExecutionAuditEventRepository auditEventRepository,
-            ObjectMapper objectMapper,
+            RunTerminalService runTerminals,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
             HumanApprovalContract approvalContract
     ) {
@@ -83,8 +65,7 @@ public class RunGateOrchestrationService {
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.gatePayloadBuilder = gatePayloadBuilder;
-        this.auditEventRepository = auditEventRepository;
-        this.objectMapper = objectMapper;
+        this.runTerminals = runTerminals;
         this.acpProcessLifecyclePort = acpProcessLifecyclePort;
     }
 
@@ -171,7 +152,7 @@ public class RunGateOrchestrationService {
     }
 
     public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        RunStatus terminalStatus = resolveTerminalStatus(run.getId());
+        RunStatus terminalStatus = runTerminals.resolveTerminalStatus(run.getId());
         if (terminalStatus == RunStatus.FAILED) {
             runStateTxService.completeRun(run.getId(), execution.getId(), node.getId(), RunStatus.FAILED);
             acpProcessLifecyclePort.stop(run.getId(), "run failed at terminal node");
@@ -182,36 +163,8 @@ public class RunGateOrchestrationService {
         return false;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean completeOwnedTerminalNode(RunWork work, AttemptPlan plan) {
-        if (!nodeExecutionTxService.recordOwnedTerminalStart(work, plan)) {
-            return false;
-        }
-        if (resolveTerminalStatus(work.runId()) == RunStatus.FAILED) {
-            runStateTxService.completeOwnedTerminalFailure(work, plan.attemptId());
-        } else {
-            publishPipelineTxService.queueOwnedTerminalPublish(work, plan.attemptId());
-        }
-        return true;
-    }
-
-    private RunStatus resolveTerminalStatus(UUID runId) {
-        if (auditEventRepository.existsByRunIdAndEventType(runId, "run_give_up_requested")) {
-            return RunStatus.FAILED;
-        }
-        return auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "transition_applied")
-                .map(event -> {
-                    try {
-                        Map<String, Object> payload = objectMapper.readValue(event.getPayloadJson(),
-                                new TypeReference<>() {
-                                });
-                        String transition = String.valueOf(payload.getOrDefault("transition", ""));
-                        return FAILURE_TRANSITIONS.contains(transition) ? RunStatus.FAILED : RunStatus.COMPLETED;
-                    } catch (Exception ex) {
-                        return RunStatus.COMPLETED;
-                    }
-                })
-                .orElse(RunStatus.COMPLETED);
+        return runTerminals.completeOwnedTerminalNode(work, plan);
     }
 
     private boolean shouldSkipGate(RunEntity run, NodeModel node) {

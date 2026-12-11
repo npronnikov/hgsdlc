@@ -36,7 +36,6 @@ import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
@@ -740,46 +739,8 @@ public class RunStateTxService {
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
-        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
-        if (run.getStatus().isStoppingOrCancelled()) {
-            return run;
-        }
-        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        execution.setStatus(NodeExecutionStatus.SUCCEEDED);
-        execution.setFinishedAt(clockPort.now());
-        nodeExecutionRepository.save(execution);
-        nodeTransitions.appendAuditInternal(
-                runId,
-                executionId,
-                null,
-                "node_execution_succeeded",
-                ActorType.SYSTEM,
-                "runtime",
-                Map.of("node_id", nodeId, "node_kind", execution.getNodeKind())
-        );
-
-        run.setStatus(terminalStatus);
-        run.setFinishedAt(clockPort.now());
-        run.setPublishErrorStep(null);
-        if (terminalStatus == RunStatus.FAILED || terminalStatus == RunStatus.CANCELLED) {
-            run.setPublishStatus(RunPublishStatus.SKIPPED);
-        } else if (run.getPublishMode() == RunPublishMode.LOCAL) {
-            run.setPublishStatus(RunPublishStatus.SUCCEEDED);
-        }
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        String auditEventType = terminalStatus == RunStatus.FAILED ? AuditEvent.RUN_FAILED : AuditEvent.RUN_COMPLETED;
-        nodeTransitions.appendAuditInternal(runId, executionId, null, auditEventType, ActorType.SYSTEM, "runtime",
-                Map.of("terminal_status", terminalStatus.name().toLowerCase()));
-        return run;
-    }
-
-    /** Records a failed Flow outcome under the owner lock held by the terminal attempt transaction. */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void completeOwnedTerminalFailure(RunWork work, UUID executionId) {
-        completeRun(work.runId(), executionId, work.nodeId(), RunStatus.FAILED);
+        return nodeTransitions.completeRun(runId, executionId, nodeId, terminalStatus);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -13,7 +13,6 @@ import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -152,8 +151,6 @@ class HumanInputNodeExecutorTest {
         JsonPayloads jsonPayloads = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper());
         GatePayloadBuilder gatePayloadBuilder = Mockito.mock(GatePayloadBuilder.class);
         Mockito.when(gatePayloadBuilder.buildGatePayload(Mockito.any(), Mockito.any(), Mockito.any())).thenReturn("{}");
-        ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
-        com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         return new RunGateOrchestrationService(
                 gateTxService,
                 nodeExecutionTxService,
@@ -163,8 +160,7 @@ class HumanInputNodeExecutorTest {
                 auditTxService,
                 jsonPayloads,
                 gatePayloadBuilder,
-                auditEventRepository,
-                objectMapper,
+                Mockito.mock(RunTerminalService.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
         , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
