@@ -24,7 +24,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -58,19 +57,6 @@ public class LegacyRuntimeController {
         public record Permissions(@JsonProperty("can_view_code") boolean canViewCode,
                 @JsonProperty("can_submit") boolean canSubmit, @JsonProperty("can_rework") boolean canRework,
                 @JsonProperty("can_comment") boolean canComment) {}
-    }
-
-    @PostMapping("/runs/purge")
-    public RunPurgeResponse purgeRuns(
-            @RequestBody RunPurgeRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requirePlatformOperator(user, "Run purge is available only to platform operators");
-        return mapper.toRunPurgeResponse(
-                executionCommandUseCase.purgeRunsBefore(
-                        mapper.toPurgeRunsBeforeCommand(request, user == null ? "system" : user.getUsername())
-                )
-        );
     }
 
     @GetMapping("/runs/{runId}/gates")
@@ -196,18 +182,6 @@ public class LegacyRuntimeController {
         return new GateActionResponse(result.gateId(), result.status().name().toLowerCase(java.util.Locale.ROOT),
                 result.resourceVersion(), result.runStatus().name().toLowerCase(java.util.Locale.ROOT), transition, completionMode);
     }
-
-    public record RunPurgeRequest(
-            @JsonProperty("delete_before") Instant deleteBefore,
-            @JsonProperty("dry_run") Boolean dryRun,
-            @JsonProperty("include_benchmark_runs") Boolean includeBenchmarkRuns
-    ) {}
-
-    public record RunPurgeResponse(
-            @JsonProperty("candidate_run_count") int candidateRunCount,
-            @JsonProperty("workspace_directory_count") int workspaceDirectoryCount,
-            @JsonProperty("protected_run_count") int protectedRunCount
-    ) {}
 
     public record SubmittedArtifactRequest(
             @JsonProperty("artifact_key") String artifactKey,

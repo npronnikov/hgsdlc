@@ -17,15 +17,6 @@ public class RuntimeRestMapper extends RuntimeReadMapper {
         super(objectMapper);
     }
 
-    public PurgeRunsBeforeCommand toPurgeRunsBeforeCommand(LegacyRuntimeController.RunPurgeRequest request, String requestedBy) {
-        return new PurgeRunsBeforeCommand(
-                request == null ? null : request.deleteBefore(),
-                request != null && Boolean.TRUE.equals(request.dryRun()),
-                requestedBy,
-                request != null && Boolean.TRUE.equals(request.includeBenchmarkRuns())
-        );
-    }
-
     public SubmitInputCommand toSubmitInputCommand(LegacyRuntimeController.GateSubmitInputRequest request) {
         return new SubmitInputCommand(
                 request.expectedGateVersion(),
@@ -100,11 +91,4 @@ public class RuntimeRestMapper extends RuntimeReadMapper {
         return LegacyRuntimeController.GateActionResponse.from(result.gate(), result.run(), transition, completionMode);
     }
 
-    public LegacyRuntimeController.RunPurgeResponse toRunPurgeResponse(PurgeRunsBeforeResult result) {
-        return new LegacyRuntimeController.RunPurgeResponse(
-                result.candidateRunCount(),
-                result.workspaceDirectoryCount(),
-                result.protectedRunCount()
-        );
-    }
 }

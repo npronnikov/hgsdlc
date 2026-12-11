@@ -74,6 +74,7 @@ import ru.hgd.sdlc.bootstrap.ApiExternalAdapterConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiExternalGateCallbackConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunPreflightConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiRunPurgeConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRunWorkspaceConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiRuntimeSettingsConfiguration;
@@ -105,7 +106,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
-        ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, WorkerFailureSnapshotClient.class,
+        ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, ApiRunPurgeConfiguration.class, WorkerFailureSnapshotClient.class,
         FailureSnapshotRepositoryImpl.class, RoutedFailureSnapshots.class,
         RoutedRunFailureSnapshotAvailability.class, RoutedRunContinuation.class,
         ApiFlowAuthoringConfiguration.class, FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,

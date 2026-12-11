@@ -152,6 +152,12 @@ class ApiModuleContextTest {
 
             HttpHeaders teamMember = assertTeamAndUserManagement(http, mapper, base, headers);
 
+            var purgePreview = http.postForEntity(base + "/api/runs/purge", new HttpEntity<>("""
+                    {"delete_before":"1990-01-01T00:00:00Z","dry_run":true}
+                    """, headers), String.class);
+            assertThat(purgePreview.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(purgePreview.getBody()).at("/data/candidate_run_count").asInt(-1)).isZero();
+
             UUID projectId = createLaunchInputs(context);
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
             assertMcpSettings(http, mapper, base, headers, projectId);

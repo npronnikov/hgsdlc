@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
+import ru.hgd.sdlc.application.execution.service.LocalRunWorkspaceCleanup;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGatePurgeRepository;
@@ -89,8 +90,7 @@ class RunCleanupServiceTest {
                         externalGatePurgeRepository,
                         externalGateBindingRepository
                 ),
-                runWorkspacePaths,
-                workspacePort,
+                java.util.Optional.of(new LocalRunWorkspaceCleanup(runWorkspacePaths, workspacePort)),
                 clockPort,
                 externalGateBindingRepository
         );
