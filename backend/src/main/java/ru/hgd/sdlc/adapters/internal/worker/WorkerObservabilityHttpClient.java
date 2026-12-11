@@ -26,12 +26,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.INCARNATION_HEADER;
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.PATH;
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.WORKER_HEADER;
+
 @Component
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerObservabilityHttpClient implements WorkerObservabilityTransport {
-    static final String PATH = "/internal/worker/observability/";
-    static final String WORKER_HEADER = "X-HGSDLC-Worker-Id";
-    static final String INCARNATION_HEADER = "X-HGSDLC-Worker-Incarnation";
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper mapper;

@@ -105,6 +105,16 @@ class RuntimeArchitectureTest {
     }
 
     @Test
+    void workerHttpClientsDoNotDependOnInternalControllers() {
+        noClasses()
+                .that().resideInAPackage("..adapters.internal.worker..")
+                .and().haveSimpleNameEndingWith("Client")
+                .should().dependOnClassesThat()
+                .haveNameMatching("ru\\.hgd\\.sdlc\\.adapters\\.internal\\.worker\\..*Controller(\\$.*)?")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
     void ownedGateAdmissionDoesNotDependOnBenchmarkCases() {
         noClasses()
                 .that().haveSimpleName("OwnedGateAdmission")

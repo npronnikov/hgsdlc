@@ -21,9 +21,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
-import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpClient.INCARNATION_HEADER;
-import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpClient.PATH;
-import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpClient.WORKER_HEADER;
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.INCARNATION_HEADER;
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.PATH;
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.WORKER_HEADER;
 
 @RestController
 @Conditional(WorkerExecutionMode.V2Schema.class)

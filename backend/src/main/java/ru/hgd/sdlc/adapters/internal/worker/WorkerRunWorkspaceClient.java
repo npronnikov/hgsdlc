@@ -191,11 +191,11 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     @Override
     public LogChunk readLog(String workerId, UUID benchmarkId, UUID caseId, UUID evaluationId,
                             String source, long offset, String authorization) {
-        String path = WorkerBenchmarkJudgeLogController.PATH.replace("{runId}", benchmarkId.toString())
+        String path = WorkerBenchmarkJudgeLogRequest.PATH.replace("{runId}", benchmarkId.toString())
                 .replace("{caseId}", caseId.toString()).replace("{evaluationId}", evaluationId.toString());
         String credential = authorization == null ? requestAuthorization() : authorization;
         return exchangeOnRoute(routes.lookup(workerId), path, credential, null, LogChunk.class,
-                identity -> new WorkerBenchmarkJudgeLogController.Request(
+                identity -> new WorkerBenchmarkJudgeLogRequest(
                         identity.workerId(), identity.incarnationId(), source, offset));
     }
 
