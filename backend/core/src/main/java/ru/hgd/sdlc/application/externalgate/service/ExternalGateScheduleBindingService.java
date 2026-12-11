@@ -5,13 +5,15 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.StoredCatalogContent;
+import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -19,11 +21,11 @@ import java.util.stream.Collectors;
 @Service
 public class ExternalGateScheduleBindingService {
     private final WorkflowRepository workflows;
-    private final CatalogContentResolver contents;
+    private final Optional<LegacyRunPreparation> contents;
     private final FlowYamlParser parser;
     private final ExternalGateBindingService bindingService;
 
-    public ExternalGateScheduleBindingService(WorkflowRepository workflows, CatalogContentResolver contents,
+    public ExternalGateScheduleBindingService(WorkflowRepository workflows, Optional<LegacyRunPreparation> contents,
             FlowYamlParser parser, ExternalGateBindingService bindingService) {
         this.workflows = workflows;
         this.contents = contents;
@@ -86,7 +88,7 @@ public class ExternalGateScheduleBindingService {
         if (version.getStatus() != FlowStatus.PUBLISHED) {
             throw new BindingException("EXTERNAL_GATE_FLOW_CHANGED", "Flow is not published: " + name);
         }
-        return parser.parse(contents.resolveFlowYaml(version));
+        return parser.parse(contents.map(source -> source.resolveFlowYaml(version)).orElseGet(() -> StoredCatalogContent.resolveFlowYaml(version)));
     }
 
     private static boolean isGate(NodeModel node) {

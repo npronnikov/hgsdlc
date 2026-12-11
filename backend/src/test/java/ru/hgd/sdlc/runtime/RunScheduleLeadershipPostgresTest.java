@@ -92,8 +92,8 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("calendar-pg", publicationGateFlowYaml("calendar-pg"), "review");
         var firstWorker = register("calendar-0");
         var secondWorker = register("calendar-1");
-        var first = new WorkerScheduleLeadership(firstWorker, registry, settings, transactions);
-        var successor = new WorkerScheduleLeadership(secondWorker, registry, settings, transactions);
+        var first = new WorkerScheduleLeadership(firstWorker, registry, settings::findSetting, transactions);
+        var successor = new WorkerScheduleLeadership(secondWorker, registry, settings::findSetting, transactions);
         assertThat(first.elect()).isTrue();
         assertThat(successor.elect()).isFalse();
         String token = loginFresh("admin", "admin");

@@ -118,6 +118,7 @@ import ru.hgd.sdlc.bootstrap.WorkerMcpConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerScheduleDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
@@ -129,6 +130,7 @@ import java.util.stream.Collectors;
         CoreRuntimeSupportConfiguration.class,
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
+        WorkerScheduleDispatchConfiguration.class,
         WorkerHttpConfiguration.class,
         WorkerNodeExecutionConfiguration.class,
         WorkerHumanGateOpeningConfiguration.class,

@@ -18,7 +18,7 @@ class WorkerBenchmarkReportConfiguration {
     @Bean
     WorkerScheduleLeadership workerScheduleLeadership(WorkerRegistrationSession session, WorkerRegistryRepository registry,
             SystemSettingStore settings, PlatformTransactionManager transactions) {
-        return new WorkerScheduleLeadership(session, registry, settings, transactions);
+        return new WorkerScheduleLeadership(session, registry, settings::findSetting, transactions);
     }
 
     @Bean

@@ -17,6 +17,8 @@ import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.WorkflowRestMapper;
 import ru.hgd.sdlc.adapters.rest.project.ProjectController;
 import ru.hgd.sdlc.adapters.rest.project.ProjectRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleRestMapper;
 import ru.hgd.sdlc.adapters.rest.settings.ApiKeySettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
 import ru.hgd.sdlc.adapters.rest.settings.McpSettingsController;
@@ -73,6 +75,7 @@ import ru.hgd.sdlc.bootstrap.ApiWorkerModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.McpRendererConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
+import ru.hgd.sdlc.bootstrap.RoleRunScheduleConfiguration;
 import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 
@@ -104,6 +107,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         McpSettingsValidator.class, McpSecretNameExtractor.class, McpServerPreviewService.class,
         McpServerSecretRepositoryImpl.class, ScmProviderSettingsController.class, ScmProviderConfigService.class,
         CatalogDestinationChangeGuard.class, SettingsWriteOperations.class,
+        RoleRunScheduleConfiguration.class, RunScheduleController.class, RunScheduleRestMapper.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

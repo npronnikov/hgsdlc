@@ -137,6 +137,7 @@ class ApiModuleContextTest {
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
             assertMcpSettings(http, mapper, base, headers, projectId);
             assertScmProviderSettings(http, mapper, base, headers);
+            assertScheduleManagement(http, mapper, base, headers, projectId);
             var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
             var project = mapper.readTree(projects.getBody()).at("/data/0");
@@ -551,6 +552,29 @@ class ApiModuleContextTest {
         assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(list.getBody()).contains(providerId).doesNotContain("role-http-test-token");
         assertThat(http.exchange(providers + "/" + providerId, HttpMethod.DELETE, new HttpEntity<>(admin),
+                String.class).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+    }
+
+    private static void assertScheduleManagement(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin, UUID projectId) throws Exception {
+        String schedules = base + "/api/run-schedules";
+        var created = http.postForEntity(schedules, new HttpEntity<>("""
+                {"project_id":"%s","flow_canonical_name":"flow@1.0","feature_request":"Scheduled Run",
+                 "ai_session_mode":"isolated_attempt_sessions","publish_mode":"local",
+                 "cron_expr":"0 59 23 * * *","timezone":"UTC","overlap_strategy":"skip"}
+                """.formatted(projectId), admin), String.class);
+        assertThat(created.getStatusCode()).as("Create schedule %s", created.getBody()).isEqualTo(HttpStatus.CREATED);
+        String scheduleId = mapper.readTree(created.getBody()).at("/data/id").asText();
+
+        var list = http.exchange(schedules + "?projectId=" + projectId, HttpMethod.GET,
+                new HttpEntity<>(admin), String.class);
+        assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(list.getBody()).at("/data/0/id").asText()).isEqualTo(scheduleId);
+        var paused = http.postForEntity(schedules + "/" + scheduleId + "/pause",
+                new HttpEntity<>(admin), String.class);
+        assertThat(paused.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(paused.getBody()).at("/data/status").asText()).isEqualTo("paused");
+        assertThat(http.exchange(schedules + "/" + scheduleId, HttpMethod.DELETE, new HttpEntity<>(admin),
                 String.class).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
     }
 

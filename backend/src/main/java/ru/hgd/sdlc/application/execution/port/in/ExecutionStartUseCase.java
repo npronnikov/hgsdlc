@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.in;
 
 import ru.hgd.sdlc.application.execution.RunWork;
-import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.port.out.ScheduledRunPreparation;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
@@ -15,11 +15,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-public interface ExecutionStartUseCase extends GateConversationUseCase, RunCreator {
-    ru.hgd.sdlc.application.execution.service.PreparedRunCreation prepareRun(CreateRunCommand command, User user);
-
-    boolean canAcceptStart();
-
+public interface ExecutionStartUseCase extends GateConversationUseCase, RunCreator, ScheduledRunPreparation {
     void dispatchStartRun(UUID runId);
 
     RunEntity resumeRun(UUID runId);

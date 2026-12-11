@@ -266,7 +266,7 @@ class WorkerBenchmarkReportPostgresTest {
         var settings = mock(SystemSettingStore.class);
         when(settings.findSetting("runtime.worker.heartbeat-stale-after"))
                 .thenReturn(Optional.of(SystemSetting.builder().settingValue(staleAfter).build()));
-        return new ReportWorker(session, new WorkerScheduleLeadership(session, registry, settings, manager));
+        return new ReportWorker(session, new WorkerScheduleLeadership(session, registry, settings::findSetting, manager));
     }
 
     private void ageHeartbeat(ReportWorker worker) {

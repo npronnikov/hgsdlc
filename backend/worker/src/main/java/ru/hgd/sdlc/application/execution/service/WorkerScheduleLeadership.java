@@ -5,17 +5,21 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.execution.port.out.ScheduleLeadership;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
+
+import java.util.Optional;
+import java.util.function.Function;
 
 /** Calendar leadership for worker-local timers. Each protected write checks the role in its own transaction. */
-public final class WorkerScheduleLeadership {
+public final class WorkerScheduleLeadership implements ScheduleLeadership {
     private final WorkerRegistrationSession session;
     private final WorkerRegistryRepository registry;
-    private final SystemSettingStore settings;
+    private final Function<String, Optional<SystemSetting>> settings;
     private final TransactionTemplate election;
 
     public WorkerScheduleLeadership(WorkerRegistrationSession session, WorkerRegistryRepository registry,
-            SystemSettingStore settings, PlatformTransactionManager transactions) {
+            Function<String, Optional<SystemSetting>> settings, PlatformTransactionManager transactions) {
         this.session = session;
         this.registry = registry;
         this.settings = settings;
@@ -31,19 +35,22 @@ public final class WorkerScheduleLeadership {
         if (!session.acceptsWork()) {
             return false;
         }
-        var timeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting);
+        var timeout = WorkerScheduleTimers.heartbeatStaleAfter(settings);
         return Boolean.TRUE.equals(election.execute(ignored -> registry.electScheduleLeader(identity(), timeout)));
     }
 
+    @Override
     public boolean lockCurrentLeader() {
-        return registry.lockScheduleLeader(identity(), WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting));
+        return registry.lockScheduleLeader(identity(), WorkerScheduleTimers.heartbeatStaleAfter(settings));
     }
 
+    @Override
     public void lockElection() {
         registry.lockScheduleLeadership();
     }
 
+    @Override
     public boolean isCurrentLeader() {
-        return registry.isCurrentScheduleLeader(identity(), WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting));
+        return registry.isCurrentScheduleLeader(identity(), WorkerScheduleTimers.heartbeatStaleAfter(settings));
     }
 }

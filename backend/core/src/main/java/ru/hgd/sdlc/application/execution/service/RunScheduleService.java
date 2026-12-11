@@ -17,11 +17,12 @@ import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
+import ru.hgd.sdlc.application.execution.port.out.ScheduleLeadership;
+import ru.hgd.sdlc.application.execution.port.out.ScheduledRunPreparation;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
@@ -75,7 +76,7 @@ public class RunScheduleService {
 
     private final ExecutionRunScheduleRepository scheduleRepository;
     private final ExecutionRunRepository runRepository;
-    private final ExecutionStartUseCase executionStartUseCase;
+    private final ScheduledRunPreparation runPreparation;
     private final RunWakeUseCase runWorkers;
     private final CreateRunValidator createRunValidator;
     private final JsonPayloads jsonPayloads;
@@ -102,7 +103,7 @@ public class RunScheduleService {
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
             ExecutionRunRepository runRepository,
-            ExecutionStartUseCase executionStartUseCase,
+            ScheduledRunPreparation runPreparation,
             CreateRunValidator createRunValidator,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
@@ -116,7 +117,7 @@ public class RunScheduleService {
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
-        this.executionStartUseCase = executionStartUseCase;
+        this.runPreparation = runPreparation;
         this.runWorkers = runWorkers;
         this.createRunValidator = createRunValidator;
         this.jsonPayloads = jsonPayloads;
@@ -336,7 +337,7 @@ public class RunScheduleService {
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public void dispatchOwnedDueSchedule(UUID scheduleId, WorkerScheduleLeadership leadership) {
+    public void dispatchOwnedDueSchedule(UUID scheduleId, ScheduleLeadership leadership) {
         if (startupAdmission != null) startupAdmission.requireReady();
         RunScheduleEntity snapshot = scheduleRepository.findById(scheduleId).orElse(null);
         if (snapshot == null || snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
@@ -352,7 +353,7 @@ public class RunScheduleService {
         }
     }
 
-    private void finalizeOwnedSchedule(ScheduleLaunch launch, WorkerScheduleLeadership leadership, Instant pending,
+    private void finalizeOwnedSchedule(ScheduleLaunch launch, ScheduleLeadership leadership, Instant pending,
             Instant fireAt) {
         RunScheduleEntity snapshot = launch.snapshot();
         if (projectRepository.lockById(snapshot.getProjectId()).isEmpty()) {
@@ -431,7 +432,7 @@ public class RunScheduleService {
         try {
             externalGateBindings.validateStored(snapshot.getProjectId(), snapshot.getFlowCanonicalName(),
                     parseStringMapJson(snapshot.getExternalGateBindingsJson()));
-            var creation = executionStartUseCase.prepareRun(toCreateRunCommand(snapshot, fireAt), null);
+            var creation = runPreparation.prepareRun(toCreateRunCommand(snapshot, fireAt), null);
             return new ScheduleLaunch(snapshot, creation, null, false);
         } catch (RuntimeException failure) {
             return new ScheduleLaunch(snapshot, null, failure, false);
@@ -500,12 +501,12 @@ public class RunScheduleService {
         RuntimeException preparationFailure = null;
         boolean wait = !trigger && snapshot.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY
                 && (hasActiveRun(scheduleId) || (snapshot.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
-                && !executionStartUseCase.canAcceptStart()));
+                && !runPreparation.canAcceptStart()));
         if (!wait) {
             try {
                 externalGateBindings.validateStored(snapshot.getProjectId(), snapshot.getFlowCanonicalName(),
                         parseStringMapJson(snapshot.getExternalGateBindingsJson()));
-                prepared = executionStartUseCase.prepareRun(toCreateRunCommand(snapshot,
+                prepared = runPreparation.prepareRun(toCreateRunCommand(snapshot,
                         trigger || snapshot.isQueueOnePending() ? now : window), null);
             } catch (RuntimeException ex) { preparationFailure = ex; }
         }
