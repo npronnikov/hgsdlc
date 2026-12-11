@@ -16,10 +16,11 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-public class BenchmarkEvidenceCleanupService {
+public class BenchmarkEvidenceCleanupService implements BenchmarkLocalEvidenceCleanup {
     private static final Logger log = LoggerFactory.getLogger(BenchmarkEvidenceCleanupService.class);
     private final SettingsService settings;
 
+    @Override
     public void deleteEvidence(UUID runId) {
         try {
             deleteTree(runId);

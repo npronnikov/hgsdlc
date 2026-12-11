@@ -102,7 +102,7 @@ class BenchmarkRunLaunchTest {
         when(projects.lockById(projectId)).thenReturn(Optional.of(Project.builder().id(projectId)
                 .status(ProjectStatus.ACTIVE).build()));
         var service = new BenchmarkRunService(jdbc, baskets, sourceRuns, flows, parser, paths, json,
-                new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, envVars,
+                new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeCatalog.class), models, envVars,
                 mock(ExternalGateBindingService.class), projects);
         var config = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
                 "Judge", "model", "en", "", List.of(), List.of(), null, Map.of(), Map.of(), null);

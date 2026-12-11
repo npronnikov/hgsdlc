@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -25,7 +26,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkDeletionService {
     private final JdbcTemplate jdbc;
-    private final BenchmarkEvidenceCleanupService evidenceCleanup;
+    private final Optional<BenchmarkLocalEvidenceCleanup> evidenceCleanup;
 
     private WorkspaceCleanupQueue queue;
 
@@ -124,10 +125,11 @@ public class BenchmarkDeletionService {
             throw new ConflictException("Active benchmark run cannot be deleted: " + runId);
         }
         if (queue == null) {
+            var local = evidenceCleanup.orElseThrow(() -> new IllegalStateException("Legacy evidence cleanup is unavailable"));
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    evidenceCleanup.deleteEvidence(runId);
+                    local.deleteEvidence(runId);
                 }
             });
         } else {

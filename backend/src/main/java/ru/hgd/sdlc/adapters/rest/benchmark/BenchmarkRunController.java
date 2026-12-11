@@ -1,18 +1,14 @@
 package ru.hgd.sdlc.adapters.rest.benchmark;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDispatcher;
-import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -25,16 +21,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkRunController {
     private final BenchmarkRunService runs;
-    private final BenchmarkDeletionService deletion;
     private final BenchmarkDispatcher dispatcher;
     private final AuthorizationService authorization;
-
-    @DeleteMapping("/runs/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable UUID id, @AuthenticationPrincipal User user) {
-        requireRunView(id, user);
-        deletion.deleteRun(id);
-    }
 
     @PostMapping("/runs/{id}/cases/{caseId}/cancel")
     public BenchmarkRunService.RunView cancelCase(@PathVariable UUID id, @PathVariable UUID caseId,

@@ -32,7 +32,7 @@ class BenchmarkDeletionServiceTest {
         jdbc = new JdbcTemplate(dataSource);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         evidence = mock(BenchmarkEvidenceCleanupService.class);
-        deletion = new BenchmarkDeletionService(jdbc, evidence);
+        deletion = new BenchmarkDeletionService(jdbc, java.util.Optional.of(evidence));
         jdbc.execute("CREATE TABLE runs(id UUID PRIMARY KEY)");
         jdbc.execute("CREATE TABLE benchmark_baskets(id UUID PRIMARY KEY)");
         jdbc.execute("CREATE TABLE benchmarks(id UUID PRIMARY KEY, basket_id UUID NOT NULL REFERENCES benchmark_baskets(id))");

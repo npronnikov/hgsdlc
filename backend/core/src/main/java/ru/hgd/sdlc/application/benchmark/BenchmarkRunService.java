@@ -53,7 +53,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private final MultirepoFlowPathService paths;
     private final ObjectMapper json;
     private final BenchmarkJudgeDefaults judgeDefaults;
-    private final BenchmarkJudgeResources judgeResources;
+    private final BenchmarkJudgeCatalog judgeCatalog;
     private final RunModelResolutionService modelResolution;
     private final AiInstructionEnvVarScanner envVarScanner;
     private final ExternalGateBindingService externalGateBindingService;
@@ -63,7 +63,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
 
     public BenchmarkRunService(JdbcTemplate jdbc, BenchmarkBasketService baskets, ExecutionRunRepository sourceRuns,
             WorkflowRepository flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
-            BenchmarkJudgeDefaults judgeDefaults, BenchmarkJudgeResources judgeResources,
+            BenchmarkJudgeDefaults judgeDefaults, BenchmarkJudgeCatalog judgeCatalog,
             RunModelResolutionService modelResolution, AiInstructionEnvVarScanner envVarScanner,
             ExternalGateBindingService externalGateBindingService, ProjectRepository projects) {
         super(jdbc, json);
@@ -75,7 +75,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         this.paths = paths;
         this.json = json;
         this.judgeDefaults = judgeDefaults;
-        this.judgeResources = judgeResources;
+        this.judgeCatalog = judgeCatalog;
         this.modelResolution = modelResolution;
         this.envVarScanner = envVarScanner;
         this.externalGateBindingService = externalGateBindingService;
@@ -383,7 +383,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
                 .noneMatch(model -> model.modelId().equals(request.judgeModel()))) {
             throw new ValidationException("Final Judge model is unavailable for " + challenger.getCodingAgent());
         }
-        judgeResources.validate(challenger.getCodingAgent(), safeList(request.skills()), safeList(request.subagents()));
+        judgeCatalog.validate(challenger.getCodingAgent(), safeList(request.skills()), safeList(request.subagents()));
     }
 
     private void validatedRunModel(FlowVersion challenger, String requestedModel) {

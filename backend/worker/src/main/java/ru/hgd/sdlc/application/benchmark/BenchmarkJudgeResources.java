@@ -3,14 +3,9 @@ package ru.hgd.sdlc.application.benchmark;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
-import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -24,13 +19,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BenchmarkJudgeResources {
     private final SkillRepository skills;
-    private final SubagentRepository subagents;
+    private final BenchmarkJudgeCatalog catalog;
     private final CatalogContentResolver content;
-
-    public void validate(String codingAgent, List<String> skillRefs, List<String> subagentRefs) {
-        for (String ref : skillRefs) skill(codingAgent, ref);
-        for (String ref : subagentRefs) subagent(codingAgent, ref);
-    }
 
     public void materialize(Path judgeRoot, String codingAgent, List<String> skillRefs,
                             List<String> subagentRefs) throws IOException {
@@ -41,7 +31,7 @@ public class BenchmarkJudgeResources {
         Path skillsRoot = agentRoot.resolve("skills");
         Path subagentsRoot = agentRoot.resolve(SubagentFileTarget.directoryFor(codingAgent));
         for (String ref : skillRefs) {
-            SkillVersion selected = skill(codingAgent, ref);
+            SkillVersion selected = catalog.skill(codingAgent, ref);
             Path skillRoot = inside(skillsRoot, selected.getCanonicalName());
             Files.createDirectories(skillRoot);
             var files = skills.findBySkillVersionIdOrderByPathAsc(selected.getId());
@@ -57,33 +47,11 @@ public class BenchmarkJudgeResources {
             }
         }
         for (String ref : subagentRefs) {
-            SubagentVersion selected = subagent(codingAgent, ref);
+            SubagentVersion selected = catalog.subagent(codingAgent, ref);
             Path target = inside(subagentsRoot, SubagentFileTarget.fileNameFor(codingAgent, selected.getSubagentId()));
             Files.createDirectories(target.getParent());
             Files.writeString(target, content.resolveSubagentDefinition(selected), StandardCharsets.UTF_8);
         }
-    }
-
-    private SkillVersion skill(String codingAgent, String ref) {
-        SkillVersion item = skills.findFirstByCanonicalName(ref)
-                .orElseThrow(() -> new ValidationException("Final Judge skill not found: " + ref));
-        if (item.getStatus() != SkillStatus.PUBLISHED
-                || item.getLifecycleStatus() != null && item.getLifecycleStatus() != SkillLifecycleStatus.ACTIVE
-                || !item.getCodingAgent().name().equalsIgnoreCase(codingAgent)) {
-            throw new ValidationException("Final Judge skill is unavailable for " + codingAgent + ": " + ref);
-        }
-        return item;
-    }
-
-    private SubagentVersion subagent(String codingAgent, String ref) {
-        SubagentVersion item = subagents.findFirstByCanonicalName(ref)
-                .orElseThrow(() -> new ValidationException("Final Judge subagent not found: " + ref));
-        if (item.getStatus() != SubagentStatus.PUBLISHED
-                || item.getLifecycleStatus() != null && item.getLifecycleStatus() != SubagentLifecycleStatus.ACTIVE
-                || !item.getCodingAgent().name().equalsIgnoreCase(codingAgent)) {
-            throw new ValidationException("Final Judge subagent is unavailable for " + codingAgent + ": " + ref);
-        }
-        return item;
     }
 
     private static Path inside(Path root, String relative) {

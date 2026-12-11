@@ -43,12 +43,13 @@ class BenchmarkJudgeResourcesTest {
         when(content.resolveSkillMarkdown(skill)).thenReturn("# Review");
         when(content.resolveSubagentDefinition(subagent)).thenReturn("# Security");
 
-        BenchmarkJudgeResources resources = new BenchmarkJudgeResources(skills, subagents, content);
+        BenchmarkJudgeCatalog catalog = new BenchmarkJudgeCatalog(skills, subagents);
+        BenchmarkJudgeResources resources = new BenchmarkJudgeResources(skills, catalog, content);
         resources.materialize(root, "qwen", List.of("review@1"), List.of("security@1"));
 
         assertEquals("# Review", Files.readString(root.resolve(".qwen/skills/review@1/SKILL.md")));
         assertEquals("# Security", Files.readString(root.resolve(".qwen/agents/security.md")));
         assertThrows(ValidationException.class,
-                () -> resources.validate("codex", List.of("review@1"), List.of("security@1")));
+                () -> catalog.validate("codex", List.of("review@1"), List.of("security@1")));
     }
 }

@@ -1075,7 +1075,7 @@ class WorkerBenchmarkPostgresTest {
             return List.of(new AcpModelInfo("model", "Model", ""));
         });
         var service = new BenchmarkRunService(jdbc, baskets, runs, flows, parser, paths, json,
-                new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, env, gates,
+                new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeCatalog.class), models, env, gates,
                 projectRepository());
         service.setCaseOwnership(ownership());
         return service;

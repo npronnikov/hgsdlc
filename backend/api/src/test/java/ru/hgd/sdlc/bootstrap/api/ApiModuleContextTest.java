@@ -617,6 +617,20 @@ class ApiModuleContextTest {
         assertThat(http.exchange(casePath + runCase, HttpMethod.GET, new HttpEntity<>(member), String.class)
                 .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
+        var createdBasket = http.postForEntity(base + "/api/benchmark/baskets", new HttpEntity<>("""
+                {"projectId":"%s","referenceFlow":"flow@1.0","repositoryAliases":["main"]}
+                """.formatted(projectId), admin), String.class);
+        assertThat(createdBasket.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var basketId = mapper.readTree(createdBasket.getBody()).at("/data/id").asText();
+        var loadedBasket = http.exchange(base + "/api/benchmark/baskets/" + basketId,
+                HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(loadedBasket.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(loadedBasket.getBody()).at("/data/referenceFlow").asText()).isEqualTo("flow@1.0");
+        var definitions = http.exchange(base + "/api/benchmark/benchmarks?projectId=" + projectId,
+                HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(definitions.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(definitions.getBody()).at("/data/0/id").asText()).isEqualTo(definition.toString());
+
         var defaults = http.exchange(base + "/api/benchmark/judge-defaults?language=en",
                 HttpMethod.GET, new HttpEntity<>(admin), String.class);
         assertThat(defaults.getStatusCode()).isEqualTo(HttpStatus.OK);

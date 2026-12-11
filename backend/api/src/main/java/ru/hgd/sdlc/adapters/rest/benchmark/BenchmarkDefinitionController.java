@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.benchmark;
 
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -31,13 +30,21 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/benchmark/benchmarks")
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
-@RequiredArgsConstructor
 public class BenchmarkDefinitionController {
     private final BenchmarkDefinitionService definitions;
     private final BenchmarkDeletionService deletion;
     private final BenchmarkBasketService baskets;
     private final AuthorizationService authorization;
     private final HttpServletRequest servletRequest;
+
+    public BenchmarkDefinitionController(BenchmarkDefinitionService definitions, BenchmarkDeletionService deletion,
+            BenchmarkBasketService baskets, AuthorizationService authorization, HttpServletRequest servletRequest) {
+        this.definitions = definitions;
+        this.deletion = deletion;
+        this.baskets = baskets;
+        this.authorization = authorization;
+        this.servletRequest = servletRequest;
+    }
 
     public record UpdateRequest(long resourceVersion, BenchmarkRunService.DraftRequest config) {}
     public record LaunchRequest(long resourceVersion, long basketVersion) {}

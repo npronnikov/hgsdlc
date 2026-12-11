@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.benchmark;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -28,10 +27,14 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/benchmark")
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
-@RequiredArgsConstructor
 public class BenchmarkBasketController {
     private final BenchmarkBasketService baskets;
     private final AuthorizationService authorization;
+
+    public BenchmarkBasketController(BenchmarkBasketService baskets, AuthorizationService authorization) {
+        this.baskets = baskets;
+        this.authorization = authorization;
+    }
 
     public record CreateBasket(UUID projectId, String referenceFlow, List<String> repositoryAliases) {}
     public record AddCase(UUID sourceRunId) {}
