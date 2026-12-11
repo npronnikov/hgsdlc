@@ -8,6 +8,9 @@ dependencies {
 
     api("jakarta.persistence:jakarta.persistence-api")
     implementation("org.hibernate.orm:hibernate-core")
+    api("org.springframework:spring-context")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.liquibase:liquibase-core")
 
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
     implementation("org.springframework.boot:spring-boot-starter-security")
