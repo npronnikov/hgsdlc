@@ -6,13 +6,16 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -21,8 +24,12 @@ public class GateReworkWorkspacePreparation {
     private final ObjectMapper objectMapper;
     private final RevisitWorkspaceService revisitWorkspaceService;
 
-    public PreparedGateRework prepare(RunEntity run, UUID sourceExecutionId, RevisitDecision decision,
-            GateKind expectedGateKind, RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
+    public GateReworkTransitionCommand prepareTransition(RunEntity run, UUID nodeExecutionId, UUID gateId,
+            RevisitDecision decision, String actorId, String reworkMode, String sessionPolicyRequested,
+            List<UUID> reviewedArtifactVersionIds, String stepSummaryJson, long expectedGateVersion,
+            GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
+            long expectedNodeExecutionVersion, String expectedNodeKind,
+            RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
         String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
         if (targetNodeId == null) {
             throw new ValidationException("target_node_id is required for revisit");
@@ -31,16 +38,44 @@ public class GateReworkWorkspacePreparation {
 
         RevisitWorkspaceService.PreparedRevisit preparedRevisit;
         if (progress != null) {
-            preparedRevisit = revisitWorkspaceService.prepareOwnedRevisit(run, sourceExecutionId, targetNodeId,
+            preparedRevisit = revisitWorkspaceService.prepareOwnedRevisit(run, nodeExecutionId, targetNodeId,
                     decision.keepChanges(), checkpoint, progress);
         } else if (expectedGateKind == GateKind.HUMAN_INPUT) {
-            preparedRevisit = revisitWorkspaceService.prepareInputGateRework(run, sourceExecutionId, targetNodeId,
+            preparedRevisit = revisitWorkspaceService.prepareInputGateRework(run, nodeExecutionId, targetNodeId,
                     decision.keepChanges());
         } else {
-            preparedRevisit = revisitWorkspaceService.prepareRevisit(run, sourceExecutionId, targetNodeId,
+            preparedRevisit = revisitWorkspaceService.prepareRevisit(run, nodeExecutionId, targetNodeId,
                     decision.keepChanges(), checkpoint);
         }
-        return new PreparedGateRework(targetNodeId, targetNodeKind, preparedRevisit);
+        return new GateReworkTransitionCommand(
+                run.getId(),
+                gateId,
+                nodeExecutionId,
+                decision.sourceNodeId(),
+                decision.sourceRoute(),
+                targetNodeId,
+                targetNodeKind,
+                actorId,
+                reworkMode,
+                decision.comment(),
+                decision.reworkInstruction(),
+                decision.keepChanges(),
+                sessionPolicyRequested,
+                decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
+                reviewedArtifactVersionIds,
+                stepSummaryJson,
+                preparedRevisit.preAttemptSha(),
+                preparedRevisit.checkpointRef(),
+                preparedRevisit.invalidatedExecutionIds(),
+                preparedRevisit.invalidatedNodeIds(),
+                preparedRevisit.selection(),
+                expectedGateVersion,
+                expectedGateStatus,
+                expectedGateKind,
+                expectedRunVersion,
+                expectedNodeExecutionVersion,
+                expectedNodeKind
+        );
     }
 
     public String requireExecutableTargetKind(RunEntity run, String targetNodeId) {
@@ -84,9 +119,5 @@ public class GateReworkWorkspacePreparation {
             return NodeKind.COMMAND;
         }
         return normalized;
-    }
-
-    public record PreparedGateRework(String targetNodeId, String targetNodeKind,
-                                     RevisitWorkspaceService.PreparedRevisit workspace) {
     }
 }

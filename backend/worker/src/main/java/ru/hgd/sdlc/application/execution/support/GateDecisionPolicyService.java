@@ -44,6 +44,13 @@ public class GateDecisionPolicyService {
         this.nodeExecutionRepository = nodeExecutionRepository;
     }
 
+    public void validateTransition(RunEntity run, String targetNodeId, String transitionLabel) {
+        if (targetNodeId == null || targetNodeId.isBlank()) {
+            throw new ValidationException("Transition target is missing for " + transitionLabel);
+        }
+        requireNode(parseFlowSnapshot(run), targetNodeId);
+    }
+
     public FlowModel parseFlowSnapshot(RunEntity run) {
         return RunFlowSnapshot.parse(objectMapper, run);
     }

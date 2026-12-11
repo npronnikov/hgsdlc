@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedGateApprovalTransitions.PendingDecision;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateDecisionPreparation;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.AcceptedReview;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.ChangedReviewSnapshot;
@@ -38,7 +39,7 @@ public class OwnedGateApprovalApplier {
     private final OwnedGateInputRepository pendingGates;
     private final OwnedGateApprovalTransitions transitions;
     private final OwnedGateInputTransitions guards;
-    private final GateDecisionService decisions;
+    private final GateDecisionPreparation decisions;
     private final GitReviewService gitReview;
     private final GateApproveCommitService approvalCommits;
     private final ReworkCheckpointReader reworkCheckpoints;

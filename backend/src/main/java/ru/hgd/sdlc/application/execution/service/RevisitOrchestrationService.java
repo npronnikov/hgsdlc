@@ -206,53 +206,11 @@ public class RevisitOrchestrationService {
             String stepSummaryJson, long expectedGateVersion, GateStatus expectedGateStatus, GateKind expectedGateKind,
             long expectedRunVersion, long expectedNodeExecutionVersion, String expectedNodeKind, GateDecisionExecution actor,
             RevisitCheckpoint checkpoint) {
-        var transition = prepareGateRework(run, nodeExecutionId, gateId, decision, actorId, reworkMode,
+        var transition = gateReworkWorkspace.prepareTransition(run, nodeExecutionId, gateId, decision, actorId, reworkMode,
                 sessionPolicyRequested, reviewedArtifactVersionIds, stepSummaryJson, expectedGateVersion,
                 expectedGateStatus, expectedGateKind, expectedRunVersion, expectedNodeExecutionVersion, expectedNodeKind,
                 checkpoint, null);
         commitGateRework(transition, actor);
-    }
-
-    GateReworkTransitionCommand prepareGateRework(RunEntity run, UUID nodeExecutionId, UUID gateId,
-            RevisitDecision decision, String actorId, String reworkMode, String sessionPolicyRequested,
-            List<UUID> reviewedArtifactVersionIds, String stepSummaryJson, long expectedGateVersion,
-            GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
-            long expectedNodeExecutionVersion, String expectedNodeKind,
-            RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
-        var preparation = gateReworkWorkspace.prepare(run, nodeExecutionId, decision, expectedGateKind,
-                checkpoint, progress);
-        var preparedRevisit = preparation.workspace();
-        String targetNodeId = preparation.targetNodeId();
-        String targetNodeKind = preparation.targetNodeKind();
-        return new GateReworkTransitionCommand(
-                        run.getId(),
-                        gateId,
-                        nodeExecutionId,
-                        decision.sourceNodeId(),
-                        decision.sourceRoute(),
-                        targetNodeId,
-                        targetNodeKind,
-                        actorId,
-                        reworkMode,
-                        decision.comment(),
-                        decision.reworkInstruction(),
-                        decision.keepChanges(),
-                        sessionPolicyRequested,
-                        decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
-                        reviewedArtifactVersionIds,
-                        stepSummaryJson,
-                        preparedRevisit.preAttemptSha(),
-                        preparedRevisit.checkpointRef(),
-                        preparedRevisit.invalidatedExecutionIds(),
-                        preparedRevisit.invalidatedNodeIds(),
-                        preparedRevisit.selection(),
-                        expectedGateVersion,
-                        expectedGateStatus,
-                        expectedGateKind,
-                        expectedRunVersion,
-                        expectedNodeExecutionVersion,
-                        expectedNodeKind
-                );
     }
 
     void commitGateRework(GateReworkTransitionCommand transition, GateDecisionExecution actor) {

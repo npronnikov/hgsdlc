@@ -9,8 +9,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
-import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
@@ -26,7 +24,7 @@ import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
-import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateDecisionPreparation;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
@@ -40,7 +38,6 @@ import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -53,7 +50,6 @@ import java.util.Objects;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
-import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -79,7 +75,7 @@ public class GateDecisionService {
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
     private final GateSubmissionValidator gateSubmissionValidator;
     private final GateDecisionPolicyService gateDecisionPolicyService;
-    private final GateApproveCommitService gateApproveCommitService;
+    private final GateDecisionPreparation decisionPreparation;
     private final GateCommitIdentityResolver gateCommitIdentityResolver;
     private final GateTransitionService gateTransitionService;
     private final RevisitOrchestrationService revisitOrchestrationService;
@@ -105,7 +101,7 @@ public class GateDecisionService {
             GateStepSummaryBuilder gateStepSummaryBuilder,
             GateSubmissionValidator gateSubmissionValidator,
             GateDecisionPolicyService gateDecisionPolicyService,
-            GateApproveCommitService gateApproveCommitService,
+            GateDecisionPreparation decisionPreparation,
             GateCommitIdentityResolver gateCommitIdentityResolver,
             GateTransitionService gateTransitionService,
             RevisitOrchestrationService revisitOrchestrationService,
@@ -132,7 +128,7 @@ public class GateDecisionService {
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
         this.gateSubmissionValidator = gateSubmissionValidator;
         this.gateDecisionPolicyService = gateDecisionPolicyService;
-        this.gateApproveCommitService = gateApproveCommitService;
+        this.decisionPreparation = decisionPreparation;
         this.gateCommitIdentityResolver = gateCommitIdentityResolver;
         this.gateTransitionService = gateTransitionService;
         this.revisitOrchestrationService = revisitOrchestrationService;
@@ -241,7 +237,7 @@ public class GateDecisionService {
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
         var actor = directExecution(ctx.run(), user);
         return executeApprove(ctx, command, actor,
-                gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)));
+                gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), decisionPreparation.approvalLogin(actor)));
     }
 
     private GateActionResult executeApprove(GateContext ctx, ApproveGateCommand command, GateDecisionExecution actor,
@@ -249,57 +245,8 @@ public class GateDecisionService {
         requireRunWorkspaceNotCleared(ctx);
         requireCurrentExecution(ctx);
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        return runStateTxService.approveGateDecision(prepareApproval(ctx.run(), ctx.gate(), ctx.node(), gateExecution,
+        return runStateTxService.approveGateDecision(decisionPreparation.prepareApproval(ctx.run(), ctx.gate(), ctx.node(), gateExecution,
                 command, actor, approvalIdentity, null), actor);
-    }
-
-    GateApprovalTransitionCommand prepareApproval(RunEntity run, GateInstanceEntity gate, NodeModel node,
-            NodeExecutionEntity gateExecution, ApproveGateCommand command, GateDecisionExecution actor,
-            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity, GateApproveCommitService.AcceptedReview review) {
-        String transitionTarget = node.getHandlerTransition(TransitionName.ON_APPROVE);
-        gateTransitionService.validateTransition(run, transitionTarget, TransitionName.ON_APPROVE);
-        String approverUsername = approvalLogin(actor);
-        String commitActor = approverUsername == null ? actor.actorId() : approverUsername;
-        var approveCommits = review == null
-                ? gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity)
-                : gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity, review);
-        String approveCommitSha = approveCommits.stream()
-                .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
-                .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
-                .findFirst()
-                .orElse(null);
-        Map<String, Object> approveCommitAuditPayload = jsonPayloads.mapOf(
-                "commit_sha", approveCommitSha,
-                "repositories", approveCommits.stream()
-                        .map(result -> jsonPayloads.mapOf(
-                                "alias", result.alias(),
-                                "status", result.status(),
-                                "commit_sha", result.commitSha()
-                        ))
-                        .toList()
-        );
-        var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
-                node, gateExecution, TextUtil.trimToNull(command.comment()));
-        actor.appendAudit(summary);
-        if (actor.actorType() == ActorType.SYSTEM) summary.put("actions", List.of("system_approved"));
-        return new GateApprovalTransitionCommand(
-                run.getId(),
-                gate.getId(),
-                gate.getNodeExecutionId(),
-                gate.getNodeId(),
-                command.expectedGateVersion(),
-                gate.getStatus(),
-                gate.getGateKind(),
-                run.getResourceVersion(),
-                gateExecution.getResourceVersion(),
-                gateExecution.getNodeKind(),
-                actor.actorId(),
-                TextUtil.trimToNull(command.comment()),
-                command.reviewedArtifactVersionIds(),
-                approveCommitAuditPayload,
-                jsonPayloads.toJson(summary),
-                transitionTarget
-        );
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -338,32 +285,10 @@ public class GateDecisionService {
         requireCurrentExecution(ctx);
         var gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
         var checkpoint = actor.receipt() == null ? null : readIntent(ctx.gate()).checkpoint();
-        var transition = prepareRework(ctx.run(), ctx.gate(), ctx.node(), gateExecution, command, actor,
+        var transition = decisionPreparation.prepareRework(ctx.run(), ctx.gate(), ctx.node(), gateExecution, command, actor,
                 reworkInstruction, sessionPolicyRequested, checkpoint, null);
         revisitOrchestrationService.commitGateRework(transition, actor);
         return new GateActionResult(getGateEntity(ctx.gate().getId()), getRunEntity(ctx.run().getId()));
-    }
-
-    GateReworkTransitionCommand prepareRework(RunEntity run, GateInstanceEntity gate, NodeModel node,
-            NodeExecutionEntity execution, ReworkGateCommand command, GateDecisionExecution actor, String instruction,
-            String sessionPolicyRequested, RevisitCheckpoint checkpoint,
-            RevisitWorkspaceService.RevisitProgress progress) {
-        String target = node.getHandlerTransition(TransitionName.ON_REWORK);
-        if (target == null) {
-            throw new ValidationException("on_rework transition is not configured for this gate node: " + node.getId());
-        }
-        var plan = gateDecisionPolicyService.resolveReworkPlan(run, gateDecisionPolicyService.parseFlowSnapshot(run),
-                target, command);
-        var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(node, execution,
-                plan.keepChanges(), plan.sessionPolicyEffective().apiValue(), instruction, TextUtil.trimToNull(command.comment()));
-        actor.appendAudit(summary);
-        if (actor.actorType() == ActorType.SYSTEM) summary.put("actions", List.of("system_requested_rework"));
-        var decision = new RevisitDecision(gate.getNodeId(), TransitionName.ON_REWORK, target, plan.keepChanges(),
-                plan.sessionPolicyEffective(), instruction, TextUtil.trimToNull(command.comment()));
-        return revisitOrchestrationService.prepareGateRework(run, gate.getNodeExecutionId(), gate.getId(), decision,
-                actor.actorId(), plan.effectiveMode(), sessionPolicyRequested, command.reviewedArtifactVersionIds(),
-                jsonPayloads.toJson(summary), command.expectedGateVersion(), gate.getStatus(), gate.getGateKind(),
-                run.getResourceVersion(), execution.getResourceVersion(), execution.getNodeKind(), checkpoint, progress);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -507,7 +432,7 @@ public class GateDecisionService {
             checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), target, plan.keepChanges());
         }
         var approvalIdentity = verdict == GateReviewVerdict.APPROVE
-                ? gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)) : null;
+                ? gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), decisionPreparation.approvalLogin(actor)) : null;
         var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson,
                 reworkCommandJson, instruction,
                 included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(), actor,
@@ -599,16 +524,6 @@ public class GateDecisionService {
         }
         return new GateDecisionExecution(ActorType.HUMAN, identityPort.resolveActorId(user),
                 null, null, user.getId(), user.getUsername());
-    }
-
-    private String approvalLogin(GateDecisionExecution actor) {
-        if (actor.actorType() == ActorType.HUMAN || actor.cycleId() != null) {
-            if (TextUtil.trimToNull(actor.initiatedByUsername()) == null) {
-                throw new ValidationException("Human approval username is required");
-            }
-            return actor.initiatedByUsername();
-        }
-        return null;
     }
 
     private void requireCurrentExecution(GateContext ctx) {

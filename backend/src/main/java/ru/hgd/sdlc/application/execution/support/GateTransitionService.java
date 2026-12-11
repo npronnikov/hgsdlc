@@ -1,12 +1,10 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 
 @Component
 public class GateTransitionService {
@@ -40,10 +38,6 @@ public class GateTransitionService {
     }
 
     public void validateTransition(RunEntity run, String targetNodeId, String transitionLabel) {
-        if (targetNodeId == null || targetNodeId.isBlank()) {
-            throw new ValidationException("Transition target is missing for " + transitionLabel);
-        }
-        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
-        gateDecisionPolicyService.requireNode(flowModel, targetNodeId);
+        gateDecisionPolicyService.validateTransition(run, targetNodeId, transitionLabel);
     }
 }
