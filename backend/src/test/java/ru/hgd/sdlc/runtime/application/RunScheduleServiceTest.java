@@ -163,6 +163,106 @@ class RunScheduleServiceTest {
     }
 
     @Test
+    void blockedScheduledLaunchIsJournaledAgainstTheSchedule() {
+        RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.SKIP);
+        rejectParallelLaunch();
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder = journalRecorder();
+
+        service.dispatchDueSchedule(schedule.getId(), Instant.parse("2026-05-29T10:15:30Z"));
+
+        ru.hgd.sdlc.application.useractivity.model.UserActivityRecord event = recorded(recorder);
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.UserActivityType.SCHEDULER_MUTATION, event.getType());
+        Assertions.assertEquals("run.launch_blocked", event.getAction());
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.ActivityResult.FAILURE, event.getResult());
+        Assertions.assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", event.getErrorCode());
+        Assertions.assertEquals("run_schedule", event.getEntityType());
+        Assertions.assertEquals(schedule.getId().toString(), event.getEntityId());
+        Assertions.assertEquals(schedule.getProjectId(), event.getProjectId());
+        Assertions.assertTrue(event.isScheduled());
+        Assertions.assertEquals("system", event.getOnBehalfOf());
+    }
+
+    @Test
+    void failedScheduledLaunchIsJournaledWithTheScheduleErrorCode() {
+        RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.SKIP);
+        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
+                .thenThrow(new ru.hgd.sdlc.domain.shared.ConflictException("unrelated conflict"));
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder = journalRecorder();
+
+        service.dispatchDueSchedule(schedule.getId(), Instant.parse("2026-05-29T10:15:30Z"));
+
+        ru.hgd.sdlc.application.useractivity.model.UserActivityRecord event = recorded(recorder);
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.UserActivityType.SCHEDULER_MUTATION, event.getType());
+        Assertions.assertEquals("run.launch_failed", event.getAction());
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.ActivityResult.FAILURE, event.getResult());
+        Assertions.assertEquals("SCHEDULE_RUN_CREATE_FAILED", event.getErrorCode());
+        Assertions.assertEquals("unrelated conflict", event.getErrorMessage());
+        Assertions.assertEquals("run_schedule", event.getEntityType());
+        Assertions.assertEquals(schedule.getId().toString(), event.getEntityId());
+    }
+
+    @Test
+    void manualTriggerThatCreatedNoRunIsJournaledAsFailedTrigger() {
+        RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.SKIP);
+        Mockito.when(bindingService.validateStored(Mockito.eq(schedule.getProjectId()), Mockito.eq("flow@test"), Mockito.anyMap()))
+                .thenThrow(new ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.BindingException(
+                        "EXTERNAL_ADAPTER_CHOICE_INVALID", "Adapter unavailable"));
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder = journalRecorder();
+
+        service.triggerNow(schedule.getId());
+
+        ru.hgd.sdlc.application.useractivity.model.UserActivityRecord event = recorded(recorder);
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.UserActivityType.USER_MUTATION, event.getType());
+        Assertions.assertEquals("run_schedules.trigger", event.getAction());
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.ActivityResult.FAILURE, event.getResult());
+        Assertions.assertEquals("EXTERNAL_ADAPTER_CHOICE_INVALID", event.getErrorCode());
+        Assertions.assertEquals("run_schedule", event.getEntityType());
+        Assertions.assertEquals(schedule.getId().toString(), event.getEntityId());
+        Assertions.assertFalse(event.isScheduled());
+        Assertions.assertNull(event.getOnBehalfOf());
+    }
+
+    @Test
+    void triggerOfPausedScheduleIsJournaledBeforeItIsRejected() {
+        RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.SKIP);
+        schedule.setStatus(RunScheduleStatus.PAUSED);
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder = journalRecorder();
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class, () -> service.triggerNow(schedule.getId()));
+
+        ru.hgd.sdlc.application.useractivity.model.UserActivityRecord event = recordedIndependently(recorder);
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.UserActivityType.USER_MUTATION, event.getType());
+        Assertions.assertEquals("run_schedules.trigger", event.getAction());
+        Assertions.assertEquals(ru.hgd.sdlc.domain.useractivity.ActivityResult.FAILURE, event.getResult());
+        Assertions.assertEquals("ValidationException", event.getErrorCode());
+        Assertions.assertEquals("Schedule is paused", event.getErrorMessage());
+        Assertions.assertEquals(schedule.getId().toString(), event.getEntityId());
+    }
+
+    private ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder journalRecorder() {
+        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder =
+                Mockito.mock(ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "activityRecorder", recorder);
+        return recorder;
+    }
+
+    private ru.hgd.sdlc.application.useractivity.model.UserActivityRecord recordedIndependently(
+            ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder) {
+        ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> event =
+                ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+        Mockito.verify(recorder).recordIndependent(event.capture());
+        return event.getValue();
+    }
+
+    private ru.hgd.sdlc.application.useractivity.model.UserActivityRecord recorded(
+            ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder) {
+        ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> event =
+                ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+        Mockito.verify(recorder).record(event.capture());
+        return event.getValue();
+    }
+
+    @Test
     void publishFailedRunOfScheduleIsNotAnOverlap() {
         RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.SKIP);
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.CREATED).build();

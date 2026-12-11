@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -37,6 +38,8 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.domain.useractivity.ActivityResult;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -266,7 +269,10 @@ public class RunScheduleService {
         if (startupAdmission != null) startupAdmission.requireReady();
         RunScheduleEntity snapshot = getSchedule(scheduleId);
         if (snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
-            if (trigger) { throw new ValidationException("Schedule is paused"); }
+            if (trigger) {
+                recordRejectedTrigger(snapshot);
+                throw new ValidationException("Schedule is paused");
+            }
             return snapshot;
         }
         boolean due = snapshot.getNextFireAt() == null || !snapshot.getNextFireAt().isAfter(now);
@@ -304,6 +310,9 @@ public class RunScheduleService {
                 LaunchResult result = blocked ? LaunchResult.BLOCKED
                         : launchAndMark(schedule, creation, failure,
                                 schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY, false);
+                if (result == LaunchResult.BLOCKED && blocked) {
+                    recordLaunchNotCreated(schedule, false, "run.launch_blocked", "SCHEDULE_RUN_PARALLELISM_BLOCKED", null);
+                }
                 boolean pending = schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
                         && result == LaunchResult.BLOCKED;
                 boolean changed = pending != schedule.isQueueOnePending() || window != null
@@ -326,7 +335,7 @@ public class RunScheduleService {
                 }
                 if (current == null || current.getResourceVersion() != snapshot.getResourceVersion()
                         || current.getStatus() != RunScheduleStatus.ACTIVE) { return current; }
-                markCreationFailed(current, ex);
+                markCreationFailed(current, ex, trigger);
                 if (!trigger) {
                     current.setQueueOnePending(false);
                     if (window != null) { consumeWindow(current, window, now); }
@@ -363,10 +372,12 @@ public class RunScheduleService {
                 schedule.setLastLaunchErrorCode("SCHEDULE_RUN_PARALLELISM_BLOCKED");
                 schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
             }
+            recordLaunchNotCreated(schedule, manual, "run.launch_blocked", "SCHEDULE_RUN_PARALLELISM_BLOCKED",
+                    launchErrorMessage(ex));
             return LaunchResult.BLOCKED;
         } catch (RuntimeException ex) {
             if (failure == null) { throw ex; } // Roll back all persistence before writing diagnostics.
-            markCreationFailed(schedule, ex);
+            markCreationFailed(schedule, ex, manual);
             return LaunchResult.FAILED;
         }
     }
@@ -422,11 +433,63 @@ public class RunScheduleService {
         }
     }
 
-    private void markCreationFailed(RunScheduleEntity schedule, RuntimeException failure) {
+    /**
+     * Срабатывание, не создавшее запуск: относиться событие может только к расписанию — запуска нет.
+     * Причина та же, что попадает в диагностику расписания.
+     */
+    private void recordLaunchNotCreated(RunScheduleEntity schedule, boolean manual, String action, String errorCode,
+            String errorMessage) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.record(launchNotCreated(schedule, manual, action, errorCode, errorMessage));
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    /**
+     * Отклонённый ручной запуск: запрос заканчивается исключением, и событие после коммита
+     * в его области видимости не дождётся коммита — пишется независимо от запроса.
+     */
+    private void recordRejectedTrigger(RunScheduleEntity schedule) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.recordIndependent(
+                    launchNotCreated(schedule, true, null, "ValidationException", "Schedule is paused"));
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_manual_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    private static UserActivityRecord launchNotCreated(RunScheduleEntity schedule, boolean manual, String action,
+            String errorCode, String errorMessage) {
+        return UserActivityRecord.builder()
+                .type(manual ? UserActivityType.USER_MUTATION : UserActivityType.SCHEDULER_MUTATION)
+                .action(manual ? "run_schedules.trigger" : action)
+                .userId(manual ? null : schedule.getCreatedBy())
+                .onBehalfOf(manual ? null : "system")
+                .scheduled(!manual)
+                .entityType("run_schedule")
+                .entityId(schedule.getId().toString())
+                .entityTitle(schedule.getFlowCanonicalName())
+                .projectId(schedule.getProjectId())
+                .result(ActivityResult.FAILURE)
+                .errorCode(errorCode)
+                .errorMessage(errorMessage)
+                .details(Map.of(
+                        "schedule_id", schedule.getId().toString(),
+                        "flow", schedule.getFlowCanonicalName(),
+                        "target_branch", schedule.getTargetBranch()))
+                .build();
+    }
+
+    private void markCreationFailed(RunScheduleEntity schedule, RuntimeException failure, boolean manual) {
         log.error("schedule_run_create_failed schedule_id={}", schedule.getId(), failure);
         schedule.setLastLaunchErrorCode(failure instanceof ExternalGateScheduleBindingService.BindingException binding
                 ? binding.getErrorCode() : "SCHEDULE_RUN_CREATE_FAILED");
         schedule.setLastLaunchErrorMessage(launchErrorMessage(failure));
+        recordLaunchNotCreated(schedule, manual, "run.launch_failed", schedule.getLastLaunchErrorCode(),
+                schedule.getLastLaunchErrorMessage());
     }
 
     private List<Object> configuration(RunScheduleEntity s) {
