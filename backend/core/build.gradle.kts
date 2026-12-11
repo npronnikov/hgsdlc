@@ -7,9 +7,8 @@ dependencies {
     implementation("com.fasterxml.jackson.core:jackson-databind")
 
     api("jakarta.persistence:jakarta.persistence-api")
-    implementation("org.hibernate.orm:hibernate-core")
     api("org.springframework:spring-context")
-    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.liquibase:liquibase-core")
 
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
@@ -19,6 +18,7 @@ dependencies {
     implementation("org.springframework:spring-tx")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testRuntimeOnly("com.h2database:h2")
 
     compileOnly("org.projectlombok:lombok:1.18.42")
     annotationProcessor("org.projectlombok:lombok:1.18.42")

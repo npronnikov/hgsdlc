@@ -8,16 +8,6 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
-import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillRepositoryImpl;
@@ -60,11 +50,6 @@ import ru.hgd.sdlc.adapters.persistence.webhook.*;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
-import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
-import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
-import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
-import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
@@ -125,28 +110,6 @@ public class PersistenceAdaptersConfig {
                 publicationApprovalRepository,
                 publicationJobRepository
         );
-    }
-
-    @Bean
-    public AuthSessionRepository authSessionRepository(AuthSessionJpaRepository authSessionRepository) {
-        return new AuthSessionRepositoryImpl(authSessionRepository);
-    }
-
-    @Bean
-    public UserRepository userRepository(UserJpaRepository userRepository) {
-        return new UserRepositoryImpl(userRepository);
-    }
-
-    @Bean
-    public IdentityLinkRepository identityLinkRepository(IdentityLinkJpaRepository identityLinkJpaRepository) {
-        return new IdentityLinkRepositoryImpl(identityLinkJpaRepository);
-    }
-
-    @Bean
-    public AuthBootstrapStateRepository authBootstrapStateRepository(
-            AuthBootstrapStateJpaRepository repository
-    ) {
-        return new AuthBootstrapStateRepositoryImpl(repository);
     }
 
     @Bean
@@ -308,11 +271,6 @@ public class PersistenceAdaptersConfig {
     @Bean
     public WorkflowRepository workflowRepository(WorkflowJpaRepository workflowRepository) {
         return new WorkflowRepositoryImpl(workflowRepository);
-    }
-
-    @Bean
-    public ApiKeyRepository apiKeyRepository(ApiKeyJpaRepository apiKeyJpaRepository) {
-        return new ApiKeyRepositoryImpl(apiKeyJpaRepository);
     }
 
     @Bean
