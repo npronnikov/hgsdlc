@@ -81,6 +81,7 @@ class RuntimeArchitectureTest {
                         || "RunMcpPreflightUseCase".equals(simpleName)
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreator")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase"))) {
                     return true;
                 }
