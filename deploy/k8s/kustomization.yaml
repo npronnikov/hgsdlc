@@ -17,6 +17,7 @@ configMapGenerator:
       - cluster-id=docker-desktop
       - cluster-domain=cluster.local
       - execution-profile-key=default
+      - 'execution-model-profiles={"schema_version":1,"profiles":{"default":{"profile_revision":"1","credential_scopes":[{"coding_agent":"qwen","credential_scope":"default","credential_scope_revision":"1"}]}}}'
 images:
   - name: hgsdlc-worker-v2/api-runtime
     newTag: dev

@@ -43,6 +43,12 @@ public class ExecutionModelProfiles {
         }
     }
 
+    void validateBootstrapManifest(JsonNode manifest) {
+        if (decode(manifest, 0).isEmpty()) {
+            throw RunModelException.catalogUnavailable();
+        }
+    }
+
     private List<Selection> decode(JsonNode root, long settingsRevision) {
         if (root == null || !root.path("schema_version").isIntegralNumber()
                 || !root.path("schema_version").canConvertToInt() || root.path("schema_version").intValue() != 1) {
