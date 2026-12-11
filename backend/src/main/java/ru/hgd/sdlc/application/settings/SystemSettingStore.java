@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import lombok.RequiredArgsConstructor;
+import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -18,7 +19,7 @@ import java.util.stream.Collectors;
 
 @Component
 @RequiredArgsConstructor
-public class SystemSettingStore {
+public class SystemSettingStore implements ServerMetricSettings {
     public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
     public static final String EXECUTION_PROFILES_KEY = "_internal.execution_profiles";
 
@@ -191,6 +192,7 @@ public class SystemSettingStore {
         );
     }
 
+    @Override
     public int getServerMetricIntervalSeconds() {
         return normalizer.resolveServerMetricIntervalSeconds(
                 repository.findById(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY)
@@ -199,6 +201,7 @@ public class SystemSettingStore {
         );
     }
 
+    @Override
     public int getServerMetricRetentionDays() {
         return normalizer.resolveServerMetricRetentionDays(
                 repository.findById(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)

@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -81,6 +82,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void publicLaunchAndStopUseTheEmbeddedOwnerAndManagedProcess() throws Exception {
         assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
+        assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class))

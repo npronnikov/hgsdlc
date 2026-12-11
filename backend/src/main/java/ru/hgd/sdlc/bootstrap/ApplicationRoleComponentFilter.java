@@ -29,7 +29,6 @@ import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackRes
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
-import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 
 import java.util.Set;
@@ -62,8 +61,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             RunWorkspaceCleanupJob.class.getName(),
             RuntimeExecutorSizing.class.getName(),
             RuntimeRecoveryInitializer.class.getName(),
-            RuntimeSchedulingConfig.class.getName(),
-            ServerMetricSamplerJob.class.getName());
+            RuntimeSchedulingConfig.class.getName());
 
     // These jobs read or mutate Runs globally. Owned dispatch replaces ACP promotion, and the
     // other jobs need their own owner/leader scopes before they can run in a managed worker.

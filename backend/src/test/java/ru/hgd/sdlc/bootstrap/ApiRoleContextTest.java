@@ -20,7 +20,9 @@ import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -73,6 +75,8 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
         assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).isEmpty();
+        assertThat(context.getBeansOfType(SystemMetricsPort.class)).isEmpty();
+        assertThat(context.getBeansOfType(ServerMetricQueryService.class)).hasSize(1);
         assertThat(context.getBeansOfType(RuntimeExecutorSizing.class)).isEmpty();
         assertThat(context.getBeansOfType(ScheduledTaskHolder.class)).allSatisfy((name, holder) -> {
             if ("workerOwnerRouteRefresh".equals(name)) {

@@ -7,16 +7,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.time.Duration;
 import java.util.concurrent.ScheduledFuture;
 
-@Component
 @RequiredArgsConstructor
 public class ServerMetricSamplerJob {
     private static final Logger log = LoggerFactory.getLogger(ServerMetricSamplerJob.class);
@@ -24,7 +22,7 @@ public class ServerMetricSamplerJob {
     static final int FALLBACK_RETENTION_DAYS = 7;
 
     private final ServerMetricSamplerService samplerService;
-    private final SystemSettingStore settingStore;
+    private final ServerMetricSettings settings;
     private final TaskScheduler taskScheduler;
     private ScheduledFuture<?> scheduled;
     private int activeIntervalSeconds = -1;
@@ -69,7 +67,7 @@ public class ServerMetricSamplerJob {
 
     private int readIntervalSeconds() {
         try {
-            return settingStore.getServerMetricIntervalSeconds();
+            return settings.getServerMetricIntervalSeconds();
         } catch (RuntimeException ex) {
             log.warn("server_metric_interval_invalid_fallback seconds={}", FALLBACK_INTERVAL_SECONDS, ex);
             return FALLBACK_INTERVAL_SECONDS;
@@ -78,7 +76,7 @@ public class ServerMetricSamplerJob {
 
     private int readRetentionDays() {
         try {
-            return settingStore.getServerMetricRetentionDays();
+            return settings.getServerMetricRetentionDays();
         } catch (RuntimeException ex) {
             log.warn("server_metric_retention_invalid_keep_last days={}", retentionDays, ex);
             return retentionDays;

@@ -51,7 +51,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
-import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
@@ -3254,7 +3254,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.execute("DELETE FROM server_metric_samples");
         Instant windowEnd = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
         Instant windowStart = windowEnd.minus(Duration.ofMinutes(90));
-        int total = ServerMetricSamplerService.MAX_SAMPLES + 3;
+        int total = ServerMetricQueryService.MAX_SAMPLES + 3;
         jdbcTemplate.batchUpdate(
                 "INSERT INTO server_metric_samples (id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes) VALUES (?, ?, ?, ?, ?)",
                 new BatchPreparedStatementSetter() {
@@ -3278,9 +3278,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .param("to", windowEnd.toString())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.samples.length()").value(ServerMetricSamplerService.MAX_SAMPLES))
+                .andExpect(jsonPath("$.data.samples.length()").value(ServerMetricQueryService.MAX_SAMPLES))
                 .andExpect(jsonPath("$.data.samples[0].captured_at").value(windowStart.plusSeconds(3).toString()))
-                .andExpect(jsonPath("$.data.samples[" + (ServerMetricSamplerService.MAX_SAMPLES - 1) + "].captured_at")
+                .andExpect(jsonPath("$.data.samples[" + (ServerMetricQueryService.MAX_SAMPLES - 1) + "].captured_at")
                         .value(windowStart.plusSeconds(total - 1).toString()));
     }
 

@@ -26,7 +26,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
 import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -59,7 +59,7 @@ public class RuntimeController {
     private final RuntimeRestMapper mapper;
     private final AuthorizationService authorizationService;
     private final ObjectMapper objectMapper;
-    private final ServerMetricSamplerService serverMetricSamplerService;
+    private final ServerMetricQueryService serverMetricQueryService;
     private final ExecutionGateReviewUseCase gateReviews;
     private final ExecutionDebugContinuationUseCase debugContinuations;
     private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
@@ -385,10 +385,10 @@ public class RuntimeController {
         authorizationService.requireSettingsView(user);
         Map<String, WorkerLoad> loads = workerLive != null && authorizationService.isPlatformOperator(user)
                 ? workerLive.loads() : Map.of();
-        boolean workerScoped = serverMetricSamplerService.workerScoped();
+        boolean workerScoped = serverMetricQueryService.workerScoped();
         return new ServerStateWorkersResponse(workerScoped,
                 workerScoped ? executionQueryUseCase.findExecutionSettingsRevision().orElse(null) : null,
-                serverMetricSamplerService.findWorkers().stream()
+                serverMetricQueryService.findWorkers().stream()
                         .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId())))
                         .toList());
     }
@@ -401,7 +401,7 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireSettingsView(user);
-        var history = serverMetricSamplerService.findSamples(workerId, from, to);
+        var history = serverMetricQueryService.findSamples(workerId, from, to);
         return new ServerStateMetricsResponse(
                 history.samples().stream().map(RuntimeController::toMetricSample).toList(),
                 history.workerId(),
