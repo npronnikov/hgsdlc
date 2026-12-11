@@ -16,6 +16,10 @@ import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.AuditEventJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.AuditEventRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationJpaRepository;
@@ -42,6 +46,8 @@ import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -89,6 +95,20 @@ public class CorePersistenceConfiguration {
     @Bean
     public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
         return new TeamRepositoryImpl(teamRepository);
+    }
+
+    @Bean
+    public ExecutionNodeExecutionRepository executionNodeExecutionRepository(
+            NodeExecutionJpaRepository nodeExecutionRepository
+    ) {
+        return new NodeExecutionRepositoryImpl(nodeExecutionRepository);
+    }
+
+    @Bean
+    public ExecutionArtifactVersionRepository executionArtifactVersionRepository(
+            ArtifactVersionJpaRepository artifactVersionRepository
+    ) {
+        return new ArtifactVersionRepositoryImpl(artifactVersionRepository);
     }
 
     @Bean

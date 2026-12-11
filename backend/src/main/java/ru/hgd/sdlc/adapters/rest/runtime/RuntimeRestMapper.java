@@ -258,16 +258,6 @@ public class RuntimeRestMapper {
         return RuntimeController.ArtifactResponse.from(artifact);
     }
 
-    public RuntimeController.ArtifactContentResponse toArtifactContentResponse(ArtifactContentResult result) {
-        return new RuntimeController.ArtifactContentResponse(
-                result.artifact().getId(),
-                result.artifact().getRunId(),
-                result.artifact().getArtifactKey(),
-                result.artifact().getPath(),
-                result.content()
-        );
-    }
-
     public SubmitInputCommand toSubmitInputCommand(RuntimeController.GateSubmitInputRequest request) {
         return new SubmitInputCommand(
                 request.expectedGateVersion(),

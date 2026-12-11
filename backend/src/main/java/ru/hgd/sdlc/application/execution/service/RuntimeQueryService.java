@@ -26,7 +26,6 @@ import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -63,8 +62,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final ExecutionAuditEventRepository auditEventRepository;
     private final RunRepositoryRepository runRepositoryRepository;
     private final GitReviewService gitReviewService;
-    private final NodeLogService nodeLogService;
-    private final WorkspacePort workspacePort;
+    private final RunOwnerDataQueryService ownerData;
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
     private final RuntimeRetryProperties runtimeRetryProperties;
@@ -383,27 +381,12 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId) {
-        requireLocalWorkspaceRead();
-        getRunEntity(runId);
-        ArtifactVersionEntity artifact = artifactVersionRepository.findById(artifactVersionId)
-                .orElseThrow(() -> new NotFoundException("Artifact version not found: " + artifactVersionId));
-        if (!artifact.getRunId().equals(runId)) {
-            throw new NotFoundException("Artifact version not found in run: " + artifactVersionId);
-        }
-        String content = readFileContent(Path.of(artifact.getPath()));
-        if (content == null) {
-            throw new NotFoundException("Artifact content not available: " + artifactVersionId);
-        }
-        return new ArtifactContentResult(artifact, content);
+        return ownerData.findArtifactContent(runId, artifactVersionId);
     }
 
     @Override
     public ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId, User user, String authorization) {
-        authorizationService.requireRunView(runId, user);
-        if (ownerWorkspaceReader == null) {
-            return findArtifactContent(runId, artifactVersionId);
-        }
-        return ownerWorkspaceReader.readArtifact(runId, artifactVersionId, authorization);
+        return ownerData.findArtifactContent(runId, artifactVersionId, user, authorization);
     }
 
     @Transactional(readOnly = true)
@@ -453,24 +436,18 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset) {
-        requireLocalWorkspaceRead();
-        return nodeLogService.readNodeLog(runId, nodeExecutionId, offset);
+        return ownerData.findNodeLog(runId, nodeExecutionId, offset, NodeLogSource.STDOUT);
     }
 
     @Override
     public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
-        requireLocalWorkspaceRead();
-        return nodeLogService.readNodeLog(runId, nodeExecutionId, offset, source);
+        return ownerData.findNodeLog(runId, nodeExecutionId, offset, source);
     }
 
     @Override
     public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user,
             String authorization) {
-        authorizationService.requireRunView(runId, user);
-        if (ownerWorkspaceReader == null) {
-            return findNodeLog(runId, nodeExecutionId, offset, source);
-        }
-        return ownerWorkspaceReader.readNodeLog(runId, nodeExecutionId, offset, source, authorization);
+        return ownerData.findNodeLog(runId, nodeExecutionId, offset, source, user, authorization);
     }
 
     @Override
@@ -547,21 +524,6 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         try {
             return ActorType.valueOf(raw.toUpperCase());
         } catch (IllegalArgumentException ex) {
-            return null;
-        }
-    }
-
-    private String readFileContent(Path path) {
-        if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-            return null;
-        }
-        try {
-            long size = workspacePort.size(path);
-            if (size > 512_000) {
-                return null;
-            }
-            return workspacePort.readString(path, java.nio.charset.StandardCharsets.UTF_8);
-        } catch (Exception ex) {
             return null;
         }
     }

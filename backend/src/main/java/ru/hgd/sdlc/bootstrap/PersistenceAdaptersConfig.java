@@ -134,13 +134,6 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ExecutionNodeExecutionRepository executionNodeExecutionRepository(
-            NodeExecutionJpaRepository nodeExecutionRepository
-    ) {
-        return new NodeExecutionRepositoryImpl(nodeExecutionRepository);
-    }
-
-    @Bean
     public RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository(
             RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository
     ) {
@@ -175,13 +168,6 @@ public class PersistenceAdaptersConfig {
             AssistantProposalJpaRepository assistantProposalJpaRepository
     ) {
         return new AssistantProposalRepositoryImpl(assistantProposalJpaRepository);
-    }
-
-    @Bean
-    public ExecutionArtifactVersionRepository executionArtifactVersionRepository(
-            ArtifactVersionJpaRepository artifactVersionRepository
-    ) {
-        return new ArtifactVersionRepositoryImpl(artifactVersionRepository);
     }
 
     @Bean

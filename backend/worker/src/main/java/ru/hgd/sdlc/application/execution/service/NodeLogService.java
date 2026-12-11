@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.log.GigacodeAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.QwenAgentLogParser;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.LocalNodeLogReader;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -31,7 +32,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
-public class NodeLogService {
+public class NodeLogService implements LocalNodeLogReader {
     private static final Logger log = LoggerFactory.getLogger(NodeLogService.class);
     private static final int NODE_LOG_CHUNK_SIZE = 256 * 1024;
 
@@ -73,6 +74,7 @@ public class NodeLogService {
         return readNodeLog(runId, nodeExecutionId, offset, NodeLogSource.STDOUT);
     }
 
+    @Override
     public NodeLogResult readNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
         RunEntity run = getRunEntity(runId);
         NodeExecutionEntity execution = nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)

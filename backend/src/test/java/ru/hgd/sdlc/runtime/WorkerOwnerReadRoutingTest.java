@@ -24,6 +24,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
@@ -53,6 +54,7 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
@@ -347,7 +349,10 @@ class WorkerOwnerReadRoutingTest {
                     authorization, Optional.of(localFiles), Optional.of(client), "api"));
             var workspaceWriteController = new RunWorkspaceWriteController(new RunFileEditService(
                     authorization, gates, assignees, Optional.of(localEdits), Optional.of(client), "api"));
+            var ownerDataController = new RunOwnerDataController(new RunOwnerDataQueryService(
+                    authorization, Optional.empty(), Optional.empty(), Optional.of(client), "api"));
             var mvc = MockMvcBuilders.standaloneSetup(controller, workspaceReadController, workspaceWriteController,
+                            ownerDataController,
                             new GateReviewController(reviews, new GateReviewRestMapper(mapper)))
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();

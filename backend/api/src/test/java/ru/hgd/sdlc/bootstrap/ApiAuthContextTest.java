@@ -12,6 +12,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -19,6 +20,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -43,6 +45,17 @@ class ApiAuthContextTest {
 
     @Autowired
     private PasswordEncoder encoder;
+
+    @Autowired
+    private RequestMappingHandlerMapping mappings;
+
+    @Test
+    void apiExposesRunOwnerLogAndArtifactRoutes() {
+        assertThat(mappings.getHandlerMethods().keySet())
+                .flatExtracting(mapping -> mapping.getPatternValues())
+                .contains("/api/runs/{runId}/nodes/{nodeExecutionId}/log",
+                        "/api/runs/{runId}/artifacts/{artifactVersionId}/content");
+    }
 
     @Test
     void apiExposesThePublicAuthenticationConfig() throws Exception {
@@ -83,7 +96,7 @@ class ApiAuthContextTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class})
+    @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class})
     static class TestApplication {
     }
 }

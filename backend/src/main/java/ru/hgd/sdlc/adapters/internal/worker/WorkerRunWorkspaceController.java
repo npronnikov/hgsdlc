@@ -16,7 +16,6 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
@@ -52,7 +51,7 @@ public class WorkerRunWorkspaceController {
         this.crashRecovery = crashRecovery;
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:artifact|node-log|gate-changes|gate-diff|pr-states}")
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:gate-changes|gate-diff|pr-states}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
         if (access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
@@ -63,9 +62,6 @@ public class WorkerRunWorkspaceController {
             case "gate-diff" -> queries.findGateDiff(access.requireOwnedGate(runId, request.requireItemId()), request.path(),
                     request.reviewHeadSha(), actor, null);
             case "pr-states" -> queries.findRunPrStates(runId, actor, null);
-            case "artifact" -> queries.findArtifactContent(runId, request.requireItemId(), actor, null);
-            case "node-log" -> queries.findNodeLog(runId, request.requireItemId(), request.offset() == null ? 0 : request.offset(),
-                    request.source() == null ? NodeLogSource.STDOUT : request.source(), actor, null);
             default -> throw new ValidationException("Unknown workspace operation");
         });
     }

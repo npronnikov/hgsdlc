@@ -629,17 +629,6 @@ public class RuntimeController {
         return executionQueryUseCase.findArtifacts(runId).stream().map(mapper::toArtifactResponse).toList();
     }
 
-    @GetMapping("/runs/{runId}/artifacts/{artifactVersionId}/content")
-    public ArtifactContentResponse getArtifactContent(
-            @PathVariable UUID runId,
-            @PathVariable UUID artifactVersionId,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        ArtifactContentResult result = executionQueryUseCase.findArtifactContent(runId, artifactVersionId, user, authorization);
-        return mapper.toArtifactContentResponse(result);
-    }
-
     @GetMapping("/runs/{runId}/gates")
     public List<GateSummaryResponse> listGates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
@@ -890,20 +879,6 @@ public class RuntimeController {
                 runId, nodeExecutionId, eventType, actorType, cursor, limit
         );
         return mapper.toAuditQueryResponse(result);
-    }
-
-    @GetMapping("/runs/{runId}/nodes/{nodeExecutionId}/log")
-    public NodeLogResponse getNodeLog(
-            @PathVariable UUID runId,
-            @PathVariable UUID nodeExecutionId,
-            @AuthenticationPrincipal User user,
-            @RequestParam(defaultValue = "0") long offset,
-            @RequestParam(name = "source", defaultValue = "stdout") String source,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization
-    ) {
-        NodeLogSource logSource = "stderr".equalsIgnoreCase(source) ? NodeLogSource.STDERR : NodeLogSource.STDOUT;
-        NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset, logSource, user, authorization);
-        return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
 
     public record RunCreateRequest(
@@ -1718,20 +1693,6 @@ public class RuntimeController {
             @JsonProperty("allow_unchanged_takeover") Boolean allowUnchangedTakeover,
             @JsonProperty("completion_mode") String completionMode,
             @JsonProperty("without_approval") Boolean withoutApproval
-    ) {}
-
-    public record ArtifactContentResponse(
-            @JsonProperty("artifact_version_id") UUID artifactVersionId,
-            @JsonProperty("run_id") UUID runId,
-            @JsonProperty("artifact_key") String artifactKey,
-            @JsonProperty("path") String path,
-            @JsonProperty("content") String content
-    ) {}
-
-    public record NodeLogResponse(
-            @JsonProperty("content") String content,
-            @JsonProperty("offset") long offset,
-            @JsonProperty("running") boolean running
     ) {}
 
     public record GateActionResponse(
