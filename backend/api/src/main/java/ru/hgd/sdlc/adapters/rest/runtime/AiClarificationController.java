@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
-import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,9 +19,12 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/gates/{gateId}")
-@RequiredArgsConstructor
 public class AiClarificationController {
     private final ExecutionClarificationUseCase clarifications;
+
+    public AiClarificationController(ExecutionClarificationUseCase clarifications) {
+        this.clarifications = clarifications;
+    }
 
     @GetMapping("/clarification")
     public ClarificationResponse read(@PathVariable UUID gateId, @AuthenticationPrincipal User user) {

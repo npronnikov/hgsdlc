@@ -220,6 +220,58 @@ class ApiGateCommandHttpTest {
     }
 
     @Test
+    void clarificationAnswerChecksAssigneeAndReplaysOneDurableQueuedDecision() throws Exception {
+        try (var context = startApi("gate_clarification_http")) {
+            UUID runId = UUID.randomUUID();
+            UUID gateId = UUID.randomUUID();
+            createGate(context, runId, gateId, "build", NodeKind.AI, GateKind.AI_CLARIFICATION,
+                    GateStatus.AWAITING_INPUT, "DEV", """
+                            {"nodes":[{"id":"build","node_kind":"ai","clarification":{"enabled":true,"assignee":"DEV"}}]}
+                            """, null, """
+                            {"original_form":{"kind":"human-form","version":"1","title":"Choose scope",
+                             "fields":[{"id":"scope","type":"text","label":"Scope","required":true,"value":null}]},
+                             "summary":{"status":"needs_input","step_id":"build","attempt":1}}
+                            """);
+            var gates = context.getBean(ExecutionGateInstanceRepository.class);
+            var gate = gates.findById(gateId).orElseThrow();
+            gate.setClarificationTurn(1);
+            long version = gates.save(gate).getResourceVersion();
+            var attempts = context.getBean(ExecutionNodeExecutionRepository.class);
+            var attempt = attempts.findById(gate.getNodeExecutionId()).orElseThrow();
+            attempt.setAgentSessionId("clarification-owner-session");
+            attempts.save(attempt);
+
+            var mapper = context.getBean(ObjectMapper.class);
+            var http = new TestRestTemplate();
+            String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+            String path = base + "/api/gates/" + gateId;
+            String key = UUID.randomUUID().toString();
+            var admin = login(http, mapper, base, "gate_test_admin", key);
+            var reviewer = login(http, mapper, base, "gate_test_qa", key);
+            var initial = get(http, mapper, path + "/clarification", admin);
+            assertThat(initial.path("can_answer").asBoolean()).isTrue();
+            assertThat(initial.path("gate_version").asLong()).isEqualTo(version);
+            assertThat(initial.at("/original_form/fields/0/value").isNull()).isTrue();
+            assertThat(get(http, mapper, path + "/clarification", reviewer).path("can_answer").asBoolean()).isFalse();
+            String answer = """
+                    {"expected_gate_version":%d,"request_id":"%s","answers":{"scope":"API only"}}
+                    """.formatted(version, key);
+            post(http, mapper, path + "/answer-clarification", reviewer, key, answer, HttpStatus.FORBIDDEN);
+            var accepted = post(http, mapper, path + "/answer-clarification", admin, key, answer, HttpStatus.OK);
+            assertThat(accepted.path("run_status").asText()).isEqualTo("queued");
+            assertThat(post(http, mapper, path + "/answer-clarification", admin, key, answer, HttpStatus.OK)).isEqualTo(accepted);
+            post(http, mapper, path + "/answer-clarification", admin, key,
+                    answer.replace("API only", "Changed answer"), HttpStatus.CONFLICT);
+            var filled = get(http, mapper, path + "/clarification", admin);
+            assertThat(filled.at("/filled_form/fields/0/value").asText()).isEqualTo("API only");
+            assertThat(filled.path("continuation_queued").asBoolean()).isTrue();
+            var queued = context.getBean(ExecutionRunRepository.class).findById(runId).orElseThrow();
+            assertThat(queued.getQueuedGateId()).isEqualTo(gateId);
+            assertThat(queued.getQueuedReason()).isEqualTo("ai_clarification");
+        }
+    }
+
+    @Test
     void submitInputChecksAccessAndReplaysOnePersistedCommand() throws Exception {
         try (var context = startApi("gate_http")) {
             UUID runId = UUID.randomUUID();

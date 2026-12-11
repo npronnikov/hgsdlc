@@ -7,13 +7,16 @@ import ru.hgd.sdlc.adapters.persistence.execution.GateReviewCommentRepositoryImp
 import ru.hgd.sdlc.adapters.persistence.execution.GateReviewCycleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateReviewSlotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
+import ru.hgd.sdlc.adapters.rest.runtime.AiClarificationController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateCommandController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateCommandStateWriter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.AiClarificationAccessPolicy;
+import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.GateCommandStatusReader;
 import ru.hgd.sdlc.application.execution.service.GateReadQueries;
 import ru.hgd.sdlc.application.execution.service.GateReworkInstructionService;
@@ -38,12 +41,18 @@ import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
 import ru.hgd.sdlc.application.execution.support.ReviewDisplayNames;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 
 @Configuration(proxyBeanMethods = false)
 @Import({GateCommandController.class, OwnedGateAdmission.class, GateCommandStateWriter.class, GateCommandStatusReader.class,
         GateReadQueries.class, AiClarificationAccessPolicy.class,
+        AiClarificationController.class, AiClarificationGateService.class, AuditTxService.class,
+        WebhookPersistenceConfiguration.class, AfterCommitHookDispatcher.class, HookDispatchService.class,
+        HookManagementService.class,
         GateDecisionPolicyService.class, GateReviewPolicyService.class, GateReviewOutcomeTxService.class,
         GateReviewController.class, GateReviewRestMapper.class, GateReviewQueryService.class, GateReviewService.class,
         GateReviewCommentService.class, GateReviewCommentContextSnapshot.class, GateReviewRequestReceiptService.class,
