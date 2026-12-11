@@ -76,7 +76,8 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         AuthRestMapper.class, RoleCatalogService.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
-                        WorkerRunWorkspaceConfiguration.class, WorkerRunWorkspaceReadController.class,
+                        WorkerRunWorkspaceConfiguration.class, WorkerWakeConfiguration.class,
+                        WorkerRunWorkspaceReadController.class,
                         WorkerRunWorkspaceWriteController.class,
                         WorkerRunAccess.class, WorkerRunOwnerDataController.class, RunCodeViewService.class, NodeLogService.class,
                         RunPrStateService.class, WorkerGateReviewConfiguration.class, GitReviewService.class,
@@ -88,7 +89,8 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                 })
 })
 @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class,
-        WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class, ApiWorkerDrainConfiguration.class,
+        WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class, WorkerWakeConfiguration.class,
+        ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
