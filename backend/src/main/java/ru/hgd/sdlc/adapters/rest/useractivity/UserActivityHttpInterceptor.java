@@ -30,6 +30,7 @@ import ru.hgd.sdlc.domain.assistant.ProposalStatus;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ForeignObjectDeniedException;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
@@ -166,7 +167,8 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         }
         // исключение, обработанное advice, до afterCompletion не доходит: Spring оставляет его в атрибуте запроса
         Throwable failure = ex != null ? ex : resolvedException(request);
-        if (status == 403) {
+        // чужой объект отвечает 404, чтобы не раскрывать его существование, — отказ виден только здесь
+        if (status == 403 || status == 404 && failure instanceof ForeignObjectDeniedException) {
             // отказ доступа — на любом маршруте, в том числе оставленном службе
             accessDeniedRecorder.recordDenied(request, status, failure);
             return;
@@ -492,8 +494,9 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         if (failure == null || failure.getMessage() == null || failure.getMessage().isBlank()) {
             return null;
         }
-        String message = clientMessage(failure).strip();
-        return sanitizer.sanitizeValue(message.length() > MAX_ERROR_MESSAGE ? message.substring(0, MAX_ERROR_MESSAGE) : message);
+        // маскировка до усечения: в обрезанном секрете шаблон маскировки его уже не узнает
+        String masked = sanitizer.sanitizeValue(clientMessage(failure).strip());
+        return masked.length() > MAX_ERROR_MESSAGE ? masked.substring(0, MAX_ERROR_MESSAGE) : masked;
     }
 
     /**

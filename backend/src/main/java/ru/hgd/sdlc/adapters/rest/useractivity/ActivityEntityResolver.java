@@ -1,10 +1,12 @@
 package ru.hgd.sdlc.adapters.rest.useractivity;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 
@@ -27,15 +29,21 @@ public class ActivityEntityResolver {
     private final ExecutionRunScheduleRepository schedules;
     private final ExecutionGateInstanceRepository gates;
     private final ProjectRepository projects;
+    private final ScmProviderConfigRepository scmProviders;
+    private final ApiKeyRepository apiKeys;
 
     public ActivityEntityResolver(ExecutionRunRepository runs,
                                  ExecutionRunScheduleRepository schedules,
                                  ExecutionGateInstanceRepository gates,
-                                 ProjectRepository projects) {
+                                 ProjectRepository projects,
+                                 ScmProviderConfigRepository scmProviders,
+                                 ApiKeyRepository apiKeys) {
         this.runs = runs;
         this.schedules = schedules;
         this.gates = gates;
         this.projects = projects;
+        this.scmProviders = scmProviders;
+        this.apiKeys = apiKeys;
     }
 
     public Optional<Reference> resolve(String entityType, String entityId) {
@@ -52,6 +60,8 @@ public class ActivityEntityResolver {
                     schedule.getFlowCanonicalName(), schedule.getProjectId()));
             case "gate" -> gates.findRunIdByGateId(id).flatMap(runs::findById).map(this::ofRun);
             case "project" -> projects.findById(id).map(project -> new Reference(project.getName(), id));
+            case "scm_provider" -> scmProviders.findById(id).map(provider -> new Reference(provider.getName(), null));
+            case "api_key" -> apiKeys.findById(id).map(apiKey -> new Reference(apiKey.getName(), null));
             default -> Optional.empty();
         };
     }

@@ -23,6 +23,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ForeignObjectDeniedException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.team.Team;
 
@@ -279,7 +280,7 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         }
         return gateRepository.findByIdAndProjectTeamId(gateId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+                .orElseThrow(() -> foreignDenied(gateRepository.findById(gateId).isPresent(), "Gate not found: " + gateId));
     }
 
     public RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user) {
@@ -289,7 +290,8 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
         }
         RunScheduleEntity schedule = scheduleRepository.findByIdAndProjectTeamId(scheduleId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+                .orElseThrow(() -> foreignDenied(scheduleRepository.existsById(scheduleId),
+                        "Run schedule not found: " + scheduleId));
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
             throw new ForbiddenException("PRODUCT_OWNER cannot manage run schedules");
         }
@@ -513,7 +515,7 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException(notFoundMessage));
         }
         return projectRepository.findByIdAndTeamId(projectId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException(notFoundMessage));
+                .orElseThrow(() -> foreignDenied(projectRepository.findById(projectId).isPresent(), notFoundMessage));
     }
 
     private RunEntity requireScopedRun(UUID runId, User user) {
@@ -523,7 +525,12 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         }
         return runRepository.findByIdAndProjectTeamId(runId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+                .orElseThrow(() -> foreignDenied(runRepository.findById(runId).isPresent(), "Run not found: " + runId));
+    }
+
+    /** Объект есть, но не в команде актёра: ответ тот же, а журнал узнаёт об отказе. */
+    private static NotFoundException foreignDenied(boolean exists, String notFoundMessage) {
+        return exists ? new ForeignObjectDeniedException(notFoundMessage) : new NotFoundException(notFoundMessage);
     }
 
     private boolean hasTeamMemberCapabilities(User user) {

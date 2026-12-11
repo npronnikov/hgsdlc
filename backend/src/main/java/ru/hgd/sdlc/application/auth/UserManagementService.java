@@ -110,6 +110,9 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         log.info("User created: username={}, roles={}", saved.getUsername(), saved.getRoles());
         recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.created", saved,
                 assignmentDetails(saved.getGlobalRole(), saved.getTeamRole(), saved.getTeamId()));
+        if (saved.getTeamId() != null) {
+            recordMembershipEvent(saved, null, saved.getTeamId(), null, saved.getTeamRole());
+        }
         return new UserResult(saved);
     }
 
@@ -178,7 +181,7 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         }
         // состав команды меняется вместе с учётной записью — ищут его по команде и по логину сотрудника
         if (roleChanges.containsKey("team_id") || roleChanges.containsKey("team_role")) {
-            recordMembershipEvent(saved, teamIdBefore, teamRoleBefore);
+            recordMembershipEvent(saved, teamIdBefore, saved.getTeamId(), teamRoleBefore, saved.getTeamRole());
         }
         Map<String, Object> accountChanges = new LinkedHashMap<>();
         putChange(accountChanges, "display_name", displayNameBefore, saved.getDisplayName());
@@ -229,6 +232,9 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         sessionRepository.deleteByUserId(targetId);
         userRepository.delete(user);
         log.info("User deleted: id={}, username={}", targetId, user.getUsername());
+        if (user.getTeamId() != null) {
+            recordMembershipEvent(user, user.getTeamId(), null, user.getTeamRole(), null);
+        }
         recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.deleted", user,
                 assignmentDetails(user.getGlobalRole(), user.getTeamRole(), user.getTeamId()));
     }
@@ -237,8 +243,8 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
      * Событие о составе команды: логин сотрудника, команды и роль до и после. Сущность — команда,
      * в которую сотрудник входит (или из которой его вывели).
      */
-    private void recordMembershipEvent(User member, UUID teamBefore, TeamRole roleBefore) {
-        UUID teamAfter = member.getTeamId();
+    private void recordMembershipEvent(User member, UUID teamBefore, UUID teamAfter,
+                                      TeamRole roleBefore, TeamRole roleAfter) {
         UUID team = teamAfter != null ? teamAfter : teamBefore;
         Map<UUID, String> teamNames = new LinkedHashMap<>();
         if (teamBefore != null) {
@@ -266,8 +272,8 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         details.put("object_login", member.getUsername());
         details.put("team_id", change(teamBefore, teamAfter));
         details.put("team", change(teamNames.get(teamBefore), teamNames.get(teamAfter)));
-        if (roleBefore != null || member.getTeamRole() != null) {
-            details.put("team_role", change(roleBefore, member.getTeamRole()));
+        if (roleBefore != null || roleAfter != null) {
+            details.put("team_role", change(roleBefore, roleAfter));
         }
         activityRecorder.record(UserActivityRecord.builder()
                 .type(UserActivityType.ADMIN_ROLE_CHANGED)

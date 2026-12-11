@@ -15,6 +15,9 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 class ExternalAdapterConfigCompletionTest {
     private RunExternalGateBindingRepository bindings;
@@ -118,24 +121,34 @@ class ExternalAdapterConfigCompletionTest {
     @Test
     void issuedCallbackTokenIsJournaledWithTheAdapterNameAndNeverWithTheToken() {
         properties.setPublicBaseUrl("https://example.test");
-        ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder recorder =
-                mock(ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder.class);
+        UserActivityRecorder recorder =
+                mock(UserActivityRecorder.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "activityRecorder", recorder);
 
-        service.createWithToken(command(ExternalGateCompletionMode.POLLING));
-        verifyNoInteractions(recorder);
+        // в режиме опроса секрет не показывается — событие выдачи не пишется, изменение адаптера пишется
+        var polling = service.createWithToken(command(ExternalGateCompletionMode.POLLING));
+        org.mockito.ArgumentCaptor<UserActivityRecord> events =
+                org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
+        verify(recorder).record(events.capture());
+        UserActivityRecord mutation = events.getValue();
+        assertThat(mutation.getType()).isEqualTo(UserActivityType.USER_MUTATION);
+        assertThat(mutation.getAction()).isEqualTo("projects.external_gates.adapters.create");
+        assertThat(mutation.getEntityId()).isEqualTo(polling.adapter().getId());
+        assertThat(mutation.getEntityTitle()).isEqualTo("Jenkins");
+        assertThat(mutation.getProjectId()).isEqualTo(polling.adapter().getProjectId());
+        assertThat(mutation.getDetails()).containsEntry("completion_mode", "POLLING").containsEntry("key_replaced", true);
+        assertThat(mutation.getDetails()).containsOnlyKeys("provider_type", "completion_mode", "status", "key_replaced");
 
         var created = service.createWithToken(command(ExternalGateCompletionMode.CALLBACK));
         service.rotateCallbackToken(created.adapter().getId());
 
-        org.mockito.ArgumentCaptor<ru.hgd.sdlc.application.useractivity.model.UserActivityRecord> events =
-                org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.class);
-        verify(recorder, times(2)).record(events.capture());
-        // в режиме опроса секрет не показывается — события нет
-        assertThat(events.getAllValues()).extracting(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord::getAction)
+        verify(recorder, times(3)).record(events.capture());
+        // captor collects the invocations of every verification: the first two entries are the polling adapter
+        List<UserActivityRecord> callbackAdapterEvents = events.getAllValues().subList(2, 4);
+        assertThat(callbackAdapterEvents).extracting(UserActivityRecord::getAction)
                 .containsExactly("external_gate.callback_token.created", "external_gate.callback_token.rotated");
-        assertThat(events.getAllValues()).allSatisfy(event -> {
-            assertThat(event.getType()).isEqualTo(ru.hgd.sdlc.domain.useractivity.UserActivityType.SECRET_VIEW);
+        assertThat(callbackAdapterEvents).allSatisfy(event -> {
+            assertThat(event.getType()).isEqualTo(UserActivityType.SECRET_VIEW);
             assertThat(event.getEntityType()).isEqualTo("external_gate_adapter");
             assertThat(event.getEntityId()).isEqualTo(created.adapter().getId());
             assertThat(event.getEntityTitle()).isEqualTo("Jenkins");

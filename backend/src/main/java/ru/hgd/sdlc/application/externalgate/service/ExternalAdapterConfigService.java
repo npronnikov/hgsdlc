@@ -27,7 +27,9 @@ import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -163,6 +165,9 @@ public class ExternalAdapterConfigService {
         try {
             ExternalAdapterConfigEntity saved = configRepository.save(entity);
             recordCallbackTokenIssued(saved, token == null ? null : token.plaintext(), "created");
+            if (token == null) {
+                recordMutation(saved, "create", true);
+            }
             return new MutationResult(saved, token == null ? null : token.plaintext());
         } catch (RuntimeException ex) {
             // адаптер не создан — секрет не должен переживать неудачную вставку
@@ -261,6 +266,9 @@ public class ExternalAdapterConfigService {
             }
         }
         recordCallbackTokenIssued(saved, token == null ? null : token.plaintext(), "reissued");
+        if (token == null) {
+            recordMutation(saved, "update", replacedSecretRef != null);
+        }
         return new MutationResult(saved, token == null ? null : token.plaintext());
     }
 
@@ -293,6 +301,31 @@ public class ExternalAdapterConfigService {
                 .entityId(adapter.getId())
                 .entityTitle(adapter.getDisplayName())
                 .projectId(adapter.getProjectId())
+                .build());
+    }
+
+    /**
+     * Создание и изменение адаптера без выдачи callback-токена: маршрут в таблице журнала
+     * пропущен, поэтому событие изменения пишет служба — вместе с адаптером. Секрет и адрес
+     * конфигурации не переносятся. Выдача токена записана отдельным событием {@link #recordCallbackTokenIssued}.
+     */
+    private void recordMutation(ExternalAdapterConfigEntity adapter, String verb, boolean secretChanged) {
+        if (activityRecorder == null) {
+            return;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("provider_type", adapter.getProviderType());
+        details.put("completion_mode", String.valueOf(adapter.getCompletionMode()));
+        details.put("status", String.valueOf(adapter.getStatus()));
+        details.put("key_replaced", secretChanged);
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.USER_MUTATION)
+                .action("projects.external_gates.adapters." + verb)
+                .entityType("external_gate_adapter")
+                .entityId(adapter.getId())
+                .entityTitle(adapter.getDisplayName())
+                .projectId(adapter.getProjectId())
+                .details(details)
                 .build());
     }
 

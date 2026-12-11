@@ -159,4 +159,57 @@ class ActivityDecisionBodyAdviceTest {
 
     record Reject(String reason) {
     }
+
+    // Тело уточнения агент читает как JsonNode, а не как запись: число ответов считается по нему.
+    @Test
+    void clarificationAnswersAreCountedWhenTheControllerReadsTheBodyAsJsonNode() throws Exception {
+        AtomicReference<Map<String, Object>> seen = new AtomicReference<>();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new Clarification())
+                .setControllerAdvice(new ActivityDecisionBodyAdvice())
+                .addInterceptors(new HandlerInterceptor() {
+                    @Override
+                    public void afterCompletion(HttpServletRequest req, HttpServletResponse res, Object handler, Exception ex) {
+                        seen.set(ActivityRequestDetails.snapshot(req));
+                    }
+                })
+                .build();
+
+        mvc.perform(MockMvcRequestBuilders
+                        .post("/api/gates/gate-1/answer-clarification")
+                        .contentType("application/json")
+                        .content("{\"expected_gate_version\":3,\"request_id\":\"r1\",\"answers\":{\"q1\":\"a\",\"q2\":\"b\"}}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        assertThat(seen.get()).containsEntry("decision", "CLARIFICATION_ANSWERED").containsEntry("answers_number", 2);
+    }
+
+    @RestController
+    public static class Clarification {
+        @PostMapping("/api/gates/{gateId}/answer-clarification")
+        public Map<String, String> answer(@RequestBody com.fasterxml.jackson.databind.JsonNode body) {
+            return Map.of("ok", "true");
+        }
+    }
+
+    @Test
+    void takeoverContinueCarriesTheCompletionMode() {
+        route("/api/gates/{gateId}/takeover/continue");
+
+        ActivityDecisionBodyAdvice.capture(request, new TakeoverContinue("finish the fix", "APPROVE"));
+
+        assertThat(ActivityRequestDetails.snapshot(request)).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "decision", "TAKEOVER_CONTINUE", "comment", "finish the fix", "completion_mode", "APPROVE"));
+    }
+
+    @Test
+    void legacyCatalogueDecisionIsNamedByTheRoute() {
+        route("/api/skills/{skillId}/versions/{version}/approve");
+
+        ActivityDecisionBodyAdvice.capture(request, "no body");
+
+        assertThat(ActivityRequestDetails.snapshot(request)).isEqualTo(Map.of("decision", "APPROVE", "kind", "skill"));
+    }
+
+    record TakeoverContinue(String comment, String completionMode) {
+    }
 }

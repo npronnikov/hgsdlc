@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.useractivity;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpInputMessage;
@@ -15,8 +16,9 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.util.Collection;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,6 +36,12 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
             "review-decision", "start-review", "approve", "request-rework", "submit-input", "answer-clarification");
     private static final String PUBLICATIONS_PREFIX = "/api/publications/";
     private static final Set<String> CATALOGUE_SAVES = Set.of("flows/{}/save", "skills/{}/save", "subagents/{}/save");
+    /** Решение по старым маршрутам каталога: у {@code /api/skills/{id}/versions/{v}/approve} тела нет. */
+    private static final Set<String> LEGACY_DECISIONS = Set.of(
+            "flows/{}/versions/{}/approve", "flows/{}/versions/{}/reject", "skills/{}/versions/{}/approve",
+            "skills/{}/versions/{}/reject", "subagents/{}/versions/{}/approve", "subagents/{}/versions/{}/reject");
+    /** Возврат человека: {@code /api/gates/{gateId}/takeover/continue} может закончиться согласованием гейта. */
+    private static final String TAKEOVER_CONTINUE = "gates/{}/takeover/continue";
     /** Поля тела сохранения записи каталога, которые попадают в событие: параметры записи, не её содержимое. */
     private static final List<String> CATALOGUE_FIELDS = List.of(
             "name", "lifecycle_status", "flow_kind", "skill_kind", "risk_level", "scope", "team_code",
@@ -95,6 +103,8 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
             details = gate(pattern, body);
         } else if (CATALOGUE_SAVES.contains(UserActivityRoutes.shape(pattern))) {
             details = catalogueSave(body);
+        } else if (LEGACY_DECISIONS.contains(UserActivityRoutes.shape(pattern))) {
+            details = legacyDecision(pattern);
         } else {
             return;
         }
@@ -110,7 +120,8 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
 
     private static Map<String, Object> gate(String pattern, Object body) {
         String segment = lastSegment(pattern);
-        if (!GATE_DECISION_SEGMENTS.contains(segment)) {
+        boolean takeoverContinue = UserActivityRoutes.shape(pattern).equals(TAKEOVER_CONTINUE);
+        if (!GATE_DECISION_SEGMENTS.contains(segment) && !takeoverContinue) {
             return Map.of();
         }
         Map<String, Object> details = new LinkedHashMap<>();
@@ -118,7 +129,10 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
         if (verdict == null) {
             verdict = ActivityResponseFacts.read(body, "initialVerdict");
         }
-        if (verdict != null) {
+        if (takeoverContinue) {
+            details.put("decision", "TAKEOVER_CONTINUE");
+            putText(details, "completion_mode", ActivityResponseFacts.read(body, "completionMode"));
+        } else if (verdict != null) {
             details.put("decision", String.valueOf(verdict));
         } else if (segment.equals("approve")) {
             details.put("decision", "APPROVE");
@@ -145,10 +159,31 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
         if (ActivityResponseFacts.read(body, "artifacts") instanceof Collection<?> artifacts) {
             details.put("artifacts_number", artifacts.size());
         }
-        Object answers = ActivityResponseFacts.read(body, "answers");
-        if (answers instanceof Map<?, ?> map) {
-            details.put("answers_number", map.size());
+        int answers = sizeOf(body instanceof JsonNode node ? node.get("answers") : ActivityResponseFacts.read(body, "answers"));
+        if (answers >= 0) {
+            details.put("answers_number", answers);
         }
+        return details;
+    }
+
+    /** Число элементов контейнера; -1, если значения нет или это не контейнер. */
+    private static int sizeOf(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return map.size();
+        }
+        if (value instanceof Collection<?> collection) {
+            return collection.size();
+        }
+        if (value instanceof JsonNode node && node.isContainerNode()) {
+            return node.size();
+        }
+        return -1;
+    }
+
+    private static Map<String, Object> legacyDecision(String pattern) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("decision", lastSegment(pattern).toUpperCase(Locale.ROOT));
+        details.put("kind", UserActivityRoutes.entityType(pattern));
         return details;
     }
 

@@ -4,19 +4,23 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectLaunchProfileEntity;
 import ru.hgd.sdlc.domain.project.ProjectPublicationTemplates;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
@@ -30,7 +34,8 @@ import java.util.UUID;
  * Поля сущности, по которым журнал действий показывает «было — стало». В проекцию попадают
  * идентификаторы и параметры настройки, а не содержимое: у правил проекта — только размер,
  * у вебхука — факт наличия токена, у сервера MCP — конфигурация, в которой секреты уже
- * заменены ссылками. Значения проходят общую маскировку деталей при записи события.
+ * заменены ссылками; у провайдера хранилища исходников и ключа API — параметры без секрета.
+ * Значения проходят общую маскировку деталей при записи события.
  */
 @Component
 public class ActivityEntityProjection {
@@ -46,6 +51,8 @@ public class ActivityEntityProjection {
     private final ExecutionRunScheduleRepository schedules;
     private final ProjectRepositoryRefRepository projectRepositories;
     private final ProjectPublicationTemplatesRepository publicationTemplates;
+    private final ScmProviderConfigRepository scmProviders;
+    private final ApiKeyRepository apiKeys;
     private final ObjectMapper objectMapper;
 
     public ActivityEntityProjection(ProjectRepository projects,
@@ -56,6 +63,8 @@ public class ActivityEntityProjection {
                                     ExecutionRunScheduleRepository schedules,
                                     ProjectRepositoryRefRepository projectRepositories,
                                     ProjectPublicationTemplatesRepository publicationTemplates,
+                                    ScmProviderConfigRepository scmProviders,
+                                    ApiKeyRepository apiKeys,
                                     ObjectMapper objectMapper) {
         this.projects = projects;
         this.launchProfiles = launchProfiles;
@@ -65,6 +74,8 @@ public class ActivityEntityProjection {
         this.schedules = schedules;
         this.projectRepositories = projectRepositories;
         this.publicationTemplates = publicationTemplates;
+        this.scmProviders = scmProviders;
+        this.apiKeys = apiKeys;
         this.objectMapper = objectMapper;
     }
 
@@ -77,7 +88,8 @@ public class ActivityEntityProjection {
     /** Есть ли у типа проекция: если нет, запрос не читает лишнего из базы. */
     public boolean tracked(String entityType) {
         return entityType != null && switch (entityType) {
-            case "project", "launch_profile", "mcp_server", "outbound_webhook", "team", "run_schedule" -> true;
+            case "project", "launch_profile", "mcp_server", "outbound_webhook", "team", "run_schedule",
+                 "scm_provider", "api_key" -> true;
             default -> false;
         };
     }
@@ -93,6 +105,8 @@ public class ActivityEntityProjection {
             case "mcp_server" -> mcpServers.findById(id).map(this::ofMcpServer);
             case "outbound_webhook" -> webhooks.findOutboundHookById(id).map(this::ofWebhook);
             case "team" -> teams.findById(id).map(this::ofTeam);
+            case "scm_provider" -> scmProviders.findById(id).map(this::ofScmProvider);
+            case "api_key" -> apiKeys.findById(id).map(this::ofApiKey);
             default -> schedules.findById(id).map(this::ofSchedule);
         };
     }
@@ -172,6 +186,27 @@ public class ActivityEntityProjection {
         state.put("name", team.getName());
         state.put("status", String.valueOf(team.getStatus()));
         state.put("default_team", team.isDefaultTeam());
+        return state;
+    }
+
+    /** Значение ключа доступа журнал не хранит — только факт, что оно задано. */
+    private Map<String, Object> ofScmProvider(ScmProviderConfig provider) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", provider.getName());
+        state.put("scm_provider", provider.getScmProvider());
+        state.put("api_base_url", provider.getApiBaseUrl());
+        state.put("username", provider.getUsername());
+        state.put("key_set", provider.getApiToken() != null && !provider.getApiToken().isBlank());
+        return state;
+    }
+
+    private Map<String, Object> ofApiKey(ApiKeyEntity apiKey) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("name", apiKey.getName());
+        state.put("expires_at", String.valueOf(apiKey.getExpiresAt()));
+        state.put("revoked", apiKey.getRevokedAt() != null);
+        state.put("allowed_projects", apiKey.getAllowedProjectIds().size());
+        state.put("created_by", apiKey.getCreatedBy());
         return state;
     }
 
