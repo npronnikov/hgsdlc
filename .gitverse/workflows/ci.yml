@@ -143,7 +143,7 @@ jobs:
           for test_class in "${classes[@]}"; do
             filters+=(--tests "*$test_class")
           done
-          ./gradlew test --rerun -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+          ./gradlew :test --rerun -PskipFrontend=true --no-daemon --stacktrace --build-cache \
             -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
             -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7" \
             -Dhgsdlc.test.native-postgres.username=s7 "${filters[@]}"
