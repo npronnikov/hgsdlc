@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
@@ -36,29 +36,29 @@ import java.util.function.Function;
 public class AcpRuntimeAdapter implements AcpRuntimePort {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AcpRuntimeAdapter.class);
     private final AcpProcessManager processManager;
-    private final SettingsService settingsService;
+    private final AcpProcessSettings settings;
     private final ObjectMapper objectMapper;
     private final AcpSessionResumeProperties sessionResumeProperties;
 
     @org.springframework.beans.factory.annotation.Autowired
     public AcpRuntimeAdapter(
             AcpProcessManager processManager,
-            SettingsService settingsService,
+            AcpProcessSettings settings,
             ObjectMapper objectMapper,
             AcpSessionResumeProperties sessionResumeProperties
     ) {
         this.processManager = processManager;
-        this.settingsService = settingsService;
+        this.settings = settings;
         this.objectMapper = objectMapper;
         this.sessionResumeProperties = sessionResumeProperties;
     }
 
     public AcpRuntimeAdapter(
             AcpProcessManager processManager,
-            SettingsService settingsService,
+            AcpProcessSettings settings,
             ObjectMapper objectMapper
     ) {
-        this(processManager, settingsService, objectMapper, new AcpSessionResumeProperties());
+        this(processManager, settings, objectMapper, new AcpSessionResumeProperties());
     }
 
     @Override
@@ -284,7 +284,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                         request.prompt(),
                         AcpTurnPolicy.ASK_AGENT,
                         turnListener,
-                        Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
+                        Duration.ofSeconds(settings.getAiTimeoutSeconds())
                 );
                 fileListener.done(promptResult.stopReason());
                 return new AcpTurnResult(
@@ -458,7 +458,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
      * pinning the run-step thread forever (wf_68069663, finding #1).
      */
     private Duration aiOpTimeout() {
-        return Duration.ofSeconds(settingsService.getAiTimeoutSeconds());
+        return Duration.ofSeconds(settings.getAiTimeoutSeconds());
     }
 
     private Duration nodeTurnTimeout(NodeTurnRequest request) {

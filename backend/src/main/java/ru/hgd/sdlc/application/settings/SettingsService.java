@@ -34,7 +34,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_KEY_PREFIX;
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX;
     public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
-    public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
+    public static final String AI_TIMEOUT_SECONDS_KEY = WorkerExecutionSettings.AI_TIMEOUT_SECONDS_KEY;
     public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
     public static final String ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_gate_idle_timeout_seconds";
     public static final String ACP_MAX_LIVE_PROCESSES_KEY = AcpCapacityLimits.ACP_MAX_LIVE_PROCESSES_KEY;

@@ -22,7 +22,6 @@ public class SystemSettingStore implements ServerMetricSettings {
     public static final String EXECUTION_PROFILES_KEY = ExecutionModelProfiles.SETTING_KEY;
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
-    private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;
     // Cold-start turns (agent spawn + full page-context prompt, gateway without
@@ -110,11 +109,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public int getAiTimeoutSeconds() {
-        return repository.findById(SettingsService.AI_TIMEOUT_SECONDS_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .map(Integer::parseInt)
-                .orElse(DEFAULT_AI_TIMEOUT_SECONDS);
+        return new WorkerExecutionSettings(repository::findById).aiTimeoutSeconds();
     }
 
     public Optional<SystemSetting> getAiTimeoutSecondsSetting() {

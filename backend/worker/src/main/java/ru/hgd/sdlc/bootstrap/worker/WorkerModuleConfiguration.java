@@ -15,7 +15,9 @@ import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConf
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpSessionResumeProperties;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -68,6 +70,7 @@ import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
@@ -99,6 +102,8 @@ import java.util.stream.Collectors;
         AcpProcessLauncher.class,
         AcpProcessManager.class,
         AcpRuntimeStatusService.class,
+        AcpRuntimeAdapter.class,
+        AcpSessionResumeProperties.class,
         OwnedAcpProcessState.class,
         ExternalGateDispatchRecovery.class,
         ExternalGateDispatchRecoveryRepositoryImpl.class,
@@ -172,10 +177,16 @@ public class WorkerModuleConfiguration {
 
     @Bean
     AcpProcessSettings acpProcessSettings(SettingsRepository settings, AgentWorkspaceSettings agents) {
+        var execution = new WorkerExecutionSettings(settings::findById);
         return new AcpProcessSettings() {
             @Override
             public AcpCapacityLimits getAcpCapacityLimits() {
                 return AcpCapacityLimits.fromSettings(settings.findAll());
+            }
+
+            @Override
+            public int getAiTimeoutSeconds() {
+                return execution.aiTimeoutSeconds();
             }
 
             @Override
