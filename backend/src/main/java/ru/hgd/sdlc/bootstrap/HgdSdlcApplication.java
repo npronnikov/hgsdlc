@@ -90,6 +90,7 @@ import ru.hgd.sdlc.bootstrap.api.ApiFlowAuthoringConfiguration;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 
 @SpringBootApplication
 @ComponentScan(basePackages = "ru.hgd.sdlc", excludeFilters = {
@@ -101,6 +102,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiApplication.class, ApiModuleConfiguration.class, ApiFlowAuthoringConfiguration.class,
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
                         WorkerApplication.class, WorkerModuleConfiguration.class, WorkerHttpConfiguration.class,
+                        WorkerGateContextConfiguration.class, WorkerGateContextController.class,
                         WorkerOwnedDispatchConfiguration.class, WorkerRuntimeTimersConfiguration.class,
                         OwnedRunAdmissionConfiguration.class, CoreIdempotencyConfiguration.class,
                         RunCreationConfiguration.class, WorkerPlacementService.class,
