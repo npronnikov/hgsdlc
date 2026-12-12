@@ -44,7 +44,7 @@ description: "разбор **FAILED** рана/ноды по `errorCode` (search
 ### (a) Оркестрация / runtime
 | код | сигнал (ноды) | почему | что делать |
 |---|---|---|---|
-| `RUNTIME_TICK_OVERFLOW` | RUN FAILED, msg «Max tick iterations exceeded», audit `run_failed`; ни одна нода не FAILED (run-level) (all) | `processRunStep` исполнил ≥128 синхронных переходов без блокировки (default 128, `runtime.max-tick-iterations`); `failRun` трогает только рана (RunStepService) | Разорвать rework-цикл / длинную цепочку в графе; при легитимно длинном flow — поднять `runtime.max-tick-iterations` (админ), новый run `[flow]`/`[settings]` |
+| `RUNTIME_TICK_OVERFLOW` | Исторический run-level сбой прежнего исполнителя | Прежний синхронный цикл прерывался при достижении лимита итераций | Проверь маршруты и выходы из циклов Flow перед новым Run |
 | `NODE_EXECUTION_START_FAILED` | Run FAILED, `run_failed` содержит `node_id` следующей ноды | Сбой создания попытки после сохранённого перехода | Найти `node_execution_start_failed` по ID Run в логе backend |
 | `INVALID_FLOW_SNAPSHOT` | RUN FAILED на старте, msg «Invalid run flow_snapshot_json»/«Flow nodes are empty»/«Node not found in flow»; run-level (all) | `flow_snapshot_json` не парсится либо `currentNodeId` отсутствует в nodes (RunStepService) | Переиздать `FlowVersion`, новый run; snapshot неизменен после create; не править snapshot руками `[flow]` |
 | `UNSUPPORTED_NODE_KIND` | нода FAILED, audit `node_validation_failed`, msg «Unsupported node kind: <k>» (all) | `NodeExecutionRouter` не имеет executor'а для нормализованного kind | Заменить kind на `ai|command|human_approval|human_input|terminal`, переиздать `[flow]` |

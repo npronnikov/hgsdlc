@@ -23,14 +23,17 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 
 | RUN.status | Смысл | Валидное действие | Невалидное → ошибка |
 |---|---|---|---|
-| `CREATED` | не стартовал | (тело недоступно) | — |
-| `RUNNING` | агент/команда выполняется | Cancel | Recover/Retry/Takeover → 409 |
-| `QUEUED` | ждёт слота | Cancel (Resume для QUEUED НЕ работает — `resumeRun` не обрабатывает его, поднимает только scheduler) | Retry/Recover → 409 |
+| `CREATED` | владелец готовит workspace | Следить за подготовкой, Stop при необходимости | — |
+| `RUNNING` | выполняется нода или операция | Stop | Recover/Retry/Takeover → 409 |
+| `QUEUED` | ждёт работы у владельца | Проверить очередь и пул ACP воркера, Stop при необходимости | Retry/Recover → 409 |
 | `WAITING_GATE` | гейт открыт | approve/rework, submit, Start takeover, gate ask | Complete takeover → 409 |
-| `HUMAN_TAKEOVER` | оператор ведёт | Complete takeover | любое иное тело → 409 |
-| `WAITING_PUBLISH` / `PUBLISH_FAILED` | публикация | Retry publish | Retry run/Recover → 409 |
-| `AWAITING_MERGE` | PR-группа открыта (wire `awaiting_merge`), publish уже SUCCEEDED, ждёт ручного мёрджа в SCM-хосте | Cancel (мёрдж — в SCM-хосте; когда смёрджены все PR, шедулер завершит ран `completed` сам) | Retry publish/Retry/Recover → 409 |
-| `CRASHED` | процесс умер | Recover | Retry/Takeover → 409 |
+| `HUMAN_TAKEOVER` | оператор ведёт работу | Complete takeover или Stop | — |
+| `WAITING_EXTERNAL_GATE` | ожидается результат CI | Проверить журнал попытки, Stop при необходимости | — |
+| `WAITING_PUBLISH` | публикация в очереди или выполняется | Проверить статус публикации и владельца | Retry run/Recover → 409 |
+| `PUBLISH_FAILED` | публикация завершилась ошибкой или прервалась | Retry publish | Retry run/Recover → 409 |
+| `AWAITING_MERGE` | PR открыты, ожидается merge всех PR группы | Проверить PR на SCM-хосте, Stop при необходимости | Retry publish/Retry/Recover → 409 |
+| `STOPPING` | команда остановки в БД | Дождаться подтверждения от владельца | — |
+| `CRASHED` | прерванное выполнение сверено | Recover, если допустим | Retry/Takeover → 409 |
 | `FAILED` | запуск упал | Retry (если errorCode retryable + AI/command + checkpoint); Сохранить в `failure/<runId>` (если режим не LOCAL, Run-каталог существует и не очищен, есть `repoUrl`) | Recover/Retry publish → 409 |
 | `COMPLETED` / `CANCELLED` | терминал | (тело недоступно) | — |
 
@@ -68,7 +71,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 | Снимок не захвачен | 409 «No selected repository could be captured» либо результат с ошибкой alias | Checkout/remote репозитория отсутствует или непригоден; endpoint проверяет их отдельно от флага доступности. | Проверить состояние каждого alias и SCM, исправить checkout/подключение и запустить новое подтверждение при необходимости. |
 | Отправка снимка частичная или не подтверждена | `status=partial/failed`, `push_status` и `error_code` по alias | Некоторые SHA захвачены, но их наличие в удалённой `failure/<runId>` не подтверждено. | Не объявлять успех до подтверждённого SHA по каждому alias. Устранить причину и нажать «Повторить push» для того же `operationId`: используется закреплённый SHA, рабочее дерево повторно не читается. После HTTP timeout проверить `GET /api/runs/{runId}/failure-snapshots/by-request/{requestKey}` с исходным `Idempotency-Key`; `PENDING` опрашивать до результата. |
 | Локальный снимок утрачен | `LOCAL_SNAPSHOT_EXPIRED` / `LOCAL_SNAPSHOT_DISCARDED_LOW_SPACE` | Обычная очистка по возрасту/нехватке места удалила локальный SHA до подтверждённого push. | Повтор push для этого alias уже недоступен. Проверить ранее отправленные SHA в удалённой ветке; для новых файлов нужен новый Run. |
-| Recover вне CRASHED | 409 «Recovery is allowed only for crashed runs» | `recoverCrashedRun` требует status==CRASHED (RunLifecycleService). | FAILED→Retry; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
+| Recover вне CRASHED | 409 «Recovery is allowed only for crashed runs» | `recoverCrashedRun` применим к допустимому `CRASHED` Run на том же владельце. | FAILED→Retry; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry вне FAILED | 409 «Retry is allowed only for failed runs» | `retryRun` требует status==FAILED. | CRASHED→Recover; PUBLISH_FAILED→Retry publish; QUEUED→ждать слот/Cancel (Resume бесполезен). |
 | Retry publish на `awaiting_merge` | 409 «Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs» | publish уже SUCCEEDED — PR-группа открыта, ретраить пайплайн нечего (RunPublishService.retryPublishLocked). | Ждать мёрджа (шедулер завершит ран `completed`, audit `publish_pr_group_merged`) либо Cancel; PR, закрытый без мёрджа, при новом publish-проходе пересоздаётся (audit `publish_stale_pr_recreated`). |
 | Retry неподдерживаемого errorCode | 409 «Retry is not supported for error code: <RUN.errorCode>» | errorCode не в `runtime-retryable-node-error-codes` (RuntimeRetryProperties). | Стартуй новый ран; либо оператор добавляет код в allowlist. |
@@ -100,7 +103,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 | Код / симптом | Почему | Что делать |
 |---|---|---|
 | `failed_to_create` (schedule lastRunStatus) | createRun упал при диспетчизации (flow unpublished/deprecated, project archived, parallel-blocking, validation) (RunScheduleService). | Открыть schedule: проверить flow published & active, project ACTIVE, нет blocking run; затем Trigger now. |
-| NotFoundException 404 «Project/Flow not found» | id/canonicalName не резолвятся (RunLifecycleService). | Выбрать существующий проект / published flow. |
+| NotFoundException 404 «Project/Flow not found» | id/canonicalName не найдены при приёме Run. | Выбрать существующий проект / published flow. |
 | 409 «Cannot start run for target branch <b>: blocking run <id> is in status <s>» | allowParallelRuns=false и есть активный ран на той же ветке (RunStatus.parallelBlockingStatuses включает PUBLISH_FAILED) (RunLifecycleService). | Resolve blocking run (Cancel / Retry publish / завершить), либо debug-mode / другая ветка / `allow_parallel_runs`. |
 | 400 validation — required-поле / env-keys>100 / invalid mode enum / work_branch==target_branch / work_branch при мультирепо PR (репозиториев >1) / archived project / flow not published,no nodes / missing env vars / repo alias / primary branch | CreateRunValidator / MultirepoFlowPathService / RunRepositorySelectionService отвергают ввод до записи рана. Мультирепо PR-группа требует детерминированных work-веток `run/<runId>` (общая кастомная ветка сломала бы find-or-create PR при retry). | Заполнить форму по сообщению; env ≤100; work_branch ≠ target; для publish_mode=pr с несколькими репо work_branch не задавать; publish_mode ∈ {local,branch,pr,direct_push}. |
 | 400 «Invalid cron_expr» / «Invalid timezone» / «Schedule is paused» | Spring CronExpression / ZoneId отвергают; triggerNow требует ACTIVE (RunScheduleService). | 6-полевой Spring cron (`sec min hour day mon dow`); IANA-зона; resume перед Trigger now. |
@@ -160,7 +163,7 @@ description: "Режим разбора: ПО ЖАЛОБЕ ПОЛЬЗОВАТЕ�
 - Маршрут пошёл не туда → `ai_static_route_ignored` (§2.6).
 - 0 токенов → `token_usage_unavailable` (§2.7) — не баг выполнения.
 
-**«Ран не завершается после открытия PR» / «висит в `awaiting_merge`»** → `RUN.status=awaiting_merge`: PR-группа открыта (audit `publish_awaiting_pr_merge`, publish SUCCEEDED), ран ждёт, пока все PR смёрджит человек в SCM-хосте. Серверный шедулер RunPrStateService (интервал ~30с, `runtime.pr-state-poll-interval-ms`) опрашивает PR и завершает ран `completed` (audit `publish_pr_group_merged`), когда смёрджены ВСЕ PR группы. Это активный статус: блокирует параллельные раны/оверлап расписаний, поллинг во фронте идёт, рестарт backend его не трогает (не входит в restart recovery). Живые `merged/closed` по репо-строкам — вкладка «Публикация» (`GET /api/runs/{runId}/pr-states`; `unavailable=true` = сбой SCM-опроса, не ошибка рана). PR, закрытый без мёрджа, ран НЕ финализирует — смёрджить/переоткрыть в SCM-хосте либо Cancel рана; Retry publish на этом статусе даёт 409.
+**«Ран не завершается после открытия PR»** → в `AWAITING_MERGE` проверь PR на вкладке «Публикация». После слияния всех PR Run завершится. Закрытие PR без слияния после сверки ведёт в `PUBLISH_FAILED`. Проблему SCM-опроса проверяют по `unavailable` в состоянии PR, проблему связи с владельцем — по `503 run_worker_unavailable`.
 
 **«Гейт-Ask молчит / 422»** → нет upstream SUCCEEDED AI-сессии; Ask недоступен, используй Rework / Takeover (§2.1).
 
