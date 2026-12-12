@@ -23,5 +23,8 @@ it('keeps the Worker Solo tab and shows the occupied ACP slots by consumer', asy
   expect(screen.getByRole('tab', { name: 'Worker Solo' })).toBeInTheDocument();
   expect(screen.getByText('ACP pool')).toBeInTheDocument();
   expect(screen.getByText('Occupied: 3 of 4')).toBeInTheDocument();
+  const slots = screen.getByRole('meter', { name: 'ACP pool' });
+  expect(slots.children).toHaveLength(4);
+  expect(slots.querySelectorAll('[data-occupied="true"]')).toHaveLength(3);
   expect(screen.getByText('Benchmarks: 0 of 1')).toBeInTheDocument();
 });

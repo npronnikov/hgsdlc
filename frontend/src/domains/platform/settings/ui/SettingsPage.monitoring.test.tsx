@@ -61,9 +61,9 @@ describe('SettingsPage monitoring tabs', () => {
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
     fireEvent.click(screen.getByText('Monitoring'));
-    await screen.findByRole('tab', { name: 'worker-a' });
+    await screen.findByRole('button', { name: 'worker-a' });
     expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Memory' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Cleanup' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Log' })).not.toBeInTheDocument();
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('memory');
@@ -86,7 +86,7 @@ describe('SettingsPage monitoring tabs', () => {
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
     fireEvent.click(screen.getByText('Monitoring'));
-    fireEvent.click(await screen.findByRole('tab', { name: 'worker-b' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'worker-b' }));
     fireEvent.click(screen.getByRole('button', { name: 'Stop worker' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('worker-b');
     expect(workerApi.shutdownWorker).not.toHaveBeenCalled();

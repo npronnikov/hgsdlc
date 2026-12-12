@@ -24,8 +24,9 @@ import type { ProviderFormValues, SettingsFormValues } from '../model';
 import { ApiKeysSection } from './ApiKeysSection';
 import { AppLogsSection } from './AppLogsSection';
 import { useWorkerSelection } from '../hooks/useWorkerSelection';
-import { useWorkerAcpStatus } from '../hooks/useWorkerProbe';
-import { WorkerTabs } from './WorkerTabs';
+import { useWorkerAcpStatus, useWorkerDiskSpace } from '../hooks/useWorkerProbe';
+import { WorkerOverview } from './WorkerTabs';
+import { WorkersTable } from './WorkersTable';
 import { WorkerShutdownControl } from './WorkerShutdownControl';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
@@ -70,8 +71,9 @@ export function SettingsPage(): JSX.Element {
   const showRuntimeSettings = activeSection === 'Runtime Settings';
   const showMonitoring = activeSection === 'Monitoring';
   const workerSelection = useWorkerSelection(showMonitoring || showRuntimeSettings);
-  const acpStatus = useWorkerAcpStatus(workerSelection, showMonitoring && canViewAppLogs
-    && workerSelection.selectedWorker != null);
+  const selectedWorker = workerSelection.selectedWorker;
+  const acpStatus = useWorkerAcpStatus(workerSelection, showMonitoring && canViewAppLogs && selectedWorker != null);
+  const workerDisk = useWorkerDiskSpace(workerSelection, showMonitoring && selectedWorker != null);
   const settings = useSettings(isReadOnlySettings);
   const {
     loading,
@@ -259,17 +261,25 @@ export function SettingsPage(): JSX.Element {
 
           {!isFormSection && !loading && activeSection === 'Monitoring' && (
             <>
-              <WorkerTabs
-                selection={workerSelection}
-                acpStatus={acpStatus}
-                showPools={canViewAppLogs}
-                action={!isReadOnlySettings && (
-                  <WorkerShutdownControl
-                    worker={workerSelection.selectedWorker}
-                    refreshDirectory={workerSelection.refreshDirectory}
+              <WorkersTable selection={workerSelection} />
+              {selectedWorker && (
+                <section className="monitoring-worker-details" aria-labelledby="monitoring-worker-name">
+                  <h2 id="monitoring-worker-name">
+                    {selectedWorker.worker_id === 'worker_solo'
+                      ? t('settingsPage.serverState.workerSolo') : selectedWorker.worker_id}
+                  </h2>
+                  <WorkerOverview
+                    worker={selectedWorker}
+                    acpStatus={acpStatus}
+                    disk={workerDisk ?? null}
+                    showPools={canViewAppLogs}
+                    showRunCounts={false}
+                    action={!isReadOnlySettings && (
+                      <WorkerShutdownControl worker={selectedWorker} refreshDirectory={workerSelection.refreshDirectory} />
+                    )}
                   />
-                )}
-              />
+                </section>
+              )}
               <Tabs
                 className="monitoring-detail-tabs"
                 size="small"
@@ -278,13 +288,13 @@ export function SettingsPage(): JSX.Element {
                 items={[
                   {
                     key: 'memory',
-                    label: t('settingsPage.monitoringMemory'),
+                    label: t('settingsPage.monitoringMetrics'),
                     children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
                   },
                   {
                     key: 'cleanup',
                     label: t('settingsPage.monitoringCleanup'),
-                    children: <ServerStateSection mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                    children: <ServerStateSection key={selectedWorker?.worker_id} mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
                   },
                   ...(canViewAppLogs ? [{
                     key: 'log',

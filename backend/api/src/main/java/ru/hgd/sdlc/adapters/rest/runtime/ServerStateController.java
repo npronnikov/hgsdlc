@@ -82,6 +82,8 @@ public class ServerStateController {
             @JsonProperty("shutdown_state") @JsonInclude(JsonInclude.Include.NON_NULL) String shutdownState,
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("settings_applied_revision") long settingsAppliedRevision,
+            @JsonProperty("last_heartbeat_at") Instant lastHeartbeatAt,
+            @JsonProperty("schedule_leader") boolean scheduleLeader,
             @JsonProperty("queued_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long queuedRuns,
             @JsonProperty("running_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long runningRuns,
             @JsonProperty("configured_capacity") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredCapacity
@@ -89,6 +91,7 @@ public class ServerStateController {
         private static ServerStateWorkerResponse from(Worker worker, WorkerLoad load) {
             return new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online(),
                     worker.state(), worker.shutdownState(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
+                    worker.lastHeartbeatAt(), worker.scheduleLeader(),
                     load == null ? null : load.queuedRuns(), load == null ? null : load.runningRuns(),
                     load == null ? null : load.configuredCapacity());
         }

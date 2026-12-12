@@ -26,6 +26,7 @@ export {
   setMcpServerEnabled,
   deleteMcpServer,
   getWorkspaceCleanupStatus,
+  getWorkspaceCleanupLog,
   purgeRunsBefore,
   updateServerStateSettings,
   getServerStateMetrics,

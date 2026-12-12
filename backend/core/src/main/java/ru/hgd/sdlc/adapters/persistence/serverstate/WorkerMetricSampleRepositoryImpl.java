@@ -34,6 +34,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
 
     private static final String WORKER_QUERY = """
             SELECT worker_id, incarnation_id, state, workspace_root, settings_applied_revision,
+                last_heartbeat_at, schedule_leader,
                 CASE WHEN operator_shutdown_completed_at IS NOT NULL THEN 'STOPPED'
                      WHEN operator_shutdown_requested_at IS NOT NULL THEN 'STOPPING' END AS shutdown_state,
                 state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
@@ -42,7 +43,9 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     private static final RowMapper<Worker> WORKER = (row, index) -> new Worker(row.getString("worker_id"),
             row.getObject("incarnation_id", UUID.class), row.getBoolean("online"),
             row.getString("state"), row.getString("shutdown_state"), row.getString("workspace_root"),
-            row.getLong("settings_applied_revision"));
+            row.getLong("settings_applied_revision"),
+            row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
+            row.getBoolean("schedule_leader") && row.getBoolean("online") && "READY".equals(row.getString("state")));
 
     private final JdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;
@@ -169,7 +172,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     }
 
     private OffsetDateTime heartbeatCutoff() {
-        var now = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP", OffsetDateTime.class);
+        var now = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
         return now.minus(heartbeatTimeout.get());
     }
 

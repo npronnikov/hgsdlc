@@ -138,11 +138,14 @@ class WorkerObservabilityPostgresTest {
         assertThat(day.samples().getLast()).isEqualTo(day.latest());
         assertThat(reader.findHistory(second.workerId(), from.toInstant(), now.toInstant(), 5000).samples())
                 .extracting(Sample::cpuPercent).containsExactly(25.0);
-        assertThat(reader.findWorkers()).containsExactly(
-                new Worker(first.workerId(), replacement.incarnationId(), false, "UNREACHABLE", null,
-                        "/" + first.workerId(), -1),
-                new Worker(second.workerId(), second.incarnationId(), true, "READY", null,
-                        "/" + second.workerId(), -1));
+        assertThat(reader.findWorkers())
+                .extracting(Worker::workerId, Worker::incarnationId, Worker::online, Worker::state,
+                        Worker::shutdownState, Worker::workspaceRoot, Worker::settingsAppliedRevision)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(first.workerId(), replacement.incarnationId(), false,
+                                "UNREACHABLE", null, "/" + first.workerId(), -1L),
+                        org.assertj.core.groups.Tuple.tuple(second.workerId(), second.incarnationId(), true,
+                                "READY", null, "/" + second.workerId(), -1L));
     }
 
     @Test

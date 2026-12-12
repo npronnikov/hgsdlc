@@ -14,6 +14,8 @@ import java.util.UUID;
 @Entity
 @Table(name = "run_workspace_cleanup_log")
 public class RunWorkspaceCleanupLogEntity {
+    public record WithOwner(RunWorkspaceCleanupLogEntity log, String workerId) {}
+
     @Id
     @Column(nullable = false, updatable = false)
     private UUID id;

@@ -37,14 +37,14 @@ final class RuntimeMonitoringRestMapper {
             RuntimeMonitoringController.WorkerMeasurement measurement
     ) {
         return new RuntimeMonitoringController.WorkspaceCleanupStatusResponse(
-                logEntries.stream().map(RuntimeMonitoringRestMapper::toWorkspaceCleanupLogEntryResponse).toList(),
+                logEntries.stream().map(entry -> toWorkspaceCleanupLogEntryResponse(entry, null)).toList(),
                 diskSpace == null ? null : toDiskSpaceResponse(diskSpace),
                 measurement
         );
     }
 
-    private static RuntimeMonitoringController.WorkspaceCleanupLogEntryResponse toWorkspaceCleanupLogEntryResponse(
-            RunWorkspaceCleanupLogEntity entry
+    static RuntimeMonitoringController.WorkspaceCleanupLogEntryResponse toWorkspaceCleanupLogEntryResponse(
+            RunWorkspaceCleanupLogEntity entry, String workerId
     ) {
         return new RuntimeMonitoringController.WorkspaceCleanupLogEntryResponse(
                 entry.getRunId(),
@@ -52,7 +52,8 @@ final class RuntimeMonitoringRestMapper {
                 entry.getSizeBytes(),
                 entry.getReason().name().toLowerCase(),
                 entry.getCleanedAt(),
-                entry.getTriggeredBy()
+                entry.getTriggeredBy(),
+                workerId
         );
     }
 

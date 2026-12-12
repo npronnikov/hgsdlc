@@ -22,6 +22,7 @@ import type {
   McpServerPreviewPayload,
   ServerStateSettings,
   WorkspaceCleanupStatus,
+  WorkspaceCleanupLogEntry,
   RunPurgeResult,
   ServerStateMetrics,
   ServerStateWorkers,
@@ -270,6 +271,10 @@ export function deleteMcpServer(id: string, resourceVersion: number, projectId?:
 /** GET /runtime/workspace-cleanup. */
 export function getWorkspaceCleanupStatus(workerId?: string, signal?: AbortSignal): Promise<WorkspaceCleanupStatus> {
   return apiRequest<WorkspaceCleanupStatus>(workerPath('/runtime/workspace-cleanup', workerId), { signal });
+}
+
+export function getWorkspaceCleanupLog(workerId?: string, signal?: AbortSignal): Promise<WorkspaceCleanupLogEntry[]> {
+  return apiRequest<WorkspaceCleanupLogEntry[]>(workerPath('/runtime/workspace-cleanup/log', workerId), { signal });
 }
 
 function workerPath(path: string, workerId?: string): string {

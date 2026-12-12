@@ -53,6 +53,15 @@ public class RuntimeMonitoringController {
                 WorkerMeasurement.from(status.worker()));
     }
 
+    @GetMapping("/workspace-cleanup/log")
+    public List<WorkspaceCleanupLogEntryResponse> getWorkspaceCleanupLog(
+            @RequestParam(name = "worker_id", required = false) String workerId, @AuthenticationPrincipal User user) {
+        authorizationService.requireSettingsView(user);
+        return monitoring.workspaceCleanupLog(workerId).stream()
+                .map(entry -> RuntimeMonitoringRestMapper.toWorkspaceCleanupLogEntryResponse(entry.log(), entry.workerId()))
+                .toList();
+    }
+
     public record AcpRuntimeStatusResponse(
             @JsonProperty("max_live_processes") int maxLiveProcesses,
             @JsonProperty("live_processes") int liveProcesses,
@@ -110,7 +119,8 @@ public class RuntimeMonitoringController {
             @JsonProperty("size_bytes") long sizeBytes,
             @JsonProperty("reason") String reason,
             @JsonProperty("cleaned_at") Instant cleanedAt,
-            @JsonProperty("triggered_by") String triggeredBy
+            @JsonProperty("triggered_by") String triggeredBy,
+            @JsonProperty("worker_id") @JsonInclude(JsonInclude.Include.NON_NULL) String workerId
     ) {}
 
     public record DiskSpaceResponse(

@@ -14,7 +14,8 @@ public record ServerMetricHistory(String workerId, List<Sample> samples, Sample 
     }
 
     public record Worker(String workerId, UUID incarnationId, boolean online, String state, String shutdownState,
-                         String workspaceRoot, long settingsAppliedRevision) {}
+                         String workspaceRoot, long settingsAppliedRevision, Instant lastHeartbeatAt,
+                         boolean scheduleLeader) {}
 
     public record WorkerLoad(String workerId, long queuedRuns, long runningRuns, int configuredCapacity) {}
 }

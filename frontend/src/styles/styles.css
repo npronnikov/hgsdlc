@@ -1609,6 +1609,56 @@ body {
   scrollbar-width: none;
 }
 
+.worker-table {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+
+.worker-table-identity,
+.worker-cleanup-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.worker-table-select.ant-btn {
+  max-width: 100%;
+  padding-inline: 0;
+  height: auto;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+
+.worker-table .ant-table-tbody > .worker-table-row-selected > td {
+  background: var(--surface-active-strong);
+}
+
+.worker-table .ant-table-tbody > tr {
+  cursor: pointer;
+}
+
+.monitoring-worker-details > h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.worker-cleanup-header {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.worker-cleanup-owner {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .worker-overview,
 .monitoring-detail-tabs {
   border: 1px solid var(--border);
@@ -1698,6 +1748,24 @@ body {
 
 .worker-overview-pool-header {
   justify-content: space-between;
+}
+
+.worker-overview-pool-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.worker-overview-pool-slots > span {
+  flex: 1 0 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.worker-overview-pool-slots > [data-occupied="true"] {
+  background: var(--primary);
 }
 
 .worker-overview-pool-stats {

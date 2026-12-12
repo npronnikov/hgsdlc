@@ -237,6 +237,7 @@ export type WorkspaceCleanupReason = 'age' | 'low_space';
 
 /** Строка лога очистки воркспейса рана (GET /runtime/workspace-cleanup). */
 export interface WorkspaceCleanupLogEntry {
+  worker_id?: string;
   run_id: string;
   run_status: string;
   size_bytes: number;
@@ -296,6 +297,8 @@ export interface ServerStateWorker {
   worker_id: string;
   incarnation_id: string;
   online: boolean;
+  last_heartbeat_at?: string;
+  schedule_leader?: boolean;
   workspace_root?: string;
   settings_applied_revision?: number;
   state?: 'STARTING' | 'READY' | 'DRAINING' | 'UNREACHABLE';

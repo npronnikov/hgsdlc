@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
@@ -176,9 +177,9 @@ public class CorePersistenceConfiguration {
 
     @Bean
     public RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository(
-            RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository
+            RunWorkspaceCleanupLogJpaRepository runWorkspaceCleanupLogRepository, NamedParameterJdbcTemplate jdbc
     ) {
-        return new RunWorkspaceCleanupLogRepositoryImpl(runWorkspaceCleanupLogRepository);
+        return new RunWorkspaceCleanupLogRepositoryImpl(runWorkspaceCleanupLogRepository, jdbc);
     }
 
     @Bean

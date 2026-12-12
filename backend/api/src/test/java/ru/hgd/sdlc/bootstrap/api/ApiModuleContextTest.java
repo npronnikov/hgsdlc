@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
@@ -48,6 +49,8 @@ import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -62,6 +65,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -273,6 +277,8 @@ class ApiModuleContextTest {
                     .status(RunStatus.CREATED).flowCanonicalName("flow@1.0").targetBranch("main")
                     .flowSnapshotJson("{}").currentNodeId("complete").featureRequest("Run a check")
                     .createdBy("role_test_admin").createdAt(Instant.now()).build(), workerId));
+            assertCleanupLog(context.getBean(RunWorkspaceCleanupLogRepository.class), http, mapper, base, teamMember,
+                    runId, workerId);
             assertOutboundWebhooks(context, http, mapper, base, headers, teamMember, projectId, runId);
             var detail = http.exchange(base + "/api/runs/" + runId, HttpMethod.GET,
                     new HttpEntity<>(headers), String.class);
@@ -338,7 +344,8 @@ class ApiModuleContextTest {
             assertThat(mapper.readTree(retryExternal.getBody()).at("/error/message").asText())
                     .isEqualTo("External gate execution not found: " + unknown);
 
-            assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers);
+            assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), transactions, http, mapper,
+                    base, headers);
             assertFailureSnapshotReceipts(context, http, mapper, base, headers, runId);
             assertDebugContinuationReceipts(context, http, mapper, base, headers, runId);
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
@@ -561,8 +568,33 @@ class ApiModuleContextTest {
         }
     }
 
-    private static void assertWorkerShutdownAndDrain(WorkerRegistryRepository workers, TestRestTemplate http,
-            ObjectMapper mapper, String base, HttpHeaders admin) throws Exception {
+    private static void assertCleanupLog(RunWorkspaceCleanupLogRepository logs, TestRestTemplate http,
+            ObjectMapper mapper, String base, HttpHeaders member, UUID runId, String workerId) throws Exception {
+        UUID missingRunId = UUID.randomUUID();
+        logs.saveAll(List.of(runId, missingRunId).stream()
+                .map(id -> RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID()).runId(id)
+                        .runStatus(RunStatus.CANCELLED).cleanedAt(Instant.now()).sizeBytes(512)
+                        .reason(WorkspaceCleanupReason.AGE).triggeredBy("system").build())
+                .toList());
+        var url = base + "/api/runtime/workspace-cleanup/log";
+        var scoped = http.exchange(url + "?worker_id=" + workerId, HttpMethod.GET, new HttpEntity<>(member), String.class);
+        assertThat(scoped.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var entries = mapper.readTree(scoped.getBody()).path("data");
+        assertThat(entries).hasSize(1);
+        assertThat(entries.get(0).path("worker_id").asText()).isEqualTo(workerId);
+        assertThat(entries.get(0).path("run_id").asText()).isEqualTo(runId.toString());
+
+        var all = http.exchange(url, HttpMethod.GET, new HttpEntity<>(member), String.class);
+        assertThat(all.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(all.getBody()).path("data"))
+                .anySatisfy(entry -> {
+                    assertThat(entry.path("run_id").asText()).isEqualTo(missingRunId.toString());
+                    assertThat(entry.has("worker_id")).isFalse();
+                });
+    }
+
+    private static void assertWorkerShutdownAndDrain(WorkerRegistryRepository workers, TransactionTemplate transactions,
+            TestRestTemplate http, ObjectMapper mapper, String base, HttpHeaders admin) throws Exception {
         var draining = new Identity("drain-target", UUID.randomUUID());
         var stopping = new Identity("shutdown-target", UUID.randomUUID());
         for (var worker : List.of(draining, stopping)) {
@@ -583,6 +615,17 @@ class ApiModuleContextTest {
         member.setBearerAuth(mapper.readTree(memberSession.getBody()).at("/data/token").asText());
 
         String workersUrl = base + "/api/runtime/server-state/workers";
+        var elected = transactions.execute(status -> workers.electScheduleLeader(draining, Duration.ofMinutes(1)));
+        assertThat(elected).isTrue();
+        var directory = http.exchange(workersUrl, HttpMethod.GET, new HttpEntity<>(member), String.class);
+        assertThat(directory.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(directory.getBody()).at("/data/workers"))
+                .filteredOn(worker -> worker.path("schedule_leader").asBoolean())
+                .singleElement().satisfies(worker -> {
+                    assertThat(worker.path("worker_id").asText()).isEqualTo(draining.workerId());
+                    assertThat(worker.path("last_heartbeat_at").isTextual()).isTrue();
+                    assertThat(worker.has("queued_runs")).isFalse();
+                });
         var stop = Map.of("worker_id", stopping.workerId(), "incarnation_id", stopping.incarnationId());
         var forbidden = http.postForEntity(workersUrl + "/shutdown", new HttpEntity<>(stop, member), String.class);
         assertThat(forbidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);

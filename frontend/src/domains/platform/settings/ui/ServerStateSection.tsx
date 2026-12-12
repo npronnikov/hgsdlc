@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
+import { Alert, Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +14,7 @@ import type { Dayjs } from 'dayjs';
 import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag, TESTIDS } from '@shared/index';
 import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
-import { useWorkerDiskSpace } from '../hooks/useWorkerProbe';
+import { useWorkspaceCleanupLog } from '../hooks/useWorkspaceCleanupLog';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { formatBytes } from '../lib';
 import type {
@@ -40,6 +40,15 @@ export function ServerStateSection({
   workerSelection,
 }: ServerStateSectionProps): JSX.Element {
   const { t } = useTranslation();
+  const [cleanupScope, setCleanupScope] = useState<'worker' | 'all'>('worker');
+  const scopedCleanup = mode === 'cleanup' && workerSelection != null;
+  const canFilterCleanup = scopedCleanup && workerSelection.workerSelectionRequired;
+  const filterCleanup = canFilterCleanup && cleanupScope === 'worker';
+  const cleanupWorkerId = filterCleanup ? workerSelection.selectedWorker?.worker_id : undefined;
+  const cleanupLog = useWorkspaceCleanupLog(
+    scopedCleanup && workerSelection.workerDirectoryLoaded && (!filterCleanup || cleanupWorkerId != null),
+    cleanupWorkerId,
+  );
   const {
     status,
     settings,
@@ -50,7 +59,7 @@ export function ServerStateSection({
     byteUnits,
     saveSettings,
     triggerPurge,
-  } = useWorkspaceCleanup(mode === 'memory' || (mode === 'settings' && readOnly));
+  } = useWorkspaceCleanup(scopedCleanup || mode === 'memory' || (mode === 'settings' && readOnly));
   const metrics = useServerStateMetrics(mode !== 'memory', workerSelection);
   const {
     selectedWorker,
@@ -66,9 +75,7 @@ export function ServerStateSection({
     intervalSeconds,
     stale,
   } = metrics;
-  const required = workerSelection?.workerSelectionRequired === true;
-  const workerDisk = useWorkerDiskSpace(workerSelection, mode === 'cleanup' && required);
-  const disk = required ? workerDisk : status?.disk;
+  const disk = scopedCleanup ? null : status?.disk;
   const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -120,10 +127,16 @@ export function ServerStateSection({
     {
       title: t('settingsPage.colRun'),
       dataIndex: 'run_id',
-      render: (value: string) => (
-        <span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-muted)' }}>
-          {value.length > 8 ? `${value.slice(0, 8)}…` : value}
-        </span>
+      render: (value: string, entry) => (
+        <>
+          <Typography.Text code>{value.length > 8 ? `${value.slice(0, 8)}…` : value}</Typography.Text>
+          {canFilterCleanup && !filterCleanup && (
+            <div className="worker-cleanup-owner">
+              {entry.worker_id === 'worker_solo' ? t('settingsPage.serverState.workerSolo')
+                : entry.worker_id ?? t('settingsPage.cleanupUnknownWorker')}
+            </div>
+          )}
+        </>
       ),
     },
     {
@@ -359,27 +372,29 @@ export function ServerStateSection({
           })}
         </Text>
       )}
-      {required && !disk && selectedWorker && (
-        <Text type="secondary">{t('settingsPage.serverState.diskUnavailable')}</Text>
-      )}
       <div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-            marginBottom: 10,
-          }}
-        >
+        <div className="worker-cleanup-header">
           <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.cleanupLog')}</div>
+          {canFilterCleanup && (
+            <Segmented
+              aria-label={t('settingsPage.cleanupLog')}
+              value={cleanupScope}
+              onChange={setCleanupScope}
+              options={[
+                { label: t('settingsPage.cleanupSelectedWorker'), value: 'worker' },
+                { label: t('settingsPage.cleanupAllEntries'), value: 'all' },
+              ]}
+            />
+          )}
         </div>
+        {cleanupLog.failed && <Alert type="error" showIcon message={t('settingsPage.failedLoadWorkspaceCleanup')} />}
         <Table<WorkspaceCleanupLogEntry>
+          key={cleanupScope}
           rowKey={(record) => `${record.cleaned_at}|${record.run_id}`}
           size="small"
-          loading={loading}
+          loading={scopedCleanup ? cleanupLog.loading : loading}
           pagination={{ pageSize: 10 }}
-          dataSource={status?.log ?? []}
+          dataSource={scopedCleanup ? cleanupLog.entries : status?.log ?? []}
           columns={columns}
           locale={{ emptyText: t('settingsPage.noCleanupEntries') }}
         />
