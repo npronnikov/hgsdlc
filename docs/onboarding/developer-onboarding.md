@@ -1647,7 +1647,7 @@ SCM provider хранит API base URL, username и token, используем�
 
 `POST /api/external/v1/runs/launch` запускает run по API key. Обязательны `project_id`, доступ ключа к этому проекту, `flow_canonical_name` и заголовок `Idempotency-Key`; повтор запроса с тем же ключом не должен создавать второй run. Payload поддерживает feature request, publish/gate/session modes, env, debug и полный multirepository selection: `repository_aliases`, `repository_alias_mapping`, `flow_repository_alias`, `repository_branch_overrides`.
 
-External endpoint создаёт тот же `CreateRunCommand`, что и UI, поэтому использует общие validation, snapshot и runtime pipeline. Внутренний `launch_source` при этом записывается как `run_console` — отдельного enum-значения `external` сейчас нет.
+External endpoint создаёт тот же `CreateRunCommand`, что и UI, поэтому использует общие validation, snapshot и runtime pipeline. Внутренний `launch_source` для этого маршрута — `external_api`.
 
 ### Runtime Variables в инструкциях нод
 
