@@ -1,7 +1,8 @@
+import { host } from '@shared/platform/host';
 /**
- * Единый транспорт к бэкенду. Контракт сохранён дословно из frontend/src/api/request.js:
- *   - префикс ./api (относительный — резолвится от адреса страницы, см. API_PREFIX);
- *   - Bearer из localStorage['authToken'];
+ * Единый транспорт к выбранному бэкенду.
+ *   - по умолчанию префикс ./api (относительный — резолвится от адреса страницы, см. API_PREFIX);
+ *   - Bearer из хранилища текущего сервера;
  *   - разворот конверта { status:'ok', data } → data;
  *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
  *
@@ -12,15 +13,15 @@
  */
 import { isOidcSession, tryRefreshOidcSession } from '@shared/auth/oidc';
 
-// Префикс './api' относителен: браузер резолвит его от адреса страницы, поэтому
+// По умолчанию префикс './api' относителен: браузер резолвит его от адреса страницы, поэтому
 // один и тот же билд работает и в корне домена ('/' → /api), и под любым
 // префиксом reverse-proxy ('/ui/path/' → /ui/path/api). Ассеты тоже относительны
 // (vite base './', см. vite.config.ts). При HashRouter путь документа после
 // загрузки не меняется, поэтому база стабильна весь сеанс. Канонический URL
 // должен иметь завершающий слэш ('url.ru/ui/path/'): без него относительная база
 // считается на каталог выше и запросы уйдут мимо (…/ui/api).
-export const API_PREFIX = './api';
-export const TOKEN_KEY = 'authToken';
+import { API_PREFIX, TOKEN_KEY } from '@shared/platform/connection';
+export { API_PREFIX, TOKEN_KEY };
 
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
 
@@ -131,7 +132,7 @@ export async function apiRequest<T = unknown>(
   if (token && !explicitAuthorization) headers.Authorization = `Bearer ${token}`;
 
   const url = `${API_PREFIX}${path}`;
-  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => fetch(url, {
+  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => host.fetch(url, {
     method: options.method,
     headers: requestHeadersForCall,
     body: toBody(options.body),
@@ -190,7 +191,7 @@ export async function apiRequestBlob(
   if (token && !explicitAuthorization) headers.Authorization = `Bearer ${token}`;
 
   const url = `${API_PREFIX}${path}`;
-  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => fetch(url, {
+  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => host.fetch(url, {
     method: options.method,
     headers: requestHeadersForCall,
     signal: options.signal,
@@ -258,7 +259,7 @@ export async function streamAssistantChat({
   const token = localStorage.getItem(TOKEN_KEY);
   if (token && !explicitAuthorization) headers.Authorization = `Bearer ${token}`;
 
-  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => fetch(url, {
+  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => host.fetch(url, {
     method: 'POST',
     headers: requestHeadersForCall,
     body: JSON.stringify(body),

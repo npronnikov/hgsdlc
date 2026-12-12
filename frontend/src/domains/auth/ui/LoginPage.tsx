@@ -1,3 +1,6 @@
+import { ConnectionSettings } from '@shared/platform/ConnectionSettings';
+import { server } from '@shared/platform/connection';
+import { host } from '@shared/platform/host';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Alert, Button, Card, Form, Input, Spin, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
@@ -99,6 +102,7 @@ interface FlyRect {
 export function LoginPage(): JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { user, login, oidc } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const heroPhrases = useMemo(
@@ -242,6 +246,15 @@ export function LoginPage(): JSX.Element {
               </Form>
             )}
           </Card>
+          {host.defaultServer && (
+            <>
+              <Button type="link" data-testid="desktop-settings" onClick={() => setSettingsOpen(true)}>
+                {t('desktop.server')}
+              </Button>
+              <Text type="secondary" style={{ overflowWrap: 'anywhere' }}>{server}</Text>
+              {settingsOpen && <ConnectionSettings onClose={() => setSettingsOpen(false)} />}
+            </>
+          )}
         </div>
         <div className="login-bg">
           <div className="login-grid"></div>

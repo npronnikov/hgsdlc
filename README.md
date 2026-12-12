@@ -15,6 +15,7 @@ Human Guided SDLC (HG SDLC) управляет выполнением задач
 Выберите текущий способ запуска:
 
 - [Локально из исходников](docs/user-guide/getting-started/local-installation.md) — backend и frontend запускаются на машине, PostgreSQL в Docker. Это основной путь для знакомства и разработки.
+- [HG SDLC Desktop](docs/user-guide/getting-started/desktop-tauri.md) — отдельный клиент для локального или облачного сервера. Исходники находятся в `desktop/`, интерфейс общий с `frontend/`.
 - [Через пользовательский CLI](docs/user-guide/getting-started/cli-installation.md) — установка опубликованной JAR-сборки без клонирования исходников.
 - [Production Docker Compose](docs/user-guide/getting-started/docker-installation.md) — готовый deployment на одной Linux VM с PostgreSQL, backend и frontend.
 

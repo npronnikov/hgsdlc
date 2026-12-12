@@ -1,0 +1,11 @@
+{
+  "extends": "../frontend/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@shared/platform/host": ["../desktop/src/host.ts"]
+    },
+    "typeRoots": ["../frontend/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": ["src", "vite.config.ts", "../frontend/node_modules/vitest/globals.d.ts"]
+}

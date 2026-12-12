@@ -179,6 +179,7 @@ val buildFrontend by tasks.registering(Exec::class) {
     dependsOn(npmInstall)
     workingDir = frontendDir.asFile
     inputs.dir(frontendDir.dir("src"))
+    inputs.dir(frontendDir.dir("public"))
     inputs.file(frontendDir.file("index.html"))
     inputs.file(frontendDir.file("package.json"))
     inputs.file(frontendDir.file("package-lock.json"))
@@ -189,7 +190,8 @@ val buildFrontend by tasks.registering(Exec::class) {
     commandLine(npmCommand, "run", "build")
 }
 
-val copyFrontendDist by tasks.registering(Copy::class) {
+// Remove stale static assets when a new Vite build drops files.
+val copyFrontendDist by tasks.registering(Sync::class) {
     dependsOn(buildFrontend)
     from(frontendDistDir)
     into(generatedFrontendStaticDir)

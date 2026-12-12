@@ -1,3 +1,4 @@
+import { host } from '@shared/platform/host';
 import { followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
@@ -219,7 +220,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       content: `${title}. ${body}`,
       duration: 6,
     });
-    if (typeof window === 'undefined' || !('Notification' in window)) {
+    if (host.notifications || typeof window === 'undefined' || !('Notification' in window)) {
       return invalidateNotification;
     }
     const notify = (): void => {

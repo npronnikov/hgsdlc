@@ -1,0 +1,20 @@
+{
+  "name": "hg-sdlc-desktop",
+  "private": true,
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "dev:ui": "npm --prefix ../frontend run dev -- --config ../desktop/vite.config.ts --strictPort",
+    "build:ui": "npm --prefix ../frontend run build -- --config ../desktop/vite.config.ts",
+    "typecheck": "npm --prefix ../frontend run typecheck -- --project ../desktop/tsconfig.json",
+    "test": "npm --prefix ../frontend test -- --config ../desktop/vite.config.ts"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  },
+  "type": "module",
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-http": "^2.10.0"
+  }
+}

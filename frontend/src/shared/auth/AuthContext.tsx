@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { TOKEN_KEY } from '@shared/platform/connection';
 import { useTranslation } from 'react-i18next';
 import { apiRequest, UNAUTHORIZED_EVENT } from '@shared/api/request';
 import {
@@ -41,7 +42,6 @@ interface AuthContextValue {
   oidcCallbackError: string | null;
 }
 const AuthContext = createContext<AuthContextValue | null>(null);
-const TOKEN_KEY = 'authToken';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { i18n, t } = useTranslation();

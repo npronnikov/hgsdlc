@@ -9,8 +9,17 @@ import { fetchProjectsLookup, type ProjectLookup } from '@shared/index';
 /**
  * Список гейтов в очереди оператора.
  */
-export function fetchGatesInbox(): Promise<unknown[]> {
-  return apiRequest<unknown[]>('/gates/inbox');
+export function fetchGatesInbox(signal?: AbortSignal): Promise<unknown[]> {
+  return apiRequest<unknown[]>('/gates/inbox', { signal, cache: 'no-store' });
+}
+
+/** Gate summaries omit the creator. Look up the exact RUN even if it is outside the latest page. */
+export async function fetchGateRunCreator(runId: string, signal: AbortSignal): Promise<string | undefined> {
+  const run = await apiRequest<{ run_id?: string; created_by?: string }>(
+    '/runs/' + encodeURIComponent(runId), { signal, cache: 'no-store' },
+  );
+  return run?.run_id === runId && typeof run.created_by === 'string' && run.created_by
+    ? run.created_by : undefined;
 }
 
 /**

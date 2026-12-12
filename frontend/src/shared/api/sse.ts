@@ -1,3 +1,4 @@
+import { host } from '@shared/platform/host';
 /**
  * SSE-транспорт (сырой fetch + ReadableStream). Как и streamAssistantChat, нужен
  * потому что EventSource не умеет отправлять Authorization-заголовок — Bearer
@@ -64,7 +65,7 @@ export async function streamAssistantEvents({
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const send = (requestHeaders: Record<string, string>): Promise<Response> =>
-    fetch(`${API_PREFIX}${path}`, { headers: requestHeaders, signal });
+    host.fetch(`${API_PREFIX}${path}`, { headers: requestHeaders, signal });
   // Токен мог обновиться, пока запрос шёл (например, перечитыванием предложений
   // перед подпиской): устаревший 401 обновляет сессию, а не сбрасывает её.
   const response = await withOidcTokenRefresh(await send(headers), headers, false, send);

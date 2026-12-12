@@ -1,4 +1,21 @@
 {
+  "desktop": {
+    "local": "Local server",
+    "help": "Use a trusted HTTPS URL or a local server. The default is {{defaultServer}}. Save your work before switching. You will need to sign in again.",
+    "denied": "Allow notifications for HG SDLC Desktop in system settings.",
+    "title": "Connection and notifications",
+    "server": "HG SDLC server URL",
+    "connect": "Connect",
+    "invalid": "Use HTTPS or local HTTP without credentials, query parameters or a fragment.",
+    "unreachable": "Could not verify the server. Check the URL and network access.",
+    "alerts": "Human Gate notifications",
+    "enable": "Enable notifications",
+    "disable": "Disable notifications",
+    "default": "Get desktop alerts when a RUN needs your input. Keep the app open to receive alerts.",
+    "granted": "Alerts are enabled across all pages while the app is open.",
+    "muted": "Alerts are off for this account.",
+    "body": "RUN {{run}} · Node {{node}}"
+  },
   "clarification": {
     "title": "AI Clarification",
     "allow": "Allow the agent to ask questions about the task",

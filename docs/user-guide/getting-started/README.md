@@ -13,6 +13,7 @@
 7. [Подключение SCM provider и тестового репозитория](../team-setup/scm-providers.md)
 8. [Подключение ветки тестового каталога](../tutorials/test-catalog.md)
 9. [Проверка готовности к тестовому запуску](first-run.md)
-10. [Устранение проблем](troubleshooting.md)
+10. [HG SDLC Desktop с собственным окном и системными уведомлениями](desktop-tauri.md)
+11. [Устранение проблем](troubleshooting.md)
 
 [К руководству пользователя](../README.md)

@@ -1,3 +1,5 @@
+import { ConnectionSettings } from '@shared/platform/ConnectionSettings';
+import { host } from '@shared/platform/host';
 import { Suspense, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Alert, Button, Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
 import {
@@ -142,6 +144,7 @@ export function AppShell(): JSX.Element {
   } | null>(null);
   const [logoAnimation, setLogoAnimation] = useState<'fill' | null>(null);
   const [entering, setEntering] = useState<boolean>(() => consumeJustLoggedIn());
+  const [connectionOpen, setConnectionOpen] = useState(false);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
 
   const navItems = buildNavItems(user, t);
@@ -211,6 +214,9 @@ export function AppShell(): JSX.Element {
         { key: 'language-en', label: t('language.enFull') },
       ],
     },
+    ...(host.defaultServer || host.notifications ? [
+      { key: 'desktop', icon: <DeploymentUnitOutlined />, label: <span data-testid="desktop-settings">{t('desktop.title')}</span> },
+    ] : []),
     { key: 'logout', icon: <LogoutOutlined />, label: t('user.menu.logout') },
     { key: 'divider', type: 'divider' },
     { key: 'version', icon: <InfoCircleOutlined />, label: t('user.menu.version') },
@@ -385,13 +391,15 @@ export function AppShell(): JSX.Element {
                     else void logout();
                   } else if (key === 'toggle-theme') {
                     toggleMode();
+                  } else if (key === 'desktop') {
+                    setConnectionOpen(true);
                   } else if (key === 'version') {
                     setVersionModalOpen(true);
                   }
                 },
               }}
             >
-              <div className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`}>
+              <div data-testid="profile-menu" className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`}>
                 <Avatar size={24} style={{ backgroundColor: '#4f46e5', flexShrink: 0 }}>{initials}</Avatar>
                 {!collapsed && <span>{displayName}</span>}
               </div>
@@ -546,6 +554,7 @@ export function AppShell(): JSX.Element {
           </Content>
         </Layout>
       </Layout>
+      {connectionOpen && user && <ConnectionSettings userId={String(user.id ?? user.username)} onClose={() => setConnectionOpen(false)} />}
       <VersionModal open={versionModalOpen} onClose={() => setVersionModalOpen(false)} />
     </>
   );

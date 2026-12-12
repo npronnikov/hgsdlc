@@ -1,3 +1,4 @@
+import { host } from '@shared/platform/host';
 import {
   apiRequest,
   streamAssistantChat,
@@ -84,7 +85,7 @@ async function fetchJsonWithHeaders(path: string, signal?: AbortSignal): Promise
   const token = localStorage.getItem(TOKEN_KEY);
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${API_PREFIX}${path}`, { headers, signal });
+  const response = await host.fetch(`${API_PREFIX}${path}`, { headers, signal });
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
     const contentType = response.headers.get('content-type') ?? '';

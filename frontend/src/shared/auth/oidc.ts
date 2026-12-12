@@ -1,3 +1,4 @@
+import { host } from '@shared/platform/host';
 /**
  * OIDC-аутентификация (Authorization Code + PKCE S256) без внешних зависимостей —
  * только Web Crypto API. Провайдер — Keycloak (endpoint-схема
@@ -12,22 +13,21 @@
  *   3. handleOidcCallback(): проверка state → обмен code+verifier на токены →
  *      сохранение в localStorage.
  *
+ * Ключи ниже получают суффикс при выборе другого сервера.
  * Хранение: access_token пишется и в localStorage['authToken'] (его читает
  * shared/api/request.ts для Bearer), полный набор (refresh/id/expires_at/issuer) —
  * в localStorage['oidc.tokens']. Модуль НЕ импортирует shared/api/request.ts,
  * чтобы не создать import-cycle (eslint import/no-cycle): конфиг грузится сырым
- * fetch с тем же относительным './api'-префиксом и разворотом конверта.
+ * fetch с тем же API-префиксом и разворотом конверта.
  */
 
-/** Тот же ключ, что TOKEN_KEY в shared/api/request.ts (см. комментарий выше). */
-const AUTH_TOKEN_KEY = 'authToken';
-/** Относительный API-префикс — дубль API_PREFIX из request.ts (без импорта ради отсутствия цикла). */
-const API_PREFIX = './api';
-const OIDC_TOKENS_KEY = 'oidc.tokens';
-const OIDC_AUTH_REQUEST_KEY = 'oidc.auth.request';
+import { API_PREFIX, TOKEN_KEY as AUTH_TOKEN_KEY, sessionKey } from '@shared/platform/connection';
+
+const OIDC_TOKENS_KEY = sessionKey('oidc.tokens');
+const OIDC_AUTH_REQUEST_KEY = sessionKey('oidc.auth.request');
 /** Кэш /api/auth/config на жизнь вкладки (sessionStorage), чтобы не дёргать
  *  public-эндпоинт на каждом монтировании экрана входа. */
-const OIDC_CONFIG_KEY = 'oidc.config';
+const OIDC_CONFIG_KEY = sessionKey('oidc.config');
 
 /** Scope авторизации (openid + профиль для отображения имени). */
 const AUTH_SCOPE = 'openid profile';
@@ -169,7 +169,7 @@ export function getOidcConfig(): Promise<OidcProviderConfig | null> {
   if (configFlight) return configFlight;
   configFlight = (async () => {
     try {
-      const response = await fetch(`${API_PREFIX}/auth/config`, { headers: { Accept: 'application/json' } });
+      const response = await host.fetch(`${API_PREFIX}/auth/config`, { headers: { Accept: 'application/json' } });
       if (!response.ok) return null;
       const payload = (await response.json()) as { status?: string; data?: unknown } | null;
       const data = payload?.status === 'ok' && payload.data !== undefined ? payload.data : payload;
@@ -273,7 +273,7 @@ export function clearOidcSession(): void {
 /** База приложения: origin + текущий document-pathname. Инвариантна к HashRouter
  *  (маршрут живёт во фрагменте) и к деплою под префиксом reverse-proxy. */
 function appBase(): string {
-  return `${window.location.origin}${window.location.pathname}`;
+  return window.location.href.split(/[?#]/)[0]!;
 }
 
 function buildRedirectUri(): string {
@@ -441,7 +441,7 @@ async function postTokenEndpoint(issuer: string, clientId: string, grant: Record
   const body = new URLSearchParams({ ...grant, client_id: clientId });
   let response: Response;
   try {
-    response = await fetch(`${issuer}/protocol/openid-connect/token`, {
+    response = await host.fetch(`${issuer}/protocol/openid-connect/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),

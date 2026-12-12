@@ -1,5 +1,9 @@
+import { useGateNotifications } from '@domains/runtime/inbox';
+import { useAuth } from '@shared/auth/AuthContext';
+import { ConnectionSettings } from '@shared/platform/ConnectionSettings';
+import { host } from '@shared/platform/host';
 import { lazy, type ComponentType } from 'react';
-import { Navigate, Route, Routes, useMatch, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useMatch, useNavigate, useParams } from 'react-router-dom';
 import {
   RequireAuth,
   RequirePermission,
@@ -92,10 +96,23 @@ function LegacyProjectRulesRedirect(): JSX.Element {
   return <Navigate to={`/projects/${projectId}/settings`} replace />;
 }
 
+// Also reachable when the configured server redirects to SSO or /auth/me stalls.
+function ConnectionPage() {
+  const navigate = useNavigate();
+  return <ConnectionSettings onClose={() => navigate('/', { replace: true })} />;
+}
+
+function GateNotifications() {
+  const { user } = useAuth();
+  useGateNotifications(user ? String(user.id ?? user.username) : '', user?.username);
+  return null;
+}
+
 export function AppRoutes(): JSX.Element {
   const clarificationRoute = useMatch('/gate-clarification');
   return (
     <Routes>
+      {host.defaultServer && <Route path="/connection" element={<ConnectionPage />} />}
       <Route path="/login" element={<LoginPage />} />
       {/* Возврат с Keycloak после authorization-code flow (PKCE). */}
       <Route path="/login/callback" element={<OidcCallbackPage />} />
@@ -103,6 +120,7 @@ export function AppRoutes(): JSX.Element {
         path="/"
         element={
           <RequireAuth>
+            {host.notifications && <GateNotifications />}
             <AppShell />
             <AssistantOverlay hidden={Boolean(clarificationRoute)} />
           </RequireAuth>

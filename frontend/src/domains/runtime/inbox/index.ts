@@ -14,3 +14,5 @@ export {
   fetchGatesInboxRuns,
   fetchGatesInboxProjects,
 } from './api';
+
+export { useGateNotifications } from './hooks/useGateNotifications';

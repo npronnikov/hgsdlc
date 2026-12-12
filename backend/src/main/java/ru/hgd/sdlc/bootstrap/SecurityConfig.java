@@ -69,7 +69,7 @@ public class SecurityConfig {
                         // «Unable to handle the Spring Security Exception because the response
                         // is already committed» с ERROR-стектрейсом в лог.
                         .requestMatchers(new DispatcherTypeRequestMatcher(DispatcherType.ASYNC)).permitAll()
-                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg", "/manifest.webmanifest").permitAll()
+                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
                         // Публичный конфиг способов входа (local/oidc capability-флаги):
                         // фронтенд строит по нему экран логина до всякой аутентификации
