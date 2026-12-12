@@ -1702,23 +1702,23 @@ Run и node execution сохраняют ACP session/model metadata и provider-
 
 ```bash
 # Backend
-cd backend && ./gradlew :bootRun
+cd backend && ./gradlew :standalone:bootRun
 
 # Frontend
 cd frontend && npm ci && npm run dev
 # → http://localhost:5173   (admin / admin)
 ```
 
-Общие модели и контракты лежат в `:core`, публичное API — в `:api`, исполнение и workspace — в `:worker`. Корневой проект собирает обе роли для standalone. Выполняйте эти команды из каталога `backend`.
+Общие модели и контракты лежат в `:core`, публичное API — в `:api`, исполнение и workspace — в `:worker`. `:standalone` связывает обе роли и раздаёт SPA. Выполняйте эти команды из каталога `backend`.
 
 | Команда | Назначение |
 | --- | --- |
 | `./gradlew test` | Тесты всех проектов |
-| `./gradlew :test --tests '*ArchitectureTest'` | Выборка в корне. Для тестов модуля укажите его задачу `:api:test`, `:worker:test` или `:core:test` |
-| `./gradlew :verifyBackendModuleGraph` | Проверка зависимостей core, API и worker |
-| `./gradlew :postgresMigrationTest` | Корневые миграционные тесты на PostgreSQL через Docker |
+| `./gradlew :standalone:test --tests '*ArchitectureTest'` | Выборка тестов по модулю. Для других модулей используйте `:api:test`, `:worker:test` или `:core:test` |
+| `./gradlew :verifyBackendModuleGraph` | Проверка зависимостей core, API, worker и standalone |
+| `./gradlew :standalone:postgresMigrationTest` | Миграционные тесты на PostgreSQL через Docker |
 | `./gradlew :api:test --tests '*.ApiV2ModuleContextPostgresTest' :worker:test --tests '*.WorkerV2ModuleContextPostgresTest'` | Запуск обоих ролевых entrypoint на отдельных PostgreSQL через Docker |
-| `./gradlew :bootJar` | Standalone JAR со SPA для хоста и CLI |
+| `./gradlew :standalone:bootJar` | Standalone JAR со SPA для хоста и CLI |
 | `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
 
 Для проверок образов и PostgreSQL в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. PostgreSQL-проверка требует выполненные тесты миграций и обеих ролей. В тесте worker процессный адаптер заменён фикстурой, а настоящий Linux supervisor проверяется отдельной задачей. [CI](../../.gitverse/workflows/ci.yml)
@@ -1727,7 +1727,7 @@ cd frontend && npm ci && npm run dev
 
 | Что изучить | Файл |
 |-------------|------|
-| Lifecycle Run | [RunLifecycleService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java) |
+| Lifecycle Run | [WorkerRunControlService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/WorkerRunControlService.java) |
 | Tick-loop | [RunStepService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
 | Транзакционная фиксация попытки ноды | [NodeExecutionTxService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java) |
 | AI node orchestration | [AiNodeExecutionService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) |
@@ -1737,8 +1737,8 @@ cd frontend && npm ci && npm run dev
 | ACP process lifecycle/capacity | [AcpProcessManager.java](../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java) |
 | MCP snapshot и materialization | [McpRunSnapshotService.java](../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpRunSnapshotService.java), [McpWorkspaceMaterializer.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpWorkspaceMaterializer.java) |
 | Multirepository workspace | [RunRepositoryWorkspaceService.java](../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/support/RunRepositoryWorkspaceService.java) |
-| Исполнители нод прежнего runtime | [adapters/plugin/executor/](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
-| Gate decisions | [GateDecisionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
+| Исполнители нод прежнего runtime | [adapters/plugin/executor/](../../backend/standalone/src/test/java/ru/hgd/sdlc/adapters/plugin/executor/) |
+| Gate decisions | [GateCommandController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/GateCommandController.java) |
 | Gate chat / Ask Agent | [GateAskService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/GateAskService.java) |
 | Human Takeover | [HumanTakeoverService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java) |
 | Browser code view/edit | [RunCodeViewService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeViewService.java), [RunCodeEditService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeEditService.java) |

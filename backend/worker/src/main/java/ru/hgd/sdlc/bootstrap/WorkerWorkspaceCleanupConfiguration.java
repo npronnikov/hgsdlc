@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -9,6 +10,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogMirrorCleanup;
 import ru.hgd.sdlc.application.settings.SettingsWriteOperations;
@@ -17,7 +19,8 @@ import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 
 @Import({CatalogMirrorAccess.class, CatalogMirrorCleanup.class, PublicationPersistenceConfiguration.class,
         SystemSettingStore.class, SettingsWriteOperations.class})
-class WorkerWorkspaceCleanupConfiguration {
+@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
+public class WorkerWorkspaceCleanupConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)
     WorkerWorkspaceCleanupExecutor workerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue,

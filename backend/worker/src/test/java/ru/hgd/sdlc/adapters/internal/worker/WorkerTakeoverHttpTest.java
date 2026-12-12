@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedHumanTakeover;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerTakeoverActions;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -68,8 +69,9 @@ class WorkerTakeoverHttpTest {
         var service = mock(HumanTakeoverService.class);
         var commands = new OwnedHumanTakeover(authorization, mock(GateDecisionPolicyService.class), service);
         var controller = new WorkerTakeoverController(
-                new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue, gates), commands,
-                beans.getBeanProvider(RunActivityRegistry.class), beans.getBeanProvider(OwnedRunDispatcher.class));
+                new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue, gates),
+                new WorkerTakeoverActions(commands, beans.getBeanProvider(RunActivityRegistry.class),
+                        beans.getBeanProvider(OwnedRunDispatcher.class)));
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         var command = new CompleteTakeoverCommand(4L, null, null, false, TakeoverCompletionMode.APPROVE_AND_CONTINUE, UUID.randomUUID());

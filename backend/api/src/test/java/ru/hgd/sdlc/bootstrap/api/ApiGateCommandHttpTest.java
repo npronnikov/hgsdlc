@@ -253,6 +253,8 @@ class ApiGateCommandHttpTest {
             assertThat(initial.path("gate_version").asLong()).isEqualTo(version);
             assertThat(initial.at("/original_form/fields/0/value").isNull()).isTrue();
             assertThat(get(http, mapper, path + "/clarification", reviewer).path("can_answer").asBoolean()).isFalse();
+            post(http, mapper, base + "/api/runtime/gates/" + gateId + "/request-rework", admin, key,
+                    "{\"expected_gate_version\":%d}".formatted(version), HttpStatus.BAD_REQUEST);
             String answer = """
                     {"expected_gate_version":%d,"request_id":"%s","answers":{"scope":"API only"}}
                     """.formatted(version, key);

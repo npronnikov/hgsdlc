@@ -26,7 +26,7 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
     public RunEntity resumeRun(UUID runId, User user, String authorization) {
         var before = authorizationService.requireRunOperate(runId, user);
         return observeOwnerTransition(before, user, CONTINUED,
-                () -> owner.resume(runId, before.getResourceVersion(), authorization));
+                () -> owner.resume(runId, before.getResourceVersion(), user, authorization));
     }
 
     @Override
@@ -36,7 +36,7 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
             throw new ConflictException("Recovery is allowed only for crashed runs");
         }
         return observeOwnerTransition(before, user, CONTINUED,
-                () -> owner.recover(runId, before.getResourceVersion(), authorization));
+                () -> owner.recover(runId, before.getResourceVersion(), user, authorization));
     }
 
     @Override
@@ -46,7 +46,7 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
         return observeOwnerTransition(before, user, CONTINUED,
-                () -> owner.retry(runId, before.getResourceVersion(), authorization));
+                () -> owner.retry(runId, before.getResourceVersion(), user, authorization));
     }
 
     @Override
@@ -57,7 +57,7 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
         }
         return observeOwnerTransition(before, user,
                 Set.of(RunStatus.WAITING_PUBLISH, RunStatus.AWAITING_MERGE, RunStatus.COMPLETED),
-                () -> owner.retryPublish(runId, before.getResourceVersion(), authorization));
+                () -> owner.retryPublish(runId, before.getResourceVersion(), user, authorization));
     }
 
     private RunEntity observeOwnerTransition(RunEntity before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {

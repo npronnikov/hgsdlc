@@ -45,11 +45,11 @@ jobs:
       - name: Build and verify backend JARs
         run: |
           revision=$(git rev-parse HEAD)
-          ./gradlew assemble testClasses :verifyBackendModuleGraph :api:bootJar :worker:bootJar :bootJar \
+          ./gradlew assemble testClasses :verifyBackendModuleGraph :api:bootJar :worker:bootJar :standalone:bootJar \
             -PskipFrontend=true "-PbuildCommit=$revision" --no-daemon --stacktrace --build-cache
 
           shopt -s nullglob
-          standalone_jars=(build/libs/human-guided-sdlc-*.jar)
+          standalone_jars=(standalone/build/libs/human-guided-sdlc-*.jar)
           if (( ${#standalone_jars[@]} != 1 )); then
             echo "Expected one standalone JAR, found ${#standalone_jars[@]}" >&2
             exit 1
@@ -105,7 +105,7 @@ jobs:
         run: |
           docker version --format '{{.Server.Version}}'
           ./gradlew --no-daemon --stacktrace --build-cache \
-            :postgresMigrationTest --rerun \
+            :standalone:postgresMigrationTest --rerun \
             :api:test --rerun --tests '*.ApiV2ModuleContextPostgresTest' \
             :worker:test --rerun --tests '*.WorkerV2ModuleContextPostgresTest'
 
@@ -113,7 +113,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
-          migrations = 'build/test-results/postgresMigrationTest'
+          migrations = 'standalone/build/test-results/postgresMigrationTest'
           suites = (
               (migrations, 'ExternalAdapterProjectMigrationPostgresTest'),
               (migrations, 'AiClarificationMigrationPostgresTest'),
@@ -208,7 +208,6 @@ jobs:
           classes=(
             AcpProcessLauncherTest
             AcpProcessManagerTest
-            AcpProcessSweeperTest
             AcpCapacityAdmissionTest
             AcpRuntimeAdapterTest
             AcpCodingAgentModelCatalogAdapterTest
@@ -223,6 +222,7 @@ jobs:
             OwnedLinuxSupervisorStopPostgresTest
           )
           worker_classes=(
+            AcpProcessSweeperTest
             DefaultProcessExecutionAdapterTest
             PreviousWriterFenceTest
           )
@@ -238,7 +238,7 @@ jobs:
             -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
             -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7" \
             -Dhgsdlc.test.native-postgres.username=s7 \
-            :test --rerun "${filters[@]}" :worker:test --rerun "${worker_filters[@]}"
+            :standalone:test --rerun "${filters[@]}" :worker:test --rerun "${worker_filters[@]}"
 
           python3 - "${classes[@]}" -- "${worker_classes[@]}" <<'PY'
           import sys
@@ -247,7 +247,7 @@ jobs:
 
           separator = sys.argv.index('--')
           suites = (
-              (Path('build/test-results/test'), sys.argv[1:separator]),
+              (Path('standalone/build/test-results/test'), sys.argv[1:separator]),
               (Path('worker/build/test-results/test'), sys.argv[separator + 1:]),
           )
           executed = 0

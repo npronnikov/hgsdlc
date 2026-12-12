@@ -6,6 +6,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRecoveryPort;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -17,6 +19,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
@@ -24,7 +27,7 @@ import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 public class WorkerRuntimeTimersConfiguration {
     @Value("${runtime.external-gate.dispatch-interval-ms:5000}")
     private String externalGateDispatchInterval = "5000";
@@ -33,11 +36,18 @@ public class WorkerRuntimeTimersConfiguration {
     private String externalGatePollInterval = "5000";
 
     @Bean
+    AcpProcessSweeper acpProcessSweeper(AcpProcessManager processManager, SystemSettingStore settings) {
+        return new AcpProcessSweeper(processManager, settings::getAcpGateIdleTimeoutSeconds);
+    }
+
+    @Bean
+    @Conditional(WorkerExecutionMode.Managed.class)
     WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry) {
         return new WorkerRouteDirectory(registry);
     }
 
     @Bean
+    @Conditional(WorkerExecutionMode.Managed.class)
     FailureSnapshotOwnerRecovery failureSnapshotOwnerRecovery(WorkerRegistrationSession session,
             SettingsRepository settings, FailureSnapshotRepository operations, RunWorkerQueueRepository queue,
             RunActivityRegistry activities, FailureSnapshotRecoveryPort snapshots) {
@@ -46,6 +56,7 @@ public class WorkerRuntimeTimersConfiguration {
     }
 
     @Bean
+    @Conditional(WorkerExecutionMode.Managed.class)
     ScheduledTaskRegistrar ownedWorkerTimers(SettingsRepository settings, WorkerRegistryRepository registry,
             WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRouteDirectory routes,
             FailureSnapshotOwnerRecovery snapshots, WorkerRuntimeLifecycle lifecycle) {

@@ -21,8 +21,19 @@ WORKER_IMPLEMENTATION = {
     "adapters/plugin/shared/DefaultWorkspaceAdapter.class",
     "adapters/plugin/shared/WorkerRunProcesses.class",
     "adapters/plugin/agent/acp/AcpProcessManager.class",
+    "adapters/plugin/agent/acp/AcpProcessSweeper.class",
     "bootstrap/WorkerRuntimeLifecycle.class",
     "bootstrap/worker/WorkerModuleConfiguration.class",
+}
+APP_RESOURCES = {
+    "application.yml", "application-local.yml", "application-prod.yml",
+    "build-info/application-build.properties", "release-notes/app-release-notes.md",
+}
+TEST_RESOURCES = {"application-e2e.yml", "application-test.yml", "worker-execution-test-fixtures"}
+TEST_CLASSES = {
+    "AcpCapacityScheduler", "E2eStubCodingAgentSeed", "StubAcpRuntimeAdapter",
+    "StubCodingAgentModelCatalogAdapter", "LegacyRunStepService", "LegacyRuntimeController",
+    "HistoricalWorkspacePreparationConfiguration", "HistoricalBenchmarkConfiguration",
 }
 
 
@@ -33,6 +44,14 @@ def require(condition, message):
 
 def project_classes(paths):
     return {path for path in paths if path.startswith(PACKAGE) and path.endswith(".class")}
+
+
+def verify_no_fixtures(path, files):
+    fixtures = TEST_RESOURCES & files
+    fixtures.update(name for name in project_classes(files)
+                    if name.rsplit("/", 1)[-1].removesuffix(".class").split("$", 1)[0] in TEST_CLASSES
+                    or name.startswith(PACKAGE + "adapters/plugin/executor/"))
+    require(not fixtures, f"{path}: test fixtures {sorted(fixtures)}")
 
 
 def inspect(path, launcher, title, spa=False):
@@ -56,8 +75,7 @@ def inspect(path, launcher, title, spa=False):
             require(paths.count(class_path) == 1, f"{path}: expected exactly one {class_path}")
         require(not project_classes(paths), f"{path}: project classes outside BOOT-INF")
         own = {name.removeprefix(CLASSES) for name in paths if name.startswith(CLASSES)}
-        for resource in ("application.yml", "build-info/application-build.properties",
-                         "release-notes/app-release-notes.md"):
+        for resource in APP_RESOURCES:
             require(paths.count(CLASSES + resource) == 1, f"{path}: {resource}")
         if EXPECTED_COMMIT:
             build_info = archive.read(CLASSES + "build-info/application-build.properties").decode().splitlines()
@@ -65,7 +83,7 @@ def inspect(path, launcher, title, spa=False):
         require(("static/index.html" in own) == spa, f"{path}: SPA")
         if not spa:
             require(not any(name.startswith("static/") for name in own), f"{path}: static/")
-        require("worker-execution-test-fixtures" not in own, f"{path}: test fixtures")
+        verify_no_fixtures(path, own)
         libraries = {}
         core = f"core-{version}.jar"
         for name in paths:
@@ -77,8 +95,8 @@ def inspect(path, launcher, title, spa=False):
                 files = set(dependency.namelist())
                 require(not any(entry.startswith("static/") for entry in files),
                         f"{path}: static/ in {library}")
-                require("worker-execution-test-fixtures" not in files,
-                        f"{path}: test fixtures in {library}")
+                verify_no_fixtures(f"{path}/{library}", files)
+                require(not APP_RESOURCES & files, f"{path}: duplicate app resources in {library}")
                 if library == core:
                     missing = {f"db/changelog/{entry}" for entry in CHANGELOGS} - files
                     require(not missing, f"{path}: {core} is missing {sorted(missing)}")
@@ -98,7 +116,7 @@ args = parser.parse_args()
 if args.standalone_image and args.full_standalone:
     parser.error("--standalone-image requires a single standalone JAR")
 standalone_path = args.standalone
-version, _, standalone_libraries = inspect(
+version, standalone_classes, standalone_libraries = inspect(
     standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
 core_name = f"core-{version}.jar"
 api_name = f"api-{version}.jar"
@@ -120,6 +138,7 @@ for path, launcher, title, own_classes, foreign_classes in (
     packaged = own.union(*dependencies.values())
     foreign = packaged & foreign_classes
     require(not foreign, f"{path}: foreign role classes {sorted(foreign)}")
+    require(not packaged & standalone_classes, f"{path}: standalone classes")
     require(own == own_classes, f"{path}: BOOT-INF/classes differs from its role library")
     require(not ({api_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
     require(dependencies[core_name] == core_classes, f"{path}: core classes differ")

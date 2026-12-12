@@ -15,6 +15,6 @@ import ru.hgd.sdlc.application.execution.service.RunReadQueryService;
 @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
 @Import({RuntimeController.class, RunCancellationController.class, RunContinuationController.class,
         FailureSnapshotController.class, RunReadQueryService.class, RunLaunchParamsService.class,
-        RuntimeRetryProperties.class, WebhookPersistenceConfiguration.class})
+        RuntimeRetryProperties.class, WebhookPersistenceConfiguration.class, ApiRunCancellationConfiguration.class})
 public class ApiRunReadConfiguration {
 }

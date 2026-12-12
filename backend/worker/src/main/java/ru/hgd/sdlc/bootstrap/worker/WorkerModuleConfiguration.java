@@ -26,7 +26,6 @@ import ru.hgd.sdlc.adapters.plugin.agent.usage.CodexTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.FallbackTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.GigacodeTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.QwenTokenUsageParser;
-import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
@@ -97,7 +96,6 @@ import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
@@ -126,6 +124,7 @@ import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerScheduleDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerWorkspaceFilesystemConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.util.stream.Collectors;
@@ -235,6 +234,7 @@ import java.util.stream.Collectors;
         RunRepositoryWorkspaceService.class,
         RunWorkspaceBootstrap.class,
         WorkerWorkspacePreparationConfiguration.class,
+        WorkerWorkspaceFilesystemConfiguration.class,
         WorkBranchService.class,
         RepositoryRulesBootstrapSection.class,
         SettingsNormalizer.class,
@@ -296,11 +296,6 @@ public class WorkerModuleConfiguration {
                     normalizer.normalizeLocalGitUsername(values.get(RunGitIdentitySettings.USERNAME_KEY)),
                     normalizer.normalizeLocalGitEmail(values.get(RunGitIdentitySettings.EMAIL_KEY)));
         };
-    }
-
-    @Bean
-    WorkspacePort workspacePort() {
-        return new DefaultWorkspaceAdapter();
     }
 
     @Bean

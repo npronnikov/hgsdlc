@@ -13,6 +13,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogRepairController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -78,6 +80,12 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
                     .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
                     .anyMatch(task -> task.toString().startsWith(PublicationPrPollService.class.getName() + "."));
+            assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
+            assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
+            assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
+                    .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
+                    .filteredOn(task -> task.toString().equals(AcpProcessSweeper.class.getName() + ".sweepStaleProcesses"))
+                    .hasSize(1);
             assertThat(context.getBean(WorkerTakeoverController.class)).isNotNull();
             assertThat(context.getBean(HumanTakeoverTxService.class)).isNotNull();
 

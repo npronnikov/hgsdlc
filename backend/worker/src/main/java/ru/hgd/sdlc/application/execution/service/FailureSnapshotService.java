@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRecoveryPort;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerFailureSnapshot;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -48,7 +49,7 @@ import static ru.hgd.sdlc.application.execution.support.FailureSnapshotStates.va
 /** Manual, run-scoped snapshot orchestration. No DB transaction surrounds Git I/O. */
 @Service
 @RequiredArgsConstructor
-public class FailureSnapshotService implements FailureSnapshotRecoveryPort, RunFailureSnapshotUseCase {
+public class FailureSnapshotService implements FailureSnapshotRecoveryPort, RunFailureSnapshotUseCase, RunFailureSnapshotAvailability {
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository bindings;
     private final FailureSnapshotRepository operations;
@@ -81,8 +82,9 @@ public class FailureSnapshotService implements FailureSnapshotRecoveryPort, RunF
                 : ownerRouting.isAvailable(run, repositories, authorization);
     }
 
-    public Boolean availabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
-                                           String authorization, boolean includeLiveAvailability) {
+    @Override
+    public Boolean failureSnapshotAvailabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
+                                                           String authorization, boolean includeLiveAvailability) {
         if (ownerRouting != null && !includeLiveAvailability && eligible(run, repositories)) {
             return null;
         }

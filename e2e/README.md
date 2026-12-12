@@ -233,7 +233,7 @@ Vite проксирует API на `http://127.0.0.1:8080`. Vite dev/preview с�
 обозначением локального файлового репозитория, а не HTTP-адресом стенда.
 
 Backend использует единственный профиль `e2e` и файл
-`backend/src/main/resources/application-e2e.yml` поверх общего `application.yml`.
+`backend/standalone/src/e2e/resources/application-e2e.yml` поверх общего `backend/app-resources/application.yml`.
 Профиль `local` подключать не требуется. На свежей БД создаётся только `admin/admin`
 с глобальной ролью `ADMIN`, без командной роли; пользователей сценариев создают сами тесты.
 Параметры первоначального администратора `INITIAL_ADMIN_*` не нужны.
@@ -334,7 +334,7 @@ Playwright и `e2e/.run/inst-N/backend.log`, где также сохраняе�
   mkdir "$HGSDLC_E2E_WORKSPACE_ROOT"
   printf '%s\n' "$HGSDLC_WORKER_WORKSPACE_VOLUME_ID" > "$HGSDLC_E2E_WORKSPACE_ROOT/.hgsdlc-volume-id"
   cd backend
-  ./gradlew :bootRun
+  ./gradlew :standalone:bootRunE2e
 )
 ```
 

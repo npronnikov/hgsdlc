@@ -53,7 +53,7 @@ docker compose -f deploy/compose.dev.yaml ps
 ```bash
 cd backend
 export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
-./gradlew :bootRun
+./gradlew :standalone:bootRun
 ```
 
 Что важно:
@@ -112,10 +112,10 @@ docker compose -f deploy/compose.dev.yaml down -v
 
 ```bash
 ./gradlew test
-./gradlew :postgresMigrationTest
+./gradlew :standalone:postgresMigrationTest
 ```
 
-Сборка `./gradlew :bootJar` создаёт standalone со SPA. Тестовый H2 запускается в изолированном E2E-профиле. [Артефакты приложения](../user-guide/getting-started/local-installation.md#собрать-исполняемые-jar) · [Запуск E2E](../../e2e/README.md)
+Сборка `./gradlew :standalone:bootJar` создаёт standalone со SPA. Тестовый H2 запускается в изолированном E2E-профиле. [Артефакты приложения](../user-guide/getting-started/local-installation.md#собрать-исполняемые-jar) · [Запуск E2E](../../e2e/README.md)
 
 ## 9. Частые проблемы
 

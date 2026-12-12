@@ -27,6 +27,9 @@ import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationJpaRepository
 import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.GateReviewCommentRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.GateReviewCycleRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.GateReviewSlotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunCreationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryImpl;
@@ -73,7 +76,8 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
 @Import({AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
         WorkerRegistryRepositoryImpl.class,
-        RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class})
+        RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
+        GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
 public class CorePersistenceConfiguration {
     @Bean
     public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {

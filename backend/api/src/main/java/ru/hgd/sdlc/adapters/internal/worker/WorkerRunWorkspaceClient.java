@@ -43,6 +43,8 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import ru.hgd.sdlc.domain.auth.User;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -139,19 +141,19 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     }
 
     @Override
-    public void retry(UUID runId, long expectedRunVersion, String authorization) {
+    public void retry(UUID runId, long expectedRunVersion, User user, String authorization) {
         exchange(runId, "retry", authorization, Void.class,
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
     }
 
     @Override
-    public void recover(UUID runId, long expectedRunVersion, String authorization) {
+    public void recover(UUID runId, long expectedRunVersion, User user, String authorization) {
         exchange(runId, "recover", authorization, Void.class,
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
     }
 
     @Override
-    public void resume(UUID runId, long expectedRunVersion, String authorization) {
+    public void resume(UUID runId, long expectedRunVersion, User user, String authorization) {
         exchange(runId, "resume", authorization, Void.class,
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
     }
@@ -169,7 +171,7 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     }
 
     @Override
-    public void retryPublish(UUID runId, long expectedRunVersion, String authorization) {
+    public void retryPublish(UUID runId, long expectedRunVersion, User user, String authorization) {
         exchange(runId, "retry-publish", authorization, Void.class,
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
     }

@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState.ProcessState;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
@@ -416,23 +418,60 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
     }
 
-    // wf_68069663 #3: a tracked entry whose OS process already died while its run is
-    // parked in a human gate is invisible to liveProcesses() and stop() only fires on
-    // terminal run transitions — nothing else would ever remove it, so the sweeper
-    // collects it here. Mirrors the idle-sweep removal (removeAndDestroy: destroy +
-    // persist + marker). The next capacity tick can pick up work when a dead leader's group was still
-    // occupying a slot. The liveness guard runs under the same monitor as ensureRunProcess,
-    // so the check-then-remove can never race a gate-resume respawn into destroying
-    // a fresh live process.
-    synchronized void collectDeadGateWaitProcess(UUID runId) {
-        AcpRunProcess process = processes.get(runId);
-        if (process == null || process.process().isAlive()) {
-            return;
+    void sweepProcess(AcpRunProcess process, Instant cutoff) {
+        if (sweepProcessLocked(process, cutoff)) {
+            publishSlotFreed();
         }
-        removeAndDestroy(runId, AcpProcessStatus.SUSPENDED, "agent process died while run waits in gate");
     }
 
-    private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
+    private synchronized boolean sweepProcessLocked(AcpRunProcess process, Instant cutoff) {
+        UUID runId = process.runId();
+        if (shuttingDown || processes.get(runId) != process || startingRuns.contains(runId)
+                || runProcessOwners.containsKey(runId)) {
+            return false;
+        }
+
+        var worker = processLauncher.managedWorker();
+        OwnedRun owned = worker == null ? null : ownedProcessState.snapshot(worker, runId).orElse(null);
+        RunStatus runStatus = owned != null ? owned.status()
+                : runRepository.findById(runId).map(RunEntity::getStatus).orElse(null);
+        if (runStatus == null) {
+            return false; // Synthetic owners such as a Final Judge have no Run row.
+        }
+        if (worker != null && owned == null) {
+            return removeAndDestroy(runId, AcpProcessStatus.STOPPED, "worker no longer owns run", () -> false) != null;
+        }
+        if (runStatus.isTerminal()) {
+            return removeSweptProcess(runId, owned, AcpProcessStatus.STOPPED, "run reached terminal status") != null;
+        }
+        if (!RunStatus.gateWaitStatuses().contains(runStatus)) {
+            return false;
+        }
+        if (!process.process().isAlive()) {
+            removeSweptProcess(runId, owned, AcpProcessStatus.SUSPENDED, "agent process died while run waits in gate");
+            return false;
+        }
+        return process.status() == AcpProcessStatus.IDLE && process.lastSeenAt().isBefore(cutoff)
+                && removeSweptProcess(runId, owned, AcpProcessStatus.SUSPENDED, "idle timeout") != null;
+    }
+
+    private AcpRunProcess removeSweptProcess(UUID runId, OwnedRun owned, AcpProcessStatus status, String reason) {
+        if (owned == null) {
+            return removeAndDestroy(runId, status, reason);
+        }
+        // Use the fence captured before stopping. A newer Run state may belong to a different owner or attempt.
+        return removeAndDestroy(runId, status, reason, () -> ownedProcessState.clear(owned, status, Instant.now()));
+    }
+
+    private AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
+        return removeAndDestroy(runId, status, reason, () -> {
+            persistStopped(runId, status);
+            return true;
+        });
+    }
+
+    private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason,
+            BooleanSupplier recordStop) {
         awaitRunStartup(runId);
         AcpRunProcess process = processes.get(runId);
         if (unconfirmedStops.containsKey(runId)
@@ -447,8 +486,9 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 throw ex;
             }
             unconfirmedStops.remove(runId);
-            persistStopped(runId, status);
-            markProcessMarkerStopped(process, status, reason);
+            if (recordStop.getAsBoolean()) {
+                markProcessMarkerStopped(process, status, reason);
+            }
         }
         processes.remove(runId);
         if (runProcessOwners.get(runId) != RunProcessOwner.CONTINUATION) reservations.remove(runId);

@@ -30,7 +30,7 @@ dependencies {
 
 
 tasks.named<ProcessResources>("processTestResources") {
-    from(rootProject.layout.projectDirectory.dir("src/main/resources")) {
+    from(rootProject.layout.projectDirectory.dir("app-resources")) {
         include("release-notes/app-release-notes.md")
     }
 }

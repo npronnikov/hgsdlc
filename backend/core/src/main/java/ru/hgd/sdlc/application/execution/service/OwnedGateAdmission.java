@@ -141,6 +141,9 @@ public class OwnedGateAdmission implements GateCommandUseCase {
     public OperationGateway.Response<AcceptedGateReply> acceptRework(UUID gateId, GateKind kind, ReworkGateCommand command,
             String key, User user) {
         gatePolicy.validateReworkCommand(command);
+        if (kind != GateKind.HUMAN_APPROVAL && kind != GateKind.HUMAN_INPUT) {
+            throw new ValidationException("Gate does not support rework");
+        }
         String scope = "gate_rework:" + gateId + ":" + user.getId();
         var request = gateRequest(requestKey(key), scope, gateId, "rework", command, AcceptedGateReply.class);
         return gateway.acceptAndWake(request, () -> {

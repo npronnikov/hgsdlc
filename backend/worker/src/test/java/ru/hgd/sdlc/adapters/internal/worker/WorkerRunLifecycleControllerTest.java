@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.Owned
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.WorkerRunControlService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunPublicationRetry;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -64,8 +65,8 @@ class WorkerRunLifecycleControllerTest {
         var beans = new StaticListableBeanFactory(Map.of("session", session, "dispatcher", dispatcher, "writers", activities));
         var access = new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue,
                 mock(ExecutionGateInstanceRepository.class));
-        var controller = new WorkerRunLifecycleController(access, new RunResumePolicy(authorization), beans.getBeanProvider(RunActivityRegistry.class),
-                beans.getBeanProvider(OwnedRunDispatcher.class), recovery, manualRetry, new OwnedRunPublicationRetry(authorization, publication));
+        var controller = new WorkerRunLifecycleController(access, new WorkerRunControlService(new RunResumePolicy(authorization), beans.getBeanProvider(RunActivityRegistry.class),
+                beans.getBeanProvider(OwnedRunDispatcher.class), recovery, manualRetry, new OwnedRunPublicationRetry(authorization, publication)));
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

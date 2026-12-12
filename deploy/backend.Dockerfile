@@ -8,10 +8,11 @@ COPY backend/gradle ./gradle
 COPY backend/core/build.gradle.kts ./core/
 COPY backend/api/build.gradle.kts ./api/
 COPY backend/worker/build.gradle.kts ./worker/
+COPY backend/standalone/build.gradle.kts ./standalone/
+COPY backend/app-resources ./app-resources
 COPY backend/core/src ./core/src
 COPY backend/api/src ./api/src
 COPY backend/worker/src ./worker/src
-COPY backend/src ./src
 
 ARG HGSDLC_BUILD_COMMIT
 
@@ -24,14 +25,15 @@ RUN ./gradlew --no-daemon :worker:bootJar -PskipFrontend=true "-PbuildCommit=${H
 FROM node:${NODE_VERSION}-bookworm-slim AS frontend-toolchain
 
 FROM builder AS standalone-builder
+COPY backend/standalone/src ./standalone/src
 COPY --from=frontend-toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=frontend-toolchain /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY frontend/package.json frontend/package-lock.json frontend/index.html frontend/tsconfig*.json frontend/vite.config.ts /frontend/
 COPY frontend/public /frontend/public
 COPY frontend/src /frontend/src
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ./gradlew --no-daemon :bootJar "-PbuildCommit=${HGSDLC_BUILD_COMMIT}" \
-    && set -- build/libs/human-guided-sdlc-*.jar \
+    && ./gradlew --no-daemon :standalone:bootJar "-PbuildCommit=${HGSDLC_BUILD_COMMIT}" \
+    && set -- standalone/build/libs/human-guided-sdlc-*.jar \
     && test "$#" -eq 1 \
     && test -f "$1" \
     && install -D -m 0644 "$1" /out/standalone.jar

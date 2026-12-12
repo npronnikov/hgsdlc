@@ -40,7 +40,6 @@ import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapService;
 import ru.hgd.sdlc.application.auth.initialize.PasswordSecretReader;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RoutedFailureSnapshots;
@@ -48,7 +47,6 @@ import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
-import ru.hgd.sdlc.application.execution.support.DebugPublishStopGuard;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
 import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
@@ -93,10 +91,22 @@ import ru.hgd.sdlc.bootstrap.RoleRunScheduleConfiguration;
 import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 
+import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
+
+import ru.hgd.sdlc.bootstrap.WebMvcConfig;
+
+import ru.hgd.sdlc.application.auth.ApiKeyCleanupJob;
+
+import ru.hgd.sdlc.application.settings.initialize.CatalogSeedProperties;
+
+import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
+
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
+        WebMvcConfig.class, StrayAsyncDispatchInterceptor.class, ApiKeyCleanupJob.class,
+        CatalogSeedProperties.class, CatalogSettingsSeedInitializer.class,
         ApiAuthConfiguration.class, HealthController.class, ApiDashboardConfiguration.class, ExternalRuntimeController.class,
         ApiAssistantConfiguration.class, AssistantModelCatalog.class,
         UserAccountPolicy.class, InitialAdminBootstrap.class, InitialAdminBootstrapService.class,
@@ -131,11 +141,6 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {
-    @Bean
-    ExecutionCancelUseCase apiRunCancellation(OwnedRunStopService stops, DebugPublishStopGuard debugPublish) {
-        return (runId, user) -> stops.requestStop(runId, user, debugPublish::requirePublishNotStarted);
-    }
-
     @Bean
     ApplicationListener<ApplicationReadyEvent> apiLaunchAdmission(RuntimeStartupAdmission admission) {
         return event -> admission.applicationReady();

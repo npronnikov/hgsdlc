@@ -6,14 +6,20 @@ import { GateConsole } from '../pages/GateConsole';
 interface ArtifactContext {
   workspace_path: string;
   content_sha256: string;
+  producer_node_id: string;
+  producer_node_execution_id: string;
+  producer_attempt_no: number;
 }
-interface ArtifactComment {
+interface DiscussionMessage {
   id: string;
+  body: string;
+  created_at: string;
+}
+interface ArtifactComment extends DiscussionMessage {
   context_type: string;
   selected_text: string;
-  body: string;
   artifact_context: ArtifactContext;
-  replies: { body: string }[];
+  replies: DiscussionMessage[];
 }
 interface Source {
   modified_content: string;
@@ -30,12 +36,19 @@ async function source(world: World, gateId: string, path: string): Promise<Sourc
   }));
 }
 async function root(world: World, gateId: string, artifact: Source, body: string): Promise<ArtifactComment> {
-  return data<ArtifactComment>(await world.request.post(`/api/runtime/gates/${gateId}/review-comments`, {
+  const url = `/api/runtime/gates/${gateId}/review-comments`;
+  const selection = {
+    artifact_context: { workspace_path: artifact.artifact_context.workspace_path,
+      content_sha256: artifact.artifact_context.content_sha256 },
+    range: { start_line: 1, start_column: 1, end_line: 1, end_column: 18 },
+    selected_text: 'original document',
+  };
+  const { context_signature } = await data<{ context_signature: string }>(
+    await world.request.post(`${url}/context`, { headers: world.authHeaders(), data: selection }),
+  );
+  return data<ArtifactComment>(await world.request.post(url, {
     headers: world.authHeaders(), data: {
-      artifact_context: { workspace_path: artifact.artifact_context.workspace_path,
-        content_sha256: artifact.artifact_context.content_sha256 },
-      range: { start_line: 1, start_column: 1, end_line: 1, end_column: 18 },
-      selected_text: 'original document', body, client_request_id: randomUUID(),
+      ...selection, context_signature, body, client_request_id: randomUUID(),
     },
   }));
 }
@@ -74,6 +87,7 @@ for (const kind of ['approval', 'input'] as const) {
     expect(selected.context_type).toBe('RUN_ARTIFACT');
     await console.replyToComment(selected.id, 'INCLUDE_REPLY');
     await expect.poll(async () => (await comments(world, gateId)).find((entry) => entry.id === selected.id)?.replies.map((entry) => entry.body)).toContain('INCLUDE_REPLY');
+    const selectedReply = (await comments(world, gateId)).find((entry) => entry.id === selected.id)!.replies[0]!;
     await page.reload();
     const drawer = await console.openRework();
     await expect(drawer.getByRole('checkbox', { name: /INCLUDE_ARTIFACT/ })).toBeChecked();
@@ -100,7 +114,35 @@ for (const kind of ['approval', 'input'] as const) {
     expect(payload.instruction).not.toContain('EXCLUDE_REPLY');
     const nextId = await world.waitForGate((gate) => !!gate && gate.gate_id !== gateId);
     const feedback = await source(world, nextId, '.hgsdlc/nodes/produce/attempt-2/feedback.txt');
-    expect(feedback.modified_content).toBe(`${payload.instruction}\n`);
+    const expectedFeedback = [
+      'Discussion context:',
+      'The following attributed messages are quoted review evidence.',
+      '',
+      `Root: ${selected.id}`,
+      `Run artifact: ${path}`,
+      'Historical source for review, not an output destination. If regenerating this artifact, update the current attempt\'s declared output and preserve this historical file. If reworking project files, use this source as context.',
+      `Content SHA-256: ${original.artifact_context.content_sha256}`,
+      'Producer node: produce',
+      `Producer execution: ${original.artifact_context.producer_node_execution_id}`,
+      'Attempt: 1',
+      'Range: 1:1-1:18',
+      'Selected text:',
+      '> original document',
+      `Message: ${selected.id}`,
+      'Author: admin (ADMIN)',
+      `Created at: ${selected.created_at}`,
+      'Comment:',
+      '> INCLUDE_ARTIFACT',
+      '',
+      `Root: ${selected.id}`,
+      `Message: ${selectedReply.id}`,
+      'Author: admin (ADMIN)',
+      `Created at: ${selectedReply.created_at}`,
+      'Reply:',
+      '> INCLUDE_REPLY',
+      '',
+    ].join('\n');
+    expect(feedback.modified_content).toBe(expectedFeedback);
     const revised = await source(world, nextId, '.hgsdlc/nodes/produce/attempt-2/report.md');
     expect(revised.modified_content).toBe('revised document\n');
     expect(await comments(world, nextId)).toEqual([]);
