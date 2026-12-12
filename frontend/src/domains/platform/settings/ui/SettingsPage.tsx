@@ -256,14 +256,19 @@ export function SettingsPage(): JSX.Element {
 
           {!isFormSection && !loading && activeSection === 'Monitoring' && (
             <>
-              <WorkerTabs selection={workerSelection} acpStatus={acpStatus} showPools={canViewAppLogs} />
-              {!isReadOnlySettings && (
-                <WorkerShutdownControl
-                  worker={workerSelection.selectedWorker}
-                  refreshDirectory={workerSelection.refreshDirectory}
-                />
-              )}
+              <WorkerTabs
+                selection={workerSelection}
+                acpStatus={acpStatus}
+                showPools={canViewAppLogs}
+                action={!isReadOnlySettings && (
+                  <WorkerShutdownControl
+                    worker={workerSelection.selectedWorker}
+                    refreshDirectory={workerSelection.refreshDirectory}
+                  />
+                )}
+              />
               <Tabs
+                className="monitoring-detail-tabs"
                 size="small"
                 tabBarGutter={12}
                 destroyOnHidden

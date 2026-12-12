@@ -2864,10 +2864,11 @@
       "noWorkers": "No workers registered",
       "workersFailed": "Failed to load workers",
       "diskUnavailable": "Live disk space unavailable",
-      "workerQueued": "Queued: {{count}}",
-      "workerRunning": "Running: {{count}}",
-      "workerCapacity": "Configured ACP capacity: {{count}}",
-      "workerThreads": "Configured threads: {{count}}",
+      "workerLoad": "Execution",
+      "workerQueued": "Queued",
+      "workerRunning": "Running",
+      "workerCapacity": "ACP limit",
+      "workerThreads": "Threads",
       "workerLiveAcp": "Live run ACP: {{count}}",
       "workerSolo": "Worker Solo",
       "workerStates": {
@@ -2875,6 +2876,7 @@
         "READY": "Ready",
         "DRAINING": "Finishing current runs",
         "UNREACHABLE": "Unavailable",
+        "UNKNOWN": "Status unknown",
         "STOPPING": "Worker is stopping",
         "STOPPED": "Worker stopped"
       },
