@@ -6,6 +6,8 @@ export {
   defaultAgentLaunchCommand,
   defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
+  getAgentConfiguration,
+  type AgentConfiguration,
   runtimeDataToFormValues,
   type SettingsSectionMeta,
 } from './settingsDefaults';

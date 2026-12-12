@@ -28,6 +28,8 @@ import {
   defaultAgentLaunchCommand,
   defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
+  getAgentConfiguration,
+  type AgentConfiguration,
   runtimeDataToFormValues,
 } from '../lib';
 import type {
@@ -43,6 +45,7 @@ export interface UseSettingsResult {
   loading: boolean;
   saving: boolean;
   initialValues: SettingsFormValues | null;
+  savedAgentConfiguration: AgentConfiguration | null;
   scmProviderOptions: ScmProviderOption[];
   scmProviderConfigs: ScmProviderConfig[];
   codingAgentValue: string;
@@ -80,6 +83,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [initialValues, setInitialValues] = useState<SettingsFormValues | null>(null);
+  const [savedAgentConfiguration, setSavedAgentConfiguration] = useState<AgentConfiguration | null>(null);
   const [scmProviderOptions, setScmProviderOptions] = useState<ScmProviderOption[]>([]);
   const [scmProviderConfigs, setScmProviderConfigs] = useState<ScmProviderConfig[]>([]);
   const [codingAgentValue, setCodingAgentValue] = useState<string>('qwen');
@@ -104,6 +108,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       const configuredProviders = await listScmProviderConfigs();
       const values = runtimeDataToFormValues(data);
       setInitialValues(values);
+      setSavedAgentConfiguration(getAgentConfiguration(values));
       setScmProviderOptions(Array.isArray(data?.scm_providers) ? data.scm_providers : []);
       setScmProviderConfigs(configuredProviders);
       setCommandAgent(values.coding_agent);
@@ -117,6 +122,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       message.errorFrom(err as Error, t('settingsPage.failedLoadSettings'));
       const fallback = defaultSettingsFormValues('qwen');
       setInitialValues(fallback);
+      setSavedAgentConfiguration(null);
       setScmProviderOptions([]);
       setScmProviderConfigs([]);
       setCommandAgent('qwen');
@@ -197,11 +203,12 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     try {
       const values = await formInstance.validateFields();
       const agent = values.coding_agent || 'qwen';
-      await updateRuntimeSettings({
+      const saved = await updateRuntimeSettings({
         ...values,
         coding_agent: agent,
-        agent_launch_command: values.agent_launch_command || defaultAgentLaunchCommand(agent),
+        agent_launch_command: values.agent_launch_command?.trim() || defaultAgentLaunchCommand(agent),
       });
+      setSavedAgentConfiguration(getAgentConfiguration(runtimeDataToFormValues(saved)));
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
@@ -406,6 +413,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     loading,
     saving,
     initialValues,
+    savedAgentConfiguration,
     scmProviderOptions,
     scmProviderConfigs,
     codingAgentValue,

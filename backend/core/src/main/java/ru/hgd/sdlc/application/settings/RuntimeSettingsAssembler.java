@@ -8,6 +8,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
 
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -30,6 +32,8 @@ public class RuntimeSettingsAssembler {
     private boolean ownedWorkerEnabled;
     @Autowired(required = false)
     private CatalogMirrorCleanup catalogCleanup;
+    @Autowired(required = false)
+    private WorkerModelCatalogStore modelCatalog;
 
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole;
@@ -61,7 +65,7 @@ public class RuntimeSettingsAssembler {
             return new ModelCatalogFingerprint(
                     settings.codingAgent(),
                     settings.agentLaunchCommand(),
-                    settings.agentSettingsJson(),
+                    settings.agentSettingsJsonEnabled() ? settings.agentSettingsJson() : "",
                     settings.agentSettingsJsonEnabled(),
                     settings.agentLoginShellEnabled()
             );
@@ -387,6 +391,16 @@ public class RuntimeSettingsAssembler {
             systemSettingStore.advanceExecutionRevision(revision, actorId);
             SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
             boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
+            if (modelCatalogChanged && modelCatalog != null) {
+                if (before.agentLoginShellEnabled() != updated.agentLoginShellEnabled()) {
+                    CodingAgents.SUPPORTED.stream().sorted().forEach(modelCatalog::clearConfiguration);
+                } else {
+                    modelCatalog.clearConfiguration(before.codingAgent());
+                    if (!before.codingAgent().equals(updated.codingAgent())) {
+                        modelCatalog.clearConfiguration(updated.codingAgent());
+                    }
+                }
+            }
             if (eventPublisher != null && (!ownedWorkerEnabled || "api".equalsIgnoreCase(applicationRole.trim()))) {
                 eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged,
                         new AcpCapacityLimits(updated.acpMaxLiveProcesses(), updated.assistantMaxSessions(), updated.benchmarkMaxSessions())));

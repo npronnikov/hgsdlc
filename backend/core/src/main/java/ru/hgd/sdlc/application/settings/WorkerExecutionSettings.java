@@ -12,7 +12,6 @@ public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> 
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
-    public static final String PROFILES_KEY = "_internal.execution_profiles";
     public static final String REVISION_KEY = "_internal.settings_revision";
 
     public static final String DEFAULT_CODING_MODEL_KEY = "runtime.default_coding_model";

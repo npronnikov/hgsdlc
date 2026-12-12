@@ -1,8 +1,8 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
-import ru.hgd.sdlc.application.execution.model.ExecutionModelProfile;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
 
 import java.time.Duration;
 import java.util.List;
@@ -10,7 +10,17 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface WorkerModelCatalogStore {
-    record Selection(ExecutionModelProfile profile, long settingsRevision) {}
+    record Selection(String codingAgent, String executionProfileKey, long settingsRevision) {
+        public Selection {
+            if (!CodingAgents.isSupported(codingAgent)) {
+                throw new IllegalArgumentException("Unsupported coding agent");
+            }
+        }
+
+        public String catalogKey() {
+            return "agent:" + codingAgent;
+        }
+    }
 
     record CatalogModels(List<AcpModelInfo> models, String profileKey, String executionProfileKey,
                          String profileRevision, long catalogRevision, long settingsRevision) {
@@ -19,18 +29,33 @@ public interface WorkerModelCatalogStore {
         }
     }
 
-    record Claim(Selection selection, UUID attemptId, Identity worker) {}
+    record Claim(Selection selection, long configurationRevision, UUID attemptId, Identity worker) {}
 
     enum Outcome { PUBLISH, FAILED, BUSY }
+    enum RefreshReason { MANUAL, DUE, MISSING_SNAPSHOT }
+    enum CheckState { WAITING_FOR_WORKER, WAITING_FOR_SETTINGS, QUEUED, RUNNING, SUCCEEDED, FAILED, SUPERSEDED }
+    record CheckStatus(UUID checkId, CheckState state, String workerId, int modelCount, String errorCode) {}
 
     Optional<CatalogModels> readOrRequest(Selection selection);
+
+    Optional<CheckStatus> requestCheck(Selection selection, RefreshReason reason, Duration heartbeatTimeout);
+
+    CheckStatus checkStatus(Selection selection, UUID checkId, Duration heartbeatTimeout);
 
     /** These locks are held until Run creation commits. Placement locks workers between the two calls. */
     void lockSettingsForConfirmation(CatalogModels prepared);
 
     void lockSnapshotForConfirmation(CatalogModels prepared);
 
+    void clearConfiguration(String codingAgent);
+
+    boolean invalidateMissingModel(String catalogKey, long catalogRevision, String modelId);
+
     Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout);
 
-    boolean finish(Claim claim, Outcome outcome, List<AcpModelInfo> models, Duration heartbeatTimeout);
+    default boolean finish(Claim claim, Outcome outcome, List<AcpModelInfo> models, Duration heartbeatTimeout) {
+        return finish(claim, outcome, models, heartbeatTimeout, null);
+    }
+
+    boolean finish(Claim claim, Outcome outcome, List<AcpModelInfo> models, Duration heartbeatTimeout, String errorCode);
 }

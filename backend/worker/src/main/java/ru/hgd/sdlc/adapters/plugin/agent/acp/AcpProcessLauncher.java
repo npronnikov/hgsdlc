@@ -133,7 +133,11 @@ public class AcpProcessLauncher {
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent,
                     workerProcesses == null ? null : workerProcesses.activities(), contextId,
                     workerProcesses == null ? null : () -> confirmManagedExit(startedProcess));
-            connection.initialize(initializationTimeout);
+            try {
+                connection.initialize(initializationTimeout);
+            } catch (RuntimeException failure) {
+                throw new InitializationFailure(failure);
+            }
             return new StartedAcpProcess(command, process, connection, startedAt);
         } catch (ProcessCancelledException stopped) {
             cleanupFailedSpawn(new StartedAcpProcess(command, process, connection, startedAt), stderrDumpPath, stopped);
@@ -159,6 +163,15 @@ public class AcpProcessLauncher {
             Path codexHome = workspaceRoot.resolve(".codex-home");
             inheritCodexAuth(builder.environment(), codexHome);
             builder.environment().put("CODEX_HOME", codexHome.toString());
+        }
+    }
+
+    static final class InitializationFailure extends AcpRuntimeException {
+        InitializationFailure(RuntimeException cause) {
+            super(cause instanceof AcpRuntimeException error ? error.getErrorCode() : "ACP_PROCESS_START_FAILED",
+                    cause instanceof AcpRuntimeException ? cause.getMessage() : "Failed to initialize ACP process: " + cause.getMessage(),
+                    cause instanceof AcpRuntimeException error ? error.getDetails() : Map.of());
+            initCause(cause);
         }
     }
 

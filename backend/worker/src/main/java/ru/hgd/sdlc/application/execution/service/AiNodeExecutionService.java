@@ -271,7 +271,7 @@ public class AiNodeExecutionService {
                         context.stdout(), context.stderr(), null, context.turnNo(), stdoutOffset, stderrOffset);
                 var error = failure.error();
                 if ("RUN_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
-                    runModelResolutionService.invalidateModels(context.codingAgent());
+                    runModelResolutionService.reportUnavailableModel(context.run(), context.codingAgent(), error);
                 }
                 if (repair != null) {
                     return failOwnedRepair(steps, context, repair, error);
@@ -945,7 +945,7 @@ public class AiNodeExecutionService {
                 return null;
             }
             if ("RUN_MODEL_UNAVAILABLE".equals(ex.getErrorCode())) {
-                runModelResolutionService.invalidateModels(codingAgent);
+                runModelResolutionService.reportUnavailableModel(run, codingAgent, ex);
                 throw new NodeFailureException(
                         ex.getErrorCode(),
                         ex.getMessage(),

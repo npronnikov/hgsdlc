@@ -3,3 +3,5 @@ databaseChangeLog:
       file: db/changelog/test-worker-execution-v2-schema.yaml
   - include:
       file: db/changelog/test-worker-model-catalog-schema.sql
+  - include:
+      file: db/changelog/145-unified-agent-model-catalog.sql

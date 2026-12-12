@@ -51,11 +51,29 @@ export function getAgentLaunchCommand(codingAgent: string): Promise<RuntimeSetti
 }
 
 /** GET /settings/coding-agent/models?coding_agent=... */
-export async function getCodingAgentModels(codingAgent: string): Promise<CodingAgentModel[]> {
+export async function getCodingAgentModels(codingAgent: string, signal?: AbortSignal): Promise<CodingAgentModel[]> {
   const data = await apiRequest<{ models?: CodingAgentModel[] }>(
     `/settings/coding-agent/models?coding_agent=${encodeURIComponent(codingAgent)}`,
+    { signal },
   );
   return Array.isArray(data?.models) ? data.models : [];
+}
+
+export interface CodingAgentCheckStatus {
+  check_id: string;
+  state: 'WAITING_FOR_WORKER' | 'WAITING_FOR_SETTINGS' | 'QUEUED' | 'RUNNING'
+    | 'SUCCEEDED' | 'FAILED' | 'SUPERSEDED';
+  worker_id?: string | null;
+  model_count: number;
+  error_code?: string | null;
+}
+
+export function startCodingAgentCheck(signal: AbortSignal): Promise<CodingAgentCheckStatus> {
+  return apiRequest('/settings/coding-agent/check', { method: 'POST', signal });
+}
+
+export function getCodingAgentCheck(checkId: string, signal: AbortSignal): Promise<CodingAgentCheckStatus> {
+  return apiRequest(`/settings/coding-agent/check/${encodeURIComponent(checkId)}`, { signal });
 }
 
 /** PUT /settings/runtime. */

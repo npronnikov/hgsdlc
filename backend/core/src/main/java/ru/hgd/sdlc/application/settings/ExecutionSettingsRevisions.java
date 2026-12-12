@@ -33,9 +33,7 @@ public class ExecutionSettingsRevisions implements ExecutionSettingsSnapshotRead
         }
         try {
             var limits = capacitySnapshot.get();
-            var profiles = settings.findById(WorkerExecutionSettings.PROFILES_KEY)
-                    .map(SystemSetting::getSettingValue).orElse(null);
-            return Optional.of(new ExecutionSettingsSnapshot(revision, limits, profiles));
+            return Optional.of(new ExecutionSettingsSnapshot(revision, limits));
         } catch (RuntimeException failure) {
             throw new UnreadableSnapshot(revision, failure);
         }

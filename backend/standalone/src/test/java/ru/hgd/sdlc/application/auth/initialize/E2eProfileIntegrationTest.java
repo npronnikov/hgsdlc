@@ -19,7 +19,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
+import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
 import ru.hgd.sdlc.adapters.rest.runtime.GateCommandController;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentContext;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
@@ -152,7 +152,7 @@ class E2eProfileIntegrationTest {
     void standaloneProfileSelectsStubRuntimeAndModelCatalog() {
         assertThat(context.getBean(AcpRuntimePort.class)).isInstanceOf(StubAcpRuntimeAdapter.class);
         var models = context.getBean(CodingAgentModelCatalogPort.class);
-        assertThat(models).isInstanceOf(StubCodingAgentModelCatalogAdapter.class);
+        assertThat(models).isInstanceOf(SharedWorkerModelCatalog.class);
         assertThat(models.loadModels("claude")).isNotEmpty();
         assertThat(settings.getRuntimeCodingAgent()).isEqualTo("claude");
     }

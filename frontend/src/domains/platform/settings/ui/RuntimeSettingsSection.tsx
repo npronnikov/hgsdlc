@@ -1,22 +1,23 @@
 /**
  * RuntimeSettingsSection — блок Runtime Settings (порт из pages/Settings.jsx).
  * Form.Item'ы завязаны на родительский <Form form={form}> из SettingsPage.
- * Опции «Модели по умолчанию» подтягиваются из ACP-каталога при смене coding_agent.
  *
  * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
  */
 
-import { Button, Form, Input, InputNumber, Select, Switch, Typography } from 'antd';
+import { Button, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes } from '@shared/index';
-import { BASE_EDITOR_OPTIONS } from '../lib';
-import { useCodingAgentModels } from '../hooks';
+import { BASE_EDITOR_OPTIONS, getAgentConfiguration, type AgentConfiguration } from '../lib';
+import { useCodingAgentCheck, useCodingAgentModels } from '../hooks';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
 interface RuntimeSettingsSectionProps {
   readOnly: boolean;
+  saving: boolean;
+  savedAgentConfiguration: AgentConfiguration | null;
   codingAgentValue: string;
   onCodingAgentChange: (value: string) => void;
   workerSelection: WorkerSelection;
@@ -28,6 +29,8 @@ interface RuntimeSettingsSectionProps {
 
 export function RuntimeSettingsSection({
   readOnly,
+  saving,
+  savedAgentConfiguration,
   codingAgentValue,
   onCodingAgentChange,
   workerSelection,
@@ -37,12 +40,26 @@ export function RuntimeSettingsSection({
   onLoadAgentSettingsDefaults,
 }: RuntimeSettingsSectionProps): JSX.Element {
   const { t } = useTranslation();
-  // codingAgentValue/agentSettingsDefaults — используются только для документации
-  // влияния кнопок load-defaults (callback'и в SettingsPage выполняют реальный setFieldValue).
-  void codingAgentValue;
   void agentSettingsDefaults;
 
-  const { modelOptions, modelsLoading } = useCodingAgentModels();
+  const savedConfigurationKey = savedAgentConfiguration?.key ?? null;
+  const currentConfiguration = Form.useWatch(getAgentConfiguration, { preserve: true });
+  const agentConfigurationDirty = savedConfigurationKey === null || currentConfiguration?.key !== savedConfigurationKey;
+  const catalogAgent = savedAgentConfiguration?.codingAgent === codingAgentValue ? codingAgentValue : null;
+  const { modelOptions, modelsLoading, modelsUnavailable, reload } = useCodingAgentModels(catalogAgent, savedConfigurationKey);
+  const check = useCodingAgentCheck(savedConfigurationKey, reload);
+
+  function checkStatusText(): string {
+    const { status } = check;
+    if (check.error) return t('settingsPage.agentCheck.requestFailed');
+    if (!status) return check.busy ? t('settingsPage.agentCheck.requesting') : '';
+    if (status.state === 'FAILED' && status.error_code) {
+      return t(`settingsPage.agentCheck.failure.${status.error_code}`, {
+        defaultValue: t('settingsPage.agentCheck.state.FAILED'),
+      });
+    }
+    return t(`settingsPage.agentCheck.state.${status.state}`, { count: status.model_count });
+  }
   const { workers, executionSettingsRevision, workerDirectoryLoaded, workerDiscoveryFailed } = workerSelection;
   const onlineWorkers = workers.filter((worker) => worker.online);
   const workspaceRoots = [...new Set(onlineWorkers
@@ -95,6 +112,7 @@ export function RuntimeSettingsSection({
               optionFilterProp="label"
               loading={modelsLoading}
               options={modelOptions}
+              notFoundContent={modelsUnavailable ? t('settingsPage.agentCheck.catalogUnavailable') : undefined}
             />
           </Form.Item>
         </SettingRow>
@@ -193,14 +211,26 @@ export function RuntimeSettingsSection({
                   {t('settingsPage.agentCommandsHint')}
                 </div>
               </div>
-              <Button
-                type="primary"
-                size="small"
-                disabled={readOnly}
-                onClick={onLoadAgentCommandDefaults}
-              >
-                {t('settingsPage.loadDefaults')}
-              </Button>
+              <Space wrap>
+                <Button
+                  htmlType="button"
+                  size="small"
+                  disabled={readOnly || saving || agentConfigurationDirty}
+                  loading={check.busy}
+                  onClick={() => void check.start()}
+                  aria-describedby="coding-agent-check-status"
+                >
+                  {t('settingsPage.checkAgent')}
+                </Button>
+                <Button
+                  type="primary"
+                  size="small"
+                  disabled={readOnly}
+                  onClick={onLoadAgentCommandDefaults}
+                >
+                  {t('settingsPage.loadDefaults')}
+                </Button>
+              </Space>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <SettingRow label={t('settingsPage.loadLoginProfile')} hint={t('settingsPage.loadLoginProfileHint')}>
@@ -228,6 +258,14 @@ export function RuntimeSettingsSection({
                   />
                 </Form.Item>
               </SettingRowExpanded>
+              <Typography.Text
+                id="coding-agent-check-status"
+                role="status"
+                data-testid="coding-agent-check-status"
+                type={check.error || check.status?.state === 'FAILED' ? 'danger' : 'secondary'}
+              >
+                {checkStatusText()}
+              </Typography.Text>
             </div>
           </div>
 

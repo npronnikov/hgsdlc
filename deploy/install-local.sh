@@ -140,7 +140,6 @@ POSTGRES_DB=hgsdlc
 POSTGRES_PASSWORD=$(<"$state_dir/db.password")
 HGSDLC_SECRET_STORE_ENCRYPTION_KEY=$(<"$state_dir/encryption-key")
 HGSDLC_WORKER_WORKSPACE_VOLUME_ID=$(<"$state_dir/workspace-id")
-$(sed -n '/^HGSDLC_WORKER_MODEL_CATALOG_PROFILES_JSON=/p' deploy/.env.split.example)
 FRONTEND_PORT=$frontend_port
 QWEN_SETTINGS_FILE='$state_dir/qwen-settings.json'
 INITIAL_ADMIN_USERNAME=$admin_user

@@ -26,10 +26,11 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
-import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
-import ru.hgd.sdlc.application.execution.model.ExecutionModelProfile;
+import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CheckState;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.RefreshReason;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Selection;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -63,6 +64,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -71,27 +73,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=foundation",
-        "hgsdlc.worker.model-catalog.enabled=true", "hgsdlc.worker.execution-profile-key=local"
+        "hgsdlc.application.role=api", "hgsdlc.worker.execution-profile-key=local", "hgsdlc.test.worker-fixture=v2"
 })
 class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    private static final String MANIFEST = """
-            {"schema_version":1,"profiles":{"local":{"profile_revision":"1","credential_scopes":[
-            {"coding_agent":"qwen","credential_scope":"default","credential_scope_revision":"1"},
-            {"coding_agent":"qwen","credential_scope":"partner","credential_scope_revision":"1"}
-            ]}}}
-            """;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log",
-                () -> "classpath:db/changelog/test-worker-model-catalog-schema.yaml");
     }
 
     @SpyBean
@@ -104,19 +96,14 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     WorkerRegistryRepository registry;
 
     @Autowired
-    RunLifecycleService runLifecycle;
+    RunCreationPreparation runPreparation;
 
     @Autowired
     RunCreationMapper creationMapper;
 
     @BeforeEach
-    void loadManifest() {
+    void resetCatalog() {
         jdbcTemplate.update("DELETE FROM agent_model_catalog");
-        jdbcTemplate.update("""
-                INSERT INTO system_settings(setting_key, setting_value, updated_at, updated_by)
-                VALUES ('_internal.execution_profiles', ?, CURRENT_TIMESTAMP, 'test')
-                ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value
-                """, MANIFEST);
         advanceSettingsRevision();
     }
 
@@ -166,7 +153,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                             .contentType(MediaType.APPLICATION_JSON).content(request))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.selected_model").value("fixture-model"))
-                    .andExpect(jsonPath("$.data.catalog.profile_revision").value("1"))
+                    .andExpect(jsonPath("$.data.catalog.profile_revision").value("0"))
                     .andExpect(jsonPath("$.data.catalog.catalog_revision").value(1));
             String workerId = worker.getBean(ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession.class)
                     .identity().workerId();
@@ -189,10 +176,10 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void supersededLeaseAndSettingsCannotOverwriteNewCatalogAndScopesStaySeparate() {
+    void supersededLeaseAndSettingsCannotOverwriteNewCatalogAcrossProfiles() {
         var scopeA = selection("default");
         var scopeB = selection("partner");
-        assertThat(scopeA.profile().key()).isNotEqualTo(scopeB.profile().key());
+        assertThat(scopeA.catalogKey()).isEqualTo(scopeB.catalogKey());
         assertThat(store.readOrRequest(scopeA)).isEmpty();
         assertThat(store.readOrRequest(scopeB)).isEmpty();
         var worker = readyWorker(scopeA);
@@ -201,7 +188,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("""
                 UPDATE agent_model_catalog SET refresh_json = jsonb_set(cast(refresh_json AS jsonb),
                   '{lease_until}', to_jsonb('2000-01-01T00:00:00Z'::text))::text WHERE profile_key = ?
-                """, scopeA.profile().key());
+                """, scopeA.catalogKey());
         var replacement = store.claim(scopeA, worker, heartbeat).orElseThrow();
         assertThat(replacement.attemptId()).isNotEqualTo(original.attemptId());
         var current = List.of(new AcpModelInfo("current", "Current", null));
@@ -210,14 +197,85 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 List.of(new AcpModelInfo("late", "Late", null)), heartbeat)).isFalse();
         assertThat(store.readOrRequest(scopeA).orElseThrow().models()).isEqualTo(current);
 
-        var unrelatedScopeClaim = store.claim(scopeB, worker, heartbeat).orElseThrow();
+        assertThat(store.readOrRequest(scopeB).orElseThrow().models()).isEqualTo(current);
+        store.requestCheck(scopeB, RefreshReason.MANUAL, heartbeat).orElseThrow();
+        var otherWorker = readyWorker(scopeB);
+        var otherProfileClaim = store.claim(scopeB, otherWorker, heartbeat).orElseThrow();
         advanceSettingsRevision();
-        assertThat(store.finish(unrelatedScopeClaim, Outcome.PUBLISH, current, heartbeat)).isFalse();
-        assertThat(store.readOrRequest(selection("partner"))).isEmpty();
-        assertThat(jdbcTemplate.queryForObject("SELECT catalog_revision FROM agent_model_catalog WHERE profile_key = ?",
-                Long.class, scopeA.profile().key())).isEqualTo(1);
-        assertThat(jdbcTemplate.queryForObject("SELECT catalog_revision FROM agent_model_catalog WHERE profile_key = ?",
-                Long.class, scopeB.profile().key())).isZero();
+        assertThat(store.finish(otherProfileClaim, Outcome.PUBLISH, current, heartbeat)).isFalse();
+        assertThat(store.readOrRequest(selection("partner")).orElseThrow().models()).isEqualTo(current);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM agent_model_catalog", Long.class)).isOne();
+    }
+
+    @Test
+    void savedConfigurationClearsSnapshotAndSupersedesRunningCheck() throws Exception {
+        var current = selection("default");
+        store.readOrRequest(current);
+        var worker = readyWorker(current);
+        publishCatalog(current, worker);
+        var heartbeat = Duration.ofMinutes(2);
+        var check = store.requestCheck(current, RefreshReason.MANUAL, heartbeat).orElseThrow();
+        assertThat(store.requestCheck(current, RefreshReason.MANUAL, heartbeat).orElseThrow().checkId())
+                .isEqualTo(check.checkId());
+        var claim = store.claim(current, worker, heartbeat).orElseThrow();
+
+        String token = loginFresh("admin", "admin");
+        mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"coding_agent":"qwen","agent_launch_command":"qwen --acp --new-option"}
+                                """))
+                .andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT configuration_revision, snapshot_json, refresh_json
+                FROM agent_model_catalog WHERE profile_key = 'agent:qwen'
+                """)).containsEntry("configuration_revision", 1L)
+                .containsEntry("snapshot_json", null).containsEntry("refresh_json", null);
+        assertThat(store.finish(claim, Outcome.PUBLISH, List.of(new AcpModelInfo("late", "Late", null)), heartbeat))
+                .isFalse();
+        assertThat(store.checkStatus(selection("default"), check.checkId(), heartbeat).state())
+                .isEqualTo(CheckState.SUPERSEDED);
+    }
+
+    @Test
+    void refreshesASoonExpiringSnapshotAndRejectsLateInvalidation() {
+        var current = selection("default");
+        store.readOrRequest(current);
+        var worker = readyWorker(current);
+        publishCatalog(current, worker);
+        var original = store.readOrRequest(current).orElseThrow();
+        var heartbeat = Duration.ofMinutes(2);
+        assertThat(store.requestCheck(current, RefreshReason.DUE, heartbeat)).isEmpty();
+        jdbcTemplate.update("""
+                UPDATE agent_model_catalog SET snapshot_json = jsonb_set(cast(snapshot_json AS jsonb),
+                  '{valid_until}', to_jsonb(?::text))::text WHERE profile_key = ?
+                """, java.time.Instant.now().plus(Duration.ofMinutes(4)).toString(), current.catalogKey());
+        var scheduled = store.requestCheck(current, RefreshReason.DUE, heartbeat).orElseThrow();
+        assertThat(store.requestCheck(current, RefreshReason.MANUAL, heartbeat).orElseThrow().checkId())
+                .isEqualTo(scheduled.checkId());
+        assertThat(store.readOrRequest(current)).contains(original);
+        assertThat(store.invalidateMissingModel(current.catalogKey(), original.catalogRevision(), "unknown")).isFalse();
+        assertThat(store.invalidateMissingModel(current.catalogKey(), original.catalogRevision(), "fixture-model")).isTrue();
+        assertThat(store.readOrRequest(current)).isEmpty();
+        publishCatalog(current, worker);
+        assertThat(store.checkStatus(current, scheduled.checkId(), heartbeat).state()).isEqualTo(CheckState.SUCCEEDED);
+        assertThat(store.invalidateMissingModel(current.catalogKey(), original.catalogRevision(), "fixture-model")).isFalse();
+        assertThat(store.readOrRequest(current)).isPresent();
+    }
+
+    @Test
+    void acceptsManualCheckAndPollsItsStatus() throws Exception {
+        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id LIKE 'fixture-%' AND worker_id NOT IN "
+                + "(SELECT worker_id FROM runs WHERE worker_id IS NOT NULL)");
+        String token = loginFresh("admin", "admin");
+        var response = mockMvc.perform(post("/api/settings/coding-agent/check")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted()).andReturn().getResponse();
+        String id = objectMapper.readTree(response.getContentAsString()).at("/data/check_id").asText();
+        mockMvc.perform(get("/api/settings/coding-agent/check/{checkId}", id)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.state").value(org.hamcrest.Matchers.startsWith("WAITING_FOR_")));
     }
 
     @Test
@@ -232,7 +290,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("""
                 UPDATE agent_model_catalog SET snapshot_json = jsonb_set(cast(snapshot_json AS jsonb),
                   '{valid_until}', to_jsonb('2000-01-01T00:00:00Z'::text))::text WHERE profile_key = ?
-                """, profile.profile().key());
+                """, profile.catalogKey());
         assertThat(store.readOrRequest(profile)).isEmpty();
         var busy = store.claim(profile, worker, heartbeat).orElseThrow();
         assertThat(store.finish(busy, Outcome.BUSY, List.of(), heartbeat)).isTrue();
@@ -241,11 +299,11 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(store.readOrRequest(profile)).isEmpty();
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT cast(refresh_json AS jsonb)->>'state' FROM agent_model_catalog WHERE profile_key = ?
-                """, String.class, profile.profile().key())).isEqualTo("FAILED");
+                """, String.class, profile.catalogKey())).isEqualTo("FAILED");
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT cast(snapshot_json AS jsonb)->'models'->0->>'model_id'
                 FROM agent_model_catalog WHERE profile_key = ?
-                """, String.class, profile.profile().key())).isEqualTo("model");
+                """, String.class, profile.catalogKey())).isEqualTo("model");
     }
 
     @Test
@@ -358,11 +416,11 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
                 "model_catalog_confirmation", Map.of("schema_version", 1,
-                        "profile_key", selection.profile().key(), "catalog_revision", 1)), RunCreateRequest.class);
+                        "profile_key", selection.catalogKey(), "catalog_revision", 1)), RunCreateRequest.class);
         var command = creationMapper.toCreateRunCommand(request, project.getId(), RunLaunchSource.RUN_CONSOLE);
         var admin = userRepository.findByUsername("admin").orElseThrow();
 
-        try (var prepared = runLifecycle.prepareRun(command, admin)) {
+        try (var prepared = runPreparation.prepareRun(command, admin)) {
             expireSnapshot();
             assertThat(store.readOrRequest(selection)).isEmpty();
             publishCatalog(selection, worker);
@@ -419,9 +477,9 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=foundation",
-                        "--hgsdlc.worker.execution-profile-key=local", "--hgsdlc.worker.model-catalog.enabled=true");
+                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false", "--hgsdlc.test.worker-fixture=v2",
+                        "--hgsdlc.application.role=api",
+                        "--hgsdlc.worker.execution-profile-key=local");
     }
 
     private FlowVersion createModelFlow(String id) {
@@ -455,7 +513,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         long revision = jdbcTemplate.queryForObject("""
                 SELECT cast(setting_value AS BIGINT) FROM system_settings WHERE setting_key = '_internal.settings_revision'
                 """, Long.class);
-        return new Selection(new ExecutionModelProfile("qwen", "local", "1", scope, "1"), revision);
+        return new Selection("qwen", "default".equals(scope) ? "local" : scope, revision);
     }
 
     private void advanceSettingsRevision() {
@@ -468,7 +526,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     private Identity readyWorker(Selection selection) {
         var worker = new Identity("fixture-" + UUID.randomUUID(), UUID.randomUUID());
         assertThat(registry.insertStarting(new Registration(worker, URI.create("http://127.0.0.1:1"),
-                tempDir.toString(), selection.profile().executionProfileKey(), 3))).isTrue();
+                tempDir.toString(), selection.executionProfileKey(), 3))).isTrue();
         assertThat(registry.recordSettingsApplied(worker, selection.settingsRevision(), 3)).isTrue();
         assertThat(registry.markReady(worker, selection.settingsRevision())).isTrue();
         return worker;
@@ -487,10 +545,10 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=standalone", "--hgsdlc.test.worker-fixture=foundation",
+                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false", "--hgsdlc.test.worker-fixture=v2",
+                        "--hgsdlc.application.role=standalone",
                         "--hgsdlc.worker.id=model-catalog-worker", "--hgsdlc.worker.execution-profile-key=local",
-                        "--hgsdlc.worker.model-catalog.enabled=true", "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port,
+                        "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port,
                         "--hgsdlc.worker.workspace-root=" + root, "--hgsdlc.worker.workspace-volume-id=" + volume);
     }
 

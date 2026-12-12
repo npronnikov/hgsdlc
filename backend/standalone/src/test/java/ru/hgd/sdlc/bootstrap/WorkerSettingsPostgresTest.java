@@ -134,7 +134,7 @@ class WorkerSettingsPostgresTest {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(interrupted);
             }
-        }, new ObjectMapper());
+        });
 
         try (var executor = Executors.newSingleThreadExecutor()) {
             var applying = executor.submit(applier::refresh);
@@ -162,7 +162,7 @@ class WorkerSettingsPostgresTest {
     void failingSettingsApplyIsIneligibleUntilAWorkerAppliesTheRevision() {
         var session = registerWorker("failing-settings", "/failing-settings");
         var identity = session.identity();
-        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
+        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
         long previous = revision();
         assertThat(session.publishReady(previous, ignored -> true)).isTrue();
 
@@ -170,7 +170,7 @@ class WorkerSettingsPostgresTest {
         long desired = revision();
         new WorkerSettingsApplier(revisions, session, registry, event -> {
             throw new IllegalArgumentException("credential-like value");
-        }, new ObjectMapper()).refresh();
+        }).refresh();
 
         var failed = registry.findByWorkerId(identity.workerId()).orElseThrow();
         assertThat(failed.settingsAppliedRevision()).isEqualTo(previous);
@@ -179,7 +179,7 @@ class WorkerSettingsPostgresTest {
                 assertThat(registry.lockAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
                         .doesNotContain(identity));
 
-        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
+        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
         assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().settingsAppliedRevision())
                 .isEqualTo(desired);
     }
@@ -244,7 +244,7 @@ class WorkerSettingsPostgresTest {
     }
 
     @Test
-    void malformedMandatoryManifestLeavesWorkerStarting() {
+    void retiredModelManifestDoesNotBlockWorkerReadiness() {
         var session = registerWorker("bad-manifest", "/bad-manifest");
         long desired = revision();
         jdbc.update("""
@@ -252,12 +252,11 @@ class WorkerSettingsPostgresTest {
                 VALUES ('_internal.execution_profiles', '{"schema_version":2}', CURRENT_TIMESTAMP, 'test')
                 """);
         try {
-            var applier = new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper());
+            var applier = new WorkerSettingsApplier(revisions, session, registry, ignored -> {});
             applier.refresh();
-            assertThat(session.publishReady(desired, ignored -> true)).isFalse();
+            assertThat(session.publishReady(desired, ignored -> true)).isTrue();
             var current = registry.findByWorkerId(session.identity().workerId()).orElseThrow();
-            assertThat(current.settingsAppliedRevision()).isEqualTo(-1);
-            assertThat(current.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED");
+            assertThat(current.settingsAppliedRevision()).isEqualTo(desired);
         } finally {
             jdbc.update("DELETE FROM system_settings WHERE setting_key = '_internal.execution_profiles'");
         }
@@ -278,7 +277,7 @@ class WorkerSettingsPostgresTest {
                     """, key);
         });
         try {
-            new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
+            new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
             var current = registry.findByWorkerId(session.identity().workerId()).orElseThrow();
             assertThat(current.settingsAppliedRevision()).isEqualTo(-1);
             assertThat(current.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED");

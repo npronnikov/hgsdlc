@@ -26,6 +26,8 @@ public interface CodingAgentModelCatalogPort {
         return Optional.empty();
     }
 
+    default void invalidateMissingModel(String catalogKey, long catalogRevision, String modelId) {}
+
     default void invalidateModels(String codingAgent) {
     }
 

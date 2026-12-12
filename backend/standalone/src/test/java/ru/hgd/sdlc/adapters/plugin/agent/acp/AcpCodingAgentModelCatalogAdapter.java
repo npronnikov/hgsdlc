@@ -1,21 +1,16 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
-import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpModelProbeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
@@ -24,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,7 +27,6 @@ import java.util.function.LongSupplier;
 @Component
 @Profile("!e2e & !test")
 public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalogPort {
-    private static final Logger log = LoggerFactory.getLogger(AcpCodingAgentModelCatalogAdapter.class);
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration MODEL_CACHE_TTL = Duration.ofDays(1);
     private static final Duration MODEL_CACHE_REFRESH_ON_MISS_MIN_AGE = Duration.ofHours(1);
@@ -48,11 +41,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
 
-    private final AcpProcessLauncher launcher;
-    private final AcpProcessManager processManager;
-    private final Path temporaryRoot;
-    private final Duration probeTimeout;
-    private final RunWorkspaceBootstrap workspaceBootstrap;
+    private final AcpAgentModelProbe probe;
     private final long modelCacheTtlNanos;
     private final long refreshOnMissMinAgeNanos;
     private final LongSupplier ticker;
@@ -193,11 +182,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         if (refreshOnMissMinAge == null || refreshOnMissMinAge.isNegative()) {
             throw new IllegalArgumentException("model cache refresh-on-miss minimum age must not be negative");
         }
-        this.launcher = launcher;
-        this.processManager = processManager;
-        this.temporaryRoot = temporaryRoot;
-        this.probeTimeout = probeTimeout;
-        this.workspaceBootstrap = workspaceBootstrap;
+        this.probe = new AcpAgentModelProbe(launcher, processManager, temporaryRoot, probeTimeout, workspaceBootstrap);
         this.modelCacheTtlNanos = modelCacheTtl.toNanos();
         this.refreshOnMissMinAgeNanos = refreshOnMissMinAge.toNanos();
         this.ticker = ticker;
@@ -250,7 +235,12 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             long generation = mode == ProbeMode.READ_THROUGH
                     ? generationOf(probeKey)
                     : reservedGeneration;
-            List<AcpModelInfo> models = List.copyOf(probeModels(codingAgent));
+            List<AcpModelInfo> models;
+            try {
+                models = List.copyOf(probeModels(codingAgent));
+            } catch (AcpModelProbeException failure) {
+                throw RunModelException.catalogUnavailable();
+            }
             cacheIfCurrent(probeKey, generation, models);
             ownedProbe.complete(models);
             return models;
@@ -344,97 +334,14 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         }
     }
 
-    public List<AcpModelInfo> probeModels(String codingAgent) {
+    private List<AcpModelInfo> probeModels(String codingAgent) {
         if ("api".equalsIgnoreCase(applicationRole.trim())) {
             throw RunModelException.catalogUnavailable();
         }
-        Path workspace = null;
-        AcpProcessLauncher.StartedAcpProcess started = null;
-        UUID slot = null;
-        boolean cleanupDeferred = false;
-        long deadline = System.nanoTime() + probeTimeout.toNanos();
         try {
-            workspace = Files.createTempDirectory(temporaryRoot, "hgsdlc-model-probe-");
-            if (workspaceBootstrap != null) {
-                workspaceBootstrap.materializeAgentSettingsJson(codingAgent, workspace);
-            }
-            slot = processManager.acquireTransientSlot();
-            started = launcher.start(
-                    codingAgent,
-                    workspace,
-                    UUID.randomUUID(),
-                    List.of(),
-                    Map.of(),
-                    remaining(deadline)
-            );
-            AcpClientSideConnection.SessionResult session = started.connection()
-                    .newSession(workspace, remaining(deadline));
-            List<AcpClientSideConnection.ModelInfo> models = session.models() == null
-                    || session.models().availableModels() == null
-                    ? List.of()
-                    : session.models().availableModels();
-            return models.stream()
-                    .filter(java.util.Objects::nonNull)
-                    .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description()))
-                    .toList();
-        } catch (Exception ex) {
-            if (ex instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
-                deferProbeCleanup(pending.started(), codingAgent, workspace, slot);
-                cleanupDeferred = true;
-            }
-            if (ex instanceof AcpProcessLimitReachedException limitReached) {
-                throw limitReached;
-            }
-            if (ex instanceof RunModelException runModelException) {
-                throw runModelException;
-            }
+            return probe.probeModels(codingAgent);
+        } catch (IllegalStateException failure) {
             throw RunModelException.catalogUnavailable();
-        } finally {
-            if (!cleanupDeferred && !stopAndCleanProbe(started, codingAgent, workspace, slot)) {
-                throw RunModelException.catalogUnavailable();
-            }
-        }
-    }
-
-    private boolean stopAndCleanProbe(AcpProcessLauncher.StartedAcpProcess started, String codingAgent,
-            Path workspace, UUID slot) {
-        try {
-            if (started != null) {
-                launcher.stop(started);
-            }
-        } catch (RuntimeException failure) {
-            log.warn("ACP model probe process cleanup failed coding_agent={} workspace={}", codingAgent, workspace,
-                    failure);
-            if (launcher.hasManagedGroup(started.process())) {
-                deferProbeCleanup(started, codingAgent, workspace, slot);
-                return false;
-            }
-        }
-        cleanProbe(codingAgent, workspace, slot);
-        return true;
-    }
-
-    private void deferProbeCleanup(AcpProcessLauncher.StartedAcpProcess started, String codingAgent, Path workspace,
-            UUID slot) {
-        launcher.deferCleanup(started, () -> cleanProbe(codingAgent, workspace, slot));
-    }
-
-    private void cleanProbe(String codingAgent, Path workspace, UUID slot) {
-        if (slot != null) {
-            processManager.releaseTransientSlot(slot);
-        }
-        if (workspace == null) {
-            return;
-        }
-        try {
-            boolean deleted = FileSystemUtils.deleteRecursively(workspace);
-            if (!deleted && Files.exists(workspace)) {
-                log.warn("ACP model probe workspace cleanup failed coding_agent={} workspace={}", codingAgent,
-                        workspace);
-            }
-        } catch (IOException | RuntimeException failure) {
-            log.warn("ACP model probe workspace cleanup failed coding_agent={} workspace={}", codingAgent,
-                    workspace, failure);
         }
     }
 
@@ -447,9 +354,5 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             }
             throw ex;
         }
-    }
-
-    private Duration remaining(long deadline) {
-        return Duration.ofNanos(Math.max(1L, deadline - System.nanoTime()));
     }
 }

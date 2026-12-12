@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Catalo
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.ArrayList;
@@ -50,6 +52,24 @@ public class RunModelResolutionService {
 
     public void invalidateModels(String codingAgent) {
         catalogPort.invalidateModels(codingAgent);
+    }
+
+    public void reportUnavailableModel(RunEntity run, String codingAgent, AcpRuntimeException error) {
+        try {
+            invalidateModels(codingAgent);
+            if (error.getDetails().get("requested_model") instanceof String requestedModel
+                    && run.getModelResolutionJson() != null) {
+                var catalog = objectMapper.readTree(run.getModelResolutionJson()).path("catalog");
+                var key = catalog.path("profile_key").asText(null);
+                var revision = catalog.path("catalog_revision").asLong(0);
+                if (key != null && key.startsWith("agent:") && revision > 0) {
+                    catalogPort.invalidateMissingModel(key, revision, requestedModel);
+                }
+            }
+        } catch (Exception failure) {
+            log.warn("Could not invalidate model catalog for run {} ({})", run.getId(),
+                    failure.getClass().getSimpleName());
+        }
     }
 
     public void invalidateAllModels() {

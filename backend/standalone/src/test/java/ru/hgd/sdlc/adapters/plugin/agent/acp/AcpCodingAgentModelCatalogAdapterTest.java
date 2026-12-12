@@ -13,6 +13,7 @@ import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.AcpModelProbeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
@@ -35,9 +36,26 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 class AcpCodingAgentModelCatalogAdapterTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void workerProbePreservesTheStageOfAnAcpInitializationFailure() {
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        Mockito.when(launcher.start(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.anyList(),
+                        Mockito.anyMap(), Mockito.any(Duration.class)))
+                .thenThrow(new AcpProcessLauncher.InitializationFailure(
+                        new AcpRuntimeException("ACP_CALL_FAILED", "handshake rejected")));
+        var probe = new AcpAgentModelProbe(launcher, Mockito.mock(AcpProcessManager.class), tempDir,
+                Duration.ofSeconds(2), null);
+        assertThatThrownBy(() -> probe.probeModels("qwen"))
+                .isInstanceOfSatisfying(AcpModelProbeException.class, failure ->
+                        assertThat(failure.reason()).isEqualTo(AcpModelProbeException.Reason.ACP_INITIALIZE_FAILED));
+    }
 
     @Test
     void apiRoleNeverFallsBackToAcpEvenWithoutSharedCatalog() {
@@ -873,7 +891,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 processManager,
                 tempDir
         );
-        Logger logger = (Logger) LoggerFactory.getLogger(AcpCodingAgentModelCatalogAdapter.class);
+        Logger logger = (Logger) LoggerFactory.getLogger(AcpAgentModelProbe.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);

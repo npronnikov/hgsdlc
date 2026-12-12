@@ -2754,6 +2754,30 @@
     "loadDefaults": "Load Defaults",
     "loadLoginProfile": "Load login profile",
     "loadLoginProfileHint": "On: use `bash -lc` (loads login profile). Off: use `bash -c` only.",
+    "checkAgent": "Check agent",
+    "agentCheck": {
+      "requesting": "Requesting agent check…",
+      "requestFailed": "Could not retrieve the agent check. Try again.",
+      "catalogUnavailable": "Check the agent to load its models.",
+      "state": {
+        "WAITING_FOR_WORKER": "Waiting for an available worker",
+        "WAITING_FOR_SETTINGS": "Waiting for a worker to apply the saved settings",
+        "QUEUED": "Agent check queued",
+        "RUNNING": "Checking the agent",
+        "SUCCEEDED_one": "Agent started. Found {{count}} model.",
+        "SUCCEEDED_other": "Agent started. Found {{count}} models.",
+        "FAILED": "Agent check failed.",
+        "SUPERSEDED": "This check was superseded. Run the check again."
+      },
+      "failure": {
+        "ACP_START_FAILED": "Could not start the agent command.",
+        "ACP_INITIALIZE_FAILED": "The agent started. ACP initialization failed.",
+        "ACP_SESSION_FAILED": "Could not open an ACP session.",
+        "ACP_TIMEOUT": "The agent did not respond within the ACP time limit.",
+        "NO_MODELS": "The agent started and returned an empty model list.",
+        "DEADLINE_EXPIRED": "The agent check expired. Run the check again."
+      }
+    },
     "launchCommand": "Launch command",
     "launchCommandHint": "ACP server command; prompt and model are sent through ACP, not shell placeholders",
     "agentSettingsJson": "Agent Settings JSON",

@@ -627,7 +627,10 @@ class AiNodeExecutionServiceTest {
         );
 
         Assertions.assertEquals(expectedCode, exception.getErrorCode());
-        if ("RUN_MODEL_UNAVAILABLE".equals(errorCode)) Mockito.verify(runModelResolutionService).invalidateModels("codex");
+        if ("RUN_MODEL_UNAVAILABLE".equals(errorCode)) {
+            Mockito.verify(runModelResolutionService).reportUnavailableModel(
+                    Mockito.same(run), Mockito.eq("codex"), Mockito.any(AcpRuntimeException.class));
+        }
         var turn = ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
         Mockito.verify(acpRuntimePort).executeNodeTurn(turn.capture());
         Assertions.assertEquals("new".equals(sessionSource) ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION,

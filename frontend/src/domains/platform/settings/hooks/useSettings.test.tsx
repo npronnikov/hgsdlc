@@ -54,6 +54,30 @@ describe('useSettings catalog save', () => {
     expect(body).toMatchObject({ local_git_username: 'git-bot', local_git_email: 'git@example.com' });
   });
 
+  it('updates the catalog key only when the server saves a different agent configuration', async () => {
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const initialKey = result.current.savedAgentConfiguration?.key;
+    const validateFields = vi.fn().mockResolvedValue({
+      coding_agent: 'qwen', agent_launch_command: 'qwen --acp', default_coding_model: 'new-model',
+    });
+    const form = { validateFields, setFieldsValue: vi.fn() } as unknown as FormInstance<SettingsFormValues>;
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      coding_agent: 'qwen', agent_launch_command: 'qwen --acp', default_coding_model: 'new-model',
+    });
+
+    act(() => result.current.setFormInstance(form));
+    await act(async () => result.current.handleSaveRuntime());
+    expect(result.current.savedAgentConfiguration?.key).toBe(initialKey);
+
+    validateFields.mockResolvedValue({ coding_agent: 'qwen', agent_launch_command: 'qwen --acp --draft' });
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      coding_agent: 'qwen', agent_launch_command: 'qwen --acp --confirmed',
+    });
+    await act(async () => result.current.handleSaveRuntime());
+    expect(result.current.savedAgentConfiguration?.key).toContain('qwen --acp --confirmed');
+  });
+
   it.each([
     ['catalog', 'en', 'Merge or close open catalog PRs and wait for their statuses to update.'],
     ['catalog', 'ru', 'Завершите или закройте открытые PR каталога и дождитесь обновления их статусов.'],

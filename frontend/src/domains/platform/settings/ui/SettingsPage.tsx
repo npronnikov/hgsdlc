@@ -77,6 +77,7 @@ export function SettingsPage(): JSX.Element {
     loading,
     saving,
     initialValues,
+    savedAgentConfiguration,
     scmProviderOptions,
     scmProviderConfigs,
     codingAgentValue,
@@ -195,6 +196,8 @@ export function SettingsPage(): JSX.Element {
               {activeSection === 'Runtime Settings' && (
                 <RuntimeSettingsSection
                   readOnly={isReadOnlySettings}
+                  saving={saving}
+                  savedAgentConfiguration={savedAgentConfiguration}
                   codingAgentValue={codingAgentValue}
                   onCodingAgentChange={handleCodingAgentChange}
                   workerSelection={workerSelection}

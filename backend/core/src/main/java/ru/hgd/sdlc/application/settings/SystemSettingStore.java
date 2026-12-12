@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 @Component
 public class SystemSettingStore implements ServerMetricSettings {
     public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
-    public static final String EXECUTION_PROFILES_KEY = ExecutionModelProfiles.SETTING_KEY;
+    public static final String EXECUTION_PROFILES_KEY = "_internal.execution_profiles";
 
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;

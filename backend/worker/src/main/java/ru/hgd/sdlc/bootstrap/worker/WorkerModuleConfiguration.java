@@ -15,7 +15,6 @@ import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecover
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConfig;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCodingAgentModelCatalogAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
@@ -150,7 +149,6 @@ import java.util.stream.Collectors;
         WorkerGateApprovalCommitConfiguration.class,
         RunModelCatalogConfiguration.class,
         WorkerModelCatalogConfiguration.class,
-        AcpCodingAgentModelCatalogAdapter.class,
         AiNodeExecutionService.class,
         RunStepService.class,
         ProcessExecutionConfiguration.class,

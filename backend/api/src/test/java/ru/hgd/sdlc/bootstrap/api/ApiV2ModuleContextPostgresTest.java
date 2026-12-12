@@ -23,7 +23,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.ExecutionModelProfiles;
+import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -64,10 +64,6 @@ class ApiV2ModuleContextPostgresTest {
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--runtime.external-gate.secret-store-encryption-key=" + Base64.getEncoder().encodeToString(new byte[32]),
                 "--hgsdlc.worker.execution-profile-key=role-test",
-                "--hgsdlc.worker.model-catalog.enabled=true",
-                """
-                --hgsdlc.worker.model-catalog.profiles-json={"schema_version":1,"profiles":{"role-test":{"profile_revision":"1","credential_scopes":[{"coding_agent":"qwen","credential_scope":"default","credential_scope_revision":"1"}]}}}
-                """.strip(),
                 "--auth.initialization.mode=seed",
                 "--auth.seed-users[0].username=postgres_role_admin",
                 "--auth.seed-users[0].display-name=Postgres role test",
@@ -87,11 +83,11 @@ class ApiV2ModuleContextPostgresTest {
 
             var registry = context.getBean(WorkerRegistryRepository.class);
             var store = context.getBean(WorkerModelCatalogStore.class);
-            var profile = context.getBean(ExecutionModelProfiles.class).current().getFirst();
-            assertThat(profile.settingsRevision()).isOne();
+            var profile = context.getBean(RuntimeModelSelection.class).current();
+            assertThat(profile.catalogKey()).isEqualTo("agent:qwen");
             var owner = new Identity("role-test-owner", UUID.randomUUID());
             assertThat(registry.insertStarting(new Registration(owner, URI.create("http://127.0.0.1:1"),
-                    "/role-test-workspace", profile.profile().executionProfileKey(), 3))).isTrue();
+                    "/role-test-workspace", profile.executionProfileKey(), 3))).isTrue();
             assertThat(registry.recordSettingsApplied(owner, profile.settingsRevision(), 3)).isTrue();
             assertThat(registry.markReady(owner, profile.settingsRevision())).isTrue();
 

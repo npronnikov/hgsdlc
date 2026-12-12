@@ -39,6 +39,28 @@ export function defaultAgentLaunchCommand(agent: string | null | undefined): str
   return 'qwen --acp';
 }
 
+export interface AgentConfiguration {
+  codingAgent: string;
+  key: string;
+}
+
+export function getAgentConfiguration(values: Partial<import('../model').SettingsFormValues>): AgentConfiguration | null {
+  const codingAgent = values.coding_agent?.trim().toLowerCase();
+  if (!codingAgent) return null;
+  const settingsEnabled = values.agent_settings_json_enabled ?? false;
+  const settingsJson = values.agent_settings_json ?? '';
+  return {
+    codingAgent,
+    key: JSON.stringify([
+      codingAgent,
+      values.agent_launch_command?.trim() || defaultAgentLaunchCommand(codingAgent),
+      settingsEnabled,
+      settingsEnabled && settingsJson.trim() ? settingsJson : '',
+      values.agent_login_shell_enabled ?? true,
+    ]),
+  };
+}
+
 export function defaultAgentSettingsJsonTemplate(agent: string | null | undefined): string {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';

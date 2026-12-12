@@ -147,12 +147,31 @@ class WorkerExecutionV2MigrationPostgresTest {
         jdbc.update("UPDATE databasechangelog SET md5sum=? WHERE id='138-rename-worker-metrics'",
                 "9:b850044f55d04e7fadde1c354e65aa25");
         insertWorker(jdbc, "worker-one", true, true);
-        insertRun(jdbc, UUID.randomUUID(), "worker-one");
+        var runId = UUID.randomUUID();
+        insertRun(jdbc, runId, "worker-one");
+        String oldCatalogKey = "v1:" + "0".repeat(64);
+        jdbc.update("DELETE FROM databasechangelog WHERE id LIKE '145-%'");
+        jdbc.execute("ALTER TABLE agent_model_catalog DROP COLUMN configuration_revision");
+        jdbc.update("""
+                INSERT INTO agent_model_catalog(profile_key, catalog_revision, snapshot_json, refresh_json)
+                VALUES (?, 1, '{}', '{"state":"PENDING"}')
+                """, oldCatalogKey);
+        jdbc.update("UPDATE runs SET model_resolution_json = ? WHERE id = ?",
+                "{\"catalog\":{\"profile_key\":\"" + oldCatalogKey + "\",\"catalog_revision\":1}}", runId);
+        jdbc.update("""
+                INSERT INTO system_settings(setting_key, setting_value, updated_at, updated_by)
+                VALUES ('runtime.coding_agent', 'qwen', CURRENT_TIMESTAMP, 'test')
+                ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value
+                """);
         var before = snapshot(jdbc, List.of("runs", "run_workers"));
 
         bootApi(ds, "worker-one");
 
         assertThat(snapshot(jdbc, List.copyOf(before.keySet()))).isEqualTo(before);
+        assertThat(setting(jdbc, "runtime.coding_agent")).containsExactly("qwen");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM agent_model_catalog", Integer.class)).isZero();
+        jdbc.update("INSERT INTO agent_model_catalog(profile_key) VALUES ('agent:qwen')");
+        assertThat(jdbc.queryForObject("SELECT configuration_revision FROM agent_model_catalog", Long.class)).isZero();
     }
 
     private void bootApi(DriverManagerDataSource ds, String... liveWorkers) {
@@ -604,7 +623,7 @@ class WorkerExecutionV2MigrationPostgresTest {
                 "workspace_cleanup_jobs.target_key:varchar:NO:512", "workspace_cleanup_jobs.path:text:NO",
                 "workspace_cleanup_jobs.last_error:text:YES", "agent_model_catalog.profile_key:varchar:NO:255",
                 "agent_model_catalog.catalog_revision:int8:NO", "agent_model_catalog.snapshot_json:text:YES",
-                "agent_model_catalog.refresh_json:text:YES");
+                "agent_model_catalog.refresh_json:text:YES", "agent_model_catalog.configuration_revision:int8:NO");
         assertConstraint(jdbc, "run_workers", "PRIMARY KEY (worker_id)");
         assertConstraint(jdbc, "agent_model_catalog", "PRIMARY KEY (profile_key)");
         assertConstraint(jdbc, "run_input_files", "PRIMARY KEY (run_id, source_id, file_no)");
