@@ -140,10 +140,10 @@ POST /api/runs/{runId}/debug-continuations/{operationId}/retry
 
 ### Локальная проверка доставки
 
-Запустите [тестовый приёмник](../../../tools/webhook-receiver/README.md) из корня репозитория:
+Запустите [тестовый приёмник](../../../testing/tools/webhook-receiver/README.md) из корня репозитория:
 
 ```bash
-cd tools/webhook-receiver
+cd testing/tools/webhook-receiver
 ./webhook.sh
 ```
 

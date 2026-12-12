@@ -2,15 +2,16 @@
 
 ## Project Structure & Module Organization
 
-- `backend/`: Spring Boot (Java 21) API, domain/application/runtime layers, Liquibase, and persistence adapters.
-- `backend/core/`: shared domain model and production Liquibase changelogs.
-- `backend/src/main/resources/`: app config, JSON schemas, runtime assets, templates.
-- `backend/src/test/java/`: JUnit 5 tests (unit, integration, architecture).
+- `backend/` is the Spring Boot and Java 21 Gradle build.
+- `backend/core/` contains shared domain and application code, persistence adapters, and production Liquibase changelogs.
+- `backend/api/` contains HTTP endpoints and the API entry point. `backend/worker/` owns execution, agent processes, and workspaces.
+- `backend/standalone/` combines API and worker in one application, serves the SPA, and hosts cross-module integration and architecture tests. Module tests live under each module's `src/test/`.
+- `backend/app-resources/` holds shared application configuration. Schemas, templates, and runtime assets live under the owning module's `src/main/resources/`.
 - `frontend/`: React + TypeScript + Vite app (`src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
-- `e2e/`: Playwright tests, API fixtures, page objects, and isolated local test-stand scripts.
+- `testing/e2e/` contains Playwright tests, API fixtures, page objects, and the isolated local test runner.
+- `testing/tools/` contains the demo MCP server, Jenkins emulator, and webhook receiver.
 - `cli/`: npm CLI (`cli/npm/hgsdlc-cli`), distribution server, and CLI tests.
-- `tools/`: MCP server, Jenkins emulator, and webhook receiver for development/testing.
-- `deploy/`: Dockerfiles, compose files, deploy/rollback scripts.
+- `deploy/` contains Dockerfiles, Compose and Kubernetes manifests, deployment scripts, and the lab utility in `deploy/worker-recovery/`.
 - `docs/`: technical specs (`docs/spec/README.md`), developer onboarding (`docs/onboarding/developer-onboarding.md`), user guide, and product documentation.
 - `openspec/`: capability specs and change proposals; consult relevant specs and existing change artifacts when working on a feature.
 - `.gitverse/workflows/`: CI and release workflows; `.gitverse/workflows/ci.yml` defines the build and regression checks.
@@ -18,18 +19,18 @@
 ## Build, Test, and Development Commands
 
 - Prerequisites: Java 21 and Node/npm; set `JAVA_HOME` to Java 21. CI uses Node 22.
-- Local Postgres stack: `docker compose -f deploy/compose.dev.yaml up -d`
-- Backend run (`local,postgres` profiles by default): `cd backend && ./gradlew bootRun`; export `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` first (see below). For local PostgreSQL configuration, see `docs/user-guide/getting-started/local-installation.md`.
-- Backend build: `cd backend && ./gradlew build`. `bootJar` builds and embeds the frontend by default; use `./gradlew build -PskipFrontend=true` for a backend-only build.
+- Local PostgreSQL: `docker compose -f deploy/compose.dev.yaml up -d --wait`.
+- Local backend: load the standalone environment, then `cd backend && ./gradlew :standalone:bootRun` (`local,postgres`). Setup for the key, persistent workspace, and Linux supervisor is in [Local installation](docs/user-guide/getting-started/local-installation.md).
+- Standalone JAR with frontend: `cd backend && ./gradlew :standalone:bootJar`. Separate role JARs: `./gradlew :api:bootJar :worker:bootJar`.
 - Backend tests: `cd backend && ./gradlew test`
-- Single backend test: `cd backend && ./gradlew test --tests "ru.hgd.sdlc.api.ApiSmokeTest"`
-- PostgreSQL migration tests (Docker required): `cd backend && ./gradlew postgresMigrationTest`
+- Single backend test: `cd backend && ./gradlew :standalone:test --tests "ru.hgd.sdlc.api.ApiSmokeTest"`
+- PostgreSQL migration tests (Docker required): `cd backend && ./gradlew :standalone:postgresMigrationTest`.
 - Frontend dev server: `cd frontend && npm ci && npm run dev`
 - Frontend production build: `cd frontend && npm run build`
 - Frontend checks (run from `frontend/`): `npm test`, `npm run typecheck`, `npm run lint`. The Vite build does not run typechecking.
-- E2E setup: install frontend dependencies, then `cd e2e && npm ci && npx playwright install chromium`.
-- Isolated E2E run (from repository root): `e2e/scripts/run-local.sh`; requires Java 21 and `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, starts an H2 backend with the `e2e` profile and frontend preview. Pass a test path after `--` to run a focused scenario; see `e2e/README.md`.
-- E2E typecheck: `cd e2e && npm run typecheck`
+- E2E setup: install frontend dependencies, then `cd testing/e2e && npm ci && npx playwright install chromium`.
+- Isolated E2E run (from repository root): `testing/e2e/scripts/run-local.sh`; requires Java 21 and `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, starts an H2 backend with the `e2e` profile and frontend preview. Pass a test path after `--` to run a focused scenario; see `testing/e2e/README.md`.
+- E2E typecheck: `cd testing/e2e && npm run typecheck`
 
 ## Coding Style & Naming Conventions
 
@@ -45,14 +46,14 @@
 ## Testing Guidelines
 
 - Backend uses JUnit 5, Spring Boot Test, Mockito, and ArchUnit. Most database integration tests use H2; PostgreSQL tests also use Testcontainers.
-- PostgreSQL tests in the standard `test` task are skipped when Docker is unavailable (`disabledWithoutDocker = true`). `ExternalAdapterProjectMigrationPostgresTest` is excluded from that task and runs separately via `postgresMigrationTest`.
+- PostgreSQL tests marked `disabledWithoutDocker = true` skip when Docker is unavailable. `ExternalAdapterProjectMigrationPostgresTest`, `RunExecutionColumnCleanupPostgresTest`, and `WorkerExecutionV2MigrationPostgresTest` run separately via `:standalone:postgresMigrationTest`.
 - Name tests `*Test.java`; use descriptive method names (`scenarioExpectedOutcome`).
 - Prefer unit tests for services and focused integration tests for REST/controllers.
 - Run full backend suite before PR: `cd backend && ./gradlew test`.
 - Frontend unit/component tests use Vitest and Testing Library; run tests, typecheck, and lint for frontend changes.
-- For browser regression coverage, use the existing Playwright fixtures/page objects and stable `data-testid` locators. Prepare scenario data through the API; see `e2e/README.md`.
-- When asked to run E2E, use `e2e/scripts/run-local.sh` (pass a test path after `--` for a focused run). It starts a disposable `e2e` backend with H2 and an isolated workspace. Do not point Playwright at the working platform or use `--skip-backend` for a regression run.
-- If an E2E test fails, inspect the failing step, API response, `e2e/.run/inst-*/backend.log`, test data, and relevant code/specs. Classify the cause as a product regression, intended contract change requiring a test update, test/fixture defect, environment or credential failure, or timing issue. Rerun the focused test only when it resolves a concrete uncertainty; a passing rerun does not erase the original failure. Do not weaken assertions just to make the suite pass.
+- For browser regression coverage, use the existing Playwright fixtures/page objects and stable `data-testid` locators. Prepare scenario data through the API; see `testing/e2e/README.md`.
+- When asked to run E2E, use `testing/e2e/scripts/run-local.sh` (pass a test path after `--` for a focused run). It starts a disposable `e2e` backend with H2 and an isolated workspace. Do not point Playwright at the working platform or use `--skip-backend` for a regression run.
+- If an E2E test fails, inspect the failing step, API response, `testing/e2e/.run/inst-*/backend.log`, test data, and relevant code/specs. Classify the cause as a product regression, intended contract change requiring a test update, test/fixture defect, environment or credential failure, or timing issue. Rerun the focused test only when it resolves a concrete uncertainty; a passing rerun does not erase the original failure. Do not weaken assertions just to make the suite pass.
 - Report the E2E command, number of passing/failing tests, each failure's expected and actual behavior, evidence, cause classification, and any fix plus verification. If the cause remains uncertain, say so. Keep tokens and secrets out of logs and reports.
 
 ## Commit & Pull Request Guidelines

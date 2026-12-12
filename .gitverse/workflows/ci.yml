@@ -362,7 +362,7 @@ jobs:
       # Браузер и системные депы уже в образе hgsdlc-ci (jdk21-pw1.61); шаг —
       # верификация версии (no-op при совпадении, скачает shell при бампе playwright).
       - name: Install e2e deps + browser
-        working-directory: e2e
+        working-directory: testing/e2e
         run: |
           npm ci --no-audit --no-fund
           npx playwright install chromium --only-shell
@@ -372,7 +372,7 @@ jobs:
           export HGSDLC_PROCESS_SUPERVISOR_PATH="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$HGSDLC_PROCESS_SUPERVISOR_PATH"
           export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
-          e2e/scripts/run-local.sh --skip-build -b 8080 -f 4173
+          testing/e2e/scripts/run-local.sh --skip-build -b 8080 -f 4173
 
       # Единственный диагностический артефакт CI: логи миграций, backend и preview,
       # которых в логе джобы нет. Отчёты (Gradle HTML, Playwright трейсы/видео
@@ -385,7 +385,7 @@ jobs:
         with:
           name: e2e-stand-logs
           path: |
-            e2e/.run/inst-0/backend.log
-            e2e/.run/inst-0/frontend.log
+            testing/e2e/.run/inst-0/backend.log
+            testing/e2e/.run/inst-0/frontend.log
           include-hidden-files: true
           retention-days: 3

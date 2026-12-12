@@ -210,9 +210,9 @@
 
 - В `backend/` выполнить `./gradlew test`, включая обязательный интеграционный тест рестарта в очереди продолжения. Для новых структур хранения добавить проверки на PostgreSQL и запустить соответствующие тесты, включая `./gradlew postgresMigrationTest` при изменении changelog.
 - В `frontend/` выполнить `npm test`, `npm run typecheck`, `npm run lint` и `npm run build`. В `e2e/` выполнить `npm run typecheck`.
-- Из корня выполнить `e2e/scripts/run-local.sh -- tests/ai-node-clarification.spec.ts tests/gate-human-input.spec.ts`. Первый файл добавляется в рамках реализации, второй фиксирует регрессию обычного ввода. Перед выпуском прогнать изолированную регрессию `e2e/scripts/run-local.sh`.
+- Из корня выполнить `testing/e2e/scripts/run-local.sh -- tests/ai-node-clarification.spec.ts tests/gate-human-input.spec.ts`. Первый файл добавляется в рамках реализации, второй фиксирует регрессию обычного ввода. Перед выпуском прогнать изолированную регрессию `testing/e2e/scripts/run-local.sh`.
 
-База для расширения — [проверка промптов](../../../backend/src/test/java/ru/hgd/sdlc/runtime/application/AgentPromptBuilderTest.java), [проверка прав гейта](../../../backend/src/test/java/ru/hgd/sdlc/application/execution/support/GateDecisionPolicyServiceTest.java), [возобновление ACP](../../../backend/src/test/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpSessionResumeTest.java), [штатная обработка рестарта](../../../backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeLifecycleMigrationTest.java), [E2E обычного ввода](../../../e2e/tests/gate-human-input.spec.ts).
+База для расширения — [проверка промптов](../../../backend/src/test/java/ru/hgd/sdlc/runtime/application/AgentPromptBuilderTest.java), [проверка прав гейта](../../../backend/src/test/java/ru/hgd/sdlc/application/execution/support/GateDecisionPolicyServiceTest.java), [возобновление ACP](../../../backend/src/test/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpSessionResumeTest.java), [штатная обработка рестарта](../../../backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeLifecycleMigrationTest.java), [E2E обычного ввода](../../../testing/e2e/tests/gate-human-input.spec.ts).
 
 ## Порядок поставки
 

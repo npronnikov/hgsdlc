@@ -124,7 +124,7 @@ Callback-режим требует, чтобы джоба сама сообщи�
   CallbackService (7: 401/404/410/duplicate/non-terminal/disabled), BindingService (6:
   0/1/2/explicit/wrong-type/idempotent), контекст-smoke на H2 (ченджлог+бины).
 - Frontend: ExternalGatesSection (4), typecheck, i18n parity, testids drift.
-- E2E: `e2e/tests/external-gate-jenkins.spec.ts` на локальном fake-Jenkins
+- E2E: `testing/e2e/tests/external-gate-jenkins.spec.ts` на локальном fake-Jenkins
   (поллинг: SUCCESS → completed; FAILURE → rework → повторный SUCCESS).
 
 ## Гарантии после адверсариал-раундов (091bc18…, 4 раунда)

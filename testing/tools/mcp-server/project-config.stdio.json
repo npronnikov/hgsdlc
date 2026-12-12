@@ -1,0 +1,6 @@
+{
+  "connection": {
+    "type": "LOCAL_COMMAND",
+    "command": "/absolute/path/to/hgsdlc/testing/tools/mcp-server/mcp-server.sh"
+  }
+}

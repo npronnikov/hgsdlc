@@ -16,36 +16,35 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Стек
 
-- **Backend**: Spring Boot 3.3 / Java 21, JPA (Hibernate), Liquibase, PostgreSQL (профиль `postgres`) / H2 (дефолт)
+- **Backend** — Spring Boot 3.3, Java 21, JPA (Hibernate), Liquibase и PostgreSQL. Изолированные E2E используют H2.
 - **Frontend** (`frontend/`): React + TypeScript + Vite; доменная архитектура `src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`; react-i18next RU/EN, Ant Design, ReactFlow
 - **Build**: Gradle (backend), npm (frontend); Java 21, в CI Node 22
 - **Auth**: токен-сессии; `admin / admin` — только development seed профиля `local`, первый администратор production создаётся через bootstrap
 
-Карта репозитория и команды проверок — в `AGENTS.md`. Дополнительные компоненты: `e2e/` (Playwright), `cli/` (npm CLI и сервер дистрибуции), `tools/` (MCP server, Jenkins emulator, webhook receiver). CI находится в `.gitverse/workflows/ci.yml`. Для контекста изменений смотрите `docs/spec/README.md`, `docs/onboarding/developer-onboarding.md` и соответствующие спецификации/изменения в `openspec/`.
+Карта репозитория и команды проверок приведены в `AGENTS.md`. Playwright и стенд находятся в `testing/e2e/`, тестовые интеграции — в `testing/tools/`. CI находится в `.gitverse/workflows/ci.yml`. Технический контекст изменений описан в `docs/spec/README.md`, `docs/onboarding/developer-onboarding.md` и соответствующих спецификациях в `openspec/`.
 
 ## Запуск
 
-Укажите `JAVA_HOME` для Java 21. До запуска backend задайте обязательный `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`: один раз сгенерируйте Base64-ключ командой `openssl rand -base64 32`, сохраните безопасно и используйте тот же ключ для той же БД. Смена или потеря ключа делает сохранённые токены внешних адаптеров недоступными. Не коммитьте секреты.
+Укажите `JAVA_HOME` для Java 21 и подготовьте постоянный ключ, PostgreSQL и workspace. На Linux и WSL соберите process supervisor. [Локальная установка](docs/user-guide/getting-started/local-installation.md)
 
 Команды ниже выполняются из корня репозитория; круглые скобки сохраняют текущий каталог терминала.
 
 ```bash
-# В окружении уже должен быть сохранённый HGSDLC_SECRET_STORE_ENCRYPTION_KEY.
-# PostgreSQL + development seed
-docker compose -f deploy/compose.dev.yaml up -d
-(cd backend && SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun)
-
-# H2 по умолчанию (профиль local, если не заданы другой профиль или DB_*)
-(cd backend && ./gradlew bootRun)
+# PostgreSQL + standalone с development seed
+docker compose -f deploy/compose.dev.yaml up -d --wait
+set -a
+. "$HOME/.config/hgsdlc/standalone.dev.env"
+set +a
+(cd backend && ./gradlew :standalone:bootRun)
 
 # Frontend (TypeScript)
 (cd frontend && npm ci && npm run dev)
 # → http://localhost:5173, API → http://localhost:8080
 
-# Сборка JAR с frontend (bootJar собирает и включает frontend автоматически)
-(cd backend && ./gradlew build)
-# Только backend
-(cd backend && ./gradlew build -PskipFrontend=true)
+# Standalone JAR с frontend
+(cd backend && ./gradlew :standalone:bootJar)
+# Отдельные JAR для API и worker
+(cd backend && ./gradlew :api:bootJar :worker:bootJar)
 ```
 
 Параметры БД задаются через `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`. Подробности: `docs/user-guide/getting-started/local-installation.md`; production bootstrap — `docs/user-guide/getting-started/docker-installation.md`.
@@ -57,31 +56,31 @@ docker compose -f deploy/compose.dev.yaml up -d
 (cd backend && ./gradlew test)
 
 # Один тест-класс
-(cd backend && ./gradlew test --tests "ru.hgd.sdlc.auth.AuthControllerTest")
+(cd backend && ./gradlew :standalone:test --tests "ru.hgd.sdlc.auth.AuthControllerTest")
 
 # Один метод
-(cd backend && ./gradlew test --tests "ru.hgd.sdlc.auth.AuthControllerTest.loginMeLogoutFlow")
+(cd backend && ./gradlew :standalone:test --tests "ru.hgd.sdlc.auth.AuthControllerTest.loginMeLogoutFlow")
 
 # PostgreSQL migration tests (отдельная задача, нужен Docker)
-(cd backend && ./gradlew postgresMigrationTest)
+(cd backend && ./gradlew :standalone:postgresMigrationTest)
 
 # Обновить regression snapshots при намеренном изменении API-контракта
-(cd backend && ./gradlew test --tests "ru.hgd.sdlc.runtime.RuntimeBaselineSnapshotTest" -Druntime.snapshot.update=true)
+(cd backend && ./gradlew :standalone:test --tests "ru.hgd.sdlc.runtime.RuntimeBaselineSnapshotTest" -Druntime.snapshot.update=true)
 
 # Проверки frontend (Vite build сам не запускает typecheck)
 (cd frontend && npm test && npm run typecheck && npm run lint)
 (cd frontend && npm run build)
 
 # E2E: сначала установить зависимости frontend, затем Playwright
-(cd e2e && npm ci && npx playwright install chromium)
+(cd testing/e2e && npm ci && npx playwright install chromium)
 # Нужны Java 21 и HGSDLC_SECRET_STORE_ENCRYPTION_KEY
-e2e/scripts/run-local.sh
-(cd e2e && npm run typecheck)
+testing/e2e/scripts/run-local.sh
+(cd testing/e2e && npm run typecheck)
 ```
 
 Backend использует JUnit 5, Spring Boot Test/MockMvc, Mockito и ArchUnit. Большинство интеграционных тестов БД работают на H2 в режиме PostgreSQL; тестовый профиль содержит `test / test` (`FLOW_CONFIGURATOR`) и `admin / admin` (`ADMIN`). PostgreSQL-тесты используют Testcontainers: в стандартной задаче `test` они пропускаются без Docker (`disabledWithoutDocker = true`). `ExternalAdapterProjectMigrationPostgresTest` исключён из `test` и запускается отдельно через `postgresMigrationTest`.
 
-Frontend-тесты используют Vitest и Testing Library. E2E-скрипт поднимает изолированный H2 backend с профилем `e2e` и frontend preview; путь отдельного сценария передаётся после `--`. Используйте существующие API fixtures, page objects и `data-testid`; подробности в `e2e/README.md`.
+Frontend-тесты используют Vitest и Testing Library. E2E-скрипт поднимает изолированный H2 backend с профилем `e2e` и frontend preview; путь отдельного сценария передаётся после `--`. Используйте существующие API fixtures, page objects и `data-testid`; подробности в `testing/e2e/README.md`.
 
 При запросе прогнать E2E следуйте порядку запуска и разбора падений из `AGENTS.md`: после ошибки установите, изменился ли продуктовый контракт, есть ли регрессия продукта, ошибка теста/fixture или проблема окружения. В ответе приведите ожидаемое и фактическое поведение, доказательства, классификацию причины и результат повторной проверки. Не исправляйте тест только ради зелёного статуса.
 
@@ -89,19 +88,7 @@ Frontend-тесты используют Vitest и Testing Library. E2E-скри
 
 ## Архитектура выполнения Flow
 
-`RunStepService` (`application/execution/service/`) — ядро исполнения; итерирует граф пошагово.
-Маршрутизация нод: `NodeExecutionRouter` диспетчеризует выполнение по стратегии на основе `node.kind`:
-
-| kind | исполнитель |
-|------|-------------|
-| `ai` | `AiNodeExecutor` → стратегии `ClaudeCodingAgentStrategy` / `QwenCodingAgentStrategy` / `GigacodeCodingAgentStrategy` / `CodexCodingAgentStrategy` / `OpenCodeCodingAgentStrategy` |
-| `command` | `CommandNodeExecutor` |
-| `human_approval` | `HumanApprovalNodeExecutor` (создаёт гейт, ждёт решения) |
-| `human_input` | `HumanInputNodeExecutor` (создаёт гейт, ждёт данных) |
-| `external_gate` | `ExternalGateNodeExecutor` (внешняя проверка Jenkins/GitLab) |
-| `terminal` | `TerminalNodeExecutor` (завершение flow) |
-
-Исполнители нод живут в `adapters/plugin/executor/`, стратегии агентов — в `adapters/plugin/agent/`.
+`RunStepService` в модуле `:worker` продвигает Run по графу и выбирает обработку по `node.kind`. AI- и командные ноды используют `AiNodeExecutionService` и `OwnedCommandNodeExecutionService`. Стратегии агентов лежат в `backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/`.
 Flow в YAML → `FlowYamlParser` → `FlowModel` (`application/catalog/workflow/result/`).
 
 ## Структура пакетов backend (гексагональная архитектура)
@@ -113,13 +100,12 @@ ru.hgd.sdlc.
     execution/   — сущности выполнения (Run, Gate, Artifact, AuditLog)
     auth/  benchmark/  project/  publication/  settings/  ...
   application/   — use cases, порты (port/in, port/out), commands, results
-    execution/service/  — RunStepService, NodeExecutionRouter, GateDecisionService ...
+    execution/service/  — RunStepService, AiNodeExecutionService ...
     catalog/  auth/  benchmark/  publication/  settings/  ...
   adapters/
     rest/        — REST-контроллеры (по доменам)
     persistence/ — JPA-репозитории и persistence-адаптеры
     plugin/
-      executor/  — AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor ...
       agent/     — ClaudeCodingAgentStrategy, QwenCodingAgentStrategy ...
       shared/    — DefaultWorkspaceAdapter, DefaultProcessExecutionAdapter ...
   bootstrap/     — инициализация приложения (seed-данные, startup)
