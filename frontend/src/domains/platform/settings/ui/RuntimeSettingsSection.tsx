@@ -6,7 +6,7 @@
  * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
  */
 
-import { Button, Form, InputNumber, Select, Switch, Typography } from 'antd';
+import { Button, Form, Input, InputNumber, Select, Switch, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes } from '@shared/index';
@@ -50,15 +50,26 @@ export function RuntimeSettingsSection({
     .flatMap((worker) => worker.workspace_root ? [worker.workspace_root] : []))];
   const workspaceValue = workspaceRoots.length > 1 ? t('settingsPage.workspaceRootsDiffer')
     : workspaceRoots[0] ?? (workerDirectoryLoaded ? t('settingsPage.workspaceRootPending') : '—');
+  const workspaceLabel = t('settingsPage.workspaceRoot');
   const appliedWorkers = onlineWorkers.filter((worker) => worker.settings_applied_revision === executionSettingsRevision).length;
 
   return (
     <>
       <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
-        <SettingRow label={t('settingsPage.workspaceRoot')} hint={t('settingsPage.workspaceRootHint')}>
-          <Typography.Text code={workspaceRoots.length === 1 && !workerDiscoveryFailed}>
-            {workerDiscoveryFailed ? t('settingsPage.serverState.workersFailed') : workspaceValue}
-          </Typography.Text>
+        <SettingRow label={workspaceLabel} hint={t('settingsPage.workspaceRootHint')}>
+          {workspaceRoots.length === 1 && !workerDiscoveryFailed ? (
+            <Input
+              aria-label={workspaceLabel}
+              disabled
+              value={workspaceValue}
+              title={workspaceValue}
+              style={{ width: '45%', maxWidth: 420 }}
+            />
+          ) : (
+            <Typography.Text>
+              {workerDiscoveryFailed ? t('settingsPage.serverState.workersFailed') : workspaceValue}
+            </Typography.Text>
+          )}
         </SettingRow>
         <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
           <Form.Item name="coding_agent" noStyle>

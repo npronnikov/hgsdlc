@@ -32,7 +32,9 @@ describe('runtime settings scope', () => {
       onLoadAgentCommandDefaults={vi.fn()}
       onLoadAgentSettingsDefaults={vi.fn()}
     /></Form>);
-    expect(screen.getByText('/worker-workspace')).toBeInTheDocument();
+    const workspaceInput = screen.getByRole('textbox', { name: 'Worker workspace directory' });
+    expect(workspaceInput).toHaveValue('/worker-workspace');
+    expect(workspaceInput).toBeDisabled();
     expect(screen.queryByPlaceholderText('/tmp/workspace')).not.toBeInTheDocument();
     expect(screen.getByText('Limits per worker')).toBeInTheDocument();
     expect(screen.getByText('Applied by workers: 1 of 2')).toBeInTheDocument();
