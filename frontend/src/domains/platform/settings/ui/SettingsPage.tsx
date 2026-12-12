@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { HddOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Modal, Select, Space, Tabs, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -44,7 +45,7 @@ type ActiveSection =
   | 'MCP Servers'
   | 'API Keys Settings'
   | 'Server Settings'
-  | 'Monitoring';
+  | 'Workers';
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
@@ -69,11 +70,11 @@ export function SettingsPage(): JSX.Element {
   const sectionMeta = sections.find((s) => s.key === effectiveSection);
 
   const showRuntimeSettings = activeSection === 'Runtime Settings';
-  const showMonitoring = activeSection === 'Monitoring';
-  const workerSelection = useWorkerSelection(showMonitoring || showRuntimeSettings);
+  const showWorkers = activeSection === 'Workers';
+  const workerSelection = useWorkerSelection(showWorkers || showRuntimeSettings);
   const selectedWorker = workerSelection.selectedWorker;
-  const acpStatus = useWorkerAcpStatus(workerSelection, showMonitoring && canViewAppLogs && selectedWorker != null);
-  const workerDisk = useWorkerDiskSpace(workerSelection, showMonitoring && selectedWorker != null);
+  const acpStatus = useWorkerAcpStatus(workerSelection, showWorkers && canViewAppLogs && selectedWorker != null);
+  const workerDisk = useWorkerDiskSpace(workerSelection, showWorkers && selectedWorker != null);
   const settings = useSettings(isReadOnlySettings);
   const {
     loading,
@@ -169,16 +170,18 @@ export function SettingsPage(): JSX.Element {
         )}
       </HeaderActionsPortal>
 
-      <div className={showMonitoring ? 'settings-body settings-monitoring' : 'settings-body'}>
+      <div className={showWorkers ? 'settings-body settings-workers' : 'settings-body'}>
         <nav className="settings-subnav">
           {sections.map(({ key, titleKey }) => (
-            <div
+            <button
+              type="button"
               key={key}
               className={`settings-subnav-item${effectiveSection === key ? ' active' : ''}`}
+              aria-current={effectiveSection === key ? 'page' : undefined}
               onClick={() => setActiveSection(key as ActiveSection)}
             >
               {t(titleKey)}
-            </div>
+            </button>
           ))}
         </nav>
 
@@ -259,50 +262,60 @@ export function SettingsPage(): JSX.Element {
             />
           )}
 
-          {!isFormSection && !loading && activeSection === 'Monitoring' && (
+          {showWorkers && !loading && (
             <>
               <WorkersTable selection={workerSelection} />
-              {selectedWorker && (
-                <section className="monitoring-worker-details" aria-labelledby="monitoring-worker-name">
-                  <h2 id="monitoring-worker-name">
-                    {selectedWorker.worker_id === 'worker_solo'
-                      ? t('settingsPage.serverState.workerSolo') : selectedWorker.worker_id}
-                  </h2>
-                  <WorkerOverview
-                    worker={selectedWorker}
-                    acpStatus={acpStatus}
-                    disk={workerDisk ?? null}
-                    showPools={canViewAppLogs}
-                    showRunCounts={false}
-                    action={!isReadOnlySettings && (
-                      <WorkerShutdownControl worker={selectedWorker} refreshDirectory={workerSelection.refreshDirectory} />
-                    )}
-                  />
-                </section>
-              )}
-              <Tabs
-                className="monitoring-detail-tabs"
-                size="small"
-                tabBarGutter={12}
-                destroyOnHidden
-                items={[
-                  {
-                    key: 'memory',
-                    label: t('settingsPage.monitoringMetrics'),
-                    children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
-                  },
-                  {
-                    key: 'cleanup',
-                    label: t('settingsPage.monitoringCleanup'),
-                    children: <ServerStateSection key={selectedWorker?.worker_id} mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
-                  },
-                  ...(canViewAppLogs ? [{
-                    key: 'log',
-                    label: t('settingsPage.monitoringLog'),
-                    children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={workerSelection} />,
-                  }] : []),
-                ]}
-              />
+              <section className="worker-details" id="worker-details" aria-labelledby={selectedWorker ? 'worker-details-name' : undefined}>
+                {selectedWorker && (
+                  <>
+                    <div className="worker-details-header">
+                      <div className="worker-details-identity">
+                        <HddOutlined className="worker-details-icon" aria-hidden />
+                        <div>
+                          <div className="worker-details-label">{t('settingsPage.serverState.selectedWorker')}</div>
+                          <h2 id="worker-details-name">
+                            {selectedWorker.worker_id === 'worker_solo'
+                              ? t('settingsPage.serverState.workerSolo') : selectedWorker.worker_id}
+                          </h2>
+                        </div>
+                      </div>
+                      {!isReadOnlySettings && (
+                        <WorkerShutdownControl worker={selectedWorker} refreshDirectory={workerSelection.refreshDirectory} />
+                      )}
+                    </div>
+                    <WorkerOverview
+                      worker={selectedWorker}
+                      acpStatus={acpStatus}
+                      disk={workerDisk ?? null}
+                      showPools={canViewAppLogs}
+                      showRunCounts={false}
+                    />
+                  </>
+                )}
+                <Tabs
+                  className="worker-details-tabs"
+                  size="small"
+                  tabBarGutter={20}
+                  destroyOnHidden
+                  items={[
+                    {
+                      key: 'memory',
+                      label: t('settingsPage.monitoringMetrics'),
+                      children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                    },
+                    {
+                      key: 'cleanup',
+                      label: t('settingsPage.monitoringCleanup'),
+                      children: <ServerStateSection key={selectedWorker?.worker_id} mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                    },
+                    ...(canViewAppLogs ? [{
+                      key: 'log',
+                      label: t('settingsPage.monitoringLog'),
+                      children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={workerSelection} />,
+                    }] : []),
+                  ]}
+                />
+              </section>
             </>
           )}
 
@@ -314,7 +327,7 @@ export function SettingsPage(): JSX.Element {
             !loading &&
             activeSection !== 'API Keys Settings' &&
             activeSection !== 'Server Settings' &&
-            activeSection !== 'Monitoring' &&
+            !showWorkers &&
             activeSection !== 'MCP Servers' &&
             activeSection !== 'External Gates' && (
               <div className="settings-stub">

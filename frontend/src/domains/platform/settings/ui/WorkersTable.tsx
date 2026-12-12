@@ -12,14 +12,16 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
     {
       title: t('settingsPage.serverState.workerColumn'),
       dataIndex: 'worker_id',
+      width: '33%',
       render: (workerId: string, worker) => (
         <div className="worker-table-identity">
           <Tooltip title={workerId}>
             <Button
-              type="link"
+              type="text"
               size="small"
               className="worker-table-select"
               aria-pressed={workerId === selectedWorker?.worker_id}
+              aria-controls="worker-details"
               onClick={(event) => {
                 event.stopPropagation();
                 selectWorker(workerId);
@@ -35,6 +37,7 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
     {
       title: t('settingsPage.status'),
       key: 'state',
+      width: '23%',
       render: (_, worker) => {
         const state = workerDisplayState(worker);
         const badge = state === 'READY' ? 'success' : state === 'UNREACHABLE' ? 'error'
@@ -46,6 +49,8 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
     {
       title: t('settingsPage.serverState.lastHeartbeat'),
       dataIndex: 'last_heartbeat_at',
+      width: '20%',
+      className: 'worker-table-time',
       render: (value: string | undefined) => {
         if (!value) return '—';
         const date = new Date(value);
@@ -57,12 +62,14 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
       title: t('settingsPage.serverState.workerQueued'),
       dataIndex: 'queued_runs',
       align: 'right',
+      className: 'worker-table-count',
       render: (value?: number) => value ?? '—',
     },
     {
       title: t('settingsPage.serverState.workerRunning'),
       dataIndex: 'running_runs',
       align: 'right',
+      className: 'worker-table-count',
       render: (value?: number) => value ?? '—',
     },
   ];
@@ -77,17 +84,21 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
         dataSource={workers}
         rowKey="worker_id"
         size="small"
+        tableLayout="fixed"
         pagination={false}
         scroll={{ x: 550 }}
         loading={!workerDirectoryLoaded && !workerDiscoveryFailed}
         locale={{ emptyText: workerDiscoveryFailed ? '—' : t('settingsPage.serverState.noWorkers') }}
         onRow={(worker) => ({
           onClick: () => selectWorker(worker.worker_id),
-          className: worker.worker_id === selectedWorker?.worker_id ? 'worker-table-row-selected' : undefined,
+          className: worker.worker_id === selectedWorker?.worker_id
+            ? 'worker-table-row worker-table-row-selected' : 'worker-table-row',
         })}
       />
       {workerDirectoryLoaded && !workerDiscoveryFailed && !workers.some((worker) => worker.schedule_leader) && (
-        <Typography.Text type="secondary">{t('settingsPage.serverState.noScheduleLeader')}</Typography.Text>
+        <Typography.Text type="secondary" className="worker-table-note">
+          {t('settingsPage.serverState.noScheduleLeader')}
+        </Typography.Text>
       )}
     </div>
   );

@@ -130,7 +130,7 @@ java -jar standalone/build/libs/human-guided-sdlc-0.0.1-SNAPSHOT.jar
 curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Ожидается статус `UP`. Откройте frontend и войдите как `admin / admin` в новой локальной БД. В разделе «Настройки → Мониторинг» у `Worker Solo` (`worker_solo`) должен отображаться статус «Готов» (`READY`). Если задали свой `HGSDLC_WORKER_ID`, ищите его. [Устранение проблем](troubleshooting.md)
+Ожидается статус `UP`. Откройте frontend и войдите как `admin / admin` в новой локальной БД. В разделе «Настройки → Воркеры» у `Worker Solo` (`worker_solo`) должен отображаться статус «Готов» (`READY`). Если задали свой `HGSDLC_WORKER_ID`, ищите его. [Устранение проблем](troubleshooting.md)
 
 Перед запуском Flow с AI-нодой установите Qwen или другой [поддерживаемый coding agent](coding-agents.md). Там же описано, как задать постоянную папку сессий.
 

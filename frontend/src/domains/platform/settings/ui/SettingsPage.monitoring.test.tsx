@@ -55,13 +55,14 @@ vi.mock('./AppLogsSection', () => ({
   AppLogsSection: () => <div data-testid="app-log-panel">server log</div>,
 }));
 
-describe('SettingsPage monitoring tabs', () => {
-  it('shows read-only monitoring to team members and loads the selected panel', async () => {
+describe('SettingsPage workers', () => {
+  it('shows read-only worker details to team members and loads the selected panel', async () => {
     auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
-    fireEvent.click(screen.getByText('Monitoring'));
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
     await screen.findByRole('button', { name: 'worker-a' });
+    expect(screen.getByRole('region', { name: 'worker-a' })).toContainElement(screen.getByTestId('monitoring-panel'));
     expect(screen.getByRole('region', { name: 'worker-a' })).toHaveTextContent('/worker/a');
     expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
@@ -77,7 +78,7 @@ describe('SettingsPage monitoring tabs', () => {
     auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
-    fireEvent.click(screen.getByText('Monitoring'));
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
     expect(screen.getByTestId('app-log-panel')).toBeInTheDocument();
   });
@@ -86,8 +87,9 @@ describe('SettingsPage monitoring tabs', () => {
     auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
-    fireEvent.click(screen.getByText('Monitoring'));
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
     fireEvent.click(await screen.findByRole('button', { name: 'worker-b' }));
+    expect(screen.getByRole('region', { name: 'worker-b' })).toContainElement(screen.getByTestId('monitoring-panel'));
     expect(screen.getByRole('region', { name: 'worker-b' })).toHaveTextContent('/worker/b');
     fireEvent.click(screen.getByRole('button', { name: 'Stop worker' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('worker-b');

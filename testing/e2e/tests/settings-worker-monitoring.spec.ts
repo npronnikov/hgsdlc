@@ -2,15 +2,18 @@ import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test('switches selected workers in narrow monitoring and keeps offline history', async ({ page }) => {
+test('switches workers from the table on a narrow screen and keeps offline history', async ({ page }) => {
   const workerA = 'worker-a-' + 'long-name-'.repeat(9);
   const workerB = 'worker-b-' + 'long-name-'.repeat(9);
-  await page.addInitScript(() => localStorage.setItem('hg-i18n-lang', 'en'));
+  await page.addInitScript(() => {
+    localStorage.setItem('hg-i18n-lang', 'en');
+    localStorage.setItem('hg-theme-mode', 'light');
+  });
   await page.route('**/api/runtime/server-state/workers', async (route) => {
     await route.fulfill({ json: { status: 'ok', data: {
       selection_required: true,
       workers: [
-        { worker_id: workerA, incarnation_id: 'a', online: true },
+        { worker_id: workerA, incarnation_id: 'a', online: true, schedule_leader: true },
         { worker_id: workerB, incarnation_id: 'b', online: false },
       ],
     } } });
@@ -41,21 +44,28 @@ test('switches selected workers in narrow monitoring and keeps offline history',
   });
 
   await page.goto('/#/settings');
-  await page.getByText('Monitoring', { exact: true }).click();
+  await page.getByRole('button', { name: 'Workers', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Worker', exact: true })).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(page.getByText('Schedule leader', { exact: true })).toBeVisible();
   await expect.poll(() => metricWorkers.at(-1)).toBe(workerA);
-  await page.getByRole('tab', { name: workerB }).click();
+  const workerBButton = page.getByRole('button', { name: workerB, exact: true });
+  const workerBRow = page.getByRole('row').filter({ has: workerBButton });
+  const workerBStatus = workerBRow.getByRole('cell', { name: 'Unavailable', exact: true });
+  await workerBStatus.click();
+  const workerBDetails = page.getByRole('region', { name: workerB, exact: true });
+  await expect(workerBDetails.getByRole('heading', { name: workerB })).toBeVisible();
   await expect.poll(() => metricWorkers.at(-1)).toBe(workerB);
-  await expect(page.getByText('Worker offline', { exact: true })).toBeVisible();
+  await expect(workerBDetails.getByText('Worker offline', { exact: true })).toBeVisible();
 
-  await page.getByRole('tab', { name: 'Cleanup', exact: true }).click();
-  await expect(page.getByText('Live disk space unavailable', { exact: true })).toBeVisible();
-  await expect(page.getByRole('tab', { name: workerB })).toHaveAttribute('aria-selected', 'true');
-  const logTab = page.getByRole('tab', { name: 'Log', exact: true });
+  await workerBDetails.getByRole('tab', { name: 'Cleanup', exact: true }).click();
+  await expect(workerBDetails.getByText('Live disk space unavailable', { exact: true })).toBeVisible();
+  await expect(workerBButton).toHaveAttribute('aria-pressed', 'true');
+  const logTab = workerBDetails.getByRole('tab', { name: 'Log', exact: true });
   await logTab.click();
   await expect(logTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Worker offline', { exact: true })).toBeVisible();
   expect(logWorkers).toHaveLength(0);
-  await page.getByRole('tab', { name: workerA }).click();
+  await page.getByRole('button', { name: workerA, exact: true }).press('Enter');
   await expect.poll(() => logWorkers.at(-1)).toBe(workerA);
   await expect(page.getByText('selected worker log marker', { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
