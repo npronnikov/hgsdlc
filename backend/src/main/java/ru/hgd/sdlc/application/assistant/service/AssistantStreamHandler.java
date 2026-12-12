@@ -77,6 +77,7 @@ public class AssistantStreamHandler {
             Map.entry("ACP_IO_FAILED", "Assistant call failed. Please retry."),
             Map.entry("ACP_PATH_DENIED", "Assistant call failed. Please retry."),
             Map.entry("ACP_PROCESS_START_FAILED", "Assistant failed to start. Please retry."),
+            Map.entry("ACP_SETTINGS_READ_FAILED", "Could not read the agent settings. Check the settings file."),
             Map.entry("ACP_COMPLETION_STOP_UNCONFIRMED", "Assistant process could not be stopped. Check the agent runtime before retrying."),
             Map.entry("ACP_COMPLETION_UNSUPPORTED", "This ACP bridge does not support verified task completion."),
             Map.entry("ACP_COMPLETION_OBSERVATION_LOST", "Agent activity could not be verified. Check the agent runtime."),

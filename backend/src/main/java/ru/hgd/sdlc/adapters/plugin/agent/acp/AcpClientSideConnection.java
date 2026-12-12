@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -22,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 public class AcpClientSideConnection implements AutoCloseable {
     private static final int PROTOCOL_VERSION = 1;
@@ -32,6 +34,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final Process process;
     private final AcpJsonRpcClient client;
     private final String codingAgent;
+    private final Supplier<Map<String, Object>> sessionMeta;
     private volatile JsonNode agentInfo;
     private volatile JsonNode agentCapabilities;
     private final Object activityLock = new Object();
@@ -49,6 +52,12 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent) {
+        this(process, workspaceRoot, objectMapper, codingAgent, null);
+    }
+
+    AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
+                            Supplier<Map<String, Object>> sessionMeta) {
+        this.sessionMeta = sessionMeta == null ? () -> null : sessionMeta;
         this.codingAgent = codingAgent;
         this.objectMapper = objectMapper;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
@@ -93,7 +102,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     public SessionResult newSession(Path cwd, Duration timeout) {
         NewSessionResult result = await(client.call(
                 "session/new",
-                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
+                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionMeta.get()),
                 NewSessionResult.class,
                 timeout
         ));
@@ -108,7 +117,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         try {
             LoadSessionResult result = await(client.call(
                     "session/load",
-                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
+                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId, sessionMeta.get()),
                     LoadSessionResult.class,
                     timeout
             ));
@@ -624,7 +633,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     record ClientInfo(String name, String version) {
     }
 
-    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     record ClientCapabilities(FsCapability fs, boolean terminal, Map<String, Object> subagents,
                               @JsonProperty("_meta") Map<String, Object> meta) {
     }
@@ -636,14 +645,18 @@ public class AcpClientSideConnection implements AutoCloseable {
     record InitializeResult(int protocolVersion, JsonNode agentInfo, JsonNode agentCapabilities) {
     }
 
-    record NewSessionParams(String cwd, List<Object> mcpServers) {
+    record NewSessionParams(String cwd, List<Object> mcpServers,
+                            @JsonInclude(JsonInclude.Include.NON_NULL)
+                            @JsonProperty("_meta") Map<String, Object> meta) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record NewSessionResult(String sessionId, SessionModelState models, List<ConfigOption> configOptions) {
     }
 
-    record LoadSessionParams(String cwd, List<Object> mcpServers, String sessionId) {
+    record LoadSessionParams(String cwd, List<Object> mcpServers, String sessionId,
+                             @JsonInclude(JsonInclude.Include.NON_NULL)
+                             @JsonProperty("_meta") Map<String, Object> meta) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

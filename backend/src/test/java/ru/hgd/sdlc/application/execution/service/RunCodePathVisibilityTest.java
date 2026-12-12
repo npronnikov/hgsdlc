@@ -2,8 +2,36 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 class RunCodePathVisibilityTest {
+
+    @Test
+    void hidesRunLocalAgentOutputAndKeepsWorkspaceSettingsVisible() {
+        for (String path : java.util.List.of(".qwen/runtime", ".gigacode/runtime/projects/session.jsonl",
+                ".claude-profile", ".claude-profile/.credentials.json", ".codex-home/auth.json")) {
+            Assertions.assertTrue(RunCodePathVisibility.isHiddenWorkspacePath(path), path);
+        }
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath(".qwen/settings.json"));
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath("main/.qwen/runtime/source.txt"));
+        Assertions.assertFalse(RunCodePathVisibility.isHidden(".qwen/runtime/source.txt"));
+    }
+
+    @Test
+    void resolvesLinksBeforeExposingFilesInRunCode(@TempDir Path root) throws Exception {
+        var workspace = new DefaultWorkspaceAdapter();
+        var privateDir = Files.createDirectory(root.resolve(".claude-profile"));
+        var session = Files.createFile(privateDir.resolve("session.jsonl"));
+        var alias = Files.createSymbolicLink(root.resolve("alias"), privateDir.getFileName());
+        var document = Files.createFile(root.resolve("report.txt"));
+
+        Assertions.assertTrue(RunCodePathVisibility.isHiddenTarget(workspace, root, alias.resolve(session.getFileName())));
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenTarget(workspace, root, document));
+    }
 
     @Test
     void hidesUserCtxFilesUnderHgsdlc() {

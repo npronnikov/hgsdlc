@@ -26,6 +26,15 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         return path != null && Files.exists(path);
     }
     @Override
+    public Path realPathIfExists(Path path) throws IOException {
+        try {
+            return path.toRealPath();
+        } catch (NoSuchFileException ex) {
+            return null;
+        }
+    }
+
+    @Override
     public boolean isDirectory(Path path) {
         return path != null && Files.isDirectory(path);
     }

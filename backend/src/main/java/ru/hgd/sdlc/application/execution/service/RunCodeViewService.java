@@ -153,7 +153,7 @@ public class RunCodeViewService {
                 .toList();
         all = all.stream()
                 .filter((c) -> !RunCodePathVisibility.isHidden(c.path())
-                        && !RunCodePathVisibility.isHidden(c.workspacePath()))
+                        && !RunCodePathVisibility.isHiddenWorkspacePath(c.workspacePath()))
                 .toList();
         boolean truncated = all.size() > MAX_CHANGES;
         List<GitChangeEntry> changes = truncated ? all.subList(0, MAX_CHANGES) : all;
@@ -182,7 +182,7 @@ public class RunCodeViewService {
         if (!workspacePort.exists(targetDir) || !workspacePort.isDirectory(targetDir)) {
             throw new NotFoundException("Directory not found: " + relativeDir);
         }
-        if (RunCodePathVisibility.isHidden(relativeDir)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(relativeDir) || RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, targetDir)) {
             throw new NotFoundException("Directory not found: " + relativeDir);
         }
 
@@ -218,7 +218,8 @@ public class RunCodeViewService {
             String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
             String projectRel = projectRelativePath(child, projectRoot);
             RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
-            if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
+            if (RunCodePathVisibility.isHiddenWorkspacePath(childRel) || RunCodePathVisibility.isHidden(projectRel)
+                    || RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, child)) {
                 continue;
             }
             String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
@@ -276,7 +277,7 @@ public class RunCodeViewService {
     public RunFileDiffResult buildFileDiff(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         ResolvedWorkspacePath resolvedPath = resolveRunWorkspacePath(run, sanitized);
@@ -333,7 +334,7 @@ public class RunCodeViewService {
     public RunFileContentResult readFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         Path resolved = resolveRunWorkspacePath(run, sanitized).path();
@@ -380,7 +381,7 @@ public class RunCodeViewService {
     public RunRawFileResult readRawFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         Path resolved = resolveRunWorkspacePath(run, sanitized).path();
@@ -453,7 +454,8 @@ public class RunCodeViewService {
                 String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
                 String projectRel = projectRelativePath(child, projectRoot);
                 RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
-                if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
+                if (RunCodePathVisibility.isHiddenWorkspacePath(childRel) || RunCodePathVisibility.isHidden(projectRel)
+                    || RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, child)) {
                     continue;
                 }
                 String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
@@ -573,6 +575,9 @@ public class RunCodeViewService {
         if (!workspacePath.startsWith(treeRoot)) {
             throw new ValidationException("path escapes workspace root");
         }
+        if (RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, workspacePath)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         if (workspacePort.exists(workspacePath)) {
             ProjectWorkspacePathResolution resolution = resolveProjectPathOrNull(run, sanitized, true);
             if (resolution != null && !resolution.absolutePath().toAbsolutePath().normalize()
@@ -582,6 +587,9 @@ public class RunCodeViewService {
             return new ResolvedWorkspacePath(workspacePath, resolution);
         }
         ProjectWorkspacePathResolution resolution = resolveProjectPathOrNull(run, sanitized, false);
+        if (RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, resolution.absolutePath())) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         return new ResolvedWorkspacePath(resolution.absolutePath(), resolution);
     }
 

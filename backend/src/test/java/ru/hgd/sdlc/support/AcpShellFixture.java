@@ -37,6 +37,8 @@ public final class AcpShellFixture {
                             session-silent) : ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-session","models":{"availableModels":[{"modelId":"fixture-model","name":"Fixture","description":"local peer"}],"currentModelId":"fixture-model"}}}' ;;
                         esac
+                    elif [[ "$request" == *'"method":"session/load"'* ]]; then
+                        printf '%%s\\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
                     fi
                 done
                 """.formatted(

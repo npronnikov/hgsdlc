@@ -76,11 +76,14 @@ public class RunCodeEditService {
                 .filter(gate -> gate.getGateKind() == GateKind.HUMAN_APPROVAL)
                 .ifPresent(approvalContract::requireNoFinalizationIntent);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         Path resolved = resolveWorkspacePath(run, projectRoot, sanitized);
+        if (RunCodePathVisibility.isHiddenTarget(workspacePort, runWorkspacePaths.resolveRunWorkspaceRoot(run), resolved)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         if (run.getStatus().blocksWorkspaceEdit()) {
             throw new ConflictException("workspace_busy: run is executing or queued for an AI node");
         }

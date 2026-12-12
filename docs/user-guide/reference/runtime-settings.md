@@ -41,6 +41,23 @@ Runtime settings влияют на все новые запуски. Измен�
 
 Метаданные `.hgsdlc` сохраняются. После удаления workspace нельзя retry отдельную ноду или продолжить gate; нужен новый запуск Flow.
 
+Штатная очистка workspace удаляет локальные сессии Qwen, GigaCode, Codex и Claude. Все пути ниже отсчитываются от корня Run.
+
+| Агент | Каталог в Run | Переменные окружения процесса |
+|---|---|---|
+| Qwen | `.qwen/runtime` | `QWEN_RUNTIME_DIR` |
+| GigaCode | `.gigacode/runtime` | `GIGACODE_RUNTIME_DIR` и `QWEN_RUNTIME_DIR` |
+| Codex | `.codex-home` | `CODEX_HOME` |
+| Claude | `.claude-profile` | `CLAUDE_CONFIG_DIR` |
+
+HGSDLC задаёт эти переменные при запуске процесса. Если переопределить их в самой команде запуска, история может оказаться вне Run.
+
+Claude использует исходное хранилище авторизации. При создании и загрузке сессии HGSDLC читает пользовательский `settings.json` из исходного `CLAUDE_CONFIG_DIR` или `~/.claude` и передаёт настройки через ACP. Фильтрация происходит в памяти. Исходный файл остаётся без изменений, копия в Run не создаётся.
+
+Из пользовательского `env` HGSDLC исключает `CLAUDE_CONFIG_DIR`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`, `CLAUDE_CODE_PROJECT_DIR_NAME` и ключи, заданные в `.claude/settings.json` или `.claude/settings.local.json` текущего Run. Для совпадающих ключей действуют значения проекта. Остальные настройки, включая `permissions`, `hooks` и `apiKeyHelper`, сохраняются.
+
+Приоритет применяется к каждому ключу отдельно. Если проект меняет только `ANTHROPIC_BASE_URL`, Claude может отправить пользовательский `ANTHROPIC_AUTH_TOKEN` на новый адрес. При смене провайдера проверьте адрес и укажите соответствующий токен.
+
 ## Каталог и Git
 
 Отдельно задаются catalog repo URL, default branch, checksum verification, publication mode, SCM provider, локальные Git name/email и при необходимости SSH certificate/key. Секреты не экспортируйте в документацию или Flow.
