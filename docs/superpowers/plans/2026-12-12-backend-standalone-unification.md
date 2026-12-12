@@ -17,7 +17,7 @@
 
 **Цель** — собрать прежнее совмещённое приложение из `:standalone` с тем же поведением.
 
-**Файлы** — `backend/settings.gradle.kts`, `backend/build.gradle.kts`, новый `backend/standalone/build.gradle.kts`, `backend/api/build.gradle.kts`, `deploy/backend.Dockerfile`, `.gitverse/workflows/ci.yml`, `e2e/scripts/run-local.sh`.
+**Файлы** — `backend/settings.gradle.kts`, `backend/build.gradle.kts`, новый `backend/standalone/build.gradle.kts`, `backend/api/build.gradle.kts`, `deploy/backend.Dockerfile`, `.gitverse/workflows/ci.yml`, `testing/e2e/scripts/run-local.sh`.
 
 ```kotlin
 include(":core", ":api", ":worker", ":standalone")
@@ -64,22 +64,22 @@ include(":core", ":api", ":worker", ":standalone")
 
 **Цель** — оставить в `standalone/src/main` сборку приложения, SPA и адаптеры локального связывания. Правила исполнения и публичного API принадлежат соответствующим модулям.
 
-**Файлы** — оставшиеся пакеты `adapters/`, `application/` и `bootstrap/` в `backend/standalone/src/main/java`. Для профиля E2E отдельно `StubAcpRuntimeAdapter`, `StubCodingAgentModelCatalogAdapter`, `E2eStubCodingAgentSeed`, `application-e2e.yml` и `e2e/scripts/run-local.sh`.
+**Файлы** — оставшиеся пакеты `adapters/`, `application/` и `bootstrap/` в `backend/standalone/src/main/java`. Для профиля E2E отдельно `StubAcpRuntimeAdapter`, `StubCodingAgentModelCatalogAdapter`, `E2eStubCodingAgentSeed`, `application-e2e.yml` и `testing/e2e/scripts/run-local.sh`.
 
 - Пройти оставшиеся production-классы по точкам входа. Для Run и Gate сверить `RuntimeCommandService`, `RuntimeQueryService`, `RunLifecycleService`, `GateDecisionService`, workspace cleanup и external gate с модульными сервисами v2. Для benchmark и Assistant сверить локальные чтения и команды с уже вынесенными портами. Подключить существующий модульный код, а оставшиеся рабочие правила переносить в модуль их владельца. Тонкие привязки локальных портов могут остаться в `:standalone`. Для каждого удаляемого класса определить замену и вызывающие места.
 - Вынести `AcpCapacityScheduler`, старые исполнители нод и другие ветки, доступные только с `worker-execution-test-fixtures`, в тестовое связывание либо удалить вместе с устаревшей веткой, если её сценарий уже покрывает v2. `LegacyRunStepService` и смешанные сервисы переносить после отделения всех используемых v2 путей. Ни один production-модуль не должен зависеть от исторических фикстур.
-- Создать в `:standalone` E2E source set и `bootRunE2e` с classpath `main + e2e`. Подключить этот запуск в `e2e/scripts/run-local.sh` с прежним изолированным H2 и workspace. Дать `E2eProfileIntegrationTest` доступ к E2E-выходу для существующих проверок. E2E-запуск не получает исторический marker из обычных `src/test/resources`.
+- Создать в `:standalone` E2E source set и `bootRunE2e` с classpath `main + e2e`. Подключить этот запуск в `testing/e2e/scripts/run-local.sh` с прежним изолированным H2 и workspace. Дать `E2eProfileIntegrationTest` доступ к E2E-выходу для существующих проверок. E2E-запуск не получает исторический marker из обычных `src/test/resources`.
 - Сократить широкое сканирование и список исключений в `HgdSdlcApplication` по мере замены групп на явные импорты общих конфигураций. Проверить, что локальный воркер регистрируется один раз, обрабатывает очередь и корректно останавливается.
 
 **Зависимости** — инвентаризацию и E2E можно начать после шага 1 параллельно с шагами 2 и 3. Удаление прежних привязок выполнять после подключения замен соответствующей группы.
 
-**Проверка** — `E2eProfileIntegrationTest`, `OwnedStandaloneRuntimePostgresTest` и один существующий E2E-сценарий через `e2e/scripts/run-local.sh -- tests/gate-run-artifact-comments.spec.ts --grep 'approval selected branches'`. Сценарий покрывает запуск из нового source set и штатный проход Run через Gate. Проверки исторических режимов остаются в текущем backend suite.
+**Проверка** — `E2eProfileIntegrationTest`, `OwnedStandaloneRuntimePostgresTest` и один существующий E2E-сценарий через `testing/e2e/scripts/run-local.sh -- tests/gate-run-artifact-comments.spec.ts --grep 'approval selected branches'`. Сценарий покрывает запуск из нового source set и штатный проход Run через Gate. Проверки исторических режимов остаются в текущем backend suite.
 
 ### Шаг 5 — Свести сборку и проверить поставку (низкая сложность)
 
 **Цель** — подтвердить сборку трёх артефактов и работу существующих точек запуска.
 
-**Файлы** — `deploy/tests/verify-backend-jars.py`, `.gitverse/workflows/ci.yml`, `docs/onboarding/`, `docs/user-guide/getting-started/local-installation.md`, `cli/README.md`, `e2e/README.md`.
+**Файлы** — `deploy/tests/verify-backend-jars.py`, `.gitverse/workflows/ci.yml`, `docs/onboarding/`, `docs/user-guide/getting-started/local-installation.md`, `cli/README.md`, `testing/e2e/README.md`.
 
 - Обновить команды и пути в документации. Сохранить существующий скрипт проверки JAR как одну проверку упаковки. В нём сверить наличие общего sweeper в Worker и standalone через библиотеку Worker, отсутствие standalone-классов у раздельных ролей и отсутствие E2E-заглушек и исторических fixtures во всех поставляемых JAR.
 - Один раз собрать три JAR с полноценной SPA в standalone через `./gradlew :api:bootJar :worker:bootJar :standalone:bootJar` из `backend`. Проверить их текущим `verify-backend-jars.py --standalone-image`. Сборку Docker target подтвердить существующей CI-задачей `backend-images`. Задача миграций остаётся в CI с новым путём результатов.

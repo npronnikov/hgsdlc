@@ -46,7 +46,7 @@ cd backend
 Из 23 пропусков в корневом наборе 20 относятся к условиям Linux или к настройкам native supervisor. Два теста требуют учётных данных GitVerse, один — параметров воспроизведения Qwen. Для Linux выполнен отдельный прогон. Стендовая приёмка использует локальные Git и inference и запускает штатные Qwen Code и process supervisor из образа.
 
 ```bash
-e2e/scripts/run-local.sh --skip-build -- tests/run-code-editor.spec.ts tests/run-lifecycle-cancel.spec.ts \
+testing/e2e/scripts/run-local.sh --skip-build -- tests/run-code-editor.spec.ts tests/run-lifecycle-cancel.spec.ts \
   tests/gate-rework.spec.ts tests/assistant/assistant-chat.spec.ts tests/external-gate-schedule.spec.ts \
   tests/gate-human-input.spec.ts tests/product-owner-profile-journey.spec.ts --retries=0
 ```
@@ -59,4 +59,4 @@ e2e/scripts/run-local.sh --skip-build -- tests/run-code-editor.spec.ts tests/run
 - **D4, API и worker 1×1.** Публичный API отдал файл и журнал запущенного Run. Stop вернул `202`, Run перешёл в `CANCELLED`, а процесс завершился. Drain вернул `204`, закрыл назначение новых Run и сохранил доступ к текущему. Operator shutdown вернул `202`, сохранил автора команды, остановил Run и процесс и перешёл в `STOPPED`. После повторного запуска worker перешёл в `READY` с новым поколением и отдал прежний workspace.
 - **Подготовка схемы.** Команды `worker-v2-cutover` и `worker-v2-schema` прошли в каждом из трёх JAR. Повтор применения схемы сохранил старые записи Liquibase и создал changeset `144` ровно один раз. Обычный запуск и повторный старт standalone и API на наполненных pre-v2 и уже подготовленных v2 БД сохранили историю Run, аудит и связи расписаний. С отключённым Liquibase обе роли отклонили неполную схему и запустились на подготовленной.
 
-Проверки GitVerse для Docker-образов, PostgreSQL и native supervisor объявлены в [CI](../../../../.gitverse/workflows/ci.yml). Локальная приёмка выполнена без публикации образов и запуска hosted CI. Команды установки и отката приведены в [инструкции Compose](../../../user-guide/getting-started/docker-installation.md), [инструкции Kubernetes](../../../../deploy/k8s/README.md) и [порядке обновления](../../../user-guide/operations/upgrading.md).
+Проверки GitVerse для Docker-образов, PostgreSQL и native supervisor объявлены в [CI](../../.gitverse/workflows/ci.yml). Локальная приёмка выполнена без публикации образов и запуска hosted CI. Команды установки и отката приведены в [инструкции Compose](../user-guide/getting-started/docker-installation.md), [инструкции Kubernetes](../../deploy/k8s/README.md) и [порядке обновления](../user-guide/operations/upgrading.md).

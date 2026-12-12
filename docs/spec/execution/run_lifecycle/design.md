@@ -5,6 +5,8 @@ last_updated: 2026-11-03
 
 # Дизайн: Run Lifecycle (Жизненный цикл запуска)
 
+Проверки поставки Worker Execution v2 описаны в [ведомости приёмки backend-модулей](../../../releases/backend-module-release-acceptance.md) и [отчёте о проверках в Kubernetes](../../../releases/worker-execution-v2-kubernetes-baseline.md).
+
 ## Обзор
 
 Жизненный цикл запуска реализован на трёх сервисных уровнях: `RunLifecycleService` (публичный фасад), `RunStepService` (движок tick-цикла) и `RunStateTxService` (атомарные мутации состояния). Разделение гарантирует, что изменения состояния всегда коммитятся в собственных транзакциях, независимо от окружающей логики выполнения.

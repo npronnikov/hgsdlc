@@ -80,11 +80,11 @@ ARM64-бинарник `hgsdlc-process-supervisor 1.0.0` с SHA-256 `6135783d0cb
 
 ## Подготовка S8 и D4
 
-10 декабря отдельный namespace `hgsdlc-worker-v2-split-check` запущен через [Kustomize-набор](../../../../deploy/k8s-split/README.md). На чистой PostgreSQL API применил существующий тестовый wrapper схемы. Затем подняты один API и один worker с выключенным Liquibase. У API отсутствуют supervisor, Qwen и workspace worker. Headless DNS приводит к точному worker pod, а в PostgreSQL он зарегистрирован с этим адресом.
+10 декабря отдельный namespace `hgsdlc-worker-v2-split-check` запущен через [Kustomize-набор](../../deploy/k8s-split/README.md). На чистой PostgreSQL API применил существующий тестовый wrapper схемы. Затем подняты один API и один worker с выключенным Liquibase. У API отсутствуют supervisor, Qwen и workspace worker. Headless DNS приводит к точному worker pod, а в PostgreSQL он зарегистрирован с этим адресом.
 
 Smoke подтвердил публичный вход через API, `404` на том же login route worker и `401` при обращении к drain через pod DNS с поддельным forwarded header. Два loopback-запроса preStop вернули `204`, readiness перешла в `503`, реестр показал `DRAINING`, а журнал сохранил `CLEAN`. После штатного StatefulSet restart worker вернулся в `READY` с другим containerID и incarnation на том же PVC. Headlamp подтвердил готовность нового Pod.
 
-[Издатель S8](../../../../tools/worker-recovery/README.md) сохраняет привязку точного живого CRI-контейнера, пока доверенный оператор держит внешний барьер допуска. На отдельной disposable пробе проверены отказ без привязки, отказ в `RUNNING` и выпуск proof после `CONTAINER_EXITED` с кодом 137. Счётчик отделившегося писателя перестал расти. Java прочитала proof через read-only mount, а proof для другого тома отклонила. Все 12 тестов издателя прошли.
+[Издатель S8](../../deploy/worker-recovery/README.md) сохраняет привязку точного живого CRI-контейнера, пока доверенный оператор держит внешний барьер допуска. На отдельной disposable пробе проверены отказ без привязки, отказ в `RUNNING` и выпуск proof после `CONTAINER_EXITED` с кодом 137. Счётчик отделившегося писателя перестал расти. Java прочитала proof через read-only mount, а proof для другого тома отклонила. Все 12 тестов издателя прошли.
 
 На split-стенде worker с образом `hgsdlc-d4/worker-runtime:s8-binding` и отдельным `ReadOnly` PVC для доказательств зарегистрировался в `STARTING` с readiness `503`. Доверенный стендовый издатель проверил Pod UID, полный CRI container ID, действительный PVC и логический ID тома, запомнил привязку и опубликовал квитанцию. После этого worker перешёл в `READY`.
 

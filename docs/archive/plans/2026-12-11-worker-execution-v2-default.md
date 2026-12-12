@@ -6,7 +6,7 @@ Worker v2 становится штатным режимом для `standalone`
 
 - [x] Подключить общий changelog к запуску приложения. При обновлении сохранить историю, завершить незаконченные Run с записью прежнего статуса в аудит и поставить расписания на паузу. [Changelog](../../../backend/src/main/resources/db/changelog/db.changelog-worker-execution-v2-runtime.yaml) · [Порядок обновления](../../user-guide/operations/upgrading.md#обновление)
 - [x] Включить v2 по умолчанию. `standalone` запускает API и локальный исполнитель, `api` назначает запуски удалённым воркерам, `worker` исполняет их. [Выбор компонентов](../../../backend/src/main/java/ru/hgd/sdlc/bootstrap/ApplicationRoleComponentFilter.java#L77)
-- [x] Для E2E обновлять временную файловую H2 при обычном старте. Прежние схемы сохранить для исторических тестов через фикстуры в тестовом classpath. [Запуск E2E](../../../e2e/scripts/run-local.sh)
+- [x] Для E2E обновлять временную файловую H2 при обычном старте. Прежние схемы сохранить для исторических тестов через фикстуры в тестовом classpath. [Запуск E2E](../../../testing/e2e/scripts/run-local.sh)
 
 ## 2. Задать ID и workspace встроенного воркера
 

@@ -1698,13 +1698,13 @@ Run и node execution сохраняют ACP session/model metadata и provider-
 
 ## Быстрый старт
 
-Подготовьте PostgreSQL и окружение standalone. Выполняйте следующие команды из корня репозитория в разных терминалах. [Локальная установка](../user-guide/getting-started/local-installation.md)
+Подготовьте PostgreSQL и загрузите переменные окружения standalone по [инструкции локальной установки](../user-guide/getting-started/local-installation.md#запустить-backend). Запустите backend в терминале с этим окружением. Frontend запустите в отдельном терминале из корня репозитория.
 
 ```bash
-# Backend
-cd backend && ./gradlew :standalone:bootRun
+# Backend из каталога backend
+./gradlew :standalone:bootRun
 
-# Frontend
+# Frontend из корня репозитория
 cd frontend && npm ci && npm run dev
 # → http://localhost:5173   (admin / admin)
 ```
@@ -1720,6 +1720,8 @@ cd frontend && npm ci && npm run dev
 | `./gradlew :api:test --tests '*.ApiV2ModuleContextPostgresTest' :worker:test --tests '*.WorkerV2ModuleContextPostgresTest'` | Запуск обоих ролевых entrypoint на отдельных PostgreSQL через Docker |
 | `./gradlew :standalone:bootJar` | Standalone JAR со SPA для хоста и CLI |
 | `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
+
+Playwright запускается из корня репозитория командой `testing/e2e/scripts/run-local.sh`. Установка зависимостей, изолированный стенд и параметры выборочного прогона описаны в [руководстве E2E](../../testing/e2e/README.md).
 
 Для проверок образов и PostgreSQL в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. PostgreSQL-проверка требует выполненные тесты миграций и обеих ролей. В тесте worker процессный адаптер заменён фикстурой, а настоящий Linux supervisor проверяется отдельной задачей. [CI](../../.gitverse/workflows/ci.yml)
 

@@ -1,6 +1,6 @@
 # Preflight for the Run column cleanup
 
-Run `psql -X -v ON_ERROR_STOP=1 -f backend/src/main/resources/db/maintenance/audit-run-execution-column-cleanup.sql` against an isolated PostgreSQL 16 copy before the upgrade. The query reports categorised Run IDs and counts. Compare these with the saved workspace and historical evidence while the former schema is still accessible.
+Run `psql -X -v ON_ERROR_STOP=1 -f backend/standalone/src/main/resources/db/maintenance/audit-run-execution-column-cleanup.sql` against an isolated PostgreSQL 16 copy before the upgrade. The query reports categorised Run IDs and counts. Compare these with the saved workspace and historical evidence while the former schema is still accessible.
 
 | Column | Historical writes | Evidence to retain |
 | --- | --- | --- |

@@ -104,7 +104,7 @@ WHERE benchmark_run_id = :benchmarkRunId AND status = 'PENDING'
 (cd backend && ./gradlew test --tests '*OwnedRunStopPostgresTest' --tests '*WorkerRegistryPostgresTest' --tests '*WorkerObservabilityPostgresTest' --tests '*WorkerBenchmarkPostgresTest' --tests '*WorkerRuntimeFenceLifecycleTest')
 (cd backend && ./gradlew postgresMigrationTest --tests '*WorkerExecutionV2MigrationPostgresTest')
 (cd frontend && npm test -- src/domains/platform/settings/ui/SettingsPage.monitoring.test.tsx)
-e2e/scripts/run-local.sh -- tests/settings-worker-monitoring.spec.ts
+testing/e2e/scripts/run-local.sh -- tests/settings-worker-monitoring.spec.ts
 ```
 
 Для [нативной проверки на Linux](2026-12-08-worker-execution-v2.md#L351) использовать собранный supervisor и отдельный тестовый PostgreSQL. Playwright проверяет UI через изолированный стенд. Проверку реальных остановок процессов обеспечивает PostgreSQL-тест на Linux.
