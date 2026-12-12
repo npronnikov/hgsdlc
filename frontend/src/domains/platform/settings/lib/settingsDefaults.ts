@@ -41,6 +41,7 @@ export function defaultAgentLaunchCommand(agent: string | null | undefined): str
 
 export interface AgentConfiguration {
   codingAgent: string;
+  launchCommand: string;
   key: string;
 }
 
@@ -49,11 +50,13 @@ export function getAgentConfiguration(values: Partial<import('../model').Setting
   if (!codingAgent) return null;
   const settingsEnabled = values.agent_settings_json_enabled ?? false;
   const settingsJson = values.agent_settings_json ?? '';
+  const launchCommand = values.agent_launch_command?.trim() || defaultAgentLaunchCommand(codingAgent);
   return {
     codingAgent,
+    launchCommand,
     key: JSON.stringify([
       codingAgent,
-      values.agent_launch_command?.trim() || defaultAgentLaunchCommand(codingAgent),
+      launchCommand,
       settingsEnabled,
       settingsEnabled && settingsJson.trim() ? settingsJson : '',
       values.agent_login_shell_enabled ?? true,

@@ -1561,6 +1561,66 @@ body {
   overflow: hidden;
 }
 
+.agent-check-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(340px, calc(100dvh - 32px));
+}
+
+.agent-check-dialog-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  text-align: center;
+}
+
+.agent-check-progress {
+  display: flex;
+  flex: 1;
+  min-height: 64px;
+  overflow: auto;
+}
+
+.agent-check-progress-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: auto;
+  padding-block: 4px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.agent-check-progress-content strong {
+  color: var(--text);
+}
+
+.agent-check-progress-icon {
+  margin-bottom: 4px;
+  font-size: 26px;
+}
+
+.agent-check-command {
+  color: var(--text-secondary);
+}
+
+.agent-check-command pre {
+  width: fit-content;
+  max-width: 100%;
+  max-height: 4.5em;
+  margin: 4px auto 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  text-align: left;
+  white-space: pre-wrap;
+}
+
 .settings-subnav {
   width: 220px;
   flex-shrink: 0;
@@ -1712,6 +1772,21 @@ body {
   min-width: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
   gap: 14px 24px;
+}
+
+.worker-overview-workspace {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.worker-overview-workspace dd {
+  margin: 0;
+}
+
+.worker-overview-workspace dd:last-child {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .worker-overview-stats {

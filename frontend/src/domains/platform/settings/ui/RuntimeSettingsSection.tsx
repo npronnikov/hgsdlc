@@ -5,13 +5,15 @@
  * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
  */
 
-import { Button, Form, Input, InputNumber, Select, Space, Switch, Typography } from 'antd';
+import { useState } from 'react';
+import { Button, Form, InputNumber, Select, Switch, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes } from '@shared/index';
 import { BASE_EDITOR_OPTIONS, getAgentConfiguration, type AgentConfiguration } from '../lib';
 import { useCodingAgentCheck, useCodingAgentModels } from '../hooks';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
+import { CodingAgentCheckDialog } from './CodingAgentCheckDialog';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
 interface RuntimeSettingsSectionProps {
@@ -48,46 +50,31 @@ export function RuntimeSettingsSection({
   const catalogAgent = savedAgentConfiguration?.codingAgent === codingAgentValue ? codingAgentValue : null;
   const { modelOptions, modelsLoading, modelsUnavailable, reload } = useCodingAgentModels(catalogAgent, savedConfigurationKey);
   const check = useCodingAgentCheck(savedConfigurationKey, reload);
+  const [checkOpen, setCheckOpen] = useState(false);
 
-  function checkStatusText(): string {
-    const { status } = check;
-    if (check.error) return t('settingsPage.agentCheck.requestFailed');
-    if (!status) return check.busy ? t('settingsPage.agentCheck.requesting') : '';
-    if (status.state === 'FAILED' && status.error_code) {
-      return t(`settingsPage.agentCheck.failure.${status.error_code}`, {
-        defaultValue: t('settingsPage.agentCheck.state.FAILED'),
-      });
-    }
-    return t(`settingsPage.agentCheck.state.${status.state}`, { count: status.model_count });
-  }
-  const { workers, executionSettingsRevision, workerDirectoryLoaded, workerDiscoveryFailed } = workerSelection;
+  const { workers, executionSettingsRevision, workerDiscoveryFailed } = workerSelection;
   const onlineWorkers = workers.filter((worker) => worker.online);
-  const workspaceRoots = [...new Set(onlineWorkers
-    .filter((worker) => worker.state === 'READY')
-    .flatMap((worker) => worker.workspace_root ? [worker.workspace_root] : []))];
-  const workspaceValue = workspaceRoots.length > 1 ? t('settingsPage.workspaceRootsDiffer')
-    : workspaceRoots[0] ?? (workerDirectoryLoaded ? t('settingsPage.workspaceRootPending') : '—');
-  const workspaceLabel = t('settingsPage.workspaceRoot');
   const appliedWorkers = onlineWorkers.filter((worker) => worker.settings_applied_revision === executionSettingsRevision).length;
 
   return (
     <>
-      <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
-        <SettingRow label={workspaceLabel} hint={t('settingsPage.workspaceRootHint')}>
-          {workspaceRoots.length === 1 && !workerDiscoveryFailed ? (
-            <Input
-              aria-label={workspaceLabel}
-              disabled
-              value={workspaceValue}
-              title={workspaceValue}
-              style={{ width: '27%', maxWidth: 252 }}
-            />
-          ) : (
-            <Typography.Text>
-              {workerDiscoveryFailed ? t('settingsPage.serverState.workersFailed') : workspaceValue}
-            </Typography.Text>
-          )}
-        </SettingRow>
+      <SettingSection
+        title={t('settingsPage.agentTitle')}
+        extra={(
+          <Button
+            htmlType="button"
+            size="small"
+            disabled={readOnly || saving || agentConfigurationDirty}
+            aria-haspopup="dialog"
+            onClick={() => {
+              setCheckOpen(true);
+              void check.start();
+            }}
+          >
+            {t('settingsPage.checkAgent')}
+          </Button>
+        )}
+      >
         <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
           <Form.Item name="coding_agent" noStyle>
             <Select
@@ -129,7 +116,7 @@ export function RuntimeSettingsSection({
         </SettingRow>
       </SettingSection>
 
-      <SettingSection title={t('settingsPage.executionTitle')} desc={t('settingsPage.executionDesc')}>
+      <SettingSection title={t('settingsPage.executionTitle')}>
         <SettingRow label={t('settingsPage.aiTimeout')} hint={t('settingsPage.aiTimeoutHint')}>
           <Form.Item name="ai_timeout_seconds" noStyle>
             <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
@@ -211,26 +198,14 @@ export function RuntimeSettingsSection({
                   {t('settingsPage.agentCommandsHint')}
                 </div>
               </div>
-              <Space wrap>
-                <Button
-                  htmlType="button"
-                  size="small"
-                  disabled={readOnly || saving || agentConfigurationDirty}
-                  loading={check.busy}
-                  onClick={() => void check.start()}
-                  aria-describedby="coding-agent-check-status"
-                >
-                  {t('settingsPage.checkAgent')}
-                </Button>
-                <Button
-                  type="primary"
-                  size="small"
-                  disabled={readOnly}
-                  onClick={onLoadAgentCommandDefaults}
-                >
-                  {t('settingsPage.loadDefaults')}
-                </Button>
-              </Space>
+              <Button
+                type="primary"
+                size="small"
+                disabled={readOnly}
+                onClick={onLoadAgentCommandDefaults}
+              >
+                {t('settingsPage.loadDefaults')}
+              </Button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <SettingRow label={t('settingsPage.loadLoginProfile')} hint={t('settingsPage.loadLoginProfileHint')}>
@@ -258,14 +233,6 @@ export function RuntimeSettingsSection({
                   />
                 </Form.Item>
               </SettingRowExpanded>
-              <Typography.Text
-                id="coding-agent-check-status"
-                role="status"
-                data-testid="coding-agent-check-status"
-                type={check.error || check.status?.state === 'FAILED' ? 'danger' : 'secondary'}
-              >
-                {checkStatusText()}
-              </Typography.Text>
             </div>
           </div>
 
@@ -320,6 +287,16 @@ export function RuntimeSettingsSection({
           </div>
         </div>
       </div>
+      {savedAgentConfiguration && (
+        <CodingAgentCheckDialog
+          open={checkOpen && (check.busy || check.error != null || check.status != null)}
+          busy={check.busy}
+          status={check.status}
+          error={check.error}
+          launchCommand={savedAgentConfiguration.launchCommand}
+          onClose={() => setCheckOpen(false)}
+        />
+      )}
     </>
   );
 }

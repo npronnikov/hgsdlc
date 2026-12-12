@@ -1,14 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { ApiRequestError } from '@shared/index';
 import { getCodingAgentCheck, startCodingAgentCheck, type CodingAgentCheckStatus } from '../api';
 
 const pendingStates = new Set<CodingAgentCheckStatus['state']>([
   'WAITING_FOR_WORKER', 'WAITING_FOR_SETTINGS', 'QUEUED', 'RUNNING',
 ]);
 
-interface AgentCheckResult {
+export interface AgentCheckResult {
   status: CodingAgentCheckStatus | null;
   busy: boolean;
-  error: boolean;
+  error: { detail?: string } | null;
 }
 
 interface ActiveCheck {
@@ -16,7 +17,7 @@ interface ActiveCheck {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-const idle: AgentCheckResult = { status: null, busy: false, error: false };
+const idle: AgentCheckResult = { status: null, busy: false, error: null };
 
 export function useCodingAgentCheck(
   configurationKey: string | null,
@@ -46,7 +47,7 @@ export function useCodingAgentCheck(
         const status = await request();
         if (activeCheck.current !== check) return;
         const busy = pendingStates.has(status.state);
-        setResult({ status, busy, error: false });
+        setResult({ status, busy, error: null });
         if (busy) {
           check.timer = setTimeout(() => {
             void read(() => getCodingAgentCheck(status.check_id, check.controller.signal));
@@ -55,10 +56,10 @@ export function useCodingAgentCheck(
           activeCheck.current = null;
           if (status.state === 'SUCCEEDED') reloadModels();
         }
-      } catch {
+      } catch (error) {
         if (activeCheck.current !== check) return;
         activeCheck.current = null;
-        setResult({ ...idle, error: true });
+        setResult({ ...idle, error: { detail: error instanceof ApiRequestError ? error.message : undefined } });
       }
     };
 

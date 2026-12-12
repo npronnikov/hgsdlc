@@ -11,8 +11,8 @@ const workerApi = vi.hoisted(() => ({
   getServerStateWorkers: vi.fn().mockResolvedValue({
     selection_required: true,
     workers: [
-      { worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY' },
-      { worker_id: 'worker-b', incarnation_id: 'generation-b', online: true, state: 'READY' },
+      { worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY', workspace_root: '/worker/a' },
+      { worker_id: 'worker-b', incarnation_id: 'generation-b', online: true, state: 'READY', workspace_root: '/worker/b' },
     ],
   }),
   shutdownWorker: vi.fn().mockResolvedValue(undefined),
@@ -62,6 +62,7 @@ describe('SettingsPage monitoring tabs', () => {
 
     fireEvent.click(screen.getByText('Monitoring'));
     await screen.findByRole('button', { name: 'worker-a' });
+    expect(screen.getByRole('region', { name: 'worker-a' })).toHaveTextContent('/worker/a');
     expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Cleanup' })).toBeInTheDocument();
@@ -87,6 +88,7 @@ describe('SettingsPage monitoring tabs', () => {
 
     fireEvent.click(screen.getByText('Monitoring'));
     fireEvent.click(await screen.findByRole('button', { name: 'worker-b' }));
+    expect(screen.getByRole('region', { name: 'worker-b' })).toHaveTextContent('/worker/b');
     fireEvent.click(screen.getByRole('button', { name: 'Stop worker' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('worker-b');
     expect(workerApi.shutdownWorker).not.toHaveBeenCalled();

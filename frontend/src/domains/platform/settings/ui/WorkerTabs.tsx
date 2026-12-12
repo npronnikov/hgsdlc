@@ -85,7 +85,8 @@ export function WorkerOverview({
     { key: 'workerThreads', value: acpStatus?.configured_threads },
     { key: 'workerCapacity', value: pool && poolLimit === configuredCapacity ? undefined : configuredCapacity },
   ].filter(({ value }) => value != null);
-  const showExecution = workerStats.length > 0 || disk !== undefined;
+  const showWorkspace = Boolean(worker.workspace_root) || disk !== undefined;
+  const showExecution = workerStats.length > 0 || showWorkspace;
   if (!showExecution && !showPools && !action) return null;
   const byteUnits = ['Bytes', 'Kb', 'Mb', 'Gb', 'Tb']
     .map((unit) => t(`settingsPage.unit${unit}`));
@@ -114,6 +115,15 @@ export function WorkerOverview({
                 </Typography.Text>
               )}
               {disk === null && <Typography.Text type="secondary">{t('settingsPage.serverState.diskUnavailable')}</Typography.Text>}
+              {showWorkspace && (
+                <dl className="worker-overview-workspace">
+                  <dt>{t('settingsPage.workspaceRoot')}</dt>
+                  <dd>
+                    {worker.workspace_root ? <code>{worker.workspace_root}</code> : t('settingsPage.workspaceRootPending')}
+                  </dd>
+                  <dd>{t('settingsPage.workspaceRootHint')}</dd>
+                </dl>
+              )}
             </div>
           )}
           {showPools && (
