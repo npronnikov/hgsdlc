@@ -46,7 +46,7 @@ class RunWorkspacePathsContainerTest {
     @Test
     void missingStoredRootUsesConfiguredWorkspaceParent() {
         RunEntity run = runEntityWithWorkspaceRoot(" ");
-        Assertions.assertEquals(tempDir.resolve(run.getId().toString()), paths().resolveRunWorkspaceRoot(run));
+        Assertions.assertEquals(tempDir.resolve("runs").resolve(run.getId().toString()), paths().resolveRunWorkspaceRoot(run));
     }
 
     private RunWorkspacePaths paths() {

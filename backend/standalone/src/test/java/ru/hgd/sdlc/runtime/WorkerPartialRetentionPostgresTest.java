@@ -328,7 +328,7 @@ class WorkerPartialRetentionPostgresTest {
 
     private UUID run(Worker worker, String status, int daysAgo) throws IOException {
         var id = UUID.randomUUID();
-        var path = Files.createDirectory(worker.runPath(id));
+        var path = Files.createDirectories(worker.runPath(id));
         Files.writeString(path.resolve("payload"), "disposable");
         Files.createDirectory(path.resolve(".hgsdlc"));
         Files.writeString(path.resolve(".hgsdlc/checkpoint"), "keep");
@@ -374,7 +374,7 @@ class WorkerPartialRetentionPostgresTest {
                           OwnedWorkspaceRetentionArea area, RunActivityRegistry activities, UUID volumeId,
                           LaunchTicketStore tickets) implements AutoCloseable {
         Path runPath(UUID id) {
-            return area.root().resolve(id.toString());
+            return area.root().resolve("runs").resolve(id.toString());
         }
 
         @Override public void close() throws IOException { lease.close(); }

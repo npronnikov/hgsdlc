@@ -189,16 +189,13 @@ public class OwnedBenchmarkEvidenceService {
                     .filter(row -> row.state() == State.READY && row.registration().identity().equals(owner))
                     .map(row -> Path.of(row.registration().workspaceRoot()).toAbsolutePath().normalize())
                     .orElseThrow(() -> new RunWorkerUnavailableException("The benchmark evidence worker is unavailable"));
-            Path sourceRoot = workspace.resolve(source.getId().toString());
-            Path candidateRoot = workspace.resolve(candidate.getId().toString());
-
             requireCurrent.run();
+            Path sourceRoot = sourceWorkspace.workspace(source, owner);
+            Path candidateRoot = sourceWorkspace.workspace(candidate, owner);
             if (!sourceRoot.toString().equals(source.getWorkspaceRoot())
                     || !candidateRoot.toString().equals(candidate.getWorkspaceRoot())) {
                 throw new IOException("Benchmark Run workspace does not match the registered worker");
             }
-            sourceWorkspace.workspace(source, owner);
-            sourceWorkspace.workspace(candidate, owner);
             requireRealDirectory(sourceRoot.resolve(".hgsdlc"));
             requireRealDirectory(candidateRoot.resolve(".hgsdlc"));
             List<String> aliases = requireAliases(item, candidate);

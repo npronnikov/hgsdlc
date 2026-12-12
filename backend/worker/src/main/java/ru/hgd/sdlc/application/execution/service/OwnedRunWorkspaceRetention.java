@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
@@ -127,7 +128,7 @@ public class OwnedRunWorkspaceRetention {
 
     private Optional<Long> clean(Candidate candidate, String actor, WorkspaceCleanupReason reason,
             Instant now, Retention retention) {
-        Path expected = area.root().resolve(candidate.runId().toString());
+        Path expected = RunWorkspaceRoot.resolve(area.root(), candidate.runId());
         if (!expected.toString().equals(candidate.workspacePath())) {
             return Optional.empty();
         }

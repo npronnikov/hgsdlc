@@ -6,7 +6,6 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -33,7 +32,6 @@ public class OwnedBenchmarkCheckout {
     private final BenchmarkCaseOwnership ownership;
     private final BenchmarkSourceWorkspace sourceWorkspace;
     private final BenchmarkLocalSourceReader sourceReader;
-    private final RunWorkspacePaths paths;
     private final ObjectMapper json;
 
     Map<String, String> prepare(Identity owner, RunEntity source, RunEntity candidate, String frozenManifestJson,
@@ -47,7 +45,7 @@ public class OwnedBenchmarkCheckout {
         requireCurrentClaim.run();
         ownership.requireRunOwner(candidate.getId(), owner);
         Path sourceRoot = sourceWorkspace.workspace(source, owner);
-        Path candidateRoot = paths.resolveRunWorkspaceRoot(sourceRoot.getParent().toString(), candidate.getId());
+        Path candidateRoot = sourceRoot.resolveSibling(candidate.getId().toString());
         if (!sourceRoot.toString().equals(source.getWorkspaceRoot())
                 || !candidateRoot.toString().equals(candidate.getWorkspaceRoot())) {
             throw new IOException("Benchmark Run workspace does not match the registered worker");

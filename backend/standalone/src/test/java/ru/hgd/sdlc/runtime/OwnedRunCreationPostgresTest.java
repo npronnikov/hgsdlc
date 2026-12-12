@@ -288,7 +288,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID run = UUID.fromString(objectMapper.readTree(created).path("data").path("run_id").asText());
         var row = runRepository.findById(run).orElseThrow();
         assertEquals("CREATED", row.getStatus().name());
-        assertEquals(tempDir.resolve("worker-pvc").resolve(worker.workerId()).resolve(run.toString()).toString(),
+        assertEquals(tempDir.resolve("worker-pvc").resolve(worker.workerId()).resolve("runs").resolve(run.toString()).toString(),
                 row.getWorkspaceRoot());
         assertEquals(worker.workerId(), jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?",
                 String.class, run));
@@ -302,7 +302,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 submit().andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data"));
         assertEquals(1, count("runs"));
         verify(workerTransport).wake(run);
-        assertFalse(Files.exists(tempDir.resolve("api-workspace").resolve(run.toString())));
+        assertFalse(Files.exists(tempDir.resolve("api-workspace/runs").resolve(run.toString())));
         assertFalse(Files.exists(tempDir.resolve("worker-pvc")));
     }
 

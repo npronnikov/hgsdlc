@@ -106,8 +106,8 @@ public class OwnedBenchmarkEvidenceServiceTest {
         jdbc.execute("CREATE TABLE node_executions(run_id UUID)");
         jdbc.execute("CREATE TABLE gate_instances(run_id UUID)");
         jdbc.execute("CREATE TABLE audit_events(run_id UUID, event_type TEXT)");
-        sourceRoot = workspace.resolve(sourceId.toString());
-        candidateRoot = workspace.resolve(candidateId.toString());
+        sourceRoot = workspace.resolve("runs").resolve(sourceId.toString());
+        candidateRoot = workspace.resolve("runs").resolve(candidateId.toString());
         evidenceRoot = workspace.resolve("benchmark-evidence").resolve(parentId.toString()).resolve("case-1");
         Files.createDirectories(sourceRoot.resolve(".hgsdlc"));
         Files.createDirectories(candidateRoot.resolve(".hgsdlc"));

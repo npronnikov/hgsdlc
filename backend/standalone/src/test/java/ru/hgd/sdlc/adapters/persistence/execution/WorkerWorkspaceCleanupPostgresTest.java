@@ -139,7 +139,7 @@ class WorkerWorkspaceCleanupPostgresTest {
         var evidenceCase = UUID.randomUUID();
         var assistant = UUID.randomUUID();
         var pending = List.of(
-                new Job(worker.workerId(), Kind.RUN, run.toString(), worker.volume().resolve(run.toString())),
+                new Job(worker.workerId(), Kind.RUN, run.toString(), worker.volume().resolve("runs").resolve(run.toString())),
                 new Job(worker.workerId(), Kind.BENCHMARK_EVIDENCE, benchmark + "/" + evidenceCase + "/" + ordinal,
                         evidenceRoot(worker, benchmark).resolve("case-" + ordinal)),
                 new Job(worker.workerId(), Kind.ASSISTANT_CONVERSATION, assistant.toString(),

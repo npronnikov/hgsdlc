@@ -42,7 +42,7 @@
     "payload" : {
       "repositories" : [ {
         "alias" : "main",
-        "project_root" : "<path>/workspace/<uuid>/main",
+        "project_root" : "<path>/workspace/runs/<uuid>/main",
         "repo_url" : "file://<path>/remote-repo.git/",
         "target_branch" : "main",
         "work_branch" : "run/<uuid>"
@@ -60,9 +60,9 @@
     "node_execution_id" : null,
     "payload" : {
       "stderr" : "Switched to a new branch 'run/<uuid>'\n",
-      "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/work-branch.stderr.log",
+      "stderr_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/logs/work-branch.stderr.log",
       "stdout" : "",
-      "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/work-branch.stdout.log",
+      "stdout_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/logs/work-branch.stdout.log",
       "target_branch" : "main",
       "work_branch" : "run/<uuid>"
     },
@@ -80,12 +80,12 @@
       "repositories" : [ {
         "alias" : "main",
         "head" : "<hex>",
-        "project_root" : "<path>/workspace/<uuid>/main",
+        "project_root" : "<path>/workspace/runs/<uuid>/main",
         "status" : "checked_out",
-        "stderr" : "Cloning into '<path>/workspace/<uuid>/main'...\n",
-        "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stderr.log",
+        "stderr" : "Cloning into '<path>/workspace/runs/<uuid>/main'...\n",
+        "stderr_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/logs/checkout.stderr.log",
         "stdout" : "",
-        "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stdout.log",
+        "stdout_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/logs/checkout.stdout.log",
         "target_branch" : "main",
         "work_branch" : "run/<uuid>"
       } ]
@@ -102,7 +102,7 @@
     "node_execution_id" : null,
     "payload" : {
       "coding_agent" : "codex",
-      "path" : "<path>/workspace/<uuid>/AGENTS.md",
+      "path" : "<path>/workspace/runs/<uuid>/AGENTS.md",
       "repositories" : [ "main" ],
       "user_template_present" : false
     },
@@ -117,9 +117,9 @@
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {
-      "project_root" : "<path>/workspace/<uuid>/main",
-      "run_scope_root" : "<path>/workspace/<uuid>/.hgsdlc",
-      "workspace_root" : "<path>/workspace/<uuid>"
+      "project_root" : "<path>/workspace/runs/<uuid>/main",
+      "run_scope_root" : "<path>/workspace/runs/<uuid>/.hgsdlc",
+      "workspace_root" : "<path>/workspace/runs/<uuid>"
     },
     "run_id" : "<uuid>",
     "sequence_no" : "<seq>"
@@ -182,7 +182,7 @@
       "artifact_key" : "summary",
       "artifact_version_id" : "<uuid>",
       "kind" : "produced",
-      "path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
+      "path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
       "scope" : "run",
       "version_no" : 1
     },
@@ -200,7 +200,7 @@
       "artifact_key" : "README",
       "artifact_version_id" : "<uuid>",
       "kind" : "mutation",
-      "path" : "<path>/workspace/<uuid>/main/README.md",
+      "path" : "<path>/workspace/runs/<uuid>/main/README.md",
       "scope" : "project",
       "version_no" : 1
     },
@@ -217,9 +217,9 @@
     "payload" : {
       "exit_code" : 0,
       "stderr" : "",
-      "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
+      "stderr_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
       "stdout" : "",
-      "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
+      "stdout_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
     },
     "run_id" : "<uuid>",
     "sequence_no" : "<seq>"

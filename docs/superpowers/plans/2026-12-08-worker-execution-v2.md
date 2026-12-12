@@ -536,6 +536,8 @@ ARM64-цель `worker-runtime` собирает supervisor закреплённ
 
 ### F9. Retention и единая owner-local очередь физического удаления
 
+Для новых запусков размещение и очистка используют `<workspaceRoot>/runs/<runId>`. Записи о проверках ниже относятся к исходной реализации F9.
+
 **Цель и зависимости.** «Каталоги очищает владелец тома» и «Единая очередь удаляет каталоги четырёх типов», уточнение от 8 декабря о case-level evidence. После C1/C2/C3/C6, F5/F6/F8. Вводится единым writer/reader пакетом для физических операций, со штатно работающим приложением после перевода.
 
 - [x] **Partial retention.** `application/execution/service/RunWorkspaceCleanupService.java` (`cleanupWorkspaces`, `cleanupWorkspacesIfLowDisk`), `RunWorkspaceCleanupJob.reschedule` и выборка `RunCleanupCandidate` ограничиваются `worker_id` в SQL для автоматической очистки и проверки свободного места перед стартом. Метрика с локального PVC. Под owner lock сверить path, актуальную incarnation, benchmark/nonterminal/debug/pins-защиту. `cleared_at` фиксируется до удаления вне транзакции; сохранённое состояние позволяет повторить незавершённую физическую часть после сбоя. `.hgsdlc` и оригиналы файлов в БД сохраняются по правилам retention, задания RUN для частичной операции не создаются.

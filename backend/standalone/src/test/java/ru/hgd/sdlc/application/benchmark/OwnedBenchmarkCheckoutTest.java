@@ -64,11 +64,11 @@ class OwnedBenchmarkCheckoutTest {
     void prepareOwnerAndFrozenSource() throws Exception {
         Path workspace = Files.createDirectory(temp.toRealPath().resolve("owner"));
         UUID sourceId = UUID.randomUUID();
-        sourceRoot = workspace.resolve(sourceId.toString());
+        sourceRoot = workspace.resolve("runs").resolve(sourceId.toString());
         source = RunEntity.builder().id(sourceId).projectId(PROJECT).status(RunStatus.COMPLETED)
                 .workspaceRoot(sourceRoot.toString()).flowSnapshotJson("{}").build();
         UUID candidateId = UUID.randomUUID();
-        candidateRoot = workspace.resolve(candidateId.toString());
+        candidateRoot = workspace.resolve("runs").resolve(candidateId.toString());
         candidate = RunEntity.builder().id(candidateId).projectId(PROJECT).status(RunStatus.CREATED)
                 .workspaceRoot(candidateRoot.toString()).launchSource(RunLaunchSource.BENCHMARK)
                 .benchmarkProtected(true).workBranch("benchmark/" + UUID.randomUUID()).build();
@@ -127,7 +127,7 @@ class OwnedBenchmarkCheckoutTest {
         var health = baskets.health(sourceId, ALIASES);
         assertThat(health.status()).as(health.reason()).isEqualTo("HEALTHY");
         frozen = json.writeValueAsString(health.manifest());
-        checkout = new OwnedBenchmarkCheckout(ownership, workspaceAccess, sourceReader, paths, json);
+        checkout = new OwnedBenchmarkCheckout(ownership, workspaceAccess, sourceReader, json);
     }
 
     @Test

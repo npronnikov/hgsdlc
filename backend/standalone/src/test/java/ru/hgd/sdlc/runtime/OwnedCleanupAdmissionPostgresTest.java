@@ -88,12 +88,12 @@ class OwnedCleanupAdmissionPostgresTest {
         UUID pinned = UUID.randomUUID();
         UUID restoring = UUID.randomUUID();
         UUID benchmarkProtected = UUID.randomUUID();
-        Path runPath = Files.createDirectories(ownerRoot.resolve(runId.toString()));
+        Path runPath = Files.createDirectories(ownerRoot.resolve("runs").resolve(runId.toString()));
         Path marker = Files.writeString(runPath.resolve("owner-only.txt"), "keep until worker cleanup");
         insertRun(runId, owner, runPath);
-        insertRun(pinned, owner, ownerRoot.resolve(pinned.toString()));
-        insertRun(restoring, owner, ownerRoot.resolve(restoring.toString()));
-        insertRun(benchmarkProtected, owner, ownerRoot.resolve(benchmarkProtected.toString()));
+        insertRun(pinned, owner, ownerRoot.resolve("runs").resolve(pinned.toString()));
+        insertRun(restoring, owner, ownerRoot.resolve("runs").resolve(restoring.toString()));
+        insertRun(benchmarkProtected, owner, ownerRoot.resolve("runs").resolve(benchmarkProtected.toString()));
         jdbc.update("UPDATE runs SET benchmark_protected=true WHERE id=?", benchmarkProtected);
         jdbc.update("""
                 INSERT INTO failure_snapshot_operations(id,run_id,request_key,branch_name,requested_by,status,

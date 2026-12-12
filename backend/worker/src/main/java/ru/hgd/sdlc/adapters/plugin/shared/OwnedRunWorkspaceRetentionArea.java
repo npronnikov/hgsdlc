@@ -1,9 +1,11 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,7 +46,7 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
 
     @Override
     public boolean noNativeWriters(UUID runId) throws IOException {
-        return processes.noRetentionWriters(runId, root.resolve(runId.toString()));
+        return processes.noRetentionWriters(runId, RunWorkspaceRoot.resolve(root, runId));
     }
 
     @Override
@@ -57,49 +59,66 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
                 throw new IOException("Worker PVC could not be opened safely");
             }
             var store = Files.getFileStore(root);
-            Path name = Path.of(runId.toString());
-            Path path = root.resolve(name);
-            var expected = inspect(volume, name, path, store);
-            if (expected == null) {
-                opened.close();
-                return Optional.empty();
-            }
-            var run = openDirectory(volume, name, expected);
-            try {
-                return Optional.of(new OpenRun(volume, run, path, store, expected));
-            } catch (RuntimeException | Error failure) {
+            Path path = RunWorkspaceRoot.resolve(root, runId);
+            Path runsPath = path.getParent();
+            Path runsName = runsPath.getFileName();
+            var expectedRuns = inspect(volume, runsName, runsPath, store);
+            if (expectedRuns != null) {
+                var runs = openDirectory(volume, runsName, expectedRuns);
                 try {
-                    run.close();
-                } catch (IOException closeFailure) {
-                    failure.addSuppressed(closeFailure);
+                    Path name = path.getFileName();
+                    var expectedRun = inspect(runs, name, path, store);
+                    if (expectedRun != null) {
+                        var run = openDirectory(runs, name, expectedRun);
+                        try {
+                            return Optional.of(new OpenRun(volume, runs, run, path, store, expectedRuns, expectedRun));
+                        } catch (RuntimeException | Error failure) {
+                            closeAfterFailure(run, failure);
+                            throw failure;
+                        }
+                    }
+                } catch (IOException | RuntimeException | Error failure) {
+                    closeAfterFailure(runs, failure);
+                    throw failure;
                 }
-                throw failure;
+                runs.close();
             }
         } catch (IOException | RuntimeException | Error failure) {
-            try {
-                opened.close();
-            } catch (IOException closeFailure) {
-                failure.addSuppressed(closeFailure);
-            }
+            closeAfterFailure(opened, failure);
             throw failure;
+        }
+        opened.close();
+        return Optional.empty();
+    }
+
+    private static void closeAfterFailure(DirectoryStream<Path> directory, Throwable failure) {
+        try {
+            directory.close();
+        } catch (IOException closeFailure) {
+            failure.addSuppressed(closeFailure);
         }
     }
 
     private static final class OpenRun implements RunDirectory {
         private final SecureDirectoryStream<Path> volume;
+        private final SecureDirectoryStream<Path> runs;
         private final SecureDirectoryStream<Path> run;
         private final Path path;
         private final FileStore store;
-        private final BasicFileAttributes expected;
+        private final BasicFileAttributes expectedRuns;
+        private final BasicFileAttributes expectedRun;
         private final List<Path> children = new ArrayList<>();
 
-        private OpenRun(SecureDirectoryStream<Path> volume, SecureDirectoryStream<Path> run, Path path,
-                FileStore store, BasicFileAttributes expected) {
+        private OpenRun(SecureDirectoryStream<Path> volume, SecureDirectoryStream<Path> runs,
+                SecureDirectoryStream<Path> run, Path path, FileStore store,
+                BasicFileAttributes expectedRuns, BasicFileAttributes expectedRun) {
             this.volume = volume;
+            this.runs = runs;
             this.run = run;
             this.path = path;
             this.store = store;
-            this.expected = expected;
+            this.expectedRuns = expectedRuns;
+            this.expectedRun = expectedRun;
             for (Path child : run) {
                 Path name = child.getFileName();
                 if (!".hgsdlc".equals(name.toString())) {
@@ -115,22 +134,27 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
 
         @Override
         public long deleteContents(BooleanSupplier permit) throws IOException {
-            checkEntry(volume, path.getFileName(), expected);
+            verifyRunDirectory();
             long bytes = 0;
             for (Path name : children) {
                 if (!permit.getAsBoolean()) {
                     throw new IOException("Worker lost retention admission");
                 }
-                checkEntry(volume, path.getFileName(), expected);
+                verifyRunDirectory();
                 bytes += delete(run, name, path.resolve(name), store);
             }
             return bytes;
         }
 
+        private void verifyRunDirectory() throws IOException {
+            checkEntry(volume, path.getParent().getFileName(), expectedRuns);
+            checkEntry(runs, path.getFileName(), expectedRun);
+        }
+
         @Override
         public void close() throws IOException {
-            try (volume; run) {
-                // Both directory handles stay open for the entire protected cleanup.
+            try (volume; runs; run) {
+                // Keep the entire chain open while deleting through the Run directory handle.
             }
         }
     }

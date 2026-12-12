@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 import ru.hgd.sdlc.application.settings.CatalogMirrorCleanupAccess;
 
 import java.io.IOException;
@@ -185,7 +186,7 @@ public final class WorkerWorkspaceCleanupExecutor {
             target = switch (job.kind()) {
                 case RUN -> {
                     var id = canonicalId(key);
-                    yield new Target(id, id, volume.resolve(key));
+                    yield new Target(id, id, RunWorkspaceRoot.resolve(volume, id));
                 }
                 case ASSISTANT_CONVERSATION -> {
                     var id = canonicalId(key);

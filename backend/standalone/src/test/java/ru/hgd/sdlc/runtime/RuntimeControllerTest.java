@@ -1103,8 +1103,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void createRunWithInvalidUserFileLeavesNoRunDirectory() throws Exception {
         var flow = createPublishedFlow("ctrl-bad-user-file-flow", terminalOnlyFlowYaml("ctrl-bad-user-file-flow"), "complete");
-        Path workspaceRoot = tempDir.resolve("workspace");
-        long directoriesBefore = countChildDirectories(workspaceRoot);
+        Path runsRoot = tempDir.resolve("workspace/runs");
+        long directoriesBefore = countChildDirectories(runsRoot);
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", project.getId(),
@@ -1128,7 +1128,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.message").value("invalid user file name: ../evil.md"));
 
-        Assertions.assertEquals(directoriesBefore, countChildDirectories(workspaceRoot));
+        Assertions.assertEquals(directoriesBefore, countChildDirectories(runsRoot));
     }
 
     @Test
@@ -1136,8 +1136,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("ctrl-create-rollback-flow",
                 terminalOnlyFlowYaml("ctrl-create-rollback-flow"), "complete");
         var actor = userRepository.findByUsername("test").orElseThrow();
-        Path workspaceRoot = tempDir.resolve("workspace");
-        long directoriesBefore = countChildDirectories(workspaceRoot);
+        Path runsRoot = tempDir.resolve("workspace/runs");
+        long directoriesBefore = countChildDirectories(runsRoot);
         var receipt = new OperationGateway.Request<>(UUID.randomUUID().toString(), "runs.create", "test-hash",
                 UUID.class);
         var command = new CreateRunCommand(project.getId(), "main", flow.getCanonicalName(),
@@ -1148,7 +1148,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 receipt, project.getId(), actor, () -> {}, () -> command,
                 run -> { throw new IllegalStateException("simulated failure mapping the response"); }));
 
-        assertEquals(directoriesBefore, countChildDirectories(workspaceRoot));
+        assertEquals(directoriesBefore, countChildDirectories(runsRoot));
         assertEquals(0L, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM idempotency_keys WHERE idempotency_key = ?", Long.class, receipt.key()));
     }
@@ -3464,7 +3464,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .currentNodeId("done")
                 .featureRequest("Bulk delete test")
                 .debugMode(debugMode)
-                .workspaceRoot(tempDir.resolve("workspace").resolve(runId.toString()).toString())
+                .workspaceRoot(tempDir.resolve("workspace/runs").resolve(runId.toString()).toString())
                 .createdBy(createdBy)
                 .createdAt(createdAt)
                 .startedAt(createdAt)

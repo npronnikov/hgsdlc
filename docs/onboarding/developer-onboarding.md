@@ -1151,7 +1151,7 @@ catalog-repo/
 ### Workspace artifact paths
 
 ```
-<workspace_root>/<run_id>/                  ← run root / ACP working directory
+<workspace_root>/runs/<run_id>/             ← run root / ACP working directory
 ├── AGENTS.md                               ← root rules для Codex/OpenCode
 ├── main/                                   ← Run Repository alias=main
 │   ├── .git/

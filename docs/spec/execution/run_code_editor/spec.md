@@ -41,7 +41,7 @@ last_updated: 2026-12-12
 
 | Термин | Определение |
 |--------|-----------|
-| **Workspace tree** | Дерево файлов project-root прогона (`<workspaceRoot>/<runId>/` → project scope), без служебных каталогов |
+| **Workspace tree** | Дерево файлов project-root прогона (`<workspaceRoot>/runs/<runId>/` → project scope), без служебных каталогов |
 | **Diff base** | Ревизия, относительно которой считаются изменения. Для редактора — **base SHA ветки прогона** (состояние на старте run) |
 | **Run base SHA** | SHA `HEAD` сразу после подготовки рабочей ветки прогона, до выполнения первой ноды |
 | **Changed file** | Файл, отличающийся от Diff base: added / modified / deleted / renamed / untracked |

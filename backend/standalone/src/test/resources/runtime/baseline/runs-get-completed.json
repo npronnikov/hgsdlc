@@ -182,7 +182,7 @@
     "user_files" : [ ],
     "work_branch" : "run/<uuid>",
     "worker_id" : null,
-    "workspace_root" : "<path>/workspace/<uuid>"
+    "workspace_root" : "<path>/workspace/runs/<uuid>"
   },
   "meta" : {
     "timestamp" : "<instant>"

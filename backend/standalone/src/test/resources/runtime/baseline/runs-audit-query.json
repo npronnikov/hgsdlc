@@ -239,9 +239,9 @@
       "payload" : {
         "exit_code" : 0,
         "stderr" : "",
-        "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
+        "stderr_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
         "stdout" : "",
-        "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
+        "stdout_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
       },
       "run_id" : "<uuid>",
       "sequence_no" : "<seq>"
@@ -257,7 +257,7 @@
         "artifact_key" : "README",
         "artifact_version_id" : "<uuid>",
         "kind" : "mutation",
-        "path" : "<path>/workspace/<uuid>/main/README.md",
+        "path" : "<path>/workspace/runs/<uuid>/main/README.md",
         "scope" : "project",
         "version_no" : 1
       },
@@ -275,7 +275,7 @@
         "artifact_key" : "summary",
         "artifact_version_id" : "<uuid>",
         "kind" : "produced",
-        "path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
+        "path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
         "scope" : "run",
         "version_no" : 1
       },

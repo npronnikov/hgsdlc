@@ -110,7 +110,7 @@ class OwnedRunAdmissionContextPostgresTest {
         transaction.executeWithoutResult(status -> insert.get().accept(run));
 
         assertThat(queue.findOwner(run.getId())).contains("c-eligible");
-        Path expectedRoot = workspace.resolve("c-eligible").resolve(run.getId().toString());
+        Path expectedRoot = workspace.resolve("c-eligible/runs").resolve(run.getId().toString());
         assertThat(jdbc.queryForObject("SELECT workspace_root FROM runs WHERE id = ?", String.class, run.getId()))
                 .isEqualTo(expectedRoot.toString());
         assertThat(expectedRoot.getParent()).doesNotExist();

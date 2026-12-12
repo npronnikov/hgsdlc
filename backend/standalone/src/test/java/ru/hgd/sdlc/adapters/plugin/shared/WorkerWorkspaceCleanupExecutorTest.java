@@ -119,10 +119,11 @@ class WorkerWorkspaceCleanupExecutorTest {
     void abortedAcknowledgeRetriesOnVerifiedMountWithoutDeletingNeighbors() throws Exception {
         register(State.DRAINING);
         var run = UUID.randomUUID();
-        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var job = pending(Kind.RUN, run.toString(), volume.resolve("runs").resolve(run.toString()));
         write(job.path().resolve("result.txt"));
+        var sibling = write(job.path().resolveSibling(UUID.randomUUID().toString()).resolve("result.txt"));
         var otherWorker = Files.createDirectory(temporary.resolve("other-volume"));
-        var neighbor = write(otherWorker.resolve(run.toString()).resolve("result.txt"));
+        var neighbor = write(otherWorker.resolve("runs").resolve(run.toString()).resolve("result.txt"));
         doThrow(new DataAccessResourceFailureException("lost acknowledgement")).doNothing().when(queue).complete(job);
 
         executor.poll();
@@ -131,6 +132,7 @@ class WorkerWorkspaceCleanupExecutorTest {
 
         executor.poll();
         verify(queue, times(2)).complete(job);
+        assertThat(sibling).hasContent("keep");
         assertThat(neighbor).hasContent("keep");
     }
 
@@ -138,7 +140,7 @@ class WorkerWorkspaceCleanupExecutorTest {
     @EnabledOnOs(OS.LINUX)
     void keepsCurrentTargetWhileWriterIsAdmittedAndForbidsNewWritersDuringCleanup() throws Exception {
         var run = UUID.randomUUID();
-        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var job = pending(Kind.RUN, run.toString(), volume.resolve("runs").resolve(run.toString()));
         var target = write(job.path().resolve("workspace.txt"));
         when(processes.stopCleanupProcesses(eq(run), any())).thenAnswer(call -> {
             assertThatThrownBy(() -> activities.enterWriter(run))
@@ -162,7 +164,7 @@ class WorkerWorkspaceCleanupExecutorTest {
     void retriesAnUnconfirmedNativeStopUnderTheSameTargetPermit() throws Exception {
         var run = UUID.randomUUID();
         var launch = UUID.randomUUID();
-        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var job = pending(Kind.RUN, run.toString(), volume.resolve("runs").resolve(run.toString()));
         var target = write(job.path().resolve("workspace.txt"));
         when(processes.stopCleanupProcesses(eq(run), any())).thenAnswer(call -> {
             activities.holdForUnconfirmedProcess(run, launch);
@@ -213,8 +215,9 @@ class WorkerWorkspaceCleanupExecutorTest {
     @EnabledOnOs(OS.LINUX)
     void refusesSymlinkAtTargetAndNeverFollowsNestedLinks() throws Exception {
         var run = UUID.randomUUID();
-        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var job = pending(Kind.RUN, run.toString(), volume.resolve("runs").resolve(run.toString()));
         var neighbor = write(temporary.resolve("neighbor").resolve("shared.txt"));
+        Files.createDirectory(job.path().getParent());
         Files.createSymbolicLink(job.path(), neighbor.getParent());
 
         executor.poll();
@@ -234,7 +237,7 @@ class WorkerWorkspaceCleanupExecutorTest {
     @Test
     void lostMountCannotDeleteOrConfirmAlreadyAbsentTarget() throws Exception {
         var run = UUID.randomUUID();
-        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var job = pending(Kind.RUN, run.toString(), volume.resolve("runs").resolve(run.toString()));
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
 
         executor.poll();
@@ -246,9 +249,10 @@ class WorkerWorkspaceCleanupExecutorTest {
     @Test
     void invalidOwnerPathOrLiveSourceNeverAuthorizesDeletion() throws Exception {
         var run = UUID.randomUUID();
-        var target = write(volume.resolve(run.toString()).resolve("present.txt"));
+        var target = write(volume.resolve("runs").resolve(run.toString()).resolve("present.txt"));
+        var legacyTarget = write(volume.resolve(run.toString()).resolve("present.txt"));
         var foreign = new Job("worker-1", Kind.RUN, run.toString(), target.getParent());
-        var wrongPath = new Job(worker.workerId(), Kind.RUN, run.toString(), target.getParent().resolve("unexpected"));
+        var wrongPath = new Job(worker.workerId(), Kind.RUN, run.toString(), legacyTarget.getParent());
         var liveSource = pending(Kind.RUN, run.toString(), target.getParent());
         when(queue.pending(eq(worker.workerId()), eq(null), anyInt())).thenReturn(List.of(foreign, wrongPath, liveSource));
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(run))).thenReturn(true);
@@ -259,6 +263,7 @@ class WorkerWorkspaceCleanupExecutorTest {
         verify(queue).recordError(eq(liveSource), contains("still active"));
         verify(queue, never()).complete(any());
         assertThat(target).hasContent("keep");
+        assertThat(legacyTarget).hasContent("keep");
     }
 
     @Test
@@ -285,7 +290,7 @@ class WorkerWorkspaceCleanupExecutorTest {
         var id = UUID.randomUUID();
         var job = pending(Kind.ASSISTANT_CONVERSATION, id.toString(), volume.resolve("assistant").resolve(id.toString()));
         var conversation = write(job.path().resolve("chat.json"));
-        var run = write(volume.resolve(id.toString()).resolve("run-log.json"));
+        var run = write(volume.resolve("runs").resolve(id.toString()).resolve("run-log.json"));
 
         try (var runWriter = activities.enterWriter(id)) {
             executor.poll();

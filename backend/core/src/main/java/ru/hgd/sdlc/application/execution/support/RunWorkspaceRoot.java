@@ -11,7 +11,11 @@ public final class RunWorkspaceRoot {
     }
 
     public static Path resolve(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
+        return resolve(Path.of(workspaceRoot), runId);
+    }
+
+    public static Path resolve(Path workspaceRoot, UUID runId) {
+        return workspaceRoot.resolve("runs").resolve(runId.toString()).toAbsolutePath().normalize();
     }
 
     public static Path resolveRunRoot(String storedWorkspaceRoot, UUID runId, WorkspaceRootProvider workspaceRootProvider) {

@@ -689,7 +689,7 @@ class AgentPromptBuilderTest {
                 .featureRequest("Build plan")
                 .contextFileManifestJson("[\".hgsdlc/user_ctx/notes.txt\"]")
                 .build();
-        writeUserFile(tempDir.resolve(run.getId().toString()), "notes.txt", "fallback notes");
+        writeUserFile(tempDir.resolve("runs").resolve(run.getId().toString()), "notes.txt", "fallback notes");
 
         String prompt = buildPrompt(builder, run);
 

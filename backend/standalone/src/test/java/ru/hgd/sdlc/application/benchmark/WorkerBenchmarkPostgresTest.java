@@ -158,7 +158,7 @@ class WorkerBenchmarkPostgresTest {
                     feature_request,created_by,created_at,work_branch,gate_mode,launch_source,workspace_root,worker_id)
                 VALUES (?,?,'main','reference@1','{}','COMPLETED','done','test','actor',now(),?,
                     'REQUIRE_ALL_GATES','RUN_CONSOLE',?,?)
-                """, source, project, "bench-" + source, workspace.resolve(source.toString()).toString(), workerId);
+                """, source, project, "bench-" + source, workspace.resolve("runs").resolve(source.toString()).toString(), workerId);
         jdbc.update("""
                 INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
                     created_by, created_at, updated_at)
@@ -509,7 +509,7 @@ class WorkerBenchmarkPostgresTest {
 
     @Test
     void sourceHealthRunsManagedGitOnlyInTheRegisteredWorkspace() throws IOException {
-        var runRoot = Files.createDirectory(workspace.resolve(source.toString()));
+        var runRoot = Files.createDirectories(workspace.resolve("runs").resolve(source.toString()));
         Files.createDirectory(runRoot.resolve(".hgsdlc"));
         var repo = Files.createDirectory(runRoot.resolve("api"));
         Files.createDirectory(repo.resolve(".git"));
@@ -1042,7 +1042,7 @@ class WorkerBenchmarkPostgresTest {
 
     private RunEntity sourceRun() {
         return RunEntity.builder().id(source).status(RunStatus.COMPLETED).flowSnapshotJson("{}")
-                .workspaceRoot(workspace.resolve(source.toString()).toString()).build();
+                .workspaceRoot(workspace.resolve("runs").resolve(source.toString()).toString()).build();
     }
 
     private RunWorkspacePaths paths() {

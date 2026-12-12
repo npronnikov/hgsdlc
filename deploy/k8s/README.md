@@ -34,7 +34,7 @@ kubectl --context "$ctx" apply -f deploy/k8s/stand-storage.yaml -f deploy/k8s/st
 kubectl --context "$ctx" -n "$ns" rollout status statefulset/postgres --timeout=180s
 ```
 
-Существующие `postgres-data` и `workspace` сохраняются. Worker монтирует `workspace` с прежним абсолютным путём `/tmp/workspace`. Остаточные поколения и внешние доказательства выхода хранятся на разных томах. Provisioner должен предоставить доступ на запись в workspace UID 10001. Том `hgsdlc-worker-evidence` подключается к worker только для чтения и доступен доверенному издателю подтверждений отдельно от pod приложения.
+Существующие `postgres-data` и `workspace` сохраняются. Worker монтирует `workspace` с абсолютным путём `/tmp/workspace` и размещает рабочие каталоги новых запусков в `/tmp/workspace/runs/<runId>/`. Остаточные поколения и внешние доказательства выхода хранятся на разных томах. Provisioner должен предоставить доступ на запись в workspace UID 10001. Том `hgsdlc-worker-evidence` подключается к worker только для чтения и доступен доверенному издателю подтверждений отдельно от pod приложения.
 
 Для `hgsdlc-worker-volume` используйте UUID из существующего `.hgsdlc-volume-id`. Для впервые подключаемого тома выделите UUID один раз. Несовпадение ID запрещает запуск worker. Worker также сверяет независимую привязку из реестра с файлом в `.hgsdlc-workers/`. При обновлении сохраняйте этот каталог вместе с workspace.
 

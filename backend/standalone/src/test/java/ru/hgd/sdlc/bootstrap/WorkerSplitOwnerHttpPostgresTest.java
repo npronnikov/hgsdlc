@@ -143,8 +143,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 assertTree(adminToken, runA);
                 assertTree(adminToken, runB);
                 assertThat(routeReads()).isEqualTo(afterMiss);
-                assertThat(Files.exists(first.root().resolve(runB.toString()))).isFalse();
-                assertThat(Files.exists(second.root().resolve(runA.toString()))).isFalse();
+                assertThat(Files.exists(first.root().resolve("runs").resolve(runB.toString()))).isFalse();
+                assertThat(Files.exists(second.root().resolve("runs").resolve(runA.toString()))).isFalse();
                 assertReplicaRun(replicaPort, adminToken, runA, "first worker only");
                 assertReplicaRun(replicaPort, adminToken, runB, "second worker only");
                 assertAuthenticationRequired(replicaPort, second, runB);
@@ -184,8 +184,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 assertThat(audit(replicaPort, adminToken, runA)).isEqualTo(audit(apiPort, adminToken, runA));
                 assertThat(file(adminToken, runB).path("content").asText()).isEqualTo("second worker only");
                 assertThat(file(replicaPort, adminToken, runB).path("content").asText()).isEqualTo("second worker only");
-                assertThat(Files.exists(apiWorkspace.resolve(runA.toString()))).isFalse();
-                assertThat(Files.exists(apiWorkspace.resolve(runB.toString()))).isFalse();
+                assertThat(Files.exists(apiWorkspace.resolve("runs").resolve(runA.toString()))).isFalse();
+                assertThat(Files.exists(apiWorkspace.resolve("runs").resolve(runB.toString()))).isFalse();
             }
         }
     }
@@ -309,9 +309,9 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             runId = UUID.fromString(data(launch, 201).path("run_id").asText());
             var ready = waitForRunStatus(runId, Duration.ofSeconds(25), RunStatus.WAITING_GATE);
             Path runRoot = Path.of(ready.getWorkspaceRoot());
-            assertThat(runRoot.getParent()).isEqualTo(workspace);
+            assertThat(runRoot).isEqualTo(workspace.resolve("runs").resolve(runId.toString()));
             assertThat(Files.readString(runRoot.resolve(".hgsdlc/user_ctx/instructions.txt"))).isEqualTo(attachment);
-            assertThat(Files.exists(apiWorkspace.resolve(runId.toString()))).isFalse();
+            assertThat(Files.exists(apiWorkspace.resolve("runs").resolve(runId.toString()))).isFalse();
             var executionId = jdbcTemplate.queryForObject("""
                     SELECT id FROM node_executions WHERE run_id = ? AND node_id = 'prepare'
                     """, UUID.class, runId);
@@ -464,7 +464,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     assertThat(wake(replacement, createdRun, originalWorker).statusCode()).isEqualTo(409);
                     assertThat(wake(replacement, createdRun, replacement.identity()).statusCode()).isEqualTo(202);
                     var advanced = waitForRunStatus(createdRun, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
-                    assertThat(Path.of(advanced.getWorkspaceRoot()).getParent()).isEqualTo(root);
+                    assertThat(Path.of(advanced.getWorkspaceRoot())).isEqualTo(root.resolve("runs").resolve(createdRun.toString()));
 
                     assertThat(data(request(api, "POST", "/api/runs", token, input, key), 201)).isEqualTo(receipt);
                     assertThat(gateSnapshot(waitingRun)).isEqualTo(originalGate);
@@ -722,7 +722,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     private Path awaitOwnedWorkspace(WorkerNode worker, UUID runId, String content) throws IOException {
         var ready = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
         Path root = Path.of(ready.getWorkspaceRoot());
-        assertThat(root.getParent()).isEqualTo(worker.root());
+        assertThat(root).isEqualTo(worker.root().resolve("runs").resolve(runId.toString()));
         Files.writeString(root.resolve(OWNER_FILE), content);
         return root;
     }
