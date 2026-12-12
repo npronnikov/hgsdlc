@@ -63,7 +63,7 @@ export function RuntimeSettingsSection({
               disabled
               value={workspaceValue}
               title={workspaceValue}
-              style={{ width: '45%', maxWidth: 420 }}
+              style={{ width: '27%', maxWidth: 252 }}
             />
           ) : (
             <Typography.Text>
