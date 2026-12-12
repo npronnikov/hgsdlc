@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -19,6 +21,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 @Component
 public class AcpProcessLauncher {
@@ -80,7 +84,8 @@ public class AcpProcessLauncher {
             Map<String, String> environment,
             Duration initializationTimeout
     ) {
-        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null, initializationTimeout);
+        return launch(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null,
+                initializationTimeout, false);
     }
 
     public StartedAcpProcess start(
@@ -92,9 +97,16 @@ public class AcpProcessLauncher {
             Path stderrDumpPath,
             Duration initializationTimeout
     ) {
+        return launch(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
+                initializationTimeout, true);
+    }
+
+    private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
+            List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
+            Duration initializationTimeout, boolean run) {
         try (var writer = enterWriter(contextId)) {
             return startAdmitted(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
-                    initializationTimeout);
+                    initializationTimeout, run);
         }
     }
 
@@ -108,7 +120,7 @@ public class AcpProcessLauncher {
 
     private StartedAcpProcess startAdmitted(String codingAgent, Path workspaceRoot, UUID contextId,
             List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout) {
+            Duration initializationTimeout, boolean run) {
         String command = appendCliArgs(settings.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;
@@ -117,10 +129,13 @@ public class AcpProcessLauncher {
             Files.createDirectories(workspaceRoot);
             ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
             builder.directory(workspaceRoot.toFile());
-            configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
             if (environment != null) {
                 builder.environment().putAll(environment);
             }
+            configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
+            Supplier<Map<String, Object>> sessionMeta = run
+                    ? configureRunStorage(builder.environment(), codingAgent, workspaceRoot.toAbsolutePath().normalize())
+                    : null;
             ProcessShells.configureBashEnvironment(builder);
             process = workerProcesses == null
                     ? builder.start()
@@ -131,7 +146,7 @@ public class AcpProcessLauncher {
             Process startedProcess = process;
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent,
                     workerProcesses == null ? null : workerProcesses.activities(), contextId,
-                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess));
+                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess), sessionMeta);
             try {
                 connection.initialize(initializationTimeout);
             } catch (RuntimeException failure) {
@@ -160,9 +175,86 @@ public class AcpProcessLauncher {
         builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
         if ("codex".equals(TextUtil.normalize(codingAgent))) {
             Path codexHome = workspaceRoot.resolve(".codex-home");
+            if (Files.isSymbolicLink(codexHome)) {
+                throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Codex home must not be a symbolic link");
+            }
             inheritCodexAuth(builder.environment(), codexHome);
             builder.environment().put("CODEX_HOME", codexHome.toString());
         }
+    }
+
+    private Supplier<Map<String, Object>> configureRunStorage(Map<String, String> env, String codingAgent, Path root) throws IOException {
+        String agent = TextUtil.normalize(codingAgent);
+        switch (agent) {
+            case "qwen", "gigacode" -> {
+                Path runtime = storageDirectory(root, "." + agent, "runtime");
+                env.put("QWEN_RUNTIME_DIR", runtime.toString());
+                if ("gigacode".equals(agent)) {
+                    env.put("GIGACODE_RUNTIME_DIR", runtime.toString());
+                }
+            }
+            case "claude" -> {
+                String original = env.getOrDefault("CLAUDE_CONFIG_DIR", "");
+                Path source = original.isBlank()
+                        ? Path.of(env.getOrDefault("HOME", System.getProperty("user.home")), ".claude")
+                        : Path.of(original);
+                env.putIfAbsent("CLAUDE_SECURESTORAGE_CONFIG_DIR", original);
+                env.put("CLAUDE_CONFIG_DIR", storageDirectory(root, ".claude-profile").toString());
+                Path settings = root.resolve(source).resolve("settings.json").normalize();
+                return () -> claudeSessionMeta(settings, root);
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Object> claudeSessionMeta(Path source, Path root) {
+        try {
+            if (!Files.isRegularFile(source) || source.toRealPath().startsWith(root.toRealPath())) {
+                return null;
+            }
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_SETTINGS_READ_FAILED", "Cannot resolve Claude user settings.json");
+        }
+        ObjectNode user = readClaudeSettings(source, "user");
+        if (user.get("env") instanceof ObjectNode env) {
+            env.remove(List.of("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME"));
+            // ACP settings outrank the project files. Leave their values to Claude, including local overrides.
+            for (String file : List.of("settings.json", "settings.local.json")) {
+                Path project = root.resolve(".claude").resolve(file);
+                if (Files.isRegularFile(project)) {
+                    readClaudeSettings(project, "project").path("env").fieldNames().forEachRemaining(env::remove);
+                }
+            }
+        }
+        return Map.of("claudeCode", Map.of("options", Map.of("settings", user)));
+    }
+
+    private ObjectNode readClaudeSettings(Path path, String scope) {
+        try (var input = Files.newInputStream(path);
+             var parser = objectMapper.getFactory().createParser(input)) {
+            if (parser.nextToken() == null) {
+                return objectMapper.createObjectNode();
+            }
+            ObjectNode settings = objectMapper.readerFor(ObjectNode.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(parser);
+            if (settings != null && (!settings.has("env") || settings.get("env").isObject())) {
+                return settings;
+            }
+        } catch (IOException ex) {
+            // Jackson diagnostics can include credentials from the input.
+        }
+        throw new AcpRuntimeException("ACP_SETTINGS_READ_FAILED", "Cannot read Claude " + scope + " " + path.getFileName());
+    }
+
+    private Path storageDirectory(Path root, String... names) throws IOException {
+        Path directory = root;
+        for (String name : names) {
+            directory = directory.resolve(name);
+            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createDirectory(directory);
+            }
+        }
+        return directory;
     }
 
     static final class InitializationFailure extends AcpRuntimeException {

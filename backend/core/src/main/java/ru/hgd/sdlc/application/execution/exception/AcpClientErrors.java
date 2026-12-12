@@ -26,6 +26,7 @@ public final class AcpClientErrors {
             Map.entry("ACP_IO_FAILED", "Assistant call failed. Please retry."),
             Map.entry("ACP_PATH_DENIED", "Assistant call failed. Please retry."),
             Map.entry("ACP_PROCESS_START_FAILED", "Assistant failed to start. Please retry."),
+            Map.entry("ACP_SETTINGS_READ_FAILED", "Could not read the agent settings. Check the settings file."),
             Map.entry("ACP_PREPARED_PROCESS_REVOKED", "Assistant process changed. Please retry."),
             Map.entry("ACP_PREPARED_TURN_CONSUMED", "The prepared assistant request is no longer available. Please retry."),
             Map.entry("ACP_SECTION_CONFIGURATION_CHANGED", "Assistant configuration changed. Please retry."),

@@ -181,6 +181,30 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void ageCleansRunLocalAgentStorageAndPreservesFreshRunAndExternalHistory() throws Exception {
+        Path expired = materializeWorkspace(persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS)), "old");
+        Path fresh = materializeWorkspace(persistRun(RunStatus.COMPLETED, Instant.now()), "new");
+        Path home = Files.createDirectory(tempDir.resolve("home"));
+        List<String> sessions = List.of(".qwen/runtime/projects/session.jsonl", ".gigacode/runtime/projects/session.jsonl",
+                ".claude-profile/projects/session.jsonl", ".codex-home/sessions/session.jsonl");
+        for (Path root : List.of(expired, fresh, home)) {
+            for (String relative : sessions) {
+                Path file = root.resolve(relative);
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, "session");
+            }
+        }
+
+        assertEquals(1, cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin")).deletedRunCount());
+        for (String relative : sessions) {
+            assertFalse(Files.exists(expired.resolve(relative)));
+            assertEquals("session", Files.readString(fresh.resolve(relative)));
+            assertEquals("session", Files.readString(home.resolve(relative)));
+        }
+        assertTrue(Files.exists(expired.resolve(".hgsdlc/logs/agent.log")));
+    }
+
+    @Test
     void ageUsesActiveRetentionAndAuditEventActivity() throws Exception {
         RunEntity oldActiveRun = persistRun(RunStatus.WAITING_GATE, Instant.now().minus(11, ChronoUnit.DAYS));
         RunEntity recentActiveRun = persistRun(RunStatus.WAITING_GATE, Instant.now().minus(9, ChronoUnit.DAYS));
