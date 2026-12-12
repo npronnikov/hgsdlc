@@ -27,13 +27,15 @@ hgsdlc setup
 
 ## Выбрать базу
 
-Без дополнительной настройки приложение запускается с локальным профилем и H2. Для постоянного PostgreSQL выполните интерактивную настройку:
+Для текущей standalone-сборки подготовьте PostgreSQL и выполните интерактивную настройку:
 
 ```bash
 hgsdlc configure
 ```
 
 CLI сохранит параметры подключения в пользовательской конфигурации и применит их при следующем `run`.
+
+Для запуска Worker Execution v2 на Linux и WSL нужен process supervisor. Задайте его путь в `HGSDLC_PROCESS_SUPERVISOR_PATH`. Перед первой регистрацией выберите постоянный каталог через `HGSDLC_WORKER_WORKSPACE_ROOT`. CLI передаёт эти переменные из окружения в JVM. [Подготовка supervisor и workspace](local-installation.md#подготовить-окружение-backend)
 
 ## Настроить постоянный ключ шифрования
 
@@ -43,8 +45,7 @@ CLI сохранит параметры подключения в пользов
 существующий ключ из файла или окружения; если ключ не задан, однократно
 генерирует его. CLI проверяет Base64 и длину 32 байта до сохранения.
 
-Для H2 без настройки PostgreSQL или передачи ключа через окружение
-сгенерируйте его один раз самостоятельно:
+Чтобы передать ключ через окружение, сгенерируйте его один раз самостоятельно:
 
 ```bash
 openssl rand -base64 32
@@ -89,6 +90,15 @@ hgsdlc stop
 
 Доступность версии определяется сервером дистрибуции. Если JAR не скачивается, проверьте URL, сеть, checksum response и локальный cache в `~/.hgsdlc`.
 
+## Краткая проверка с H2
+
+Если в конфигурации CLI ещё нет PostgreSQL, текущей JAR нужно явно передать JDBC URL H2 и отдельный рабочий каталог. Понадобится сохранённый ключ из окружения или конфигурации CLI. База в памяти очищается при остановке приложения.
+
+```bash
+DB_URL='jdbc:h2:mem:hgsdlc;MODE=PostgreSQL' DB_USERNAME=sa DB_PASSWORD= \
+  HGSDLC_WORKER_WORKSPACE_ROOT="$HOME/.local/state/hgsdlc/cli-h2-workspace" hgsdlc run
+```
+
 ## Jenkins и запуск без терминала
 
 Если stdin или stdout не являются интерактивным терминалом, `hgsdlc run` не ожидает ввода. При наличии локальной версии он запускает её, сообщая о доступном обновлении. Первая установка по-прежнему скачивается автоматически.
@@ -119,8 +129,9 @@ hgsdlc update
 
 ```bash
 cd backend
-./gradlew bootJar
-cp build/libs/*.jar ../cli/dist/
+./gradlew :standalone:bootJar
+mkdir -p ../cli/dist
+cp standalone/build/libs/human-guided-sdlc-*.jar ../cli/dist/
 cd ..
 python3 cli/server.py --host 127.0.0.1 --port 8081
 ```

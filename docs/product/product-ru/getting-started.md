@@ -4,7 +4,7 @@ title: Установка и первый вход
 group: Начало работы
 order: 3.5
 status: active
-last_updated: 2026-11-01
+last_updated: 2026-12-12
 ---
 
 # Установка и первый вход
@@ -33,7 +33,7 @@ cd hgsdlc
 Из корня репозитория:
 
 ```bash
-docker compose -f deploy/compose.dev.yaml up -d
+docker compose -f deploy/compose.dev.yaml up -d --wait
 docker compose -f deploy/compose.dev.yaml ps
 ```
 
@@ -41,15 +41,19 @@ docker compose -f deploy/compose.dev.yaml ps
 
 ## 3. Запустите backend
 
-Из корня репозитория:
+Подготовьте `~/.config/hgsdlc/standalone.dev.env` с постоянным ключом шифрования, настройками PostgreSQL и workspace. На Linux и WSL сначала соберите process supervisor. [Настройка локального backend](../../user-guide/getting-started/local-installation.md#подготовить-окружение-backend)
+
+Из корня репозитория выполните:
 
 ```bash
+set -a
+. "$HOME/.config/hgsdlc/standalone.dev.env"
+set +a
 cd backend
-export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
-SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
+./gradlew :standalone:bootRun
 ```
 
-Ключ создайте один раз командой `openssl rand -base64 32` и сохраняйте для следующих запусков; [подробная инструкция](../../user-guide/getting-started/local-installation.md#настроить-external-gates). Оставьте терминал открытым. Проверьте, что Gradle использует Java 21. Миграции БД применяются при старте приложения.
+Оставьте терминал открытым. После миграции БД standalone поднимает API и регистрирует встроенного воркера.
 
 ## 4. Запустите интерфейс
 
@@ -68,10 +72,10 @@ npm run dev
 В третьем терминале:
 
 ```bash
-curl -fsS http://localhost:8080/actuator/health
+curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Ожидается `status: UP` в JSON-ответе. Войдите в интерфейс как `admin` с паролем `admin`. Эти данные предназначены только для локальной разработки; в общей установке используйте персональные учётные записи.
+Ожидается `status: UP` в JSON-ответе. Войдите в интерфейс как `admin` с паролем `admin`. В разделе «Настройки → Мониторинг» у `Worker Solo` должен отображаться статус «Готов». Development-учётная запись предназначена только для локальной разработки.
 
 Пустые списки проектов и запусков нормальны для новой установки. Далее [настройте агента, каталог и первый проект](journeys/first-project.md).
 
@@ -81,7 +85,7 @@ curl -fsS http://localhost:8080/actuator/health
 | --- | --- |
 | Ошибка подключения к БД | Готовность контейнера, доступность порта 5432 и профиль `local,postgres` |
 | Ошибка версии Java | Вывод `java -version` и выбранную Java 21 |
-| Интерфейс открыт, запросы завершаются ошибкой | Журнал backend и ответ `/actuator/health` на порту 8080 |
+| Интерфейс открыт, запросы завершаются ошибкой | Журнал backend, ответ `/actuator/health/readiness` и `VITE_API_TARGET`, если изменили порт backend |
 | Порт интерфейса занят | Фактический адрес в выводе Vite |
 | Модели отсутствуют | Установку, авторизацию и настройки агента на машине backend |
 
@@ -93,4 +97,4 @@ curl -fsS http://localhost:8080/actuator/health
 docker compose -f deploy/compose.dev.yaml down
 ```
 
-Данные PostgreSQL остаются в томе. Для краткой проверки возможен [режим H2](../../user-guide/getting-started/local-installation.md#быстрый-режим-h2), но его данные в памяти не сохраняются после остановки backend.
+Для следующего запуска сохраните том PostgreSQL, файл окружения и рабочий каталог воркера. [Полная инструкция локального запуска](../../user-guide/getting-started/local-installation.md)

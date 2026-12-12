@@ -781,147 +781,50 @@ C4Context
 ### Уровень 2 — Container
 
 ```mermaid
-C4Container
-    title Container Diagram — Human Guided SDLC
-
-    Person(user, "Operator / Admin")
-
-    Container(frontend, "Frontend SPA", "React 18 + Vite + Ant Design", "Runs, flows, каталог, gates, публикации, аудит")
-    Container(backend, "Backend API", "Java 21 + Spring Boot 3.3", "REST API, runtime-движок, publication pipeline, аутентификация")
-    ContainerDb(db, "PostgreSQL 16", "База данных", "Runs, артефакты, gate instances, audit events, publication jobs, catalog versions")
-    Container(workspace, "Run Workspace", "Файловая система", "Run root с несколькими repository workspaces,\nnode outputs и provider config.")
-    Container(catalogGit, "catalog-repo", "Git + YAML", "Иммутабельный каталог flow/skill/subagent")
-    Container(agent, "ACP Coding Agent", "ACP server process", "AI coding agent. Поддерживает sessions, model selection, streaming и cancellation;\nчитает rules, skills, subagents и MCP config из workspace.")
-    Container(mcp, "MCP Servers", "stdio / HTTP", "Node-scoped tools с secret/environment bindings.")
-    Container(scm, "SCM Provider API", "GitHub / Bitbucket / Source Control", "Pull requests, PR state polling и repository credentials.")
-
-    Rel(user, frontend, "HTTPS, браузер")
-    Rel(frontend, backend, "REST /api/*, Bearer token")
-    Rel(backend, db, "JPA / JDBC (Hibernate + Liquibase)")
-    Rel(backend, workspace, "WorkspacePort → DefaultWorkspaceAdapter (NIO)")
-    Rel(backend, agent, "AcpRuntimePort → ACP process/session/prompt")
-    Rel(agent, mcp, "Provider-specific MCP config")
-    Rel(backend, scm, "SCM provider credentials, create/fetch PR")
-    Rel(backend, catalogGit, "git clone / commit / push")
+flowchart LR
+    user["Оператор / администратор"] --> ui["Frontend SPA"]
+    ui -->|"REST /api/*"| api["API · Java 21 / Spring Boot"]
+    api -->|"Команды и сохранённые данные"| db[("PostgreSQL")]
+    api -->|"Операции с workspace"| worker["Воркер-владелец"]
+    worker -->|"Назначения, статусы, результаты"| db
+    worker --> workspace[("Workspace владельца")]
+    worker --> agent["Дочерний ACP-процесс"]
+    worker --> scm["Git / SCM / каталог"]
+    agent --> mcp["MCP-серверы"]
 ```
+
+В раздельном развёртывании API и worker — разные процессы с общей PostgreSQL. В `standalone` они используют те же backend-модули в одной JVM. [Запуск из исходников](../user-guide/getting-started/local-installation.md) · [Раздельное развёртывание](../user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker)
 
 ### Уровень 3 — Component: Runtime
 
 ```mermaid
-graph TB
-    subgraph api["API Layer"]
-        RC["RuntimeController\n30+ endpoints"]
+flowchart TB
+    subgraph api["api"]
+        create["RunCreationController"]
+        command["Команды Run / Gate"]
+        route["WorkerRunWorkspaceClient"]
     end
-
-    subgraph ports["Application input ports"]
-        ECU["ExecutionCommandUseCase"]
-        EQU["ExecutionQueryUseCase"]
+    subgraph core["core"]
+        admission["OwnedRunAdmission"]
+        queue["Реестр воркеров и очередь Run"]
     end
-
-    subgraph facade["Application facades"]
-        RCS["RuntimeCommandService"]
-        RQS["RuntimeQueryService"]
+    subgraph worker["worker"]
+        dispatch["OwnedRunDispatcher"]
+        prep["OwnedRunWorkspacePreparation"]
+        step["RunStepService"]
+        acp["AcpProcessManager / AcpRuntimeAdapter"]
+        files["Чтение и запись файлов Run"]
+        publication["RunPublishService"]
     end
-
-    subgraph lifecycle["Lifecycle"]
-        RLS["RunLifecycleService\ncreate / start / resume / cancel / recover"]
-        RSS["RunStepService\nprocessRunStep()"]
-    end
-
-    subgraph engine["Execution Engine — bounded loop"]
-        NER["NodeExecutionRouter\ndispatch by node_kind"]
-        NEP["NodeExecutorPort"]
-        EXE["AI / Command / Human gates / Terminal executors"]
-        AIES["AiNodeExecutionService"]
-        CNES["CommandNodeExecutionService"]
-        RGOS["RunGateOrchestrationService"]
-    end
-
-    subgraph agent["ACP Agent Runtime"]
-        CAP["CodingAgentPort\nabstract provider conventions"]
-        QAS["Claude / Qwen / Gigacode /\nCodex / OpenCode strategies"]
-        ACP["AcpRuntimePort / AcpRuntimeAdapter\nsession + model + prompt"]
-        APM["AcpProcessManager\nlifecycle + capacity"]
-        ACS["AcpCapacityScheduler\nresume queued runs"]
-        APB["AgentPromptBuilder\nbuild prompt package"]
-    end
-
-    subgraph context["Workspace Context"]
-        RWB["RunWorkspaceBootstrap\nprepare run root"]
-        RWS["RunRepositoryWorkspaceService\nrepository-aware paths"]
-        MRS["McpRunSnapshotService\nsnapshot definitions"]
-        MWM["McpWorkspaceMaterializer\nagent-specific config"]
-    end
-
-    subgraph gates["Gate Management"]
-        GDS["GateDecisionService\napprove / rework / submit-input"]
-        GRS["GitReviewService\ngit diff / PR comments"]
-        GAS["GateAskService\nACP chat / stream"]
-        HTS["HumanTakeoverService\nlocal / IDE takeover"]
-        RCV["RunCodeViewService / RunCodeEditService\nbrowser code editor"]
-    end
-
-    subgraph publish["Publish Pipeline"]
-        RPS["RunPublishService\ncommit / push / PR"]
-    end
-
-    subgraph tx["Audit & TX"]
-        RTS["AuditTxService\naudit events — REQUIRES_NEW"]
-    end
-
-    RC --> ECU & EQU
-    RCS -. implements .-> ECU
-    RQS -. implements .-> EQU
-    RCS --> RLS & RSS & GDS & GAS & RCV & RPS
-    RQS --> GRS & RCV
-    RSS --> NER
-    NER --> NEP --> EXE
-    EXE --> AIES & CNES & RGOS
-    AIES --> QAS --> CAP --> APB
-    AIES --> ACP --> APM
-    ACS --> RSS
-    AIES --> RWB --> RWS
-    AIES --> MWM --> MRS
-    RGOS --> RPS
-    GDS --> HTS
-    AIES & CNES & RGOS --> RTS
+    create --> admission --> queue
+    command -->|"Сохранение принятой работы"| queue
+    dispatch -->|"Очередь своего worker_id"| queue
+    dispatch --> prep & step & publication
+    step --> acp
+    route -->|"Актуальное поколение владельца"| files
 ```
 
-**Гексагональная архитектура backend:**
-
-```
-ru.hgd.sdlc/
-├── domain/        # JPA-сущности, value objects (без Spring/Jackson)
-│   ├── catalog/   # skill/, subagent/, workflow/ (FlowVersion и др.)
-│   ├── execution/ # Run, Gate, Artifact, AuditLog, NodeExecution
-│   ├── auth/  project/  publication/  settings/  webhook/  ...
-│
-├── application/   # Use cases, порты (port/in, port/out), команды, результаты
-│   ├── execution/
-│   │   ├── service/   # lifecycle, node execution, gates, takeover, code view/edit
-│   │   ├── acp/       # ACP contracts, model/session selection
-│   │   ├── mcp/       # MCP snapshot, resolution, materialization
-│   │   ├── support/   # repository workspaces, checkpoints, paths
-│   │   └── ...        # AgentPromptBuilder, AuditTxService, NodeExecutionTxService, ...
-│   ├── catalog/  auth/  publication/  settings/  webhook/  ...
-│
-├── adapters/
-│   ├── rest/          # REST-контроллеры (по доменам)
-│   ├── persistence/   # JPA-репозитории и persistence-адаптеры
-│   └── plugin/
-│       ├── executor/  # AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor, ...
-│       ├── agent/     # provider-specific CodingAgentPort implementations
-│       │   ├── acp/   # AcpRuntimeAdapter, process manager/sweeper/capacity scheduler
-│       │   └── mcp/   # provider-specific MCP config renderers
-│       └── shared/    # DefaultWorkspaceAdapter, DefaultProcessExecutionAdapter
-│
-└── bootstrap/     # Инициализация приложения, seed-данные
-```
-
-Слоёвые правила принудительно проверяются тестом `ArchitectureTest` (ArchUnit):
-- `domain` не зависит от Spring / Jackson / application / adapters
-- `application` не зависит от adapters / jakarta.persistence / spring.web
-- `adapters.rest` не зависит от `adapters.persistence`
+`core` содержит общие модели, порты и persistence. `api` и `worker` зависят от `core`, а `standalone` связывает эти модули. Граф Gradle проверяет `:verifyBackendModuleGraph`. Границы application, domain и adapters проверяются ArchUnit. [Дизайн Worker Execution v2](../spec/execution/run_lifecycle/design.md)
 
 ---
 
@@ -929,7 +832,7 @@ ru.hgd.sdlc/
 
 ### Общий ACP runtime
 
-Все поддерживаемые coding agents запускаются как ACP server processes. `AcpProcessManager` держит process на уровне run, `AcpRuntimeAdapter` управляет sessions/model/prompt/cancellation, а `AcpCapacityScheduler` возобновляет runs из `QUEUED`, когда освобождается slot.
+Все поддерживаемые coding agents запускаются как ACP server processes. `AcpProcessManager` держит process на уровне run, `AcpRuntimeAdapter` управляет sessions/model/prompt/cancellation, а диспетчер воркера выбирает назначенную ему работу. Если у пула ACP нет свободного слота, AI-нода остаётся в `QUEUED`.
 
 Runtime не парсит бизнес-ответ агента напрямую из обычного terminal stdout. ACP notifications пишутся в node log, итог шага читается из `step-summary.json`, а provider-specific token usage capture дополняет run/node metadata. Один и тот же ACP process используется для AI nodes и Ask Agent в gate, пока не истечёт соответствующий idle timeout.
 
@@ -962,36 +865,38 @@ Codex-specific часть ограничивается provider conventions:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CREATED : POST /api/runs
-    CREATED --> RUNNING : startRun() — async after commit\ngit checkout work_branch
-    RUNNING --> RUNNING : processRunStep() — executor-нода выполнена\nпереход применён сервисом исполнения
-    RUNNING --> QUEUED : нет ACP capacity
-    QUEUED --> RUNNING : AcpCapacityScheduler освободил slot
-    RUNNING --> WAITING_GATE : processRunStep() — gate-нода открылась
-    WAITING_GATE --> RUNNING : approve / submit-input / rework
-    WAITING_GATE --> HUMAN_TAKEOVER : takeover/start
-    HUMAN_TAKEOVER --> RUNNING : takeover/continue
-    RUNNING --> WAITING_PUBLISH : terminal-нода (success-ветка)
-    WAITING_PUBLISH --> COMPLETED : publish succeeded
-    WAITING_PUBLISH --> PUBLISH_FAILED : publish error
-    PUBLISH_FAILED --> WAITING_PUBLISH : POST /api/runs/{runId}/publish/retry
-    RUNNING --> FAILED : terminal (failure-ветка)\nили unrecoverable error
-    RUNNING --> CRASHED : backend restart reconciliation
-    CRASHED --> RUNNING : POST /api/runs/{runId}/recover
-    FAILED --> RUNNING : POST /api/runs/{runId}/retry\nconfigurable retryable error + rollback
-    RUNNING --> CANCELLED : user cancel
-    QUEUED --> CANCELLED : user cancel
-    WAITING_GATE --> CANCELLED : user cancel
-    HUMAN_TAKEOVER --> CANCELLED : user cancel
+    [*] --> CREATED : API принял Run и назначил владельца
+    CREATED --> QUEUED : владелец подготовил workspace
+    QUEUED --> RUNNING : началась попытка
+    RUNNING --> QUEUED : следующая нода или retry
+    RUNNING --> WAITING_GATE
+    WAITING_GATE --> HUMAN_TAKEOVER
+    WAITING_GATE --> QUEUED : решение принято
+    HUMAN_TAKEOVER --> QUEUED : продолжение принято
+    RUNNING --> WAITING_EXTERNAL_GATE
+    WAITING_EXTERNAL_GATE --> QUEUED : результат принят
+    RUNNING --> WAITING_PUBLISH : граф завершён
+    WAITING_PUBLISH --> AWAITING_MERGE : PR открыты
+    WAITING_PUBLISH --> COMPLETED : публикация завершена
+    WAITING_PUBLISH --> PUBLISH_FAILED
+    AWAITING_MERGE --> COMPLETED : все PR слиты
+    AWAITING_MERGE --> PUBLISH_FAILED : PR закрыт без слияния
+    PUBLISH_FAILED --> WAITING_PUBLISH : Retry publish
+    RUNNING --> FAILED
+    FAILED --> QUEUED : Retry
+    RUNNING --> CRASHED : исполнение прервано
+    CRASHED --> QUEUED : Recover
+    RUNNING --> STOPPING : Stop
+    STOPPING --> CANCELLED : владелец подтвердил остановку
 ```
 
-`QUEUED` — не ошибка: AI-нода ждёт свободного ACP process slot, ограниченного `acp_max_live_processes`. `AcpCapacityScheduler` возобновляет самые старые queued runs. `AcpProcessSweeper` освобождает idle processes по `acp_idle_timeout_seconds`; для открытого gate используется отдельный `acp_gate_idle_timeout_seconds`.
+Stop также принимается из состояний ожидания и очереди. При недоступности воркера принятое назначение и Stop сохраняются в PostgreSQL. [Полный контракт состояний и восстановления](../spec/execution/run_lifecycle/spec.md)
 
 > **Manual retry** (`POST /api/runs/{runId}/retry`): доступен для `FAILED`, если `run.error_code` входит в `runtime.retryable-node-error-codes`. Стандартный список включает validation/agent/session/ACP/summary/loop/command failures. Runtime находит последнюю failed execution, откатывает каждый repository к её `pre_attempt_sha` и создаёт новую попытку без изменения `run_id`. Flow-level автоматический retry настраивается отдельно через `retry_policy` AI-ноды.
 
 > **Снимок ошибки** (`POST /api/runs/{runId}/failure-snapshots`, `FailureSnapshotService.capture`): ручное сохранение Git-отслеживаемых и новых неигнорируемых файлов в отдельной удалённой ветке `failure/<runId>`. Условия доступности: `status == FAILED`, `publish_mode != LOCAL`, `cleared_at == null`, каталог Run существует, хотя бы у одного выбранного репозитория есть `repoUrl`. `error_code`, статус публикации, failed-нода и checkpoint не участвуют в проверке; перед захватом каждого репозитория дополнительно проверяются его checkout и remote. Для UI доступность отдаёт `RunResponse.failure_snapshot_available`. Снимок использует отдельный Git index, не переключает рабочую ветку, не меняет её index и не делает force push. Ответ содержит статус и SHA по alias; при частичном результате `POST /api/runs/{runId}/failure-snapshots/{operationId}/retry-push` повторяет отправку закреплённого SHA без нового чтения рабочего дерева. `Idempotency-Key` позволяет восстановить результат исходного подтверждения через `GET /api/runs/{runId}/failure-snapshots/by-request/{requestKey}`. Повторный снимок дописывает удалённую ветку с сохранением достижимости прежних коммитов. Статус Run, состояние обычной публикации/PR и правила Retry не меняются.
 
-> **Хранение снимка**: `RunWorkspaceCleanupService` применяет обычные сроки и политику нехватки места к `FAILED`-workspace даже при неотправленном локальном SHA. Перед удалением он фиксирует причину и SHA в `failure_snapshot_local_discarded`, а повтор push становится недоступным. Удалённая ветка остаётся в Git и после обычной очистки, и после явного purge Run. `RUNNING`-workspace сохраняет прежнюю защиту. Блокировка `RunWorkflowLockService` сериализует снимок с Retry и очисткой только внутри одной JVM; для нескольких backend-инстансов с общим workspace необходима общая lease или маршрутизация к единственному владельцу.
+> **Хранение снимка**: `RunWorkspaceCleanupService` применяет обычные сроки и политику нехватки места к `FAILED`-workspace даже при неотправленном локальном SHA. Перед удалением он фиксирует причину и SHA в `failure_snapshot_local_discarded`, а повтор push становится недоступным. Удалённая ветка остаётся в Git и после обычной очистки, и после явного purge Run. `RUNNING`-workspace сохраняет прежнюю защиту. Снимок, Retry и очистку обслуживает назначенный воркер. При недоступности владельца файловые операции возвращают `503 run_worker_unavailable`.
 
 **Ключевые поля RunEntity:**
 
@@ -1005,12 +910,12 @@ stateDiagram-v2
 | `feature_request` | TEXT | Исходный запрос пользователя; доступен шаблону инструкции как `${run.feature_request}` |
 | `work_branch` | String | Ветка где работает агент |
 | `target_branch` | String | Целевая ветка для финального PR |
-| `publish_mode` | Enum | LOCAL (только commit) / PR (commit + push + PR) |
+| `publish_mode` | Enum | `branch`, `direct_push`, `pr` или исторический `local` |
 | `workspace_root` | String | Путь к рабочей директории проекта |
 | `launch_source` | Enum | `PRODUCT_UI` или `RUN_CONSOLE`; schedule/external используют operator path |
 | `ai_session_mode`, `run_session_id` | String | Политика ACP sessions и shared session id |
 | `acp_process_*` | поля process metadata | status, PID, command, started/last-seen timestamps |
-| `queued_reason`, `queued_at` | String / Instant | Причина и время ожидания capacity |
+| `queued_reason`, `queued_at` | String / Instant | Причина и время постановки работы в очередь |
 | `environment_json` | TEXT | Run-scoped runtime variables |
 | `token_usage_json` | TEXT | Накопленное использование токенов |
 | `debug_mode`, `gate_mode` | boolean / Enum | Debug launch и политика пропуска/обязательности gates |
@@ -1018,25 +923,9 @@ stateDiagram-v2
 
 `RunEntity` сохраняет aggregate/primary-repository поля `target_branch`, `work_branch` и publication metadata для обратной совместимости. Авторитетное repository-aware состояние — target/work branches, base SHA, commit/push/PR status и PR URL — хранится в `RunRepositoryEntity`, по одной строке на выбранный repository.
 
-### Tick-loop — основной цикл движка
+### Исполнение назначенной работы
 
-```
-processRunStep(runId):
-  while iterations < runtime.max-tick-iterations (по умолчанию 128):
-    1. Загрузить RunEntity; выйти, если status != RUNNING
-    2. Парсить flow_snapshot_json и найти NodeModel по current_node_id
-    3. Для AI проверить ACP capacity; при нехватке перевести run в QUEUED
-    4. Создать NodeExecutionEntity и pre-attempt checkpoint
-    5. NodeExecutionRouter.execute(stepService, run, node, execution, nodeKind)
-       → найти NodeExecutorPort во внутренней Map<String, NodeExecutorPort>
-       → executor.execute(...) возвращает boolean continueLoop
-    6. Executor/сервис исполнения сам фиксирует результат и применяет переход
-    7. continueLoop=false → выйти; true → выполнить следующую итерацию
-
-  При исчерпании лимита: failRun(..., "RUNTIME_TICK_OVERFLOW", ...)
-```
-
-`NodeExecutorPort.execute(RunStepService, RunEntity, NodeModel, NodeExecutionEntity) → boolean` — фактический контракт адаптеров. Отдельных типов `NodeExecutor` и `NodeTransition`, а также метода `NodeExecutionRouter.route(...)` в runtime нет.
+`OwnedRunDispatcher` выбирает готовые стадии своей очереди: подготовку workspace, ноду, обработку внешнего гейта, публикацию или Stop. `RunStepService.processOwnedExecutionStep` сверяет версию Run и берёт текущую ноду из снимка Flow. Перед AI- или command-попыткой воркер подготавливает checkpoint. После работы он фиксирует результат и состояние следующей стадии в короткой транзакции. [Диспетчеризация и транзакции](../spec/execution/run_lifecycle/design.md#назначение-и-очередь)
 
 ### Как клеится промпт
 
@@ -1376,40 +1265,10 @@ classDiagram
         +Instant eventTime
     }
 
-    class RunLifecycleService {
-        +createRun(CreateRunCommand, User) RunEntity
-        +startRun(UUID runId)
-        +resumeRun(UUID runId) RunEntity
-        +cancelRun(UUID runId, User) RunEntity
-        +recoverActiveRuns()
-    }
-
-    class RunStepService {
-        +processRunStep(UUID runId)
-        +executeAiNode(RunEntity, NodeModel, NodeExecutionEntity) boolean
-        +executeCommandNode(RunEntity, NodeModel, NodeExecutionEntity) boolean
-        +skipOrOpenGate(...) boolean
-        +completeTerminalNode(...) boolean
-    }
-
-    class NodeExecutionRouter {
-        -Map~String,NodeExecutorPort~ executorsByKind
-        +execute(RunStepService, RunEntity, NodeModel, NodeExecutionEntity, String nodeKind) boolean
-    }
-
-    class NodeExecutorPort {
-        <<interface>>
-        +nodeKind() String
-        +execute(RunStepService, RunEntity, NodeModel, NodeExecutionEntity) boolean
-    }
-
-    class AiNodeExecutor {
-        +execute(RunStepService, RunEntity, NodeModel, NodeExecutionEntity) boolean
-    }
-
-    class AiNodeExecutionService {
-        +execute(RunStepService, RunEntity, NodeModel, NodeExecutionEntity) boolean
-    }
+    class OwnedRunAdmission
+    class OwnedRunDispatcher
+    class RunStepService
+    class AiNodeExecutionService
 
     class NodeExecutionSupportService {
         +resolveExecutionContext(RunEntity, NodeModel) List
@@ -1448,10 +1307,8 @@ classDiagram
     RunEntity "1" --> "*" RunRepositoryEntity : repositories
     RunEntity "1" --> "*" GateInstanceEntity : runId
     RunEntity "1" --> "*" AuditEventEntity : runId
-    RunStepService --> NodeExecutionRouter
-    NodeExecutionRouter --> NodeExecutorPort
-    AiNodeExecutor ..|> NodeExecutorPort
-    AiNodeExecutor --> RunStepService : delegates
+    OwnedRunAdmission --> RunEntity : assignment
+    OwnedRunDispatcher --> RunStepService
     RunStepService --> AiNodeExecutionService
     AiNodeExecutionService --> NodeExecutionSupportService
     AiNodeExecutionService --> CodingAgentPort
@@ -1461,7 +1318,6 @@ classDiagram
     GigacodeCodingAgentStrategy --|> CodingAgentPort
     CodexCodingAgentStrategy --|> CodingAgentPort
     OpenCodeCodingAgentStrategy --|> CodingAgentPort
-    RunLifecycleService --> RunEntity
 ```
 
 ### Управление транзакциями и идемпотентностью
@@ -1591,7 +1447,7 @@ classDiagram
 - **SCM Providers** — именованные API connections (`github`, `bitbucket`, `bitbucket-cloud`, `gitea`, `source-control`) для создания и отслеживания PR;
 - **MCP Servers** — canonical name, enabled flag и provider-neutral config, на которую ссылается `mcp_refs`;
 - **API Keys** — machine access; исходящие webhooks настраиваются отдельно для каждого проекта;
-- **Настройки сервера** — параметры сбора метрик и очистки воркспейсов runs; **Мониторинг** — график CPU/RAM, свободное место и журналы.
+- **Настройки сервера** — параметры метрик и очистки workspace. **Мониторинг** — состояние выбранного воркера, очередь, пул ACP, CPU/RAM, диск и логи.
 
 Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. Глобальную MCP-конфигурацию изменяет только `ADMIN`; проектную — пользователь с правом редактировать проект, кроме `PRODUCT_OWNER` без платформенной роли (`requireProjectMcpManage`). Preview показывает, как конфигурация будет материализована для выбранного coding agent.
 
@@ -1666,7 +1522,7 @@ External endpoint создаёт тот же `CreateRunCommand`, что и UI, �
 
 - Расписание задаётся cron-выражением с timezone
 - Стратегии при пересечении (overlap): `SKIP` / `QUEUE_ONE` / `START_ANYWAY`
-- Dispatcher (`RunScheduleDispatchJob`) периодически опрашивает расписания и создаёт runs
+- Избранный готовый воркер опрашивает расписания. Квитанция cron-окна и новый Run фиксируются одной транзакцией
 - Ручной запуск вне расписания доступен через UI
 - Snapshot расписания включает repository aliases/mapping, flow repository, branch overrides, env, hooks и режимы публикации/gates/sessions
 
@@ -1730,7 +1586,7 @@ Playwright запускается из корня репозитория ком�
 | Что изучить | Файл |
 |-------------|------|
 | Lifecycle Run | [WorkerRunControlService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/WorkerRunControlService.java) |
-| Tick-loop | [RunStepService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
+| Исполнение ноды | [RunStepService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
 | Транзакционная фиксация попытки ноды | [NodeExecutionTxService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java) |
 | AI node orchestration | [AiNodeExecutionService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) |
 | Сборка промпта | [AgentPromptBuilder.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
@@ -1747,4 +1603,4 @@ Playwright запускается из корня репозитория ком�
 | Publish pipeline | [RunPublishService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
 | Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
 | External run launch | [ExternalRuntimeController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
-| Реальный flow | [restore-architecture-flow/FLOW.yaml](../aidlc/flows/restore-architecture-flow/1.0/FLOW.yaml) |
+| Реальный Flow | [restore-architecture/FLOW.yaml](../aidlc/flows/restore-architecture/1.0/FLOW.yaml) |

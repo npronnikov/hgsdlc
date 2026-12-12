@@ -1,7 +1,7 @@
 ---
-version: "1.0"
+version: "1.1"
 status: implemented
-last_updated: 2026-10-30
+last_updated: 2026-12-12
 ---
 
 # Design: External Gate
@@ -35,42 +35,15 @@ late binding, два режима завершения). Vault исключён:
 `TIMED_OUT`, `FAILED`, `CANCELLED`). Попытка = одна node_execution: повторный заход цикла
 создаёт новую node_execution (движковая семантика attemptNo), поэтому колонки attempt нет.
 
-## Слои
+## Приём callback и исполнение гейта
 
-- `domain/externalgate` — сущности и enum-ы (JPA-аннотации, как в домене execution).
-- `application/externalgate` — порты (`ExternalGateProviderPort` — SPI с ProtocolException,
-  `ExternalHttpTransportPort`, `SecretStorePort`, репозитории) и сервисы:
-  - `ExternalGateTxService` — парковка рана, журнал (redaction+caps+retention+dedupe),
-    CAS-переходы, retryDispatch; вебхуки через `AfterCommitHookDispatcher`;
-  - `ExternalGateDispatchWorker` — claim `DISPATCH_PENDING`, crumb, триггер, классификация
-    ошибок, `DELIVERY_UNKNOWN` при `requestPossiblySent`;
-  - `ExternalGatePollingWorker` — due-опросы (404 queue item → retryable `LOCATOR_LOST`),
-    deadline-сканер (оба режима), уборка гейтов отменённых ранов;
-  - `ExternalGateResolutionService` — evidence → decision → step-summary (пишется и в
-    `node_executions.step_summary_json`) → маршрут: on_rework через `RevisitOrchestrationService`,
-    исчерпание цикла / техническая ошибка → `implicit_failure`;
-  - `ExternalGateCallbackService` — проверка хэша токена адаптера перед режимом,
-    статусом и проектом, дедуп по event id, 401/404/410/202;
-  - `ExternalGateBindingService` / `ExternalGatePreflightService` — проектный late binding и префлайт;
-  - `ExternalGateScheduleBindingService` — фиксация карты при сохранении расписания и
-    проверка неизменности node ID, типа и ACTIVE-статуса перед каждым запуском.
-- `adapters/externalgate` — `JdkExternalHttpTransport` (классификация транспортных сбоев),
-  `jenkins/JenkinsExternalGateProvider` (safe YAML, вложенные job URL, buildWithParameters,
-  queue/build poll, callback, evidence: artifact → testReport → console).
-- `adapters/persistence/externalgate` — `EncryptedDbSecretStore` (AES-256-GCM,
-  обязательный master key из `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`; без него старт запрещён).
+- `RunCreationTxService` фиксирует binding через `ExternalGateBindingService` в транзакции создания Run. Если binding не проходит проверку, Run не принимается.
+- `RunStepService` на воркере открывает `external_gate` через `ExternalGateOpenTxService`. Run и попытка переходят в `WAITING_EXTERNAL_GATE`.
+- `OwnedExternalGateWorker` выполняет trigger, опрос и применение результата на владельце Run. Перед POST воркер фиксирует claim. При неопределённом исходе отправки сохраняется `DELIVERY_UNKNOWN`. Для новой отправки нужна явная команда Retry dispatch.
+- Публичный API авторизует callback, дедуплицирует его и сохраняет журнал и принятый результат в PostgreSQL. `202` подтверждает приём. Владелец применяет результат через `OwnedExternalGateCallbackResolver`, включая загрузку evidence и подготовку rework, когда они нужны. Callback можно принять во время временной недоступности владельца.
+- `ExternalGateDispatchRecovery` сверяет прерванную отправку при возвращении воркера. До продолжения работы сохраняются наблюдаемые данные предыдущей попытки. Автоматический повтор неизвестной отправки исключён.
 
-## Интеграция с движком
-
-- `NodeKind.EXTERNAL_GATE` + `NodeExecutorPort`-бины (`ExternalGateNodeExecutor` паркует ран);
-  `FlowValidator.validateExternalGate` (три handler-а, обязательный счётчик на on_rework);
-  `node-external-gate.schema.json` + ветка `FlowYamlParser.resolveSchema`.
-- `RunStatus/NodeExecutionStatus.WAITING_EXTERNAL_GATE`: ACTIVE (блокирует параллельные раны),
-  `gateWaitStatuses()` (AcpProcessSweeper), гасится `cancelRun`.
-- `FAILURE_TRANSITIONS += on_timeout`; implicit-failure-путь `RunStepService` расширен на
-  external_gate (auth/secret/malformed → `failure_node_id`).
-- Late binding вызывается из `RunLifecycleService.createRun` после сохранения рана;
-  провал биндинга фейлит ран (`EXTERNAL_GATE_BINDING_FAILED`) и вычищает воркспейс.
+Порты провайдеров, журнал HTTP, секреты и проектные bindings находятся в `core`. Реализация поддерживает Jenkins и GitLab CI. [Worker Execution v2](../run_lifecycle/design.md#остановка-и-восстановление)
 
 ## REST
 
@@ -96,9 +69,8 @@ no-store`; GET/list возвращают лишь факт настройки и
 Callback-режим требует, чтобы джоба сама сообщила результат:
 
 1. Оператор копирует однократно показанный Callback-токен в секреты Jenkins/GitLab.
-   Джоба получает `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` при каждом запуске,
-   проверяет ветку из `HGSDLC_RUN_BRANCH`/`HGSDLC_REPO_*_BRANCH`.
-2. Переданный `HGSDLC_CALLBACK_URL` — generic-маршрут
+   В YAML адаптера задайте явные параметры для callback URL и других данных, которые нужны джобе. [Параметры запроса](../external_gate_request_parameters/spec.md)
+2. Значение `${gate.callback_url}` указывает на generic-маршрут
    `/api/external-gates/callback/{runId}/{gateId}` с телом `{status, details}`.
    Для загрузки evidence post-build notifier отправляет provider-specific тело
    `{gate_id, building:false, result, build_number, build_url}` на отдельный

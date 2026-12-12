@@ -4,7 +4,7 @@ title: Managing the Run lifecycle
 group: Execution
 order: 18
 status: implemented
-last_updated: 2026-11-09
+last_updated: 2026-12-12
 id: RUN-002
 domain: execution
 ---
@@ -23,7 +23,7 @@ The availability of a specific action also depends on the Run's state.
 
 ## What the platform does
 
-1. Creates the Run in its initial state and starts execution.
+1. The platform assigns the Run to a ready worker. The worker prepares the workspace and takes the first node from its queue.
 2. The runtime selects the next step. New Runs save a separate checkpoint before every AI or command node attempt for retry and rework. Older Runs retain the checkpoint from the first entry into the node.
 3. After the step, the platform checks the exit code, expected changes, and artifacts.
 4. Selects the next step according to the Flow transition.
@@ -36,7 +36,7 @@ The availability of a specific action also depends on the Run's state.
 | Action | When it applies | Result |
 | --- | --- | --- |
 | Resume | The Run is waiting for a permitted continuation | Execution returns to the graph. |
-| Cancel | The Run is active | No new steps start, and the Run ends as canceled. |
+| Stop | The Run is active | The Run shows `STOPPING` while the worker shuts down its processes. It moves to `CANCELLED` once the worker confirms the stop. |
 | Retry | The error allows a retry | The step eligible for another attempt is retried. |
 | Recover | The Run is `CRASHED` and its working directory has not been cleaned up | Your action starts Run recovery. |
 | Publish retry | The Run is `PUBLISH_FAILED` | Only publication is retried. |
@@ -45,7 +45,8 @@ The availability of a specific action also depends on the Run's state.
 ## Things to consider
 
 - An error during an automatic retry ends the Run with diagnostics instead of leaving it in `RUNNING`.
-- After a backend restart, an executing Run moves from `RUNNING` to `CRASHED`. Open its card and select Recover if the working directory has not been cleaned up.
+- When a worker returns, a Run it interrupted moves from `RUNNING` to `CRASHED`. If the Run is eligible, select Recover on its card.
+- If the workspace owner is unavailable, you can still open the Run card and saved history. The file tree, diffs, and attempt logs become available again when the owner returns with its volume.
 - Interrupted publication moves from `WAITING_PUBLISH` to `PUBLISH_FAILED`; use publication retry for it. These operations do not resume automatically.
 - An invalid transition, an exceeded loop limit, or a node contract violation results in a controlled failure.
 - Repeating a control action depends on the current Run state. After a network failure, refresh the Run card first.

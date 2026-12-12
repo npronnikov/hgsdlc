@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-11-11
+last_updated: 2026-12-12
 ---
 
 # Спецификация: External Gate (Внешний гейт)
@@ -87,13 +87,13 @@ run/env и отдельных repositories/gate. Неявная передача
 
 ### REQ-03: Ожидание и завершение
 
-- Ран/node execution паркуются в `WAITING_EXTERNAL_GATE`; агент ACP усыпляется sweeper-ом;
-  ожидание переживает рестарт (restart-recovery трогает только RUNNING).
+- Run и попытка переходят в `WAITING_EXTERNAL_GATE`. Ожидание сохраняется при перезапуске владельца.
+- Владелец Run отправляет trigger, опрашивает CI и применяет результат. Публичный API сохраняет допустимый callback даже при временной недоступности владельца. Ответ `202` подтверждает приём. Продолжение Flow происходит после применения сохранённого результата.
 - Ровно один механизм: POLLING (dispatch worker → queue poll → build poll) или CALLBACK
   (отдельный токен адаптера в заголовке `Authorization: Bearer hgdcb_…`, только SHA-256
   хэш в БД). Polling в
   callback-режиме не запускается.
-- Deadline-сканер — единственная точка `on_timeout` для обоих режимов.
+- Владелец применяет `on_timeout` при истечении дедлайна.
 - `SUCCESS` → `on_success`; FAILURE/UNSTABLE и отменённая очередь — бизнес-отказ →
   `on_rework` через revisit-машину (keep_changes/session_policy,
   счётчик циклов → `MAX_LOOP_COUNT_EXCEEDED` → implicit failure).

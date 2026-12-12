@@ -1,16 +1,17 @@
 # Локальная установка из исходников
 
-При разработке из исходников backend, frontend и coding agent запускаются на хосте. PostgreSQL можно подключить по `DB_URL` или запустить в Docker через `deploy/compose.dev.yaml`. [Docker Compose](docker-installation.md) · [Kubernetes для разработки](../../../deploy/k8s/README.md)
+При запуске из исходников роль `standalone` объединяет API и воркер Worker Execution v2 в одной JVM. Backend, Vite и coding agent работают на хосте. PostgreSQL можно подключить по `DB_URL` или запустить в Docker. [Системные требования](prerequisites.md) · [Раздельный запуск в Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) · [Kubernetes для разработки](../../../deploy/k8s/README.md)
 
 ## Оглавление
 
 - [Получить код](#получить-код)
 - [Запустить PostgreSQL](#запустить-postgresql)
-- [Настроить External Gates](#настроить-external-gates)
+- [Подготовить окружение backend](#подготовить-окружение-backend)
 - [Запустить backend](#запустить-backend)
 - [Запустить frontend](#запустить-frontend)
 - [Собрать исполняемые JAR](#собрать-исполняемые-jar)
 - [Проверить установку](#проверить-установку)
+- [Настроить callback для External Gates](#настроить-callback-для-external-gates)
 - [Остановить систему](#остановить-систему)
 
 ## Получить код
@@ -24,10 +25,10 @@ cd hgsdlc
 
 ## Запустить PostgreSQL
 
-Если у вас есть PostgreSQL, укажите её параметры в [конфигурации backend](#запустить-backend). Следующая команда поднимает отдельную БД для разработки.
+Если у вас есть PostgreSQL, укажите её параметры в [окружении backend](#подготовить-окружение-backend). Следующая команда запускает отдельную БД для разработки и дожидается её готовности.
 
 ```bash
-docker compose -f deploy/compose.dev.yaml up -d
+docker compose -f deploy/compose.dev.yaml up -d --wait
 docker compose -f deploy/compose.dev.yaml ps
 ```
 
@@ -43,69 +44,64 @@ docker compose -f deploy/compose.dev.yaml ps
 | Username | `hgsdlc` |
 | Password | `hgsdlc` |
 
-## Настроить External Gates
+Если порт `5432` занят, запустите Compose с `POSTGRES_PORT=15432` и укажите `jdbc:postgresql://127.0.0.1:15432/hgsdlc` в `DB_URL`.
 
-Для запуска backend задайте обязательный `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`
-в окружении процесса. Он шифрует токены адаптеров Jenkins/GitLab в БД. Один раз
-сгенерируйте значение командой `openssl rand -base64 32`, сохраните его в защищённом месте
-и используйте тот же ключ при следующих запусках. Смена или потеря ключа сделает уже
-сохранённые токены недоступными. Без ключа backend не запустится. После обновления
-адаптерам со старой ссылкой `mem://` нужно заново задать секрет: значение в памяти
-после перезапуска восстановить нельзя.
+## Подготовить окружение backend
 
-Для режима входящего запроса задайте также `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` —
-базовый URL backend, доступный Jenkins/GitLab. Например, если эмулятор и backend запущены
-на одном компьютере, используйте `http://127.0.0.1:8080`. Адрес `localhost` не подойдёт,
-если внешняя система работает на другом компьютере или в контейнере.
-
-Перед запуском `./gradlew :standalone:bootRun` установите переменные в терминале либо в Run Configuration IDE:
+Создайте локальный файл окружения из шаблона.
 
 ```bash
-export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
-export HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='http://127.0.0.1:8080'
+standalone_env_file="$HOME/.config/hgsdlc/standalone.dev.env"
+mkdir -p "$(dirname "$standalone_env_file")"
+if [ ! -e "$standalone_env_file" ]; then
+  install -m 600 deploy/standalone.dev.env.example "$standalone_env_file"
+fi
 ```
 
-В режиме опроса результата callback URL не требуется.
+Отредактируйте файл. `DB_URL`, `DB_USERNAME` и `DB_PASSWORD` в шаблоне подходят для `compose.dev.yaml` с настройками по умолчанию. Для новой БД один раз сгенерируйте `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` командой `openssl rand -base64 32` и сохраните его в файле. Для существующей БД используйте её прежний ключ. Без ключа backend не запустится. Смена или потеря ключа сделает сохранённые токены адаптеров недоступными.
+
+По умолчанию `standalone` регистрирует `worker_solo` и использует `/tmp/workspace`. Для новой установки задайте `HGSDLC_WORKER_WORKSPACE_ROOT` как абсолютный путь к постоянному каталогу, например `$HOME/.local/state/hgsdlc/workspace`. При первой регистрации worker создаст каталог и запишет UUID в `.hgsdlc-volume-id`. Для подготовленного тома `HGSDLC_WORKER_WORKSPACE_VOLUME_ID`, если задан, должен совпадать с UUID в этом файле.
+
+При повторном запуске используйте тот же workspace с `.hgsdlc-volume-id` и `.hgsdlc-workers`, тот же абсолютный путь и прежний `HGSDLC_WORKER_ID`, если он был задан. Если проверяете второй стенд, выделите ему отдельные БД и workspace.
+
+На Linux, включая WSL, соберите supervisor из корня репозитория.
+
+```bash
+cargo build --release --locked --manifest-path native/process-supervisor/Cargo.toml
+printf '%s\n' "$PWD/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+```
+
+Укажите выведенный абсолютный путь в `HGSDLC_PROCESS_SUPERVISOR_PATH` в файле окружения. На macOS `standalone` использует встроенную поддержку групп процессов. [Требования к сборке supervisor](../../../native/process-supervisor/README.md)
 
 ## Запустить backend
 
-Скопируйте `deploy/standalone.dev.env.example` в отдельный файл вне репозитория. Укажите адрес, пользователя и пароль вашей PostgreSQL. Если ключ шифрования уже задан в окружении, сохраните его значение в этом файле.
+Если подключаете существующую БД от предыдущей версии, остановите прежний backend и дождитесь завершения процессов исполнения перед применением миграций. [Переход существующей базы](../operations/upgrading.md#обновление)
 
-Роль `standalone` по умолчанию использует `/tmp/workspace` и регистрирует `worker_solo`. При первом запуске она создаёт каталог и сохраняет UUID в `.hgsdlc-volume-id`. Для другого пути задайте абсолютный `HGSDLC_WORKER_WORKSPACE_ROOT`. Чтобы подключить свой заранее подготовленный том, задайте его UUID в `HGSDLC_WORKER_WORKSPACE_VOLUME_ID`.
-
-Сохраняйте workspace зарегистрированного воркера между запусками, включая `.hgsdlc-volume-id` и `.hgsdlc-workers`. Если система очищает `/tmp`, используйте постоянный каталог. При обновлении установки сохраните ранее заданный `HGSDLC_WORKER_ID`.
-
-На Linux укажите путь к нативному supervisor в `HGSDLC_PROCESS_SUPERVISOR_PATH`. Соберите его командой `cargo build --release --locked --manifest-path native/process-supervisor/Cargo.toml` из корня репозитория. На macOS `standalone` использует встроенную поддержку групп процессов.
+Из корня репозитория загрузите окружение и запустите Gradle с Java 21.
 
 ```bash
-HGSDLC_STANDALONE_ENV_FILE=/absolute/path/to/standalone.dev.env
 set -a
-source "$HGSDLC_STANDALONE_ENV_FILE"
+. "$HOME/.config/hgsdlc/standalone.dev.env"
 set +a
 cd backend
-```
-
-Для существующей БД сначала остановите прежние процессы приложения. Запустите backend обычной командой.
-
-```bash
 ./gradlew :standalone:bootRun
 ```
 
-`:standalone:bootRun` по умолчанию использует роль `standalone` и профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске Liquibase создаёт или обновляет схему, затем backend регистрирует встроенного воркера. Backend доступен на `http://localhost:8080`. [Переход существующей базы](../operations/upgrading.md#обновление)
+`:standalone:bootRun` по умолчанию использует роль `standalone` и профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске Liquibase создаёт или обновляет схему, затем backend регистрирует встроенного воркера. Backend доступен на `http://localhost:8080`.
 
 Если Java 21 не выбрана автоматически, сначала настройте `JAVA_HOME` способом вашей ОС.
 
 ## Запустить frontend
 
-В отдельном терминале:
+В отдельном терминале из корня репозитория:
 
 ```bash
-cd hgsdlc/frontend
+cd frontend
 npm ci
 npm run dev
 ```
 
-Если терминал уже находится в корне репозитория, используйте `cd frontend`. Vite покажет фактический адрес; по умолчанию это `http://localhost:5173`.
+Vite покажет фактический адрес. По умолчанию интерфейс открывается на `http://localhost:5173`, а запросы к API идут на `http://127.0.0.1:8080`. Если задали другой `SERVER_PORT` для backend, укажите соответствующий `VITE_API_TARGET` при запуске Vite.
 
 ## Собрать исполняемые JAR
 
@@ -115,10 +111,13 @@ npm run dev
 ./gradlew :standalone:bootJar
 ```
 
-Файл называется `standalone/build/libs/human-guided-sdlc-<версия Gradle>.jar`. Для запуска этого файла в том же окружении PostgreSQL, workspace и агента укажите собранную версию Gradle в `HGSDLC_VERSION`.
+Gradle сохраняет файл в `backend/standalone/build/libs/`. В примере имя соответствует текущей версии Gradle `0.0.1-SNAPSHOT`. Остановите `bootRun` перед запуском JAR с тем же портом, БД и workspace. Из каталога `backend` выполните:
 
 ```bash
-java -jar "standalone/build/libs/human-guided-sdlc-${HGSDLC_VERSION}.jar"
+set -a
+. "$HOME/.config/hgsdlc/standalone.dev.env"
+set +a
+java -jar standalone/build/libs/human-guided-sdlc-0.0.1-SNAPSHOT.jar
 ```
 
 Встроенный интерфейс доступен на порту backend. Для раздельных ролей `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` создаёт `api/build/libs/hgsdlc-api.jar` и `worker/build/libs/hgsdlc-worker.jar`. Настройки PostgreSQL, адреса worker, общая область workspace и отдельный frontend описаны в инструкциях [Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) и [Kubernetes](../../../deploy/k8s/README.md).
@@ -126,12 +125,18 @@ java -jar "standalone/build/libs/human-guided-sdlc-${HGSDLC_VERSION}.jar"
 ## Проверить установку
 
 ```bash
-curl -fsS http://localhost:8080/actuator/health
+curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Ожидается статус `UP`. Откройте frontend и войдите как `admin / admin`. Эти credentials существуют только для локальной разработки.
+Ожидается статус `UP`. Откройте frontend и войдите как `admin / admin` в новой локальной БД. В разделе «Настройки → Мониторинг» у `Worker Solo` (`worker_solo`) должен отображаться статус «Готов» (`READY`). Если задали свой `HGSDLC_WORKER_ID`, ищите его. [Устранение проблем](troubleshooting.md)
 
 Перед запуском Flow с AI-нодой установите Qwen или другой [поддерживаемый coding agent](coding-agents.md). Там же описано, как задать постоянную папку сессий.
+
+## Настроить callback для External Gates
+
+Для режима входящего запроса добавьте `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` в файл окружения и перезапустите backend. Это базовый URL backend, доступный Jenkins или GitLab. Если эмулятор и backend работают на одном хосте, подойдёт `http://127.0.0.1:8080`. Для внешней системы в контейнере или на другой машине укажите адрес, доступный из её сети. В режиме опроса результата переменную можно оставить пустой.
+
+После обновления заново задайте секрет адаптерам со старой ссылкой `mem://`. Значение из памяти прежнего процесса восстановить после перезапуска нельзя.
 
 ## Остановить систему
 

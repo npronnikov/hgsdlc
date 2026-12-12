@@ -62,12 +62,15 @@ realm — `hgsdlc`.
    ролей в IdP (в токене остаются только служебные) отзывает глобальную роль
    на входе — командная роль из БД сохраняется. Полное отсутствие ролевых
    клеймов (IdP без ролевого маппера) оставляет роль, назначенную в БД.
-5. Запустите backend с переменными:
+5. Подготовьте PostgreSQL и [локальное окружение standalone](local-installation.md#подготовить-окружение-backend). Загрузите его и задайте настройки OIDC перед запуском:
 
 ```bash
+set -a
+. "$HOME/.config/hgsdlc/standalone.dev.env"
+set +a
 export AUTH_OIDC_JWK_SET_URI='http://localhost:8180/realms/hgsdlc/protocol/openid-connect/certs'
 export AUTH_OIDC_ISSUER_URI='http://localhost:8180/realms/hgsdlc'
-cd backend && ./gradlew bootRun
+cd backend && ./gradlew :standalone:bootRun
 ```
 
 То же одним файлом — realm-импорт (шаги 1–4 целиком, mapper и пользователь

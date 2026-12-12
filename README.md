@@ -14,9 +14,10 @@ Human Guided SDLC (HG SDLC) управляет выполнением задач
 
 Выберите текущий способ запуска:
 
-- [Локально из исходников](docs/user-guide/getting-started/local-installation.md) — backend и frontend запускаются на машине, PostgreSQL в Docker. Это основной путь для знакомства и разработки.
+- [Локально из исходников](docs/user-guide/getting-started/local-installation.md) — API и воркер в одном процессе `standalone`, Vite на хосте, PostgreSQL локально или в Docker. Это основной путь для знакомства и разработки.
 - [Через пользовательский CLI](docs/user-guide/getting-started/cli-installation.md) — установка опубликованной JAR-сборки без клонирования исходников.
 - [Production Docker Compose](docs/user-guide/getting-started/docker-installation.md) — готовый deployment на одной Linux VM с PostgreSQL, backend и frontend.
+- [Раздельный стенд](docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) с двумя API и двумя воркерами в Docker Compose или [Kubernetes](deploy/k8s/README.md).
 
 > [!IMPORTANT]
 > Текущий backend Docker image устанавливает только Qwen CLI. Claude, GigaCode, Codex и OpenCode поддерживаются runtime при локальной установке соответствующего CLI/ACP adapter, но готовых контейнерных образов для них в репозитории нет.

@@ -11,12 +11,14 @@ Runtime settings:
 - `runtime.agent_launch_command.<agent>`: ACP server startup command for the selected agent.
 - `runtime.ai_timeout_seconds`: deadline for the AI attempt, including the prompt,
   child completion, status queries and parent finalization.
-- `runtime.acp_idle_timeout_seconds`: time to keep an idle ACP process alive while a run waits at a human gate.
-- `runtime.acp_max_live_processes`: maximum live ACP server processes in the current backend JVM.
+- `runtime.acp_idle_timeout_seconds`: idle timeout outside gate waits.
+- `runtime.acp_gate_idle_timeout_seconds`: idle timeout during gate waits and human takeover.
+- `runtime.acp_max_live_processes`: maximum live ACP processes per worker, shared by Runs, Assistant, benchmarks and model probes.
 
-`AcpProcessManager` is intentionally single-JVM scoped. Multi-instance runtime
-deployment needs a future DB lease or distributed lock before sharing the live
-process limit across backend instances.
+Each worker manages its own ACP processes. A Run uses the pool of its assigned
+worker. The API forwards workspace operations to that worker, and the standalone
+application hosts the API and worker in one JVM. Worker monitoring reports pool
+usage and applied settings revision per worker. [Backend roles and ownership](run_lifecycle/design.md#роли-backend)
 
 ## AI completion (ACP v1)
 
@@ -51,10 +53,9 @@ must finish; this strict path does not exempt long-lived workspace writers.
 All `ACP_COMPLETION_*` failures prohibit automatic session-resume prompt replay.
 The runtime stops the process tree before propagating an uncertain completion.
 If termination cannot be confirmed, `ACP_COMPLETION_STOP_UNCONFIRMED` retains
-the process slot and blocks further use of that run's workspace in this JVM.
-An operator must confirm the remaining processes have stopped before recovery;
-restarting the backend alone is not proof of cleanup. This change does not add a
-cross-JVM workspace lease or solve crash recovery/exactly-once execution (TP-001).
+the process slot and blocks further writes to the Run workspace. Worker startup
+verifies the workspace binding and waits for confirmation that prior writers
+have exited before admitting work. See the [operator recovery procedure](../../../deploy/k8s-split/README.md#наблюдение).
 
 ## AI clarification turns
 
@@ -83,10 +84,9 @@ require separate verification.
 
 ## Human-takeover completion
 
-Human-takeover completion uses the same documented deployment scope: a per-run
-JVM lock serializes remote Git fetch/reset work through the final version-checked
-database transaction. Multi-instance completion coordination likewise requires
-the future DB lease or distributed lock before backend instances share run workspaces.
+The API routes human-takeover completion to the Run owner. The owner serializes
+Git operations on the Run and checks the owner generation and resource version
+when committing the result. [Workspace and transition ownership](run_lifecycle/design.md#назначение-и-очередь)
 
 Approval Git commits are idempotent within that serialized workflow. Each commit
 ends with an exact `HGSDLC-Approval-Operation` trailer whose canonical value is

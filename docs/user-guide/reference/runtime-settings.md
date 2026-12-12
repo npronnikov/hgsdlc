@@ -10,7 +10,7 @@ Runtime settings влияют на все новые запуски. Измен�
 
 | Настройка | Назначение |
 |---|---|
-| `workspace_root` | Корень временных каталогов Run |
+| Корень workspace | В интерфейсе показан путь зарегистрированного воркера. Путь задаётся при развёртывании через `HGSDLC_WORKER_WORKSPACE_ROOT`. |
 | `coding_agent` | Агент по умолчанию |
 | `default_coding_model` | Модель по умолчанию |
 | `agent_launch_command` | ACP-команда запуска; поддерживает model placeholder |
@@ -21,6 +21,10 @@ Runtime settings влияют на все новые запуски. Измен�
 | `prompt_language` | Язык runtime prompt |
 
 Стандартные пути settings: `.qwen/settings.json`, `.claude/settings.json`, `.gigacode/settings.json`, `.codex/settings.json`; для OpenCode — `opencode.json`.
+
+## Мониторинг воркеров
+
+В «Настройки → Мониторинг» выберите воркер, чтобы увидеть его состояние, очередь, активные Run и загрузку пула ACP. Логи приложения также доступны по воркерам. При раздельном развёртывании порядок вывода реплики из работы и действия при недоступности описаны в [инструкции эксплуатации worker](../../../deploy/k8s-split/README.md#наблюдение).
 
 ## Таймауты и процессы
 
@@ -55,6 +59,6 @@ Runtime settings влияют на все новые запуски. Измен�
 | Codex | `npx -y @agentclientprotocol/codex-acp` |
 | OpenCode | `opencode acp` |
 
-CLI должен быть установлен и авторизован в той среде, где работает backend.
+CLI должен быть установлен и авторизован в среде `standalone` или worker. [Подключение coding agent](../getting-started/coding-agents.md)
 
 [Назад: Flow YAML](flow-yaml.md) · [Далее: API и webhooks](api-and-webhooks.md) · [К справочнику](README.md)
