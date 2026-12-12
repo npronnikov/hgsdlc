@@ -97,6 +97,8 @@ kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=1
 
 Qwen пишет сессии в `/tmp/workspace/.qwen-runtime/<pod-name>` на постоянном workspace PVC. При замене Pod с тем же именем используйте прежний том, каталог и абсолютный cwd. Для других агентов путь задаётся отдельно. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
 
+Локальный профиль задаёт `-Xmx2g` для JVM каждого worker. При запуске через `deploy/install-local.sh kubernetes` установщик записывает лимиты ACP, Assistant и бенчмарков `8 / 3 / 2`. При ручном запуске задайте их в разделе «Лимиты на один воркер». Все Pod на одном узле Docker Desktop делят его ресурсы. Учитывайте память для процессов агентов, сборок и тестов отдельно от heap приложения.
+
 ## Откат
 
 После drain и остановки текущих писателей примените overlay с предыдущей согласованной парой образов, совместимой с текущей схемой PostgreSQL. Для базы v2 нужна версия с поддержкой v2. Сохраните claims, PostgreSQL, workspace и записи владельцев. [Порядок обновления и отката](../../docs/user-guide/operations/upgrading.md)

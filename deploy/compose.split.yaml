@@ -17,6 +17,7 @@ x-backend-environment: &backend-environment
 
 x-worker-environment: &worker-environment
   <<: *backend-environment
+  JAVA_OPTS: ${HGSDLC_WORKER_JAVA_OPTS:--Xmx2g}
   HGSDLC_APPLICATION_ROLE: worker
   HGSDLC_WORKER_WORKSPACE_ROOT: /tmp/workspace
   HGSDLC_WORKER_WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:?Set a persistent workspace UUID}
@@ -27,7 +28,7 @@ x-worker-environment: &worker-environment
   QWEN_SETTINGS_PATH: /home/app/.qwen/settings.json
 
 x-worker: &worker
-  image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
+  image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_WORKER_IMAGE_TAG:-${HGSDLC_IMAGE_TAG:?Set the shared image tag}}
   restart: unless-stopped
   stop_grace_period: 180s
   pre_stop:

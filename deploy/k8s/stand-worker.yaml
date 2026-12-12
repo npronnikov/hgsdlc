@@ -19,6 +19,8 @@ spec:
       containers:
         - name: worker
           env:
+            - name: JAVA_OPTS
+              value: -Xmx2g
             - name: SPRING_PROFILES_ACTIVE
               value: prod,postgres
             - name: HGSDLC_WORKER_MODEL_CATALOG_ENABLED

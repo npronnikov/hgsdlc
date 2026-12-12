@@ -9,6 +9,7 @@ Install the local split stack on Docker Desktop and import the Qwen catalog.
 Use a new private state directory for each empty database. Keep it with the
 database for retries and to retrieve test_admin and test_configurator passwords.
 Set QWEN_SETTINGS_FILE before the first run to configure a model provider.
+The installer sets the per-worker ACP, Assistant and benchmark limits to 8 / 3 / 2.
 EOF
 }
 
@@ -130,7 +131,7 @@ prepare_config() {
   jq -e 'type == "object"' "$state_dir/qwen-settings.json" >/dev/null
   # Compose bind mounts are read by UID 10001. The parent stays private on the host.
   chmod 644 "$state_dir/qwen-settings.json"
-  export HGSDLC_BUILD_COMMIT="$revision" HGSDLC_IMAGE_TAG="$revision"
+  export HGSDLC_BUILD_COMMIT="$revision" HGSDLC_IMAGE_TAG="$revision" HGSDLC_WORKER_IMAGE_TAG="$revision"
   cat > "$state_dir/.env" <<EOF
 HGSDLC_BUILD_COMMIT=$revision
 HGSDLC_IMAGE_TAG=$revision
@@ -229,8 +230,11 @@ verify_installation() {
   request -H "@$session_dir/configurator-header" "$base_url/api/auth/me" |
     jq -e '(.data // .) | select(.globalRole == "FLOW_CONFIGURATOR") | {username, globalRole}'
 
-  jq -nc --arg agent "$catalog_branch" '{coding_agent: $agent}' |
-    api /settings/runtime -X PUT -H 'Content-Type: application/json' --data-binary @- >/dev/null
+  jq -nc --arg agent "$catalog_branch" '{
+    coding_agent: $agent, acp_max_live_processes: 8, assistant_max_sessions: 3, benchmark_max_sessions: 2
+  }' |
+    api /settings/runtime -X PUT -H 'Content-Type: application/json' --data-binary @- |
+    jq -e '(.data // .) | [.acp_max_live_processes, .assistant_max_sessions, .benchmark_max_sessions] == [8, 3, 2]' >/dev/null
   jq -nc --arg url "$repo_url" --arg branch "$catalog_branch" \
     '{catalog_repo_url: $url, catalog_default_branch: $branch, catalog_verify_checksum: true}' |
     api /settings/catalog -X PUT -H 'Content-Type: application/json' --data-binary @- >/dev/null
