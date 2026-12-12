@@ -1,6 +1,8 @@
 ARG NODE_VERSION=23.5.0
 
-FROM gradle:8.8-jdk21 AS builder
+FROM gradle:8.8-jdk21 AS gradle-toolchain
+
+FROM gradle-toolchain AS builder
 WORKDIR /workspace
 
 COPY backend/settings.gradle.kts backend/build.gradle.kts backend/gradlew backend/gradlew.bat ./
@@ -80,14 +82,27 @@ ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 
-FROM backend-base AS worker-tools
+FROM maven:3.9.11-eclipse-temurin-21-noble AS maven-toolchain
 
+FROM eclipse-temurin:21-jdk-noble AS worker-tools
+
+ARG HGSDLC_BUILD_COMMIT
 ARG QWEN_CLI_VERSION=0.20.1
 ARG NODE_VERSION
+LABEL org.opencontainers.image.revision="${HGSDLC_BUILD_COMMIT}"
+LABEL org.hgsdlc.auth-initialization="explicit-v1"
+LABEL org.hgsdlc.ai-clarification="v1"
+
+ENV SPRING_PROFILES_ACTIVE=prod
 ENV DEBIAN_FRONTEND=noninteractive
+WORKDIR /app
+EXPOSE 8080
+
+COPY --from=gradle-toolchain /opt/gradle /opt/gradle
+COPY --from=maven-toolchain /usr/share/maven /usr/share/maven
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl bash git tini xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl bash git tini unzip xz-utils \
     && arch="$(dpkg --print-architecture)" \
     && case "${arch}" in \
         amd64) node_arch='x64' ;; \
@@ -99,10 +114,11 @@ RUN apt-get update \
     && rm -f "node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" \
     && npm install -g "@qwen-code/qwen-code@${QWEN_CLI_VERSION}" \
     && npm cache clean --force \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN mkdir -p /tmp/workspace /home/app/.qwen \
-    && chown app:app /tmp/workspace /home/app/.qwen
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /opt/gradle/bin/gradle /usr/local/bin/gradle \
+    && ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn \
+    && useradd --create-home --uid 10001 --shell /bin/bash app \
+    && install -d -o app -g app /app /tmp/workspace /home/app/.qwen
 
 COPY --chmod=755 deploy/backend-entrypoint.sh /app/backend-entrypoint.sh
 COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
@@ -110,6 +126,7 @@ COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
 COPY --from=process-supervisor-builder --chown=0:0 \
     /out/licenses/ /usr/local/share/licenses/hgsdlc-process-supervisor/
 
+ENV HOME=/home/app
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/backend-entrypoint.sh"]

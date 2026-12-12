@@ -2,7 +2,7 @@
 
 На одной Linux VM можно запустить standalone с PostgreSQL и frontend или раздельный набор с двумя API и двумя worker.
 
-Образы `runtime` и `worker-runtime` включают Qwen Code 0.20.1. Подготовьте для них служебный `settings.json`. Образ `api-runtime` обслуживает HTTP и работает без Qwen и workspace.
+Образы `runtime` и `worker-runtime` включают Qwen Code 0.20.1, JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm, npx и Git. Агенты могут собирать и тестировать проекты в своих рабочих каталогах. В проектах с `./mvnw` или `./gradlew` используйте версию сборщика из wrapper. Для Qwen подготовьте служебный `settings.json`. Образ `api-runtime` обслуживает HTTP и работает без Qwen и workspace.
 
 ## Оглавление
 

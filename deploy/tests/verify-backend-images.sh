@@ -59,7 +59,7 @@ for target in api-runtime worker-runtime runtime; do
       docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
         test "$HGSDLC_APPLICATION_ROLE" = api
         test ! -e /app/backend-entrypoint.sh
-        for tool in node npm qwen tini hgsdlc-process-supervisor; do
+        for tool in javac mvn gradle node npm qwen tini hgsdlc-process-supervisor; do
           if command -v "$tool"; then
             exit 1
           fi
@@ -84,8 +84,15 @@ for image_and_role in "$worker_image_id:worker" "$standalone_image_id:standalone
   docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
     test "$HGSDLC_APPLICATION_ROLE" = "$1"
     test -x /app/backend-entrypoint.sh
+    test -w "$HOME"
     tini --version
     hgsdlc-process-supervisor --version
+    javac -version
+    mvn --version
+    gradle --version
+    node --version
+    npm --version
+    npx --version
   ' -- "$role" || fail "$role image has an incorrect role or worker tools"
 done
 
