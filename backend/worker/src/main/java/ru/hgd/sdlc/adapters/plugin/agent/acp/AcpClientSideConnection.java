@@ -24,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 public class AcpClientSideConnection implements AutoCloseable {
     private static final int PROTOCOL_VERSION = 1;
@@ -45,9 +46,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicBoolean clientCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final AtomicReference<TurnScope> activeTurn = new AtomicReference<>();
-    // Agent capability detected at session/new: newer bridges (e.g. claude-agent-acp >= 0.69)
-    // report models as the "model" configOption and dropped session/set_model.
-    private volatile boolean modelViaConfigOption = false;
+    private volatile String modelConfigId;
 
     public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper) {
         this(process, workspaceRoot, objectMapper, null);
@@ -136,23 +135,23 @@ public class AcpClientSideConnection implements AutoCloseable {
         }
     }
 
-    // session/new models: legacy `models` field first; newer bridges expose the picker
-    // as the "model" configOption (options[].value = selectable model id/alias).
     private SessionModelState modelsOf(SessionModelState models, List<ConfigOption> configOptions) {
-        if (models != null && models.availableModels() != null) {
-            modelViaConfigOption = false;
+        ConfigOption model = configOptions == null ? null : configOptions.stream()
+                .filter(option -> option.id() != null && option.options() != null)
+                .filter(option -> "model".equals(option.category())
+                        || (option.category() == null && "model".equals(option.id())))
+                .findFirst().orElse(null);
+        if (model == null) {
+            modelConfigId = null;
             return models;
         }
-        ConfigOption model = configOptions == null ? null
-                : configOptions.stream().filter(o -> "model".equals(o.id())).findFirst().orElse(null);
-        if (model == null || model.options() == null) {
-            return models;
-        }
-        modelViaConfigOption = true;
+        // Prefer session config even when the agent also reports the legacy model list.
+        modelConfigId = model.id();
         return new SessionModelState(
                 model.options().stream()
+                        .flatMap(choice -> choice.options() == null ? Stream.of(choice) : choice.options().stream())
                         .filter(choice -> choice.value() != null)
-                        .map(choice -> new ModelInfo(choice.value(), choice.name(), choice.description()))
+                        .map(choice -> new ModelInfo(choice.value(), choice.name(), choice.description(), choice.meta()))
                         .toList(),
                 model.currentValue()
         );
@@ -160,12 +159,11 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public void setModel(String sessionId, String modelId, Duration timeout) {
-        // session/set_model was removed from newer bridges; the model configOption
-        // is set via session/set_config_option there.
-        if (modelViaConfigOption) {
+        String configId = modelConfigId;
+        if (configId != null) {
             await(client.call(
                     "session/set_config_option",
-                    new SetConfigOptionParams(sessionId, "model", modelId),
+                    new SetConfigOptionParams(sessionId, configId, modelId),
                     SetSessionModelResult.class,
                     timeout
             ));
@@ -688,11 +686,12 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ConfigOption(String id, String currentValue, List<ConfigOptionChoice> options) {
+    record ConfigOption(String id, String category, String currentValue, List<ConfigOptionChoice> options) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record ConfigOptionChoice(String value, String name, String description) {
+    record ConfigOptionChoice(String value, String name, String description, @JsonProperty("_meta") JsonNode meta,
+            List<ConfigOptionChoice> options) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

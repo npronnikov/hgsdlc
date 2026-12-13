@@ -439,7 +439,36 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
-    void setModelKeepsLegacySessionSetModelWhenModelsFieldReported() throws Exception {
+    void setModelPrefersAdvertisedModelOptionWhenLegacyModelsAreAlsoReported() throws Exception {
+        ScriptedAcpProcess process = new ScriptedAcpProcess(objectMapper, List.of(
+                """
+                {"sessionId":"s1",
+                 "models":{"availableModels":[{"modelId":"m1","name":"One"}],"currentModelId":"m1"},
+                 "configOptions":[
+                   {"id":"engine","category":"model","currentValue":"m1","options":[
+                     {"group":"provider","name":"Provider","options":[
+                       {"value":"m1","name":"One"},{"value":"m2","name":"Two"}
+                     ]}
+                   ]}
+                 ]}
+                """,
+                "{}"
+        ));
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            var session = connection.newSession(workspaceRoot, Duration.ofSeconds(2));
+            connection.setModel(session.sessionId(), "m2", Duration.ofSeconds(2));
+            assertEquals("session/set_config_option", process.method(1));
+            assertEquals("engine", process.param(1, "configId").asText());
+            assertEquals("m2", process.param(1, "value").asText());
+            assertEquals(List.of("m1", "m2"), session.models().availableModels().stream()
+                    .map(AcpClientSideConnection.ModelInfo::modelId).toList());
+        }
+
+        process.assertNoFailure();
+    }
+
+    @Test
+    void setModelKeepsLegacySessionSetModelWhenOnlyLegacyModelsAreReported() throws Exception {
         ScriptedAcpProcess process = new ScriptedAcpProcess(objectMapper, List.of(
                 """
                 {"sessionId":"s2","models":{"availableModels":[{"modelId":"m1","name":"One"}],"currentModelId":"m1"}}
