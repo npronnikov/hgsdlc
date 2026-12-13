@@ -11966,6 +11966,7 @@ button.gate-inline-thread-line:focus-visible { outline: 2px solid var(--primary)
 .gate-rework-drawer-content .gate-reviewer-rework-comments-list { max-height: none; overflow: visible; }
 .gate-review-decision-note { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.65; }
 .gate-review-policy { display: grid; gap: 8px; padding: 14px 0; margin: 15px 0 5px; border-block: 1px solid var(--border); }
+.gate-rework-policy-panel > .gate-review-policy { margin-top: 12px; }
 .gate-review-policy > .ant-typography { font-size: 12px; }
 .gate-review-policy-heading { margin-top: 5px; }
 .gate-review-policy-heading > .ant-typography { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; }
