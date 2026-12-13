@@ -184,7 +184,7 @@ docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml ps --
 
 Проверьте шесть работающих контейнеров и две записи `READY` с разными адресами в `run_workers`. После пересоздания API удалите файл одноразового пароля. Сессии Qwen сохраняются на workspace в `.qwen-runtime/worker-1` и `.qwen-runtime/worker-2`.
 
-Профиль Compose задаёт `-Xmx2g` для JVM каждого worker. Для своего стенда укажите `HGSDLC_WORKER_JAVA_OPTS` в env-файле. Для пересборки только образа worker с той же ревизией приложения можно задать отдельный `HGSDLC_WORKER_IMAGE_TAG`. При запуске через `deploy/install-local.sh compose` установщик записывает лимиты ACP, Assistant и бенчмарков `8 / 3 / 2`. При ручном запуске задайте их в разделе «Лимиты на один воркер». JVM сборок и тестов используют память отдельно от heap приложения.
+Профиль Compose задаёт `-Xmx2g` для JVM каждого worker. Для своего стенда укажите `HGSDLC_WORKER_JAVA_OPTS` в env-файле. Для пересборки только образа worker с той же ревизией приложения можно задать отдельный `HGSDLC_WORKER_IMAGE_TAG`. Лимиты ACP, Assistant и бенчмарков задаются в разделе «Лимиты на один воркер». JVM сборок и тестов используют память отдельно от heap приложения.
 
 Перед переносом пары в Kubernetes запишите SHA-256 JAR из запущенных контейнеров и OCI revision обоих образов. В Kubernetes используйте эти же теги API и worker.
 

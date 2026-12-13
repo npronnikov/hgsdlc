@@ -5,11 +5,10 @@ usage() {
   cat <<EOF
 Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build]
 
-Install the local split stack on Docker Desktop and import the Qwen catalog.
+Install the local split stack on Docker Desktop and create two test users.
 Use a new private state directory for each empty database. Keep it with the
 database for retries and to retrieve test_admin and test_configurator passwords.
 Set QWEN_SETTINGS_FILE before the first run to configure a model provider.
-The installer sets the per-worker ACP, Assistant and benchmark limits to 8 / 3 / 2.
 EOF
 }
 
@@ -28,8 +27,6 @@ chmod 700 "$state_dir"
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 revision=$(git rev-parse HEAD)
-repo_url=https://gitverse.ru/sber/hgsdlc-catalog
-catalog_branch=qwen
 admin_user=test_admin
 configurator_user=test_configurator
 frontend_port=${FRONTEND_PORT:-18080}
@@ -230,36 +227,6 @@ verify_installation() {
   login "$configurator_user" "$session_dir/configurator-header"
   request -H "@$session_dir/configurator-header" "$base_url/api/auth/me" |
     jq -e '(.data // .) | select(.globalRole == "FLOW_CONFIGURATOR") | {username, globalRole}'
-
-  jq -nc --arg agent "$catalog_branch" '{
-    coding_agent: $agent, acp_max_live_processes: 8, assistant_max_sessions: 3, benchmark_max_sessions: 2
-  }' |
-    api /settings/runtime -X PUT -H 'Content-Type: application/json' --data-binary @- |
-    jq -e '(.data // .) | [.acp_max_live_processes, .assistant_max_sessions, .benchmark_max_sessions] == [8, 3, 2]' >/dev/null
-  jq -nc --arg url "$repo_url" --arg branch "$catalog_branch" \
-    '{catalog_repo_url: $url, catalog_default_branch: $branch, catalog_verify_checksum: true}' |
-    api /settings/catalog -X PUT -H 'Content-Type: application/json' --data-binary @- >/dev/null
-  api /settings/catalog/repair -X PUT -H 'Content-Type: application/json' -d '{"mode":"pull_remote"}' |
-    jq '(.data // .) | {status, message, scanned_flows, scanned_skills, scanned_subagents, inserted, updated, skipped, errors}' |
-    tee "$state_dir/catalog-result.json"
-  jq -e '.status == "completed" and .scanned_flows > 0 and (.errors | length == 0)' \
-    "$state_dir/catalog-result.json" >/dev/null
-
-  local checkout_command='
-    for repo in /tmp/workspace/.catalog-repo/*; do
-      [ -d "$repo/.git" ] || continue
-      [ "$(git -C "$repo" remote get-url origin)" = "$1" ] || continue
-      [ "$(git -C "$repo" branch --show-current)" = "$2" ] || exit 1
-      exec git -C "$repo" rev-parse HEAD
-    done
-    exit 1'
-  local catalog_commit
-  if [[ "$mode" == kubernetes ]]; then
-    catalog_commit=$(app_kube exec hgsdlc-worker-0 -c worker -- sh -euc "$checkout_command" sh "$repo_url" "$catalog_branch")
-  else
-    catalog_commit=$(compose exec -T worker-1 sh -euc "$checkout_command" sh "$repo_url" "$catalog_branch")
-  fi
-  printf 'Catalog checkout %s at %s\n' "$catalog_branch" "$catalog_commit"
 }
 
 prepare_config
