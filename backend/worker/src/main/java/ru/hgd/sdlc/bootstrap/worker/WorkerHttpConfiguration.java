@@ -9,6 +9,7 @@ import ru.hgd.sdlc.bootstrap.WorkerCatalogRepairConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerDebugContinuationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateAskConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRunWorkspaceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRunLifecycleConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerTakeoverConfiguration;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
 @Configuration(proxyBeanMethods = false)
 @Import({
         WorkerHttpProtocolConfiguration.class,
+        WorkerObservabilityHttpConfiguration.class,
         WorkerRunWorkspaceConfiguration.class,
         WorkerGateAskConfiguration.class,
         WorkerRunLifecycleConfiguration.class,

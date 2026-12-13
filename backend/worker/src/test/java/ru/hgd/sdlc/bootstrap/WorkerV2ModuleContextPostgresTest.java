@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
@@ -36,6 +37,9 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -110,6 +114,13 @@ class WorkerV2ModuleContextPostgresTest {
             assertThat(owner.registration().identity()).isEqualTo(session.identity());
             assertThat(owner.settingsAppliedRevision()).isNotNull();
             assertThat(context.getBean(RunScheduleDispatchJob.class)).isNotNull();
+            assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
+            assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
+            assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();
+            context.getBean(ServerMetricSamplerService.class).tick(7);
+            assertThat(context.getBean(JdbcTemplate.class).queryForObject(
+                    "SELECT count(*) FROM worker_metric_samples WHERE incarnation_id = ?", Long.class,
+                    session.identity().incarnationId())).isPositive();
             context.getBean(OwnedBenchmarkGateDispatch.class).tick();
             assertThat(context.getBean(WorkerScheduleLeadership.class).isCurrentLeader()).isTrue();
 

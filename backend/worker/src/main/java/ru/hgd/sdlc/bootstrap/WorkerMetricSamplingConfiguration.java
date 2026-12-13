@@ -3,6 +3,7 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.TaskScheduler;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultSystemMetricsAdapter;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
@@ -14,6 +15,7 @@ import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
+@Import(WorkerMetricOwnershipConfiguration.class)
 public class WorkerMetricSamplingConfiguration {
     @Bean
     SystemMetricsPort systemMetricsPort() {
