@@ -6,7 +6,7 @@
 import type { TFunction } from 'i18next';
 import { i18n } from '@shared/i18n';
 
-import { buildEdges } from './flowSerializer';
+import { buildEdges, isClearedResourceRef } from './flowSerializer';
 import {
   buildHumanInputArtifactContracts,
   normalizeArtifactPath,
@@ -292,17 +292,18 @@ export function validateFlowIssues(
         errors.push(t('flowEditor.valExternalGateHandlerRequired', { nodeId: node.id, handler: 'on_timeout' }));
       }
     }
-    if (Array.isArray(data.skillRefs) && data.skillRefs.length > 0 && kind !== 'ai') {
+    if (Array.isArray(data.skillRefs) && data.skillRefs.some((ref) => !isClearedResourceRef(ref)) && kind !== 'ai') {
       errors.push(t('flowEditor.valSkillRefsAiOnly', { nodeId: node.id }));
     }
-    if (Array.isArray(data.subagentRefs) && data.subagentRefs.length > 0 && kind !== 'ai') {
+    if (Array.isArray(data.subagentRefs) && data.subagentRefs.some((ref) => !isClearedResourceRef(ref)) && kind !== 'ai') {
       errors.push(t('flowEditor.valSubagentRefsAiOnly', { nodeId: node.id }));
     }
-    if (Array.isArray(data.mcpRefs) && data.mcpRefs.length > 0 && kind !== 'ai') {
+    if (Array.isArray(data.mcpRefs) && data.mcpRefs.some((ref) => !isClearedResourceRef(ref)) && kind !== 'ai') {
       errors.push(t('flowEditor.valMcpRefsAiOnly', { nodeId: node.id }));
     }
     if (Array.isArray(data.skillRefs) && skillsByCanonical.size > 0) {
       data.skillRefs.forEach((ref) => {
+        if (isClearedResourceRef(ref)) return;
         const skill = skillsByCanonical.get(ref);
         if (!skill) {
           errors.push(t('flowEditor.valSkillRefNotFound', { ref }));
@@ -318,6 +319,7 @@ export function validateFlowIssues(
     }
     if (Array.isArray(data.subagentRefs) && subagentsByCanonical.size > 0) {
       data.subagentRefs.forEach((ref) => {
+        if (isClearedResourceRef(ref)) return;
         const subagent = subagentsByCanonical.get(ref);
         if (!subagent) {
           errors.push(t('flowEditor.valSubagentRefNotFound', { ref }));

@@ -610,6 +610,10 @@ function layoutNodes(rawNodes: RawNode[], startNodeId: string, direction: EdgeDi
   }));
 }
 
+export function isClearedResourceRef(value: unknown): boolean {
+  return value == null || value === '';
+}
+
 export function parseFlowYaml(
   flowYaml: string | null | undefined,
   startNodeId: string,

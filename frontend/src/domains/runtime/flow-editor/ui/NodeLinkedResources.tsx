@@ -10,6 +10,7 @@ import { List, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
+import { isClearedResourceRef } from '../../lib/flowSerializer';
 import type { CatalogItem } from '../../lib/types';
 
 const { Title, Text } = Typography;
@@ -40,7 +41,7 @@ function renderItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.El
 
 function getResourceRefs(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((ref): ref is string => typeof ref === 'string');
+  return value.filter((ref): ref is string => typeof ref === 'string' && !isClearedResourceRef(ref));
 }
 
 export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.Element | null {

@@ -463,15 +463,16 @@ function reparseNode(result: { reparsed: Record<string, unknown> }, id: string):
 }
 
 describe('buildFlowYamlFromGraph — roundtrip без потерь', () => {
-  it('omits a cleared MCP list item when saving from the graph', () => {
+  it.each(['mcp_refs', 'skill_refs', 'subagent_refs'])('omits cleared %s list items when saving from the graph', field => {
     const result = roundtrip(`nodes:
   - id: ai
     type: ai
-    mcp_refs:
+    ${field}:
       -
+      - ""
       - github
 `);
-    expect(reparseNode(result, 'ai').mcp_refs).toEqual(['github']);
+    expect(reparseNode(result, 'ai')[field]).toEqual(['github']);
   });
 
   it.each(['mcp_refs', 'skill_refs', 'subagent_refs'])('preserves scalar %s for server validation', field => {
