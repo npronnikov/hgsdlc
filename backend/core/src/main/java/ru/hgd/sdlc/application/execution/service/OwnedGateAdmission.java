@@ -182,12 +182,15 @@ public class OwnedGateAdmission implements GateCommandUseCase {
                     .response().body();
         }
         var initial = jsonPayloads.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
-        if (!(initial instanceof ObjectNode payload) || !payload.hasNonNull(FrozenDiscussion.FIELD)) {
-            throw new ConflictException("The review rework is missing its confirmed discussion");
+        if (!(initial instanceof ObjectNode payload)) {
+            throw new ConflictException("The review rework is missing its initial decision");
         }
-        var discussion = jsonPayloads.parse(jsonPayloads.toJson(payload.remove(FrozenDiscussion.FIELD)),
-                FrozenDiscussion.class);
+        var savedDiscussion = payload.remove(FrozenDiscussion.FIELD);
         var command = jsonPayloads.parse(jsonPayloads.toJson(payload), ReworkGateCommand.class);
+        var discussion = savedDiscussion == null || savedDiscussion.isNull()
+                ? reworkInstructions.freezeApproval(locked.gate(), command, outcome.execution(),
+                        reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(locked.gate().getId()))
+                : jsonPayloads.parse(jsonPayloads.toJson(savedDiscussion), FrozenDiscussion.class);
         return queueRework(locked, command, voter, lockGateAttempt(locked), discussion, outcome).response().body();
     }
 
@@ -202,10 +205,10 @@ public class OwnedGateAdmission implements GateCommandUseCase {
         var attempt = lockGateAttempt(locked);
         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
         gatePolicy.requireKeepChangesForFileComments(request, comments);
+        var actor = GateDecisionExecution.human(user.getUsername());
         var discussion = input
-                ? new FrozenDiscussion(reworkInstructions.build(gate, request,
-                        GateDecisionExecution.human(user.getUsername()), comments), comments, List.of())
-                : reworkInstructions.freezeSelected(gate, request, comments);
+                ? new FrozenDiscussion(reworkInstructions.build(gate, request, actor, comments), comments, List.of())
+                : reworkInstructions.freezeApproval(gate, request, actor, comments);
         return queueRework(locked, request, user, attempt, discussion, null);
     }
 

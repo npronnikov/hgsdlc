@@ -79,16 +79,34 @@ public class GateReworkInstructionService {
         return builder.build(command.instruction(), comments, decisions);
     }
 
+    public FrozenDiscussion freezeApproval(GateInstanceEntity gate, ReworkGateCommand command,
+            GateDecisionExecution actor, List<GateReviewCommentEntity> comments) {
+        if (command.selectedMessageIds() != null) {
+            return freezeSelected(gate, command, comments);
+        }
+        if (actor.cycleId() == null && command.expectedDiscussionVersion() != null) {
+            discussionSnapshot.requireVersion(gate.getId(), comments, command.expectedDiscussionVersion());
+        }
+        return freeze(build(gate, command, actor, comments), comments, List.of());
+    }
+
     public FrozenDiscussion freezeSelected(GateInstanceEntity gate, ReworkGateCommand command,
             List<GateReviewCommentEntity> comments) {
         var selected = discussionSnapshot.select(gate.getId(), comments, command.expectedDiscussionVersion(),
                 command.selectedMessageIds());
         var reviewerDecisions = selectedReviewerDecisions(gate, command);
-        String instruction = builder.build(command.manualInstruction(), selected, reviewerDecisions);
+        String instruction = Boolean.TRUE.equals(command.reviewCommentsIncluded())
+                ? command.instruction()
+                : builder.build(command.manualInstruction(), selected, reviewerDecisions);
+        return freeze(instruction, selected, reviewerDecisions);
+    }
+
+    private FrozenDiscussion freeze(String instruction, List<GateReviewCommentEntity> messages,
+            List<DecisionContext> reviewerDecisions) {
         if (TextUtil.trimToNull(instruction) == null) {
             throw new ValidationException("Rework requires an instruction or confirmed review messages");
         }
-        return new FrozenDiscussion(instruction, selected, reviewerDecisions);
+        return new FrozenDiscussion(instruction, messages, reviewerDecisions);
     }
 
     private List<DecisionContext> selectedReviewerDecisions(GateInstanceEntity gate, ReworkGateCommand command) {

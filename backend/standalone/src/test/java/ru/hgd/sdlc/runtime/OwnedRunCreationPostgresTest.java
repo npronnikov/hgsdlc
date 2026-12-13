@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1927,11 +1928,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void lastUnanimousVoteAcceptsOneReviewOutcomeWhileTheOwnerIsOffline(boolean rework) throws Exception {
+    @CsvSource({"false,false", "true,true", "true,false"})
+    void lastUnanimousVoteAcceptsOneReviewOutcomeWhileTheOwnerIsOffline(boolean rework, boolean usePreview) throws Exception {
         flow = createOwnedApprovalFlow();
         String verdict = rework ? "REWORK" : "APPROVE";
-        var qa = createTeamUser("owned-review-qa-" + verdict.toLowerCase(java.util.Locale.ROOT), "test", ru.hgd.sdlc.domain.auth.TeamRole.QA,
+        var qa = createTeamUser("owned-review-qa-" + verdict.toLowerCase(java.util.Locale.ROOT) + "-" + usePreview,
+                "test", ru.hgd.sdlc.domain.auth.TeamRole.QA,
                 ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
         String qaToken = loginFresh(qa.getUsername(), "test");
         var worker = registerWorker("worker-1", "compatible", 17);
@@ -1946,11 +1948,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID gateId = (UUID) gate.get("id");
         var startBody = new LinkedHashMap<String, Object>(Map.of("expected_gate_version", gate.get("resource_version"),
                 "initial_verdict", verdict, "comment", "initial review", "client_request_id", UUID.randomUUID().toString()));
+        String previewInstruction = "Review request\n\n> initial confirmed context";
         if (rework) {
-            var selected = saveApprovalComment(gateId, "initial confirmed context");
-            startBody.put("rework", Map.of("instruction", "unconfirmed review preview", "manual_instruction", "review request",
-                    "expected_discussion_version", readApprovalDiscussionVersion(gateId),
-                    "selected_message_ids", List.of(selected.path("id").asText()),
+            saveApprovalComment(gateId, "initial confirmed context");
+            startBody.put("rework", Map.of("instruction", usePreview ? previewInstruction : "Review request",
+                    "review_comments_included", usePreview,
                     "keep_changes", false, "session_policy", "new_session"));
         }
         String started = mockMvc.perform(post("/api/runtime/gates/{gateId}/start-review", gateId)
@@ -2009,10 +2011,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(rework ? "prepare" : "complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         if (rework) {
             String instruction = applied.path("instruction").asText();
-            assertTrue(instruction.contains("review request"));
-            assertTrue(instruction.contains("initial confirmed context"));
-            assertFalse(instruction.contains("remark after the review started"));
-            assertFalse(instruction.contains("unconfirmed review preview"));
+            if (usePreview) {
+                assertEquals(previewInstruction, instruction);
+            } else {
+                assertTrue(instruction.contains("Review request"));
+                assertTrue(instruction.contains("initial confirmed context"));
+                assertTrue(instruction.contains("remark after the review started"));
+            }
             assertFalse(pending.get(0).path("request").path("keepChanges").asBoolean());
             assertTrue(pending.get(0).path("effective_request").path("keepChanges").asBoolean());
             assertEquals("review content", Files.readString(root.resolve("main/review.txt")));

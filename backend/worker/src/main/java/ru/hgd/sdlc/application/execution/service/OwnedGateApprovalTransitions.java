@@ -291,7 +291,9 @@ public class OwnedGateApprovalTransitions {
         var recordedRequest = json.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
         if ("REWORK".equals(verdict) && recordedRequest instanceof ObjectNode rework) {
             var frozen = rework.remove(FrozenDiscussion.FIELD);
-            if (frozen == null || !frozen.equals(entry.path("discussion"))) {
+            // Legacy cycles freeze their rework text when accepting the unanimous outcome.
+            if (!entry.path("discussion").isObject()
+                    || (frozen != null && !frozen.isNull() && !frozen.equals(entry.path("discussion")))) {
                 throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
             }
         }

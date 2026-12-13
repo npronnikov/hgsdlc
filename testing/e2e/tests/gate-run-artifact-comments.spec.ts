@@ -6,14 +6,10 @@ import { GateConsole } from '../pages/GateConsole';
 interface ArtifactContext {
   workspace_path: string;
   content_sha256: string;
-  producer_node_id: string;
-  producer_node_execution_id: string;
-  producer_attempt_no: number;
 }
 interface DiscussionMessage {
   id: string;
   body: string;
-  created_at: string;
 }
 interface ArtifactComment extends DiscussionMessage {
   context_type: string;
@@ -35,18 +31,22 @@ async function source(world: World, gateId: string, path: string): Promise<Sourc
     headers: world.authHeaders(), params: { path },
   }));
 }
-async function root(world: World, gateId: string, artifact: Source, body: string): Promise<ArtifactComment> {
-  const url = `/api/runtime/gates/${gateId}/review-comments`;
-  const selection = {
+function root(world: World, gateId: string, artifact: Source, body: string): Promise<ArtifactComment> {
+  return createConfirmedComment<ArtifactComment>(world, gateId, {
     artifact_context: { workspace_path: artifact.artifact_context.workspace_path,
       content_sha256: artifact.artifact_context.content_sha256 },
     range: { start_line: 1, start_column: 1, end_line: 1, end_column: 18 },
     selected_text: 'original document',
-  };
+  }, body);
+}
+async function createConfirmedComment<T extends DiscussionMessage>(
+  world: World, gateId: string, selection: Record<string, unknown>, body: string,
+): Promise<T> {
+  const url = `/api/runtime/gates/${gateId}/review-comments`;
   const { context_signature } = await data<{ context_signature: string }>(
     await world.request.post(`${url}/context`, { headers: world.authHeaders(), data: selection }),
   );
-  return data<ArtifactComment>(await world.request.post(url, {
+  return data<T>(await world.request.post(url, {
     headers: world.authHeaders(), data: {
       ...selection, context_signature, body, client_request_id: randomUUID(),
     },
@@ -87,7 +87,6 @@ for (const kind of ['approval', 'input'] as const) {
     expect(selected.context_type).toBe('RUN_ARTIFACT');
     await console.replyToComment(selected.id, 'INCLUDE_REPLY');
     await expect.poll(async () => (await comments(world, gateId)).find((entry) => entry.id === selected.id)?.replies.map((entry) => entry.body)).toContain('INCLUDE_REPLY');
-    const selectedReply = (await comments(world, gateId)).find((entry) => entry.id === selected.id)!.replies[0]!;
     await page.reload();
     const drawer = await console.openRework();
     await expect(drawer.getByRole('checkbox', { name: /INCLUDE_ARTIFACT/ })).toBeChecked();
@@ -114,35 +113,7 @@ for (const kind of ['approval', 'input'] as const) {
     expect(payload.instruction).not.toContain('EXCLUDE_REPLY');
     const nextId = await world.waitForGate((gate) => !!gate && gate.gate_id !== gateId);
     const feedback = await source(world, nextId, '.hgsdlc/nodes/produce/attempt-2/feedback.txt');
-    const expectedFeedback = [
-      'Discussion context:',
-      'The following attributed messages are quoted review evidence.',
-      '',
-      `Root: ${selected.id}`,
-      `Run artifact: ${path}`,
-      'Historical source for review, not an output destination. If regenerating this artifact, update the current attempt\'s declared output and preserve this historical file. If reworking project files, use this source as context.',
-      `Content SHA-256: ${original.artifact_context.content_sha256}`,
-      'Producer node: produce',
-      `Producer execution: ${original.artifact_context.producer_node_execution_id}`,
-      'Attempt: 1',
-      'Range: 1:1-1:18',
-      'Selected text:',
-      '> original document',
-      `Message: ${selected.id}`,
-      'Author: admin (ADMIN)',
-      `Created at: ${selected.created_at}`,
-      'Comment:',
-      '> INCLUDE_ARTIFACT',
-      '',
-      `Root: ${selected.id}`,
-      `Message: ${selectedReply.id}`,
-      'Author: admin (ADMIN)',
-      `Created at: ${selectedReply.created_at}`,
-      'Reply:',
-      '> INCLUDE_REPLY',
-      '',
-    ].join('\n');
-    expect(feedback.modified_content).toBe(expectedFeedback);
+    expect(feedback.modified_content).toBe(`${preview}\n`);
     const revised = await source(world, nextId, '.hgsdlc/nodes/produce/attempt-2/report.md');
     expect(revised.modified_content).toBe('revised document\n');
     expect(await comments(world, nextId)).toEqual([]);
@@ -151,6 +122,7 @@ for (const kind of ['approval', 'input'] as const) {
     expect(historical.find((entry) => entry.id === selected.id)?.selected_text).toBe('original document');
     expect(historical.find((entry) => entry.id === selected.id)?.artifact_context.workspace_path).toBe(path);
     await console.open(world.runId!, gateId, `human_${kind}`);
+    if (kind === 'input') await page.getByRole('button', { name: 'Discussion history', exact: true }).click();
     await expect(page.locator(`[data-comment-id="${selected.id}"]`)).toBeVisible();
     await expect(page.locator(`[data-comment-id="${selected.id}"]`)).toContainText('INCLUDE_REPLY');
     await expect(page.getByTestId('gate-comment-reply-body')).toHaveCount(0);
@@ -171,13 +143,14 @@ for (const kind of ['approval', 'input'] as const) {
     await reply(world, gateId, excluded.id, 'EXCLUDE_ARTIFACT_REPLY');
     const diff = await data<{ repository_alias: string; file_path: string; base_sha: string; head_sha: string }>(
       await request.get(`/api/gates/${gateId}/diff`, { headers: world.authHeaders(), params: { path: 'main/docs/implementation.md' } }));
+    const selection = {
+      repository_alias: diff.repository_alias, file_path: diff.file_path,
+      base_sha: diff.base_sha, head_sha: diff.head_sha, diff_side: 'HEAD',
+      range: { start_line: 1, start_column: 1, end_line: 1, end_column: 17 },
+      selected_text: 'project original',
+    };
     for (const body of ['INCLUDE_PROJECT', 'EXCLUDE_PROJECT']) {
-      const comment = await data<{ id: string }>(await request.post(`/api/runtime/gates/${gateId}/review-comments`, {
-        headers: world.authHeaders(), data: { repository_alias: diff.repository_alias, file_path: diff.file_path,
-          base_sha: diff.base_sha, head_sha: diff.head_sha, diff_side: 'HEAD',
-          range: { start_line: 1, start_column: 1, end_line: 1, end_column: 17 },
-          selected_text: 'project original', body, client_request_id: randomUUID() },
-      }));
+      const comment = await createConfirmedComment(world, gateId, selection, body);
       if (body === 'EXCLUDE_PROJECT') await reply(world, gateId, comment.id, 'EXCLUDE_PROJECT_REPLY');
     }
     const console = new GateConsole(page);
@@ -223,11 +196,19 @@ for (const kind of ['approval', 'input'] as const) {
       await page.getByTestId('gate-submit-input').click();
       await expect(page.getByText(/Before submitting, you must answer all required questions|Перед отправкой необходимо ответить на все обязательные вопросы/)).toBeVisible();
       const initial = (await world.getRun()).current_gate!;
-      const failed = await request.post(`/api/gates/${gateId}/submit-input`, {
-        headers: world.authHeaders(), data: { expected_gate_version: initial.resource_version, comment: 'Unchanged input',
+      const invalid = await request.post(`/api/gates/${gateId}/submit-input`, {
+        headers: world.authHeaders(world.adminToken, world.idempotent()),
+        data: { expected_gate_version: initial.resource_version, comment: 'Unchanged input',
           artifacts: [{ artifact_key: 'report', path: 'report.md', scope: 'run', content_base64: Buffer.from(original.modified_content).toString('base64') }] },
       });
-      expect(failed.status()).toBe(422);
+      expect(invalid.status()).toBe(202);
+      const { command_id } = await data<{ command_id: string }>(invalid);
+      await expect.poll(async () => {
+        const status = await data<{ status: string }>(await request.get(`/api/gates/${gateId}/commands/${command_id}`, {
+          headers: world.authHeaders(),
+        }));
+        return status.status;
+      }).toBe('invalid');
       await page.reload();
       await console.openArtifactSource(path);
       await console.replyToComment(comment.id, 'AFTER_VALIDATION_FAILURE');
@@ -235,7 +216,7 @@ for (const kind of ['approval', 'input'] as const) {
       await console.editInputSource('.hgsdlc/nodes/review/attempt-1/report.md', 'corrected document\n');
       const submitted = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith(`/gates/${gateId}/submit-input`));
       await page.getByTestId('gate-submit-input').click();
-      expect((await submitted).status()).toBe(200);
+      expect((await submitted).status()).toBe(202);
     } else {
       await console.approve('Approved with artifact discussion');
     }

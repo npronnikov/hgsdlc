@@ -837,7 +837,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
                 "expected_gate_version", gate.getResourceVersion(),
                 "expected_discussion_version", readDiscussion().path("discussion_version").asText(),
                 "instruction", "unconfirmed client preview", "manual_instruction", "author instruction",
-                "review_comments_included", true, "keep_changes", true, "session_policy", "new_session",
+                "keep_changes", true, "session_policy", "new_session",
                 "selected_message_ids", List.of(UUID.randomUUID().toString())));
         var key = UUID.randomUUID().toString();
         assertEquals(409, write(poToken, "request-rework", body, key).getResponse().getStatus());

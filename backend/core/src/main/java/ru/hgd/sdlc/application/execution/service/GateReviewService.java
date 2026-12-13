@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.command.FrozenDiscussion;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.FrozenDiscussion;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartGateReviewCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitGateReviewDecisionCommand;
@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.result.GateReviewStateResult;
 import ru.hgd.sdlc.application.execution.result.GateReviewVoteReceipt;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
@@ -137,15 +138,18 @@ public class GateReviewService {
             decisions.validateReworkCommand(effective);
             decisions.validateReworkGateState(gate, effective.expectedGateVersion());
             var discussion = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
-            if (ownedAdmission == null && effective.expectedDiscussionVersion() != null) {
+            boolean freezeDiscussion = ownedAdmission != null && (Boolean.TRUE.equals(effective.reviewCommentsIncluded())
+                    || effective.selectedMessageIds() != null);
+            if (!freezeDiscussion && effective.expectedDiscussionVersion() != null) {
                 discussionSnapshot.requireVersion(gateId, discussion, effective.expectedDiscussionVersion());
             }
             decisions.requireKeepChangesForFileComments(effective, discussion);
             String target = node.getHandlerTransition(TransitionName.ON_REWORK);
             decisions.validateTransition(run, target, TransitionName.ON_REWORK);
             decisions.resolveReworkPlan(run, flow, target, effective);
-            if (ownedAdmission != null) {
-                var frozen = reworkInstructions.freezeSelected(gate, effective, discussion);
+            if (freezeDiscussion) {
+                var frozen = reworkInstructions.freezeApproval(gate, effective,
+                        GateDecisionExecution.human(actor.getUsername()), discussion);
                 ObjectNode snapshot = mapper.valueToTree(effective);
                 snapshot.put("instruction", frozen.instruction());
                 snapshot.set(FrozenDiscussion.FIELD, mapper.valueToTree(frozen));
