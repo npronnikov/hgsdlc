@@ -20,7 +20,7 @@ import {
   extractSemanticEdges,
 } from '../../lib';
 import { normalizeNodeKind } from '../../lib/humanInputArtifacts';
-import { roleAssignmentsFromData } from '../../lib/flowSerializer';
+import { isClearedResourceRef, roleAssignmentsFromData } from '../../lib/flowSerializer';
 import { AI_DYNAMIC_RESERVED_HANDLERS } from '../../lib/flowValidator';
 import type {
   FlowGraphNode,
@@ -273,7 +273,7 @@ export function buildFlowYamlFromGraph(
     };
     Object.entries(resourceRefs).forEach(([key, refs]) => {
       if (Array.isArray(refs)) {
-        const items = key === 'mcp_refs' ? refs.filter((ref) => ref !== null) : refs;
+        const items = refs.filter((ref) => !isClearedResourceRef(ref));
         if (items.length === 0) return;
         lines.push(`    ${key}:`);
         items.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
