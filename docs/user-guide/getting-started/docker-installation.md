@@ -190,4 +190,4 @@ docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml ps --
 
 При обновлении со старого backend дождитесь выхода его писателей до запуска новой пары. При откате остановите новые роли и верните прежние согласованные API и worker либо прежний совместимый standalone. Для уже переведённой БД используйте версию с поддержкой схемы v2. Сохраните PostgreSQL, workspace, идентификаторы тома и worker. [Порядок обновления](../operations/upgrading.md#обновление)
 
-[Назад: пользовательский CLI](cli-installation.md) · [Далее: coding agents](coding-agents.md)
+[Назад: локальная установка](local-installation.md) · [Далее: первичная настройка](first-run.md)

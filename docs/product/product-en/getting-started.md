@@ -4,7 +4,7 @@ title: Installation and first sign-in
 group: Getting started
 order: 3.5
 status: active
-last_updated: 2026-12-12
+last_updated: 2026-12-13
 ---
 
 # Installation and first sign-in
@@ -16,7 +16,7 @@ If your team has already deployed HG SDLC, get the address and an account from y
 | Method | When to use it | Requirements |
 | --- | --- | --- |
 | From source | For exploration and development | Git, Java 21, Node.js 22 from `.nvmrc`, npm; Docker Compose for PostgreSQL |
-| [CLI](capabilities/operations/cli.md) | To run a ready-made JAR without building | Java 21+, Node.js 18+ and npm, a distribution server address from your administrator |
+| [Kubernetes](../../../deploy/k8s/README.md) | For a cluster installation | Cluster, application images, and PostgreSQL configuration |
 | [Docker Compose](../../user-guide/getting-started/docker-installation.md) | For a prepared server installation | Application images, database configuration, and agent credentials |
 
 Below, we walk through a local installation from source on Linux, macOS, or Windows with WSL. To use AI nodes, also install and authenticate your chosen agent on the backend machine.

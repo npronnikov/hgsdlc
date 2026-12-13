@@ -134,7 +134,7 @@ Flow execution is implemented; the simplified **product owner interface has expe
 
 | ID | Capability | Status | Details |
 | --- | --- | --- | --- |
-| OPS-001 | User CLI | Implemented | [Description](capabilities/operations/cli.md) |
+| OPS-002 | Initial setup | Implemented | [Description](capabilities/operations/first-run-setup.md) |
 
 ## How the capabilities connect
 

@@ -1996,55 +1996,42 @@ html&gt;body{padding:0}&lt;/style&gt;
 &lt;div id=&quot;hg-first-setup&quot; lang=&quot;ru&quot;&gt;
   &lt;header class=&quot;hg-top&quot;&gt;
     &lt;div class=&quot;hg-brand&quot;&gt;&lt;span class=&quot;hg-logo&quot; aria-hidden=&quot;true&quot;&gt;hg&lt;/span&gt;&lt;strong&gt;HG SDLC&lt;/strong&gt;&lt;/div&gt;
-    &lt;div class=&quot;hg-account&quot;&gt;&lt;span class=&quot;hg-avatar&quot; aria-hidden=&quot;true&quot;&gt;А&lt;/span&gt; Администратор&lt;/div&gt;
+    &lt;div class=&quot;hg-account&quot;&gt;
+      &lt;select id=&quot;hg-language&quot; aria-label=&quot;Язык интерфейса&quot;&gt;&lt;option value=&quot;ru&quot;&gt;Русский&lt;/option&gt;&lt;option value=&quot;en&quot;&gt;English&lt;/option&gt;&lt;/select&gt;
+      &lt;span class=&quot;hg-avatar&quot; aria-hidden=&quot;true&quot;&gt;А&lt;/span&gt;&lt;span class=&quot;hg-account-name&quot;&gt;Администратор&lt;/span&gt;
+    &lt;/div&gt;
   &lt;/header&gt;
 
   &lt;main class=&quot;hg-main&quot;&gt;
     &lt;div data-view=&quot;wizard&quot;&gt;
-      &lt;div class=&quot;hg-path&quot;&gt;
-        &lt;span&gt;&lt;i data-lucide=&quot;settings&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt; Настройки &lt;span class=&quot;hg-slash&quot;&gt;/&lt;/span&gt; Первичная настройка&lt;/span&gt;
-        &lt;button type=&quot;button&quot; class=&quot;hg-button hg-quiet&quot; data-action=&quot;pause&quot;&gt;Продолжить позже&lt;/button&gt;
-      &lt;/div&gt;
-      &lt;div class=&quot;hg-title&quot;&gt;
+      &lt;div class=&quot;hg-title hg-wizard-title&quot;&gt;
         &lt;h1&gt;Первичная настройка&lt;/h1&gt;
         &lt;p&gt;Подготовьте систему к запуску первого Flow.&lt;/p&gt;
       &lt;/div&gt;
 
       &lt;div class=&quot;hg-layout&quot;&gt;
-        &lt;aside class=&quot;hg-rail&quot; aria-label=&quot;Ход настройки&quot;&gt;
-          &lt;div class=&quot;hg-progress&quot;&gt;
-            &lt;span id=&quot;hg-progress-label&quot;&gt;0 из 3 шагов&lt;/span&gt;
-            &lt;div class=&quot;hg-segments&quot; aria-hidden=&quot;true&quot;&gt;&lt;span&gt;&lt;/span&gt;&lt;span&gt;&lt;/span&gt;&lt;span&gt;&lt;/span&gt;&lt;/div&gt;
-          &lt;/div&gt;
+        &lt;nav class=&quot;hg-rail&quot; aria-label=&quot;Шаги первичной настройки&quot;&gt;
           &lt;ol class=&quot;hg-steps&quot;&gt;
             &lt;li&gt;&lt;button type=&quot;button&quot; class=&quot;hg-step&quot; data-step=&quot;0&quot; aria-current=&quot;step&quot;&gt;&lt;span class=&quot;hg-number&quot; aria-hidden=&quot;true&quot;&gt;1&lt;/span&gt;&lt;span&gt;&lt;strong&gt;SCM-провайдер&lt;/strong&gt;&lt;small&gt;Доступ к Git&lt;/small&gt;&lt;/span&gt;&lt;/button&gt;&lt;/li&gt;
             &lt;li&gt;&lt;button type=&quot;button&quot; class=&quot;hg-step&quot; data-step=&quot;1&quot; disabled&gt;&lt;span class=&quot;hg-number&quot; aria-hidden=&quot;true&quot;&gt;2&lt;/span&gt;&lt;span&gt;&lt;strong&gt;Кодинг-агент&lt;/strong&gt;&lt;small&gt;Запуск и модели&lt;/small&gt;&lt;/span&gt;&lt;/button&gt;&lt;/li&gt;
             &lt;li&gt;&lt;button type=&quot;button&quot; class=&quot;hg-step&quot; data-step=&quot;2&quot; disabled&gt;&lt;span class=&quot;hg-number&quot; aria-hidden=&quot;true&quot;&gt;3&lt;/span&gt;&lt;span&gt;&lt;strong&gt;Каталог&lt;/strong&gt;&lt;small&gt;Импорт Flow&lt;/small&gt;&lt;/span&gt;&lt;/button&gt;&lt;/li&gt;
           &lt;/ol&gt;
-        &lt;/aside&gt;
+        &lt;/nav&gt;
 
         &lt;div class=&quot;hg-panel&quot;&gt;
           &lt;form id=&quot;hg-provider-form&quot; data-page=&quot;0&quot; aria-labelledby=&quot;hg-provider-title&quot;&gt;
             &lt;div class=&quot;hg-panel-head&quot;&gt;
               &lt;span class=&quot;hg-feature&quot; aria-hidden=&quot;true&quot;&gt;&lt;i data-lucide=&quot;git-branch&quot;&gt;&lt;/i&gt;&lt;/span&gt;
-              &lt;div&gt;&lt;h2 id=&quot;hg-provider-title&quot;&gt;Подключите Git&lt;/h2&gt;&lt;p&gt;Выберите провайдера для репозитория каталога. Его можно использовать и в первом проекте.&lt;/p&gt;&lt;/div&gt;
+              &lt;div&gt;&lt;h2 id=&quot;hg-provider-title&quot;&gt;Подключите Git&lt;/h2&gt;&lt;p&gt;Добавьте SCM-провайдера для репозитория каталога и первого проекта.&lt;/p&gt;&lt;/div&gt;
             &lt;/div&gt;
             &lt;div class=&quot;hg-fields&quot;&gt;
-              &lt;label&gt;SCM-провайдер
-                &lt;select id=&quot;hg-provider&quot;&gt;
-                  &lt;option value=&quot;internal&quot;&gt;GitLab · git.example.com&lt;/option&gt;
-                  &lt;option value=&quot;new&quot;&gt;Добавить провайдера…&lt;/option&gt;
-                &lt;/select&gt;
-              &lt;/label&gt;
-              &lt;div id=&quot;hg-provider-details&quot; class=&quot;hg-fields&quot; hidden&gt;
-                &lt;div class=&quot;hg-pair&quot;&gt;
-                  &lt;label&gt;Название&lt;input id=&quot;hg-provider-name&quot; autocomplete=&quot;off&quot; placeholder=&quot;Например, Git для команды&quot;&gt;&lt;/label&gt;
-                  &lt;label&gt;Тип
-                    &lt;select id=&quot;hg-provider-type&quot;&gt;&lt;option&gt;GitLab&lt;/option&gt;&lt;option&gt;GitHub&lt;/option&gt;&lt;option&gt;Gitea&lt;/option&gt;&lt;option&gt;Bitbucket&lt;/option&gt;&lt;/select&gt;
-                  &lt;/label&gt;
-                &lt;/div&gt;
-                &lt;label&gt;API base URL&lt;input id=&quot;hg-provider-url&quot; type=&quot;url&quot; autocomplete=&quot;off&quot; placeholder=&quot;https://git.example.com&quot;&gt;&lt;/label&gt;
+              &lt;div class=&quot;hg-pair&quot;&gt;
+                &lt;label&gt;Название&lt;input id=&quot;hg-provider-name&quot; required autocomplete=&quot;off&quot; placeholder=&quot;Git для команды&quot;&gt;&lt;/label&gt;
+                &lt;label&gt;Тип
+                  &lt;select id=&quot;hg-provider-type&quot;&gt;&lt;option&gt;GitLab&lt;/option&gt;&lt;option&gt;GitHub&lt;/option&gt;&lt;option&gt;Gitea&lt;/option&gt;&lt;option&gt;Bitbucket&lt;/option&gt;&lt;/select&gt;
+                &lt;/label&gt;
               &lt;/div&gt;
+              &lt;label&gt;Адрес API&lt;input id=&quot;hg-provider-url&quot; type=&quot;url&quot; required autocomplete=&quot;off&quot; placeholder=&quot;https://git.example.com&quot;&gt;&lt;/label&gt;
             &lt;/div&gt;
             &lt;footer class=&quot;hg-footer&quot;&gt;
               &lt;button type=&quot;button&quot; data-confirm class=&quot;hg-button hg-primary&quot;&gt;Сохранить и продолжить &lt;i data-lucide=&quot;arrow-right&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;
@@ -2054,7 +2041,7 @@ html&gt;body{padding:0}&lt;/style&gt;
           &lt;form id=&quot;hg-agent-form&quot; data-page=&quot;1&quot; aria-labelledby=&quot;hg-agent-title&quot; hidden&gt;
             &lt;div class=&quot;hg-panel-head&quot;&gt;
               &lt;span class=&quot;hg-feature&quot; aria-hidden=&quot;true&quot;&gt;&lt;i data-lucide=&quot;terminal&quot;&gt;&lt;/i&gt;&lt;/span&gt;
-              &lt;div&gt;&lt;h2 id=&quot;hg-agent-title&quot;&gt;Выберите кодинг-агента&lt;/h2&gt;&lt;p&gt;Платформа запустит эту команду на воркере и запросит список моделей.&lt;/p&gt;&lt;/div&gt;
+              &lt;div&gt;&lt;h2 id=&quot;hg-agent-title&quot;&gt;Выберите кодинг-агента&lt;/h2&gt;&lt;p&gt;Проверьте запуск на воркере и выберите модель по умолчанию.&lt;/p&gt;&lt;/div&gt;
             &lt;/div&gt;
             &lt;div class=&quot;hg-fields&quot;&gt;
               &lt;label&gt;Кодинг-агент
@@ -2063,7 +2050,7 @@ html&gt;body{padding:0}&lt;/style&gt;
               &lt;div class=&quot;hg-field&quot;&gt;
                 &lt;div class=&quot;hg-label-row&quot;&gt;&lt;label for=&quot;hg-command&quot;&gt;Команда запуска&lt;/label&gt;&lt;button type=&quot;button&quot; class=&quot;hg-button hg-link&quot; data-action=&quot;template&quot;&gt;Подставить шаблон&lt;/button&gt;&lt;/div&gt;
                 &lt;input id=&quot;hg-command&quot; class=&quot;hg-mono&quot; required aria-describedby=&quot;hg-command-hint&quot; value=&quot;qwen --acp&quot; autocomplete=&quot;off&quot; spellcheck=&quot;false&quot;&gt;
-                &lt;small id=&quot;hg-command-hint&quot;&gt;Команда должна быть доступна в образе воркера.&lt;/small&gt;
+                &lt;small id=&quot;hg-command-hint&quot;&gt;Команда сохраняется перед проверкой и запускается на воркере.&lt;/small&gt;
               &lt;/div&gt;
               &lt;details id=&quot;hg-agent-template&quot; class=&quot;hg-template&quot;&gt;
                 &lt;summary&gt;Пример настроек агента&lt;/summary&gt;
@@ -2073,13 +2060,13 @@ html&gt;body{padding:0}&lt;/style&gt;
                 &lt;span class=&quot;hg-feedback-icon&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;
                 &lt;div&gt;&lt;strong&gt;&lt;/strong&gt;&lt;p&gt;&lt;/p&gt;&lt;/div&gt;
               &lt;/div&gt;
-              &lt;label id=&quot;hg-model-field&quot; hidden&gt;Модель по умолчанию &lt;small&gt;(необязательно)&lt;/small&gt;&lt;select id=&quot;hg-model&quot;&gt;&lt;/select&gt;&lt;/label&gt;
+              &lt;label id=&quot;hg-model-field&quot; hidden&gt;Модель по умолчанию&lt;select id=&quot;hg-model&quot;&gt;&lt;/select&gt;&lt;/label&gt;
             &lt;/div&gt;
             &lt;footer class=&quot;hg-footer hg-split&quot;&gt;
               &lt;button type=&quot;button&quot; class=&quot;hg-button hg-secondary&quot; data-action=&quot;back&quot;&gt;Назад&lt;/button&gt;
               &lt;div class=&quot;hg-actions&quot;&gt;
-                &lt;button id=&quot;hg-check&quot; type=&quot;button&quot; data-confirm class=&quot;hg-button hg-primary&quot;&gt;Сохранить и проверить&lt;/button&gt;
-                &lt;button id=&quot;hg-agent-next&quot; type=&quot;button&quot; class=&quot;hg-button hg-primary&quot; data-action=&quot;agent-next&quot; hidden&gt;Продолжить &lt;i data-lucide=&quot;arrow-right&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;
+                &lt;button id=&quot;hg-check&quot; type=&quot;button&quot; data-confirm class=&quot;hg-button hg-primary&quot;&gt;Проверить агента&lt;/button&gt;
+                &lt;button id=&quot;hg-agent-next&quot; type=&quot;button&quot; class=&quot;hg-button hg-primary&quot; data-action=&quot;agent-next&quot; hidden&gt;Сохранить модель и продолжить &lt;i data-lucide=&quot;arrow-right&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;
               &lt;/div&gt;
             &lt;/footer&gt;
           &lt;/form&gt;
@@ -2087,7 +2074,7 @@ html&gt;body{padding:0}&lt;/style&gt;
           &lt;form id=&quot;hg-catalog-form&quot; data-page=&quot;2&quot; aria-labelledby=&quot;hg-catalog-title&quot; hidden&gt;
             &lt;div class=&quot;hg-panel-head&quot;&gt;
               &lt;span class=&quot;hg-feature&quot; aria-hidden=&quot;true&quot;&gt;&lt;i data-lucide=&quot;library-big&quot;&gt;&lt;/i&gt;&lt;/span&gt;
-              &lt;div&gt;&lt;h2 id=&quot;hg-catalog-title&quot;&gt;Загрузите каталог&lt;/h2&gt;&lt;p&gt;Импортируйте сценарии и компоненты для выбранного агента.&lt;/p&gt;&lt;/div&gt;
+              &lt;div&gt;&lt;h2 id=&quot;hg-catalog-title&quot;&gt;Загрузите каталог&lt;/h2&gt;&lt;p id=&quot;hg-catalog-description&quot;&gt;В каталоге пока нет Flow, Skills и Subagents.&lt;/p&gt;&lt;/div&gt;
             &lt;/div&gt;
             &lt;div class=&quot;hg-fields&quot;&gt;
               &lt;label&gt;Источник
@@ -2116,6 +2103,7 @@ html&gt;body{padding:0}&lt;/style&gt;
           &lt;/form&gt;
         &lt;/div&gt;
       &lt;/div&gt;
+      &lt;div class=&quot;hg-defer&quot;&gt;&lt;button type=&quot;button&quot; class=&quot;hg-button hg-quiet&quot; data-action=&quot;pause&quot;&gt;Продолжить позже&lt;/button&gt;&lt;/div&gt;
     &lt;/div&gt;
 
     &lt;div data-view=&quot;overview&quot; hidden&gt;
@@ -2209,20 +2197,16 @@ html&gt;body{padding:0}&lt;/style&gt;
   #hg-first-setup .hg-brand strong { font-size: 15px; letter-spacing: -.02em; }
   #hg-first-setup .hg-logo { width: 29px; aspect-ratio: 1; display: grid; place-items: center; border-radius: 8px; background: var(--hg-button); color: var(--hg-button-text); font-weight: 750; letter-spacing: -.1em; padding-inline-end: 2px; }
   #hg-first-setup .hg-account { color: var(--hg-sub); font-size: 12px; }
+  #hg-first-setup #hg-language { width: auto; font-size: inherit; }
   #hg-first-setup .hg-avatar { display: grid; place-items: center; width: 27px; aspect-ratio: 1; border-radius: 50%; color: var(--hg-green); background: var(--hg-green-bg); font-weight: 650; }
-  #hg-first-setup .hg-main { max-width: 952px; margin-inline: auto; padding: clamp(16px, 3.8vw, 36px); }
-  #hg-first-setup .hg-path { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-end: 11px; font-size: 12px; }
-  #hg-first-setup .hg-path &gt; span { display: inline-flex; gap: 8px; align-items: center; color: var(--hg-sub); }
-  #hg-first-setup .hg-slash { opacity: .62; }
+  #hg-first-setup .hg-main { max-width: 770px; margin-inline: auto; padding: clamp(16px, 3.8vw, 36px); }
   #hg-first-setup .hg-title { margin-block-end: 25px; }
+  #hg-first-setup .hg-wizard-title { text-align: center; }
   #hg-first-setup .hg-title p { margin-block-start: 8px; }
-  #hg-first-setup .hg-layout { display: grid; grid-template-columns: minmax(0, 205px) minmax(0, 1fr); gap: clamp(15px, 3vw, 32px); align-items: start; }
-  #hg-first-setup .hg-rail { min-width: 0; }
-  #hg-first-setup .hg-progress { padding: 0 11px 15px; color: var(--hg-sub); font-size: 12px; }
-  #hg-first-setup .hg-segments { display: flex; gap: 4px; margin-block-start: 8px; }
-  #hg-first-setup .hg-segments span { height: 3px; flex: 1; border-radius: 10px; background: var(--hg-border); }
-  #hg-first-setup .hg-segments .hg-done { background: var(--hg-button); }
-  #hg-first-setup .hg-steps { padding: 0; margin: 0; list-style: none; display: grid; gap: 4px; }
+  #hg-first-setup .hg-layout { display: grid; gap: 17px; }
+  #hg-first-setup .hg-rail { min-width: 0; max-width: 610px; margin-inline: auto; width: 100%; }
+  #hg-first-setup .hg-steps { padding: 0; margin: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  #hg-first-setup .hg-defer { display: flex; justify-content: center; margin-block-start: 12px; }
   #hg-first-setup button, #hg-first-setup input, #hg-first-setup select { font: inherit; }
   #hg-first-setup button { cursor: pointer; }
   #hg-first-setup button:disabled { cursor: default; }
@@ -2241,11 +2225,7 @@ html&gt;body{padding:0}&lt;/style&gt;
   #hg-first-setup .hg-feature { width: 36px; aspect-ratio: 1; flex: 0 0 36px; display: grid; place-items: center; border-radius: 9px; color: var(--hg-green); background: var(--hg-green-bg); }
   #hg-first-setup .hg-feature svg { width: 18px; height: 18px; }
   #hg-first-setup .hg-fields { display: grid; gap: 15px; padding: 0 clamp(15px, 3vw, 24px) clamp(17px, 3vw, 24px); }
-  #hg-first-setup .hg-fields .hg-fields { padding: 0; }
   #hg-first-setup .hg-fields label, #hg-first-setup .hg-field { display: grid; gap: 6px; min-width: 0; font-weight: 570; }
-  #hg-first-setup .hg-fields label small { font-weight: 400; }
-  #hg-first-setup .hg-fields label#hg-model-field { display: block; }
-  #hg-first-setup #hg-model { margin-block-start: 6px; }
   #hg-first-setup .hg-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
   #hg-first-setup input, #hg-first-setup select { width: 100%; min-width: 0; border: 1px solid var(--hg-border); border-radius: 6px; background: var(--hg-panel); color: var(--hg-text); min-height: 38px; padding: 7px 10px; font-weight: 450; }
   #hg-first-setup input[readonly] { background: var(--hg-soft); color: var(--hg-sub); }
@@ -2267,7 +2247,7 @@ html&gt;body{padding:0}&lt;/style&gt;
   #hg-first-setup .hg-split { justify-content: space-between; }
   #hg-first-setup .hg-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   #hg-first-setup .hg-button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 35px; max-width: 100%; text-align: center; color: var(--hg-text); font-weight: 580; border: 1px solid transparent; border-radius: 6px; padding: 7px 12px; background: transparent; }
-  #hg-first-setup .hg-button svg, #hg-first-setup .hg-path svg, #hg-first-setup .hg-summary svg { width: 15px; height: 15px; flex-shrink: 0; }
+  #hg-first-setup .hg-button svg, #hg-first-setup .hg-summary svg { width: 15px; height: 15px; flex-shrink: 0; }
   #hg-first-setup .hg-primary { color: var(--hg-button-text); background: var(--hg-button); }
   #hg-first-setup .hg-primary:not(:disabled):hover { background: var(--hg-button-hover); }
   #hg-first-setup .hg-primary:disabled { color: var(--hg-sub); background: var(--hg-soft); border-color: var(--hg-border); }
@@ -2277,7 +2257,6 @@ html&gt;body{padding:0}&lt;/style&gt;
   #hg-first-setup .hg-link { color: var(--hg-green); font-size: 12px; min-height: 28px; padding: 2px; }
   #hg-first-setup .hg-link:hover { text-decoration: underline; }
   #hg-first-setup :focus-visible { outline: 2px solid var(--hg-green); outline-offset: 2px; }
-  #hg-first-setup .hg-destination { max-width: 643px; }
   #hg-first-setup .hg-summary { display: grid; gap: 0; margin: 0; padding: 5px clamp(15px, 3vw, 24px); }
   #hg-first-setup .hg-summary &gt; div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 8px 15px; padding: 14px 0; }
   #hg-first-setup .hg-summary &gt; div + div { border-top: 1px solid var(--hg-border); }
@@ -2286,15 +2265,15 @@ html&gt;body{padding:0}&lt;/style&gt;
   #hg-first-setup .hg-summary dd { margin: 0; color: var(--hg-sub); overflow-wrap: anywhere; }
   #hg-first-setup #hg-project-result .hg-button { margin-block-start: 14px; }
   @media (max-width: 690px) {
-    #hg-first-setup .hg-layout { grid-template-columns: 1fr; gap: 14px; }
-    #hg-first-setup .hg-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+    #hg-first-setup .hg-layout { gap: 14px; }
+    #hg-first-setup .hg-steps { gap: 3px; }
     #hg-first-setup .hg-step { align-items: flex-start; padding: 7px; gap: 5px; height: 100%; }
     #hg-first-setup .hg-step small { display: none; }
-    #hg-first-setup .hg-progress { padding: 0 0 8px; }
     #hg-first-setup .hg-title { margin-block-end: 17px; }
   }
   @media (max-width: 455px) {
     #hg-first-setup .hg-top { gap: 6px; }
+    #hg-first-setup .hg-account-name { display: none; }
     #hg-first-setup .hg-step { flex-direction: column; }
     #hg-first-setup .hg-step strong { font-size: 12px; }
     #hg-first-setup .hg-number { width: 23px; flex: 0 0 23px; }
@@ -2312,6 +2291,96 @@ html&gt;body{padding:0}&lt;/style&gt;
 (() =&gt; {
   const root = document.getElementById(&#x27;hg-first-setup&#x27;);
   const get = (name) =&gt; root.querySelector(&#x27;#hg-&#x27; + name);
+  const english = {
+    &#x27;Администратор&#x27;: &#x27;Administrator&#x27;,
+    &#x27;Первичная настройка&#x27;: &#x27;Initial setup&#x27;,
+    &#x27;Подготовьте систему к запуску первого Flow.&#x27;: &#x27;Get the system ready to run its first Flow.&#x27;,
+    &#x27;SCM-провайдер&#x27;: &#x27;SCM provider&#x27;,
+    &#x27;Доступ к Git&#x27;: &#x27;Git access&#x27;,
+    &#x27;Кодинг-агент&#x27;: &#x27;Coding agent&#x27;,
+    &#x27;Запуск и модели&#x27;: &#x27;Launch and models&#x27;,
+    &#x27;Каталог&#x27;: &#x27;Catalog&#x27;,
+    &#x27;Импорт Flow&#x27;: &#x27;Flow import&#x27;,
+    &#x27;Подключите Git&#x27;: &#x27;Connect Git&#x27;,
+    &#x27;Добавьте SCM-провайдера для репозитория каталога и первого проекта.&#x27;: &#x27;Add an SCM provider for the catalog repository and your first project.&#x27;,
+    &#x27;Название&#x27;: &#x27;Name&#x27;,
+    &#x27;Тип&#x27;: &#x27;Type&#x27;,
+    &#x27;Адрес API&#x27;: &#x27;API URL&#x27;,
+    &#x27;Сохранить и продолжить&#x27;: &#x27;Save and continue&#x27;,
+    &#x27;Выберите кодинг-агента&#x27;: &#x27;Choose a coding agent&#x27;,
+    &#x27;Проверьте запуск на воркере и выберите модель по умолчанию.&#x27;: &#x27;Check that the agent runs on a worker and choose a default model.&#x27;,
+    &#x27;Команда запуска&#x27;: &#x27;Launch command&#x27;,
+    &#x27;Подставить шаблон&#x27;: &#x27;Apply template&#x27;,
+    &#x27;Команда сохраняется перед проверкой и запускается на воркере.&#x27;: &#x27;The command is saved before the worker runs it.&#x27;,
+    &#x27;Пример настроек агента&#x27;: &#x27;Example agent settings&#x27;,
+    &#x27;Модель по умолчанию&#x27;: &#x27;Default model&#x27;,
+    &#x27;Назад&#x27;: &#x27;Back&#x27;,
+    &#x27;Проверить агента&#x27;: &#x27;Check agent&#x27;,
+    &#x27;Сохранить модель и продолжить&#x27;: &#x27;Save model and continue&#x27;,
+    &#x27;Загрузите каталог&#x27;: &#x27;Import the catalog&#x27;,
+    &#x27;В каталоге пока нет Flow, Skills и Subagents.&#x27;: &#x27;The catalog has no Flows, Skills, or Subagents yet.&#x27;,
+    &#x27;Источник&#x27;: &#x27;Source&#x27;,
+    &#x27;Тестовый каталог HG SDLC&#x27;: &#x27;HG SDLC sample catalog&#x27;,
+    &#x27;Свой репозиторий&#x27;: &#x27;Custom repository&#x27;,
+    &#x27;URL репозитория&#x27;: &#x27;Repository URL&#x27;,
+    &#x27;Ветка&#x27;: &#x27;Branch&#x27;,
+    &#x27;Сохранить и загрузить&#x27;: &#x27;Save and import&#x27;,
+    &#x27;Завершить настройку&#x27;: &#x27;Finish setup&#x27;,
+    &#x27;Продолжить позже&#x27;: &#x27;Continue later&#x27;,
+    &#x27;Обзор&#x27;: &#x27;Overview&#x27;,
+    &#x27;Продолжить настройку&#x27;: &#x27;Resume setup&#x27;,
+    &#x27;Система настроена&#x27;: &#x27;Setup complete&#x27;,
+    &#x27;Теперь можно подключить репозиторий первого проекта.&#x27;: &#x27;You can now connect a repository for your first project.&#x27;,
+    &#x27;Загружен · 3 совместимых Flow&#x27;: &#x27;Imported · 3 compatible Flows&#x27;,
+    &#x27;К настройкам&#x27;: &#x27;Back to setup&#x27;,
+    &#x27;Создать первый проект&#x27;: &#x27;Create your first project&#x27;,
+    &#x27;Проекты&#x27;: &#x27;Projects&#x27;,
+    &#x27;Новый проект&#x27;: &#x27;New project&#x27;,
+    &#x27;SCM-провайдер уже выбран из первичной настройки.&#x27;: &#x27;The SCM provider from setup is already selected.&#x27;,
+    &#x27;Название проекта&#x27;: &#x27;Project name&#x27;,
+    &#x27;URL репозитория проекта&#x27;: &#x27;Project repository URL&#x27;,
+    &#x27;Создать проект&#x27;: &#x27;Create project&#x27;,
+    &#x27;Проект создан в прототипе.&#x27;: &#x27;Project created in the prototype.&#x27;,
+    &#x27;К итогам настройки&#x27;: &#x27;Back to setup summary&#x27;,
+    &#x27;Язык интерфейса&#x27;: &#x27;Interface language&#x27;,
+    &#x27;Шаги первичной настройки&#x27;: &#x27;Initial setup steps&#x27;,
+    &#x27;Git для команды&#x27;: &#x27;Team Git&#x27;,
+    &#x27;Например, Платформа доставки&#x27;: &#x27;For example, Delivery Platform&#x27;,
+    &#x27;Каталог загружен&#x27;: &#x27;Catalog imported&#x27;,
+    &#x27;Загружен · 3 Flow&#x27;: &#x27;Imported · 3 Flows&#x27;,
+    &#x27;Выберите модель…&#x27;: &#x27;Choose a model…&#x27;,
+    &#x27;Проверяем…&#x27;: &#x27;Checking…&#x27;,
+    &#x27;Проверить ещё раз&#x27;: &#x27;Check again&#x27;,
+    &#x27;Загружаем…&#x27;: &#x27;Importing…&#x27;,
+    &#x27;Повторить загрузку&#x27;: &#x27;Retry import&#x27;,
+    &#x27;Ожидаем доступного воркера&#x27;: &#x27;Waiting for a worker&#x27;,
+    &#x27;Проверяем агента&#x27;: &#x27;Checking the agent&#x27;,
+    &#x27;Настройки сохранены. Можно вернуться к проверке позже.&#x27;: &#x27;Settings saved. You can return to the check later.&#x27;,
+    &#x27;Воркер запускает команду и открывает ACP-сессию.&#x27;: &#x27;A worker is running the command and opening an ACP session.&#x27;,
+    &#x27;Воркер пока недоступен&#x27;: &#x27;Worker unavailable&#x27;,
+    &#x27;Дождитесь статуса «Готов» и повторите проверку.&#x27;: &#x27;Wait for a worker to become ready, then retry.&#x27;,
+    &#x27;Не удалось запустить команду&#x27;: &#x27;Could not run the command&#x27;,
+    &#x27;Проверьте команду запуска или подставьте шаблон для выбранного агента.&#x27;: &#x27;Check the launch command or apply the template for this agent.&#x27;,
+    &#x27;Список моделей сохранён. Проверку выполнил worker-1.&#x27;: &#x27;Models saved. Checked on worker-1.&#x27;,
+    &#x27;Загружаем каталог&#x27;: &#x27;Importing the catalog&#x27;,
+    &#x27;Читаем репозиторий и импортируем опубликованные версии.&#x27;: &#x27;Reading the repository and importing published versions.&#x27;,
+    &#x27;Репозиторий недоступен&#x27;: &#x27;Repository unavailable&#x27;,
+    &#x27;Укажите URL Git-репозитория и повторите загрузку.&#x27;: &#x27;Enter the Git repository URL and retry.&#x27;,
+    &#x27;Укажите ветку каталога&#x27;: &#x27;Choose a catalog branch&#x27;,
+    &#x27;Введите имя ветки и повторите загрузку.&#x27;: &#x27;Enter a branch name and retry.&#x27;,
+    &#x27;Введите название провайдера.&#x27;: &#x27;Enter a provider name.&#x27;
+  };
+  const localText = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (Object.hasOwn(english, node.data.trim())) localText.push([node, node.data]);
+  }
+  const localAttributes = [...root.querySelectorAll(&#x27;[aria-label], [placeholder]&#x27;)].flatMap((element) =&gt;
+    [&#x27;aria-label&#x27;, &#x27;placeholder&#x27;].flatMap((name) =&gt; {
+      const value = element.getAttribute(name);
+      return Object.hasOwn(english, value) ? [[element, name, value]] : [];
+    }));
   const knownAgents = {
     qwen: { name: &#x27;Qwen Code&#x27;, command: &#x27;qwen --acp&#x27;, models: [&#x27;qwen3-coder-plus&#x27;, &#x27;qwen3-coder-flash&#x27;], example: { ui: { theme: &#x27;GitHub&#x27; }, context: { fileName: [&#x27;QWEN.md&#x27;] } } },
     claude: { name: &#x27;Claude Code&#x27;, command: &#x27;claude-agent-acp&#x27;, models: [&#x27;Claude Sonnet&#x27;, &#x27;Claude Opus&#x27;], example: { includeGitInstructions: true, enableAllProjectMcpServers: false } },
@@ -2320,15 +2389,12 @@ html&gt;body{padding:0}&lt;/style&gt;
     opencode: { name: &#x27;OpenCode&#x27;, command: &#x27;opencode acp&#x27;, models: [&#x27;OpenCode Default&#x27;], example: { &#x27;$schema&#x27;: &#x27;https://opencode.ai/config.json&#x27; } }
   };
   const sampleUrl = &#x27;https://git.example.com/platform/flow-catalog.git&#x27;;
-  const gitProvider = { name: &#x27;GitLab · git.example.com&#x27;, choice: &#x27;internal&#x27;, type: &#x27;GitLab&#x27; };
   const labels = [&#x27;Доступ к Git&#x27;, &#x27;Запуск и модели&#x27;, &#x27;Импорт Flow&#x27;];
 
   const steps = [...root.querySelectorAll(&#x27;[data-step]&#x27;)];
   const pages = [...root.querySelectorAll(&#x27;[data-page]&#x27;)];
   const views = [...root.querySelectorAll(&#x27;[data-view]&#x27;)];
-  const segments = [...root.querySelectorAll(&#x27;.hg-segments span&#x27;)];
-  const provider = get(&#x27;provider&#x27;);
-  const providerDetails = get(&#x27;provider-details&#x27;);
+  const language = get(&#x27;language&#x27;);
   const providerName = get(&#x27;provider-name&#x27;);
   const providerType = get(&#x27;provider-type&#x27;);
   const providerUrl = get(&#x27;provider-url&#x27;);
@@ -2348,7 +2414,7 @@ html&gt;body{padding:0}&lt;/style&gt;
   const preview = { worker: &#x27;ready&#x27; };
 
   let state = {
-    step: 0, view: &#x27;wizard&#x27;, provider: null,
+    step: 0, view: &#x27;wizard&#x27;, provider: null, locale: &#x27;ru&#x27;,
     agent: &#x27;qwen&#x27;, command: knownAgents.qwen.command, model: &#x27;&#x27;, checked: false,
     source: &#x27;sample&#x27;, url: sampleUrl, branch: &#x27;qwen&#x27;, imported: false
   };
@@ -2358,8 +2424,17 @@ html&gt;body{padding:0}&lt;/style&gt;
   let importJob = 0;
 
   const providerLabel = () =&gt; state.provider?.name || &#x27;&#x27;;
-  const count = () =&gt; Number(Boolean(state.provider)) + Number(state.checked) + Number(state.imported);
+  const agentComplete = () =&gt; state.checked &amp;&amp; Boolean(state.model);
+  const count = () =&gt; Number(Boolean(state.provider)) + Number(agentComplete()) + Number(state.imported);
   const currentAgent = () =&gt; knownAgents[state.agent];
+  const words = (ru, en) =&gt; state.locale === &#x27;en&#x27; ? en : ru;
+  const t = (ru) =&gt; words(ru, english[ru] ?? ru);
+
+  function localize() {
+    root.lang = state.locale;
+    for (const [node, original] of localText) node.data = original.replace(original.trim(), t(original.trim()));
+    for (const [element, name, value] of localAttributes) element.setAttribute(name, t(value));
+  }
 
   function save() {
     window.openai?.setWidgetState?.({
@@ -2374,17 +2449,20 @@ html&gt;body{padding:0}&lt;/style&gt;
     const value = feedback || success;
     element.dataset.state = value.status;
     element.querySelector(&#x27;.hg-feedback-icon&#x27;).textContent = { pending: &#x27;…&#x27;, success: &#x27;✓&#x27;, error: &#x27;!&#x27; }[value.status];
-    element.querySelector(&#x27;strong&#x27;).textContent = value.title;
-    element.querySelector(&#x27;p&#x27;).textContent = value.body;
+    element.querySelector(&#x27;strong&#x27;).textContent = t(value.title);
+    element.querySelector(&#x27;p&#x27;).textContent = t(value.body);
   }
 
   function render() {
-    const complete = [Boolean(state.provider), state.checked, state.imported];
+    const complete = [Boolean(state.provider), agentComplete(), state.imported];
     const accessible = [true, complete[0], complete[0] &amp;&amp; complete[1]];
-    const details = [providerLabel(), currentAgent().name + &#x27; · проверен&#x27;, &#x27;Загружен · 3 Flow&#x27;];
-    get(&#x27;progress-label&#x27;).textContent = count() + &#x27; из 3 шагов&#x27;;
-    get(&#x27;overview-progress&#x27;).textContent = &#x27;Завершено &#x27; + count() + &#x27; из 3 шагов. Сохранённые настройки будут доступны при возвращении.&#x27;;
+    const details = [providerLabel(), state.model, t(&#x27;Загружен · 3 Flow&#x27;)];
+    get(&#x27;overview-progress&#x27;).textContent = words(
+      &#x27;Завершено &#x27; + count() + &#x27; из 3 шагов. Сохранённые настройки будут доступны при возвращении.&#x27;,
+      count() + &#x27; of 3 steps complete. Your settings will be here when you return.&#x27;
+    );
     get(&#x27;catalog-provider&#x27;).value = providerLabel();
+    get(&#x27;catalog-description&#x27;).hidden = state.imported;
     get(&#x27;summary-provider&#x27;).textContent = providerLabel();
     get(&#x27;summary-agent&#x27;).textContent = currentAgent().name + (state.model ? &#x27; · &#x27; + state.model : &#x27;&#x27;);
     get(&#x27;template-code&#x27;).textContent = JSON.stringify(currentAgent().example, null, 2);
@@ -2395,46 +2473,47 @@ html&gt;body{padding:0}&lt;/style&gt;
       if (state.step === index) element.setAttribute(&#x27;aria-current&#x27;, &#x27;step&#x27;);
       else element.removeAttribute(&#x27;aria-current&#x27;);
       element.querySelector(&#x27;.hg-number&#x27;).textContent = complete[index] ? &#x27;✓&#x27; : String(index + 1);
-      element.querySelector(&#x27;small&#x27;).textContent = complete[index] ? details[index] : labels[index];
-      segments[index].classList.toggle(&#x27;hg-done&#x27;, complete[index]);
+      element.querySelector(&#x27;small&#x27;).textContent = complete[index] ? details[index] : t(labels[index]);
       pages[index].hidden = index !== state.step;
     });
     views.forEach((element) =&gt; { element.hidden = element.dataset.view !== state.view; });
 
     const models = currentAgent().models;
     showFeedback(agentResult, agentFeedback, state.checked &amp;&amp; {
-      status: &#x27;success&#x27;, title: models.length === 1 ? &#x27;Агент ответил. Найдена 1 модель.&#x27; : &#x27;Агент ответил. Найдено &#x27; + models.length + &#x27; модели.&#x27;,
+      status: &#x27;success&#x27;, title: words(
+        models.length === 1 ? &#x27;Агент ответил. Найдена 1 модель.&#x27; : &#x27;Агент ответил. Найдено &#x27; + models.length + &#x27; модели.&#x27;,
+        &#x27;Agent responded. Found &#x27; + models.length + (models.length === 1 ? &#x27; model.&#x27; : &#x27; models.&#x27;)
+      ),
       body: &#x27;Список моделей сохранён. Проверку выполнил worker-1.&#x27;
     });
     showFeedback(catalogResult, catalogFeedback, state.imported &amp;&amp; {
-      status: &#x27;success&#x27;, title: &#x27;Каталог загружен&#x27;, body: &#x27;В каталоге есть опубликованные Flow для &#x27; + currentAgent().name + &#x27;.&#x27;
+      status: &#x27;success&#x27;, title: &#x27;Каталог загружен&#x27;,
+      body: words(&#x27;В каталоге есть опубликованные Flow для &#x27;, &#x27;The catalog contains published Flows for &#x27;) + currentAgent().name + &#x27;.&#x27;
     });
     const checkPending = agentFeedback?.status === &#x27;pending&#x27;;
     const importPending = catalogFeedback?.status === &#x27;pending&#x27;;
     checkButton.hidden = state.checked;
     checkButton.disabled = checkPending;
-    checkButton.textContent = checkPending ? &#x27;Проверяем…&#x27; : agentFeedback?.status === &#x27;error&#x27; ? &#x27;Проверить ещё раз&#x27; : &#x27;Сохранить и проверить&#x27;;
+    checkButton.textContent = t(checkPending ? &#x27;Проверяем…&#x27; : agentFeedback?.status === &#x27;error&#x27; ? &#x27;Проверить ещё раз&#x27; : &#x27;Проверить агента&#x27;);
     get(&#x27;agent-next&#x27;).hidden = !state.checked;
+    get(&#x27;agent-next&#x27;).disabled = !model.value;
     get(&#x27;model-field&#x27;).hidden = !state.checked;
     importButton.hidden = state.imported;
     importButton.disabled = importPending;
-    importButton.textContent = importPending ? &#x27;Загружаем…&#x27; : catalogFeedback?.status === &#x27;error&#x27; ? &#x27;Повторить загрузку&#x27; : &#x27;Сохранить и загрузить&#x27;;
+    importButton.textContent = t(importPending ? &#x27;Загружаем…&#x27; : catalogFeedback?.status === &#x27;error&#x27; ? &#x27;Повторить загрузку&#x27; : &#x27;Сохранить и загрузить&#x27;);
     get(&#x27;finish&#x27;).hidden = !state.imported;
     catalogCounts.hidden = !state.imported;
   }
 
-  function updateModels() {
-    model.replaceChildren(new Option(&#x27;Выбрать позднее&#x27;, &#x27;&#x27;), ...currentAgent().models.map((name) =&gt; new Option(name, name)));
-    model.value = state.model;
+  function updateModels(selected = state.model) {
+    const placeholder = new Option(t(&#x27;Выберите модель…&#x27;), &#x27;&#x27;);
+    placeholder.disabled = true;
+    model.replaceChildren(placeholder, ...currentAgent().models.map((name) =&gt; new Option(name, name)));
+    model.value = selected;
   }
 
-  function providerFields() {
-    const adding = provider.value === &#x27;new&#x27;;
-    providerDetails.hidden = !adding;
-    providerName.required = adding;
-    providerUrl.required = adding;
-    providerName.disabled = !adding;
-    providerUrl.disabled = !adding;
+  function updateProjectProvider() {
+    get(&#x27;project-provider&#x27;).replaceChildren(new Option(providerLabel(), providerLabel()));
   }
 
   function catalogFields() {
@@ -2443,11 +2522,10 @@ html&gt;body{padding:0}&lt;/style&gt;
   }
 
   function loadFields() {
-    provider.value = state.provider?.choice || &#x27;internal&#x27;;
-    providerName.value = state.provider?.choice === &#x27;new&#x27; ? state.provider.name : &#x27;&#x27;;
+    language.value = state.locale;
+    providerName.value = state.provider?.name || &#x27;&#x27;;
     providerType.value = state.provider?.type || &#x27;GitLab&#x27;;
     providerUrl.value = state.provider?.url || &#x27;&#x27;;
-    providerFields();
     agent.value = state.agent;
     command.value = state.command;
     source.value = state.source;
@@ -2455,11 +2533,19 @@ html&gt;body{padding:0}&lt;/style&gt;
     branch.value = state.branch;
     catalogFields();
     updateModels();
+    updateProjectProvider();
+    localize();
   }
 
   function restore(saved) {
     if (!saved || !Object.hasOwn(knownAgents, saved.agent)) return;
-    state = { ...state, ...saved };
+    const restored = { ...state, ...saved };
+    if (JSON.stringify(restored) === JSON.stringify(state)) return;
+    state = restored;
+    if (state.step &gt; 1 &amp;&amp; !agentComplete()) {
+      state.step = 1;
+      if (state.view !== &#x27;overview&#x27;) state.view = &#x27;wizard&#x27;;
+    }
     loadFields();
     render();
   }
@@ -2469,7 +2555,7 @@ html&gt;body{padding:0}&lt;/style&gt;
     state.view = &#x27;wizard&#x27;;
     render();
     save();
-    if (focus) pages[index].querySelector(&#x27;select&#x27;).focus({ preventScroll: true });
+    if (focus) pages[index].querySelector(&#x27;input, select&#x27;).focus({ preventScroll: true });
   }
 
   function changeView(view, focusId) {
@@ -2494,13 +2580,13 @@ html&gt;body{padding:0}&lt;/style&gt;
         state.branch = state.agent;
         branch.value = state.branch;
       }
+      clearCatalog();
     }
     state.command = command.value;
     state.checked = false;
     state.model = &#x27;&#x27;;
     checkJob++;
     agentFeedback = null;
-    clearCatalog();
     updateModels();
     render();
   }
@@ -2590,11 +2676,11 @@ html&gt;body{padding:0}&lt;/style&gt;
   }
 
   confirmForm(get(&#x27;provider-form&#x27;), () =&gt; {
-    const selected = provider.value === &#x27;internal&#x27; ? gitProvider : {
-      name: providerName.value.trim(), choice: &#x27;new&#x27;, type: providerType.value, url: providerUrl.value.trim()
+    const selected = {
+      name: providerName.value.trim(), type: providerType.value, url: providerUrl.value.trim()
     };
     if (!selected.name) {
-      providerName.setCustomValidity(&#x27;Введите название провайдера.&#x27;);
+      providerName.setCustomValidity(t(&#x27;Введите название провайдера.&#x27;));
       providerName.reportValidity();
       return;
     }
@@ -2603,11 +2689,17 @@ html&gt;body{padding:0}&lt;/style&gt;
     changeStep(1);
   });
 
-  provider.addEventListener(&#x27;change&#x27;, providerFields);
+  language.addEventListener(&#x27;change&#x27;, () =&gt; {
+    state.locale = language.value;
+    localize();
+    updateModels(model.value);
+    render();
+    save();
+  });
   providerName.addEventListener(&#x27;input&#x27;, () =&gt; providerName.setCustomValidity(&#x27;&#x27;));
   agent.addEventListener(&#x27;change&#x27;, setAgent);
   command.addEventListener(&#x27;input&#x27;, setAgent);
-  model.addEventListener(&#x27;change&#x27;, () =&gt; { state.model = model.value; save(); });
+  model.addEventListener(&#x27;change&#x27;, render);
   source.addEventListener(&#x27;change&#x27;, setCatalog);
   catalogUrl.addEventListener(&#x27;input&#x27;, setCatalog);
   branch.addEventListener(&#x27;input&#x27;, setCatalog);
@@ -2624,14 +2716,17 @@ html&gt;body{padding:0}&lt;/style&gt;
     resume: () =&gt; changeStep(state.step),
     back: () =&gt; changeStep(state.step - 1),
     template: setTemplate,
-    &#x27;agent-next&#x27;: () =&gt; changeStep(2),
+    &#x27;agent-next&#x27;: () =&gt; {
+      state.model = model.value;
+      changeStep(2);
+    },
     finish: () =&gt; changeView(&#x27;complete&#x27;),
     edit: () =&gt; changeStep(2),
     complete: () =&gt; changeView(&#x27;complete&#x27;),
     project: () =&gt; {
       projectForm.hidden = false;
       projectResult.hidden = true;
-      get(&#x27;project-provider&#x27;).replaceChildren(new Option(providerLabel(), providerLabel()));
+      updateProjectProvider();
       changeView(&#x27;project&#x27;, &#x27;project-name&#x27;);
     }
   };

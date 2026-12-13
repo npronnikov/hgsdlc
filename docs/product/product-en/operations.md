@@ -28,8 +28,6 @@ This command is for a prepared server configuration with `.env.prod`. It does no
 
 Record the current version and make a backup before changing a server installation. Check compatibility between the database schema and the selected build; restoring an older image does not, by itself, undo migrations. Follow the [upgrade and rollback guide](../../user-guide/operations/upgrading.md).
 
-For CLI installations, `hgsdlc update` updates the CLI, while the application JAR is selected when running `hgsdlc run`. See the [CLI description](capabilities/operations/cli.md) for details.
-
 ## Disk usage and diagnostics
 
 Use the server status section to monitor resources and workspace retention. Cleanup frees disk space, but deleted files can no longer be viewed or published from that Run. Before cleanup, make sure any results you need are saved in Git or elsewhere.

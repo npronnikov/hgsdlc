@@ -409,7 +409,7 @@ export function AppShell(): JSX.Element {
               >
                 {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
               </button>
-              <div className="hg-breadcrumbs">
+              <div className={location.pathname === '/first-run-setup' ? 'hg-breadcrumbs first-run-brand-only' : 'hg-breadcrumbs'}>
                 <Link to="/overview">{t('brand.name')}</Link>
                 <span>/</span>
                 {isFlowDebugRoute ? (

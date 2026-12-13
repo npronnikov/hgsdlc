@@ -12,6 +12,7 @@ export interface RouteMetaEntry {
 export const routeMeta: Record<string, RouteMetaEntry> = {
   '/analytics': { title: 'route.analytics', menuKey: '/analytics' },
   '/overview': { title: 'route.overview', menuKey: '/overview' },
+  '/first-run-setup': { title: 'firstRun.title', menuKey: '/settings' },
   '/projects': { title: 'route.projects', menuKey: '/projects' },
   '/flows': { title: 'route.flows', menuKey: '/flows' },
   '/flow-editor': { title: 'route.flowEditor', menuKey: '/flows' },

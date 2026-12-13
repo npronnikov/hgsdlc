@@ -96,6 +96,8 @@ kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=1
 
 После удаления bootstrap-монтажа из API первоначальный Secret можно вывести из использования. Проверьте готовность двух API и двух Pod worker и две записи `READY` с разными адресами в `run_workers`. В Headlamp доступны состояния `hgsdlc-api`, `hgsdlc-worker-0`, `hgsdlc-worker-1`, PVC и события readiness. При выводе worker из работы сначала используйте операторский drain.
 
+После запуска воркеров завершите [первичную настройку](../../docs/user-guide/getting-started/first-run.md) в веб-интерфейсе.
+
 Qwen пишет сессии в `/tmp/workspace/.qwen-runtime/<pod-name>` на постоянном workspace PVC. При замене Pod с тем же именем используйте прежний том, каталог и абсолютный cwd. Для других агентов путь задаётся отдельно. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
 
 Локальный профиль задаёт `-Xmx2g` для JVM каждого worker. При запуске через `deploy/install-local.sh kubernetes` установщик записывает лимиты ACP, Assistant и бенчмарков `8 / 3 / 2`. При ручном запуске задайте их в разделе «Лимиты на один воркер». Все Pod на одном узле Docker Desktop делят его ресурсы. Учитывайте память для процессов агентов, сборок и тестов отдельно от heap приложения.

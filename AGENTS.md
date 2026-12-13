@@ -10,7 +10,6 @@
 - `frontend/`: React + TypeScript + Vite app (`src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
 - `testing/e2e/` contains Playwright tests, API fixtures, page objects, and the isolated local test runner.
 - `testing/tools/` contains the demo MCP server, Jenkins emulator, and webhook receiver.
-- `cli/`: npm CLI (`cli/npm/hgsdlc-cli`), distribution server, and CLI tests.
 - `deploy/` contains Dockerfiles, Compose and Kubernetes manifests, and deployment scripts.
 - `docs/`: technical specs (`docs/spec/README.md`), developer onboarding (`docs/onboarding/developer-onboarding.md`), user guide, and product documentation.
 - `openspec/`: capability specs and change proposals; consult relevant specs and existing change artifacts when working on a feature.

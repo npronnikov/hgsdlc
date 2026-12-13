@@ -38,8 +38,6 @@ secrets/
 .factorypath
 .settings/
 bin/
-!cli/npm/hgsdlc-cli/bin/
-!cli/npm/hgsdlc-cli/bin/*.js
 
 # OS
 .DS_Store
