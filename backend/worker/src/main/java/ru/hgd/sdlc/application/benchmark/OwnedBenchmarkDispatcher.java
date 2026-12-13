@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.Claim;
@@ -34,6 +35,7 @@ import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -90,6 +92,14 @@ public class OwnedBenchmarkDispatcher {
         } catch (RunWorkerUnavailableException | RunActivityRegistry.RunStoppingException paused) {
             log.debug("Benchmark candidate preparation deferred for case {}", item.id());
         } catch (IOException | RuntimeException failure) {
+            if (item.candidateRunId() == null
+                    && NestedExceptionUtils.getMostSpecificCause(failure) instanceof SQLException sql
+                    && "42501".equals(sql.getSQLState())) {
+                log.warn("Benchmark candidate preparation denied for case {} (SQLSTATE {})", item.id(), sql.getSQLState());
+                dispatch.failUnstartedPreparation(item, local.identity(),
+                        "The worker database role lacks permission to prepare this benchmark candidate");
+                return;
+            }
             log.warn("Benchmark candidate preparation failed for case {} ({})", item.id(),
                     failure.getClass().getSimpleName());
         }

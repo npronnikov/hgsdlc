@@ -48,6 +48,9 @@ TO hgsdlc_worker;
 -- PostgreSQL requires UPDATE on one column for SELECT FOR SHARE on the settings revision.
 GRANT UPDATE (updated_at) ON system_settings TO hgsdlc_worker;
 
+-- Benchmark dispatch locks the project row while checking whether the project is archived.
+GRANT UPDATE (updated_at) ON projects TO hgsdlc_worker;
+
 -- Retention checks session expiry without seeing the bearer token.
 GRANT SELECT (id, expires_at) ON sessions TO hgsdlc_worker;
 CREATE OR REPLACE FUNCTION public.hgsdlc_worker_session_user(worker_token text)
@@ -76,6 +79,13 @@ BEGIN
     OR has_column_privilege('hgsdlc_worker', 'public.system_settings', 'setting_key', 'UPDATE')
     OR has_column_privilege('hgsdlc_worker', 'public.system_settings', 'setting_value', 'UPDATE') THEN
     RAISE EXCEPTION 'Worker role must be able to lock settings without changing their keys or values';
+  END IF;
+  IF NOT has_column_privilege('hgsdlc_worker', 'public.projects', 'updated_at', 'UPDATE') OR EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'public.projects'::regclass AND attnum > 0 AND NOT attisdropped AND attname <> 'updated_at'
+      AND has_column_privilege('hgsdlc_worker', 'public.projects', attnum, 'UPDATE')
+  ) THEN
+    RAISE EXCEPTION 'Worker role must have UPDATE on projects.updated_at only';
   END IF;
   IF has_column_privilege('hgsdlc_worker', 'public.run_workers', 'recovery_confirmations_json', 'INSERT, UPDATE')
     OR has_table_privilege('hgsdlc_worker', 'public.run_workers', 'DELETE, TRUNCATE')

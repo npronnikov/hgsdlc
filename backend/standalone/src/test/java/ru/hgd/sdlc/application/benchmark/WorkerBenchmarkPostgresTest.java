@@ -239,6 +239,37 @@ class WorkerBenchmarkPostgresTest {
         verifyNoInteractions(processes);
     }
 
+    @Test
+    void projectLockPermissionDeniedFailsOnlyTheOwnedUnstartedCase() {
+        addSecondSource();
+        var created = launch(service());
+        jdbc.execute("CREATE ROLE benchmark_readonly_project");
+        jdbc.execute("GRANT SELECT ON projects TO benchmark_readonly_project");
+        var projects = projectRepository();
+        doAnswer(call -> {
+            jdbc.execute("SET LOCAL ROLE benchmark_readonly_project");
+            return projectRow(" FOR NO KEY UPDATE");
+        }).when(projects).lockById(project);
+        var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects,
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), mock(OwnedRunWorkspaceTxService.class));
+        var preparation = mock(RunCreationPreparationService.class);
+        when(preparation.prepareBenchmarkRun(any(), any())).thenReturn(candidateCreation(UUID.randomUUID()));
+        var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
+
+        dispatcher.tick();
+        dispatcher.tick();
+
+        var cases = jdbc.queryForList("""
+                SELECT status,error_code,error_message,candidate_run_id FROM benchmark_run_cases
+                WHERE benchmark_run_id=? ORDER BY ordinal
+                """, created.id());
+        assertThat(cases.getFirst()).containsEntry("status", "FAILED").containsEntry("error_code", "PREPARATION_FAILED")
+                .containsEntry("error_message", "The worker database role lacks permission to prepare this benchmark candidate")
+                .containsEntry("candidate_run_id", null);
+        assertThat(cases.getLast()).containsEntry("status", "PENDING").containsEntry("error_code", null);
+        verify(preparation).prepareBenchmarkRun(any(), any());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void archiveRejectsFreshLaunchBeforeSavingAnyParentOrCase(boolean alreadyArchived) throws Exception {
