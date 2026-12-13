@@ -27,7 +27,7 @@ last_updated: 2026-09-28
 | [`observability`](observability/overview-dashboard.md) | Консоль запуска, аудит, состояние среды выполнения, аналитика команд и автономности. |
 | [`benchmarks`](benchmarks/benchmarking.md) | Экспериментальное сравнение вариантов на наборах задач, judge и экспорт. |
 | [`assistant`](assistant/contextual-assistant.md) | Контекстный AI-ассистент. |
-| [`operations`](operations/cli.md) | Установка, запуск и обновление приложения через CLI. |
+| [`operations`](operations/first-run-setup.md) | Первичная настройка после установки. |
 
 ## Обязательный YAML-заголовок
 

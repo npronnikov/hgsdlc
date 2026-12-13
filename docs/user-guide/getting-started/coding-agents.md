@@ -8,7 +8,7 @@ HG SDLC запускает агентов как дочерние ACP-проце
 |---|---|---|---|---|---|
 | Qwen | `qwen` | `qwen --acp` | `QWEN.md` | `.qwen/settings.json` | `@qwen-code/qwen-code` на хосте или встроенный CLI в `worker-runtime`. [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/overview/) |
 | Claude Code | `claude` | `npx -y @agentclientprotocol/claude-agent-acp` | `CLAUDE.md` | `.claude/settings.json` | Установите `@agentclientprotocol/claude-agent-acp` на хосте или в своём образе worker. [Claude ACP bridge](https://github.com/agentclientprotocol/claude-agent-acp) |
-| GigaCode | `gigacode` | `gigacode --acp` | `GIGACODE.md` | `.gigacode/settings.json` | На хосте используйте `hgsdlc setup` с источником GigaCode или CLI вашей организации. В образ worker добавьте дистрибутив с `cli.js`. [Установка GigaCode через CLI](../../../cli/README.md#установка-и-обнаружение) |
+| GigaCode | `gigacode` | `gigacode --acp` | `GIGACODE.md` | `.gigacode/settings.json` | Установите CLI из дистрибутива вашей организации. В образ worker добавьте дистрибутив с `cli.js`. |
 | Codex | `codex` | `npx -y @agentclientprotocol/codex-acp` | `AGENTS.md` | `.codex/settings.json` | Установите `@agentclientprotocol/codex-acp`. Npm-пакет включает совместимый Codex CLI. Чтобы выбрать собственный бинарник, задайте `CODEX_PATH`. [Codex ACP bridge](https://github.com/agentclientprotocol/codex-acp#installation) |
 | OpenCode | `opencode` | `opencode acp` | `AGENTS.md` | `opencode.json` | Установите версию CLI с поддержкой ACP. Для OpenCode 2 npm-пакет называется `@opencode/cli`. Перед запуском AI-нод проверьте совместимость сборки по разделу ниже. [Установка OpenCode](https://opencode.ai/docs/) · [OpenCode ACP](https://opencode.ai/docs/cli/acp/) |
 

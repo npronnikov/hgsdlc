@@ -150,4 +150,4 @@ docker compose -f deploy/compose.dev.yaml down
 
 Команда `down -v` дополнительно удаляет данные PostgreSQL и подходит только для осознанного сброса локального окружения.
 
-[Назад: требования](prerequisites.md) · [Далее: пользовательский CLI](cli-installation.md)
+[Назад: требования](prerequisites.md) · [Далее: первичная настройка](first-run.md)

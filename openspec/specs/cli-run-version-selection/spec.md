@@ -1,5 +1,7 @@
 # cli-run-version-selection Specification
 
+> This contract applies to releases that shipped the retired installation CLI. Current installations use [initial setup](../../../docs/user-guide/getting-started/first-run.md).
+
 ## Purpose
 
 Определяет выбор версии приложения при запуске через hgsdlc CLI: проверку сервера, использование локального кэша при отказе сети и согласие пользователя на обновление.
