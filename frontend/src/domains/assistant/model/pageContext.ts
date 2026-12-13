@@ -121,6 +121,7 @@ export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
   '/schedule': AssistantScreen.Schedule,
   '/run-console': AssistantScreen.RunConsole,
   '/settings': AssistantScreen.Settings,
+  '/first-run-setup': AssistantScreen.Settings,
   '/gates-inbox': AssistantScreen.GatesInbox,
   '/human-gate': AssistantScreen.HumanGate,
   '/gate-input': AssistantScreen.HumanGate,

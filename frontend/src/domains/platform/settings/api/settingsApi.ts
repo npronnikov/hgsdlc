@@ -36,8 +36,30 @@ export function getRuntimeSettings(): Promise<RuntimeSettingsData> {
 
 /** GET /settings/scm-providers (configured providers list). */
 export async function listScmProviderConfigs(): Promise<ScmProviderConfig[]> {
-  const data = await apiRequest<ScmProviderConfig[]>('/settings/scm-providers').catch(() => [] as ScmProviderConfig[]);
+  return getScmProviderConfigs().catch(() => []);
+}
+
+export async function getScmProviderConfigs(signal?: AbortSignal): Promise<ScmProviderConfig[]> {
+  const data = await apiRequest<ScmProviderConfig[]>('/settings/scm-providers', { signal });
   return Array.isArray(data) ? data : [];
+}
+
+export interface FirstRunStatus {
+  scm_configured: boolean;
+  agent_configured: boolean;
+  catalog_empty: boolean;
+  compatible_flow: boolean;
+}
+
+export function getFirstRunStatus(signal?: AbortSignal): Promise<FirstRunStatus> {
+  return apiRequest('/settings/first-run', { signal });
+}
+
+export function saveFirstRunModel(checkId: string, modelId: string): Promise<FirstRunStatus> {
+  return apiRequest('/settings/first-run/model', {
+    method: 'PUT',
+    body: JSON.stringify({ check_id: checkId, model_id: modelId }),
+  });
 }
 
 /** GET /runtime/acp/processes. */
@@ -80,27 +102,35 @@ export function getCodingAgentCheck(checkId: string, signal: AbortSignal): Promi
 
 /** PUT /settings/runtime. */
 export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Promise<RuntimeSettingsData> {
-  return apiRequest<RuntimeSettingsData>('/settings/runtime', {
-    method: 'PUT',
-    body: JSON.stringify({
-      coding_agent: payload.coding_agent,
-      // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
-      default_coding_model: payload.default_coding_model ?? '',
-      ai_timeout_seconds: payload.ai_timeout_seconds,
-      acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
-      acp_max_live_processes: payload.acp_max_live_processes,
-      assistant_max_sessions: payload.assistant_max_sessions,
-      benchmark_max_sessions: payload.benchmark_max_sessions,
-      assistant_chars_per_token: payload.assistant_chars_per_token,
-      assistant_staleness_margin_tokens: payload.assistant_staleness_margin_tokens,
-      allow_parallel_runs: payload.allow_parallel_runs ?? false,
-      prompt_language: payload.prompt_language,
-      agent_launch_command: payload.agent_launch_command,
-      agent_settings_json: payload.agent_settings_json,
-      agent_settings_json_enabled: payload.agent_settings_json_enabled ?? null,
-      agent_login_shell_enabled: payload.agent_login_shell_enabled ?? true,
-    }),
+  return writeRuntimeSettings({
+    coding_agent: payload.coding_agent,
+    // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
+    default_coding_model: payload.default_coding_model ?? '',
+    ai_timeout_seconds: payload.ai_timeout_seconds,
+    acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
+    acp_max_live_processes: payload.acp_max_live_processes,
+    assistant_max_sessions: payload.assistant_max_sessions,
+    benchmark_max_sessions: payload.benchmark_max_sessions,
+    assistant_chars_per_token: payload.assistant_chars_per_token,
+    assistant_staleness_margin_tokens: payload.assistant_staleness_margin_tokens,
+    allow_parallel_runs: payload.allow_parallel_runs ?? false,
+    prompt_language: payload.prompt_language,
+    agent_launch_command: payload.agent_launch_command,
+    agent_settings_json: payload.agent_settings_json,
+    agent_settings_json_enabled: payload.agent_settings_json_enabled ?? null,
+    agent_login_shell_enabled: payload.agent_login_shell_enabled ?? true,
   });
+}
+
+export function updateAgentRuntimeSettings(payload: Pick<Partial<SettingsFormValues>,
+  'coding_agent' | 'default_coding_model' | 'agent_launch_command' | 'agent_settings_json'>): Promise<RuntimeSettingsData> {
+  return writeRuntimeSettings(payload);
+}
+
+function writeRuntimeSettings(payload: Omit<Partial<SettingsFormValues>, 'agent_settings_json_enabled'> & {
+  agent_settings_json_enabled?: boolean | null;
+}): Promise<RuntimeSettingsData> {
+  return apiRequest('/settings/runtime', { method: 'PUT', body: JSON.stringify(payload) });
 }
 
 /** PUT /settings/catalog. */

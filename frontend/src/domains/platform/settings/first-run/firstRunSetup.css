@@ -1,0 +1,93 @@
+.hg-breadcrumbs.first-run-brand-only > :not(:first-child) {
+  display: none;
+}
+
+.first-run-setup {
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: clamp(16px, 4vw, 36px) clamp(12px, 3vw, 24px);
+}
+
+.first-run-heading {
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.first-run-heading h1,
+.first-run-step-heading h2 {
+  margin: 0 0 6px;
+}
+
+.first-run-heading p,
+.first-run-step-heading p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.first-run-steps {
+  margin: 0 auto 18px;
+  max-width: 580px;
+}
+
+.first-run-steps .ant-steps-item-title {
+  white-space: normal;
+}
+
+.first-run-step-heading {
+  margin-bottom: 24px;
+}
+
+.first-run-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.first-run-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.first-run-defer,
+.first-run-loading {
+  text-align: center;
+  margin-top: 12px;
+}
+
+.first-run-resume {
+  margin: 12px;
+}
+
+.first-run-template {
+  margin: 0 0 16px;
+  color: var(--text-muted);
+}
+
+.first-run-template pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.first-run-errors {
+  margin: 6px 0 0;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+
+.first-run-setup .first-run-sample {
+  padding-inline: 0;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 600px) {
+  .first-run-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .first-run-steps .ant-steps-item-title {
+    font-size: 12px;
+  }
+}

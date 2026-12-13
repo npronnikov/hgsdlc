@@ -2666,6 +2666,45 @@
     "colFlow": "Flow",
     "colCron": "Cron"
   },
+  "firstRun": {
+    "title": "Initial setup",
+    "description": "Get the system ready to run its first Flow.",
+    "steps": "Initial setup steps",
+    "resume": "Resume setup",
+    "defer": "Continue later",
+    "continue": "Continue",
+    "saveAndContinue": "Save and continue",
+    "loadFailed": "Could not load the setup status.",
+    "noProviderTypes": "No SCM provider types are available in this installation.",
+    "agentTemplate": "Example agent settings",
+    "commandHint": "The command is saved before the worker runs it.",
+    "selectModel": "Choose a model",
+    "checkAgain": "Agent settings changed. Check the agent again.",
+    "saveModel": "Save model and continue",
+    "useSample": "Use the sample catalog",
+    "import": "Save and import",
+    "finish": "Finish setup",
+    "completed": "Setup complete",
+    "overview": "Open overview",
+    "createProject": "Create your first project",
+    "createProjectHint": "You can now connect a repository for your first project.",
+    "noCompatibleFlow": "The catalog has no published Flows for the selected agent yet.",
+    "scm": {
+      "label": "SCM provider",
+      "title": "Connect Git",
+      "description": "Choose or add a provider for the catalog repository and your first project."
+    },
+    "agent": {
+      "label": "Coding agent",
+      "title": "Choose a coding agent",
+      "description": "Check that the agent runs on a worker and choose a default model."
+    },
+    "catalog": {
+      "label": "Catalog",
+      "title": "Import the catalog",
+      "description": "Import Flows, Skills, and Subagents from a Git repository."
+    }
+  },
   "settingsPage": {
     "sectionRuntime": "Execution",
     "sectionRuntimeDesc": "Shared execution settings for all workers.",
