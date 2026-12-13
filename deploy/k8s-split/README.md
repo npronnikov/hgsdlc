@@ -2,6 +2,8 @@
 
 Стенд рассчитан на контекст `docker-desktop` и namespace `hgsdlc-worker-v2-split-check`. PostgreSQL и workspace используют собственные claims класса `hgsdlc-local-retain`. Класс хранения уже должен существовать. Provisioner должен предоставлять пустой workspace, доступный на запись UID 10001, и PostgreSQL-том, доступный UID 70. `split-workspace` хранит логическую identity тома в `.hgsdlc-volume-id`. Значение для нового одноразового стенда задаёт `workspace-volume-id` в [workloads/kustomization.yaml](workloads/kustomization.yaml). Менять identity уже заполненного тома нельзя.
 
+Каждая реплика worker хранит кэш Maven, npm и Gradle на `split-workspace`. [Кэш зависимостей сборок](../k8s/README.md#кэш-зависимостей-сборок)
+
 ## Образы и входные данные
 
 Из чистого checkout собрать `api-runtime` и `worker-runtime` с одной ревизией. Worker включает Qwen Code 0.20.1. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.

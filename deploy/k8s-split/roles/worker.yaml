@@ -68,6 +68,7 @@ spec:
                 exit 1
               fi
               mkdir -p "/workspace/.qwen-runtime/$POD_NAME"
+              mkdir -p "/workspace/.build-cache/$POD_NAME"/{maven,npm,gradle}
               mkdir -p /worker-home/.qwen
           env:
             - name: WORKSPACE_VOLUME_ID
@@ -163,6 +164,12 @@ spec:
                   key: encryption-key
             - name: QWEN_RUNTIME_DIR
               value: /tmp/workspace/.qwen-runtime/$(POD_NAME)
+            - name: MAVEN_OPTS
+              value: -Dmaven.repo.local=/tmp/workspace/.build-cache/$(POD_NAME)/maven
+            - name: NPM_CONFIG_CACHE
+              value: /tmp/workspace/.build-cache/$(POD_NAME)/npm
+            - name: GRADLE_USER_HOME
+              value: /tmp/workspace/.build-cache/$(POD_NAME)/gradle
             - name: LOGGING_FILE_NAME
               value: /tmp/hgsdlc-app.log
           lifecycle:
