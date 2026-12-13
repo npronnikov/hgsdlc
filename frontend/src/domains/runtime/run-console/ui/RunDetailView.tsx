@@ -49,6 +49,7 @@ import {
 } from '@domains/runtime/lib';
 import {
   CenterCardShell,
+  ExecutionTimelineEmptyState,
   readStoredInfoPanelHeight,
   useInfoPanelResize,
 } from '@domains/runtime/lib';
@@ -797,7 +798,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           >
             <div className={`run-console-debug-timeline-body${nodes.length === 0 ? ' is-empty' : ''}`}>
               {nodes.length === 0 ? (
-                <Text type="secondary" style={{ fontSize: 12 }}>{t('runConsole.noExecutionsYet')}</Text>
+                <ExecutionTimelineEmptyState runStatus={run.status} />
               ) : (
                 [...nodes].reverse().map((exec) => {
                   const isActive = exec.node_execution_id === selectedNodeExecutionId;

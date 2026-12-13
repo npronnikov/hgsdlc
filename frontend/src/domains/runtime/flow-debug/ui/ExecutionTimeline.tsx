@@ -6,29 +6,27 @@
  * Контракт DOM/className 1:1 с v1.
  */
 
-import { Tag, Typography } from 'antd';
-import { useTranslation } from 'react-i18next';
+import { Tag } from 'antd';
 import { formatStatusLabel } from '@shared/index';
-import { nodeTimelineColor } from '@domains/runtime/lib';
+import { ExecutionTimelineEmptyState, nodeTimelineColor } from '@domains/runtime/lib';
 
 import type { PolledNodeExecutionLike as NodeExecutionLike } from '@domains/runtime/run-detail';
 
-const { Text } = Typography;
-
 export interface ExecutionTimelineProps {
   nodeExecutions: NodeExecutionLike[] | null | undefined;
+  runStatus?: string;
   selectedNodeExecutionId?: string | null;
   onSelectExec: (exec: NodeExecutionLike) => void;
 }
 
 export function ExecutionTimeline({
   nodeExecutions,
+  runStatus,
   selectedNodeExecutionId,
   onSelectExec,
 }: ExecutionTimelineProps): JSX.Element {
-  const { t } = useTranslation();
   if (!nodeExecutions || nodeExecutions.length === 0) {
-    return <Text type="secondary" style={{ fontSize: 12 }}>{t('flowDebug.emptyNoExecutions')}</Text>;
+    return <ExecutionTimelineEmptyState runStatus={runStatus} />;
   }
 
   return (

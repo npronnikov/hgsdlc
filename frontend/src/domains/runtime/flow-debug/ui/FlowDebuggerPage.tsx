@@ -512,6 +512,7 @@ export function FlowDebuggerPage(): JSX.Element {
           <div className="flow-debugger-right-column run-console-debug-right-column">
             <TimelineSidePanel
               nodeExecutions={nodeExecutions}
+              runStatus={run?.status}
               selectedNodeExecutionId={selectedNodeExec?.node_execution_id
                 ? String(selectedNodeExec.node_execution_id) : null}
               onSelectExec={(exec) => {

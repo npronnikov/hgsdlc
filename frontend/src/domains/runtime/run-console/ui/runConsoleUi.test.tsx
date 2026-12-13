@@ -331,6 +331,38 @@ describe('RunDetailView timeline graph navigation', () => {
     });
   }
 
+  it('updates the timeline from workspace preparation to the first node as the run is polled', async () => {
+    let status = 'created';
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { ...buildRunResponse(), status, current_node_id: null };
+      if (path === '/runs/run-1/nodes') return status === 'running' ? [{
+        node_execution_id: 'attempt-1', node_id: 'start', node_kind: 'ai', attempt_no: 1,
+        status: 'running', started_at: '2026-09-18T10:00:00Z',
+      }] : [];
+      if (path.endsWith('/audit/count')) return { count: 0 };
+      if (path === '/settings/runtime') return {};
+      if (path.startsWith('/projects')) return [];
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => { renderView(); });
+      expect(screen.getByRole('status')).toHaveTextContent('Preparing workspace and checking out repositories');
+
+      status = 'queued';
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.getByRole('status')).toHaveTextContent('Waiting for the first node');
+
+      status = 'running';
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /start.*#1/ })).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('requests focus on every click and keeps the selected attempt and detail tab', async () => {
     mockTimeline();
     renderView();

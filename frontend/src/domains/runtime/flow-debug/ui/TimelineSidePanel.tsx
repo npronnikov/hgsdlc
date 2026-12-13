@@ -15,6 +15,7 @@ const { Text } = Typography;
 
 export interface TimelineSidePanelProps {
   nodeExecutions: NodeExecutionLike[];
+  runStatus?: string;
   selectedNodeExecutionId?: string | null;
   onSelectExec: (exec: NodeExecutionLike) => void;
   onHide: () => void;
@@ -22,6 +23,7 @@ export interface TimelineSidePanelProps {
 
 export function TimelineSidePanel({
   nodeExecutions,
+  runStatus,
   selectedNodeExecutionId,
   onSelectExec,
   onHide,
@@ -47,7 +49,7 @@ export function TimelineSidePanel({
         )}
       >
         <div className={`run-console-debug-timeline-scroll${nodeExecutions.length === 0 ? ' is-empty' : ''}`}>
-          <ExecutionTimeline nodeExecutions={nodeExecutions} selectedNodeExecutionId={selectedNodeExecutionId}
+          <ExecutionTimeline nodeExecutions={nodeExecutions} runStatus={runStatus} selectedNodeExecutionId={selectedNodeExecutionId}
             onSelectExec={onSelectExec} />
         </div>
       </Card>
