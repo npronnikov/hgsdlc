@@ -38,10 +38,9 @@ import static org.mockito.Mockito.doAnswer;
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "server.address=127.0.0.1",
-                "hgsdlc.application.role=api",
-                "hgsdlc.test.worker-fixture=v2"
+                "hgsdlc.application.role=api"
         })
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 class ApiRoleHttpTest {
     private static final String DATABASE = "jdbc:h2:mem:hgsdlc_api_http;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
 

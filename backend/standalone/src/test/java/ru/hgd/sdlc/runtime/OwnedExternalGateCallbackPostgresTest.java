@@ -64,6 +64,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery
 import ru.hgd.sdlc.application.externalgate.port.out.LegacyExternalGateCallbackResolution;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 
 import java.util.List;
 import java.util.Map;
@@ -90,11 +91,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @Import(ExternalGateTxService.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
+        "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=external-gate-test"
 })
 class OwnedExternalGateCallbackPostgresTest {
@@ -102,14 +103,7 @@ class OwnedExternalGateCallbackPostgresTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        for (String target : List.of("worker-v2-cutover", "worker-v2-schema")) {
-            HgdSdlcApplication.main(new String[] {
-                    "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=" + target,
-                    "--spring.datasource.url=" + DATABASE.getJdbcUrl(),
-                    "--spring.datasource.username=" + DATABASE.getUsername(),
-                    "--spring.datasource.password=" + DATABASE.getPassword()
-            });
-        }
+        WorkerSchemaTestDatabase.migrate(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
         registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
         registry.add("spring.datasource.username", DATABASE::getUsername);
         registry.add("spring.datasource.password", DATABASE::getPassword);

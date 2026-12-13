@@ -1,17 +1,16 @@
 package ru.hgd.sdlc.bootstrap;
 
-import liquibase.integration.spring.SpringLiquibase;
 import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.BeanPostProcessor;
-import org.springframework.boot.autoconfigure.liquibase.LiquibaseProperties;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.sql.init.dependency.DatabaseInitializationDependencyConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
@@ -19,18 +18,19 @@ import javax.sql.DataSource;
 import java.util.Locale;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(LiquibaseProperties.class)
+@Import(DatabaseInitializationDependencyConfigurer.class)
 class WorkerSchemaRuntimeConfiguration {
     @Bean
     static BeanFactoryPostProcessor workerSchemaOptions(Environment environment) {
         return factory -> {
             String changeLog = environment.getProperty("spring.liquibase.change-log", "");
             String contexts = environment.getProperty("spring.liquibase.contexts", "").toLowerCase(Locale.ROOT);
-            if (changeLog.endsWith(WorkerSchemaMigration.CUTOVER_CHANGELOG)
-                    || changeLog.endsWith(WorkerSchemaMigration.SCHEMA_CHANGELOG)
-                    || contexts.contains(WorkerSchemaMigration.CUTOVER)
-                    || contexts.contains(WorkerSchemaMigration.SCHEMA)) {
-                throw new IllegalStateException("Use --hgsdlc.schema-migrate-only=true for worker execution v2 migrations");
+            if (environment.containsProperty("hgsdlc.schema-migrate-only")
+                    || environment.containsProperty("hgsdlc.schema-target")
+                    || changeLog.endsWith("db.changelog-worker-execution-v2-cutover.yaml")
+                    || changeLog.endsWith("db.changelog-worker-execution-v2.yaml")
+                    || contexts.contains("worker-v2-cutover")) {
+                throw new IllegalStateException("Use standalone Liquibase for Worker execution v2 maintenance");
             }
             if (WorkerExecutionMode.from(environment).schemaV2()
                     && environment.getProperty("spring.liquibase.drop-first", Boolean.class, false)) {
@@ -54,11 +54,10 @@ class WorkerSchemaRuntimeConfiguration {
         };
     }
 
-    // Keep Spring Boot's database initialization ordering with the v2 changelog and transaction handling.
     @Bean
     @Conditional(WorkerExecutionMode.V2Schema.class)
-    SpringLiquibase workerSchemaLiquibase(DataSource dataSource, LiquibaseProperties properties) {
-        return WorkerSchemaMigration.runtimeLiquibase(dataSource, properties);
+    WorkerSchemaAdmission workerSchemaAdmission(DataSource dataSource) {
+        return new WorkerSchemaAdmission(dataSource);
     }
 
     @Bean

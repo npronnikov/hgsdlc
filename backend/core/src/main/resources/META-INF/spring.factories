@@ -1,0 +1,1 @@
+org.springframework.boot.sql.init.dependency.DatabaseInitializerDetector=ru.hgd.sdlc.bootstrap.WorkerSchemaAdmission$Detector

@@ -50,11 +50,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @EnabledOnOs(OS.MAC)
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.test.worker-fixture=v2",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
 })
 class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {

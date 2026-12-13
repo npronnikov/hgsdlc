@@ -31,10 +31,9 @@ import java.nio.file.Path;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api",
-        "hgsdlc.test.worker-fixture=v2"
+        "hgsdlc.application.role=api"
 })
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ApiRoleContextTest {
     private static final String DATABASE = "jdbc:h2:mem:hgsdlc_api_role;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";

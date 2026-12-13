@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.runtime;
 
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +10,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 
 import java.util.List;
 import java.util.UUID;
@@ -33,16 +34,7 @@ class WorkerCleanupPostgresTest {
                 DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
         jdbc = new JdbcTemplate(dataSource);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-        migrate(dataSource, "-cutover", "worker-v2-cutover");
-        migrate(dataSource, "", "worker-v2-schema");
-    }
-
-    private static void migrate(DriverManagerDataSource dataSource, String suffix, String context) throws Exception {
-        var liquibase = new SpringLiquibase();
-        liquibase.setDataSource(dataSource);
-        liquibase.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2" + suffix + ".yaml");
-        liquibase.setContexts(context);
-        liquibase.afterPropertiesSet();
+        WorkerSchemaTestDatabase.migrate(dataSource);
     }
 
     @BeforeEach

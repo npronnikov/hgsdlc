@@ -43,7 +43,7 @@ public record WorkerObservabilityTestWorker(ConfigurableApplicationContext conte
             try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = reservation.getLocalPort();
             }
-            var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         var definitions = (BeanDefinitionRegistry) beans;
                         definitions.removeBeanDefinition("workerProcessResources");
@@ -65,7 +65,6 @@ public record WorkerObservabilityTestWorker(ConfigurableApplicationContext conte
                             "--spring.datasource.password=" + databasePassword,
                             "--spring.jmx.enabled=false", "--runtime.app-logs.poll-millis=100",
                             "--logging.file.name=" + file, "--hgsdlc.application.role=worker",
-                            "--hgsdlc.test.worker-fixture=v2",
                             "--hgsdlc.worker.execution-profile-key=test",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             return new WorkerObservabilityTestWorker(context, identity, file, lease);

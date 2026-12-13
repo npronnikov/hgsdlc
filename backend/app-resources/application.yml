@@ -48,6 +48,8 @@ spring:
     open-in-view: false
   liquibase:
     enabled: true
+    change-log: classpath:db/changelog/db.changelog-worker-execution-v2-runtime.yaml
+    contexts: worker-v2-schema
   h2:
     console:
       enabled: false

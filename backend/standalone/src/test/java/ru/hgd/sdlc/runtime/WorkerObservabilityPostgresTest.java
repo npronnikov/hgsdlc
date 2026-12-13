@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +25,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
@@ -68,16 +68,7 @@ class WorkerObservabilityPostgresTest {
         jdbc = new JdbcTemplate(dataSource);
         registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource));
         transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
-        var migrations = new SpringLiquibase();
-        migrations.setDataSource(dataSource);
-        migrations.setChangeLog("classpath:db/changelog/db.changelog-master.yaml");
-        migrations.afterPropertiesSet();
-        migrations.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2-cutover.yaml");
-        migrations.setContexts("worker-v2-cutover");
-        migrations.afterPropertiesSet();
-        migrations.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2.yaml");
-        migrations.setContexts("worker-v2-schema");
-        migrations.afterPropertiesSet();
+        WorkerSchemaTestDatabase.migrate(dataSource);
     }
 
     @BeforeEach
@@ -475,12 +466,12 @@ class WorkerObservabilityPostgresTest {
     }
 
     private static ConfigurableApplicationContext startApi() {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                 .run("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.jmx.enabled=false", "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+                        "--spring.jmx.enabled=false", "--hgsdlc.application.role=api",
                         "--hgsdlc.worker.execution-profile-key=test");
     }
 

@@ -22,6 +22,10 @@ Production compose поддерживает обновление образов 
 
 Миграция сохраняет историю запусков, чатов, аудита и бенчмарков. Незавершённые запуски прежней версии получают статус `CANCELLED`, а их предыдущий статус сохраняется в аудите. После проверки обновления возобновите нужные расписания. Миграция переводит их на паузу и сохраняет ссылки на прошлые запуски.
 
+Liquibase запускается через автоконфигурацию Spring Boot с `db/changelog/db.changelog-worker-execution-v2-runtime.yaml` и контекстом `worker-v2-schema`. В Kubernetes миграции выполняет API. Worker использует подготовленную схему и проверяет её маркеры при старте.
+
+Раздельный cutover с очисткой старых данных остаётся операцией обслуживания через отдельный Liquibase. Для него используются `db/changelog/db.changelog-worker-execution-v2-cutover.yaml` с контекстом `worker-v2-cutover`, затем `db/changelog/db.changelog-worker-execution-v2.yaml` с контекстом `worker-v2-schema`. Используйте корень ресурсов `backend/core/src/main/resources` из того же релиза и настройки БД и истории Liquibase этого сервиса.
+
 В `.env.prod` перенесите текущие теги в `*_PREVIOUS_TAG` и задайте новые:
 
 ```dotenv

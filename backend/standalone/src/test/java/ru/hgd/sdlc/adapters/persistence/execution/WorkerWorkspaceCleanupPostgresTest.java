@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -28,6 +27,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 
 import java.io.IOException;
 import java.net.URI;
@@ -76,14 +76,7 @@ class WorkerWorkspaceCleanupPostgresTest {
         registry = new WorkerRegistryRepositoryImpl(named);
         queue = new WorkspaceCleanupQueueImpl(named);
 
-        var migrations = new SpringLiquibase();
-        migrations.setDataSource(source);
-        migrations.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2-cutover.yaml");
-        migrations.setContexts("worker-v2-cutover");
-        migrations.afterPropertiesSet();
-        migrations.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2.yaml");
-        migrations.setContexts("worker-v2-schema");
-        migrations.afterPropertiesSet();
+        WorkerSchemaTestDatabase.migrate(source);
     }
 
     @AfterAll

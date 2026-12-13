@@ -72,10 +72,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @EnabledOnOs(OS.MAC)
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
+        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api",
                 "hgsdlc.worker.execution-profile-key=split-http"})
 class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     private static final String OWNER_FILE = "main/owner.txt";

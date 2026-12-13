@@ -4,6 +4,8 @@ import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.liquibase.LiquibaseAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -21,25 +23,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class WorkerSchemaBootstrapTest {
-    @Test
-    void schemaCommandRequiresCutoverBeforeStartingTheApplication() {
-        assertThatThrownBy(() -> HgdSdlcApplication.main(new String[] {
-                "--hgsdlc.schema-migrate-only=true",
-                "--hgsdlc.schema-target=worker-v2-schema",
-                "--hgsdlc.application.role=irrelevant-to-migration",
-                "--spring.liquibase.enabled=false",
-                "--spring.datasource.url=" + newDatabase(),
-                "--spring.datasource.username=sa"
-        })).hasStackTraceContaining("worker-v2-cutover must complete before worker-v2-schema");
+    @ParameterizedTest
+    @ValueSource(strings = {"--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=worker-v2-schema"})
+    void applicationEntryPointRejectsRetiredMigrationFlags(String argument) {
+        assertThatThrownBy(() -> {
+            try (var context = SpringApplication.from(HgdSdlcApplication::main).run(
+                    "--spring.profiles.active=test,test-v2", "--server.port=0", "--hgsdlc.application.role=api",
+                    "--spring.datasource.url=" + newDatabase(), argument).getApplicationContext()) {
+                // Both retired flags must fail before migrating.
+            }
+        }).hasStackTraceContaining("Use standalone Liquibase for Worker execution v2 maintenance");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"standalone", "api", "worker"})
     void runtimeRefusesUnmigratedDatabaseWhenLiquibaseIsDisabled(String role) {
         assertThatThrownBy(() -> {
-            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                     .run("--server.port=0", "--hgsdlc.application.role=" + role, "--spring.liquibase.enabled=false",
-                            "--hgsdlc.test.worker-fixture=v2",
+                            "--spring.sql.init.mode=never",
                             "--spring.datasource.url=" + newDatabase())) {
                 // Every runtime role requires the finalized schema.
             }
@@ -48,9 +50,13 @@ class WorkerSchemaBootstrapTest {
 
     @Test
     void normalStartupMigratesAnEmptyDatabaseWithoutRegisteringAWorkerInApiRole() {
-        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+                .run("--server.port=0", "--hgsdlc.application.role=api",
                         "--spring.datasource.url=" + newDatabase())) {
+            assertThat(context.getBean(SpringLiquibase.class).getChangeLog())
+                    .isEqualTo("classpath:db/changelog/db.changelog-worker-execution-v2-runtime.yaml");
+            assertThat(context.getBeanFactory().getBeanDefinition("liquibase").getFactoryBeanName())
+                    .startsWith(LiquibaseAutoConfiguration.class.getName());
             assertThat(WorkerSchemaMarkers.schemaComplete(context.getBean(DataSource.class))).isTrue();
             var jdbc = context.getBean(JdbcTemplate.class);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers", Integer.class)).isZero();
@@ -59,15 +65,20 @@ class WorkerSchemaBootstrapTest {
         }
     }
 
-    @Test
-    void applicationStartupRejectsAnExplicitMigrationChangeLog() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "--spring.liquibase.change-log=classpath:db/changelog/db.changelog-worker-execution-v2-cutover.yaml",
+            "--spring.liquibase.change-log=classpath:db/changelog/db.changelog-worker-execution-v2.yaml",
+            "--spring.liquibase.contexts=worker-v2-cutover"
+    })
+    void applicationStartupRejectsMaintenanceLiquibaseSettings(String argument) {
         assertThatThrownBy(() -> {
-            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                    .run("--server.port=0", "--spring.datasource.url=" + newDatabase(),
-                            "--spring.liquibase.change-log=classpath:db/changelog/db.changelog-worker-execution-v2-cutover.yaml")) {
-                // A runtime start must never reach the cutover Liquibase target.
+            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+                    .run("--server.port=0", "--hgsdlc.application.role=api",
+                            "--spring.datasource.url=" + newDatabase(), argument)) {
+                // A runtime start must never run the maintenance changelogs.
             }
-        }).hasStackTraceContaining("Use --hgsdlc.schema-migrate-only=true");
+        }).hasStackTraceContaining("Use standalone Liquibase for Worker execution v2 maintenance");
     }
 
     @Test
@@ -76,7 +87,13 @@ class WorkerSchemaBootstrapTest {
         var dataSource = new DriverManagerDataSource(url, "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
         try {
-            apply(dataSource, "db.changelog-master.yaml", null);
+            WorkerSchemaTestDatabase.apply(dataSource, "db.changelog-master.yaml", null);
+            assertThat(WorkerSchemaMarkers.migrationStarted(dataSource)).isFalse();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM server_metric_samples", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM databasechangelog
+                    WHERE SUBSTRING(id, 1, 4) IN ('138-', '140-', '141-', '142-', '143-', '144-', '145-', '146-')
+                    """, Integer.class)).isZero();
             seedCutover(jdbc);
             assertThatThrownBy(() -> {
                 try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
@@ -94,14 +111,12 @@ class WorkerSchemaBootstrapTest {
     }
 
     @Test
-    void finalSchemaApiReadsRenamedMetricsWithoutRegisteringAWriter() throws Exception {
+    void finalSchemaApiReadsRenamedMetricsWithLiquibaseDisabled() {
         String url = newDatabase() + ";DB_CLOSE_DELAY=-1";
         var dataSource = new DriverManagerDataSource(url, "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
         try {
-            apply(dataSource, "db.changelog-master.yaml", null);
-            seedCutover(jdbc);
-            apply(dataSource, "138-worker-execution-v2-schema.sql", "worker-v2-schema");
+            WorkerSchemaTestDatabase.migrate(dataSource);
             UUID sample = UUID.randomUUID();
             OffsetDateTime captured = OffsetDateTime.now().withNano(0);
             UUID incarnation = UUID.randomUUID();
@@ -110,9 +125,10 @@ class WorkerSchemaBootstrapTest {
                     VALUES (?, ?, 13, 30, 'worker-1', ?)
                     """, sample, captured, incarnation);
 
-            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                     .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.worker.execution-profile-key=local",
-                            "--hgsdlc.test.worker-fixture=v2", "--spring.datasource.url=" + url)) {
+                            "--spring.liquibase.enabled=false", "--spring.datasource.url=" + url)) {
+                assertThat(context.getBeansOfType(SpringLiquibase.class)).isEmpty();
                 assertThat(context.getBeansOfType(OwnedRunWorkspaceRetention.class)).isEmpty();
                 var metrics = context.getBean(ServerMetricSampleRepository.class);
                 var history = metrics.findHistory("worker-1",
@@ -133,14 +149,6 @@ class WorkerSchemaBootstrapTest {
                 INSERT INTO system_settings(setting_key,setting_value,updated_at,updated_by)
                 VALUES ('_internal.worker_execution_v2_cutover', '1', CURRENT_TIMESTAMP, 'test')
                 """);
-    }
-
-    private static void apply(DataSource dataSource, String file, String context) throws Exception {
-        var liquibase = new SpringLiquibase();
-        liquibase.setDataSource(dataSource);
-        liquibase.setChangeLog("classpath:db/changelog/" + file);
-        liquibase.setContexts(context);
-        liquibase.afterPropertiesSet();
     }
 
     private static String newDatabase() {

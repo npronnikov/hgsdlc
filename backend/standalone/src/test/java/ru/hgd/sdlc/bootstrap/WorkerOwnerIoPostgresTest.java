@@ -74,12 +74,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1",
-        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
+        "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=assistant-test"
 })
 class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
@@ -88,14 +88,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        for (String target : List.of("worker-v2-cutover", "worker-v2-schema")) {
-            HgdSdlcApplication.main(new String[] {
-                    "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=" + target,
-                    "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-                    "--spring.datasource.username=" + POSTGRES.getUsername(),
-                    "--spring.datasource.password=" + POSTGRES.getPassword()
-            });
-        }
+        WorkerSchemaTestDatabase.migrate(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
@@ -352,7 +345,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = socket.getLocalPort();
             }
-            worker = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            worker = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         var definitions = (BeanDefinitionRegistry) beans;
                         definitions.removeBeanDefinition("workerProcessResources");
@@ -365,7 +358,6 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.jmx.enabled=false", "--hgsdlc.application.role=worker",
-                            "--hgsdlc.test.worker-fixture=v2",
                             "--hgsdlc.worker.execution-profile-key=assistant-test",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             assertThat(worker.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();

@@ -2,6 +2,7 @@ import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
 import org.springframework.boot.gradle.tasks.bundling.BootJar
+import org.springframework.boot.gradle.tasks.run.BootRun
 
 plugins {
     base
@@ -42,6 +43,14 @@ subprojects {
             add("testImplementation", platform(testcontainersBom))
             add("testImplementation", "org.junit.jupiter:junit-jupiter")
             add("testRuntimeOnly", "org.junit.platform:junit-platform-launcher")
+        }
+        if (module.name != "standalone") {
+            // Standalone already gets the shared application config through its main source set.
+            extensions.configure<SourceSetContainer> {
+                named("test") {
+                    resources.srcDir(rootProject.layout.projectDirectory.dir("app-resources"))
+                }
+            }
         }
         tasks.withType<JavaCompile>().configureEach {
             options.compilerArgs.add("-parameters")
@@ -129,10 +138,14 @@ val generateBuildInfo by tasks.registering {
 
 configure(listOf(project(":api"), project(":worker"))) {
     val artifactName = "hgsdlc-$name"
+    val appResources = rootProject.layout.projectDirectory.dir("app-resources")
 
     pluginManager.withPlugin("org.springframework.boot") {
         tasks.named<Jar>("jar") {
             archiveClassifier.set("")
+        }
+        tasks.named<BootRun>("bootRun") {
+            classpath(appResources)
         }
         tasks.named<BootJar>("bootJar") {
             archiveFileName.set("$artifactName.jar")
@@ -140,7 +153,7 @@ configure(listOf(project(":api"), project(":worker"))) {
                 "Implementation-Title" to artifactName,
                 "Implementation-Version" to project.version.toString(),
             )
-            from(rootProject.layout.projectDirectory.dir("app-resources")) {
+            from(appResources) {
                 include("application*.yml", "release-notes/app-release-notes.md")
                 into("BOOT-INF/classes")
             }

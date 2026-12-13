@@ -26,9 +26,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
+        "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=cleanup-test", "assistant.chat.retention-days=1"
 })
 class AssistantCleanupProducerPostgresTest {
@@ -37,11 +37,7 @@ class AssistantCleanupProducerPostgresTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        for (String target : List.of("worker-v2-cutover", "worker-v2-schema")) {
-            HgdSdlcApplication.main(new String[] {"--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=" + target,
-                    "--spring.datasource.url=" + DATABASE.getJdbcUrl(), "--spring.datasource.username=" + DATABASE.getUsername(),
-                    "--spring.datasource.password=" + DATABASE.getPassword()});
-        }
+        WorkerSchemaTestDatabase.migrate(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
         registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
         registry.add("spring.datasource.username", DATABASE::getUsername);
         registry.add("spring.datasource.password", DATABASE::getPassword);

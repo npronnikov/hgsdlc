@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.net.URI;
@@ -35,7 +36,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -48,11 +48,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
+        "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=calendar-test"
 })
 class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
@@ -61,14 +61,7 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        for (String target : List.of("worker-v2-cutover", "worker-v2-schema")) {
-            HgdSdlcApplication.main(new String[] {
-                    "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=" + target,
-                    "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-                    "--spring.datasource.username=" + POSTGRES.getUsername(),
-                    "--spring.datasource.password=" + POSTGRES.getPassword()
-            });
-        }
+        WorkerSchemaTestDatabase.migrate(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);

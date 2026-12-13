@@ -14,10 +14,6 @@ final class WorkerSchemaMarkers {
     private WorkerSchemaMarkers() {
     }
 
-    static boolean cutoverComplete(DataSource dataSource) {
-        return markerKeys(dataSource, true).contains(CUTOVER);
-    }
-
     static boolean schemaComplete(DataSource dataSource) {
         return markerKeys(dataSource, true).containsAll(List.of(CUTOVER, SCHEMA, COMPATIBILITY));
     }

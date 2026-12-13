@@ -69,11 +69,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api", "hgsdlc.worker.execution-profile-key=local", "hgsdlc.test.worker-fixture=v2"
+        "hgsdlc.application.role=api", "hgsdlc.worker.execution-profile-key=local"
 })
 class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     @Container

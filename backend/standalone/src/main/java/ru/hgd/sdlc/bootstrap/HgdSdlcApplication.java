@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.AutoConfigurationExcludeFilter;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -136,11 +135,6 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackConfiguration.class, ExternalGateDispatchRetry.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
-        var arguments = new DefaultApplicationArguments(args);
-        if (WorkerSchemaMigration.requested(arguments)) {
-            WorkerSchemaMigration.run(arguments);
-            return;
-        }
         SpringApplication.run(HgdSdlcApplication.class, args);
     }
 }

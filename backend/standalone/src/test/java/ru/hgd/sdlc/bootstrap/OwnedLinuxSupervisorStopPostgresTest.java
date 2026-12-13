@@ -45,12 +45,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledOnOs(OS.LINUX)
 @EnabledIfSystemProperty(named = "hgsdlc.process-supervisor.path", matches = ".+")
 @EnabledIfSystemProperty(named = "hgsdlc.test.native-postgres.url", matches = ".+")
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @DirtiesContext
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=standalone", "hgsdlc.test.worker-fixture=v2", "hgsdlc.worker.id=linux-supervisor-test",
+        "hgsdlc.application.role=standalone", "hgsdlc.worker.id=linux-supervisor-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
 })
 class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {

@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,6 +57,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionResult;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -124,14 +124,7 @@ class WorkerBenchmarkPostgresTest {
         var ds = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
         jdbc = new JdbcTemplate(ds);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(ds));
-        for (String phase : List.of("cutover", "schema")) {
-            var liquibase = new SpringLiquibase();
-            liquibase.setDataSource(ds);
-            String suffix = "cutover".equals(phase) ? "-cutover" : "";
-            liquibase.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2" + suffix + ".yaml");
-            liquibase.setContexts("worker-v2-" + phase);
-            liquibase.afterPropertiesSet();
-        }
+        WorkerSchemaTestDatabase.migrate(ds);
     }
 
     @BeforeEach

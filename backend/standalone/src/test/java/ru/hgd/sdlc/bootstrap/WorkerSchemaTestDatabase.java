@@ -1,18 +1,32 @@
 package ru.hgd.sdlc.bootstrap;
 
-import java.util.List;
+import liquibase.exception.LiquibaseException;
+import liquibase.integration.spring.SpringLiquibase;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
-final class WorkerSchemaTestDatabase {
+import javax.sql.DataSource;
+
+public final class WorkerSchemaTestDatabase {
     private WorkerSchemaTestDatabase() {}
 
-    static void migrate(String jdbcUrl, String username, String password) {
-        for (String target : List.of(WorkerSchemaMigration.CUTOVER, WorkerSchemaMigration.SCHEMA)) {
-            HgdSdlcApplication.main(new String[] {
-                    "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=" + target,
-                    "--spring.datasource.url=" + jdbcUrl,
-                    "--spring.datasource.username=" + username,
-                    "--spring.datasource.password=" + password
-            });
+    public static void migrate(String jdbcUrl, String username, String password) {
+        migrate(new DriverManagerDataSource(jdbcUrl, username, password));
+    }
+
+    public static void migrate(DataSource dataSource) {
+        try {
+            apply(dataSource, "db.changelog-worker-execution-v2-cutover.yaml", "worker-v2-cutover");
+            apply(dataSource, "db.changelog-worker-execution-v2.yaml", "worker-v2-schema");
+        } catch (LiquibaseException ex) {
+            throw new IllegalStateException("Could not migrate Worker execution v2 test database", ex);
         }
+    }
+
+    static void apply(DataSource dataSource, String file, String context) throws LiquibaseException {
+        var liquibase = new SpringLiquibase();
+        liquibase.setDataSource(dataSource);
+        liquibase.setChangeLog("classpath:db/changelog/" + file);
+        liquibase.setContexts(context);
+        liquibase.afterPropertiesSet();
     }
 }

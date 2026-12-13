@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.runtime;
 
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -25,6 +24,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DueRu
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.OperatorShutdown;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
 import java.net.URI;
@@ -43,7 +43,6 @@ import static org.awaitility.Awaitility.await;
 
 class WorkerRuntimeH2PersistenceTest {
     private static final Duration FRESHNESS = Duration.ofMinutes(2);
-    private static final String CHANGELOG = "classpath:db/changelog/db.changelog-worker-execution-v2";
     private static final DriverManagerDataSource SOURCE = new DriverManagerDataSource(
             "jdbc:h2:mem:worker-runtime-" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "");
     private static final JdbcTemplate JDBC = new JdbcTemplate(SOURCE);
@@ -52,8 +51,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     @BeforeAll
     static void migrate() throws Exception {
-        migrate(CHANGELOG + "-cutover.yaml", "worker-v2-cutover");
-        migrate(CHANGELOG + ".yaml", "worker-v2-schema");
+        WorkerSchemaTestDatabase.migrate(SOURCE);
     }
 
     @AfterAll
@@ -196,14 +194,6 @@ class WorkerRuntimeH2PersistenceTest {
                 assertThat(repository.reserveInCurrentTransaction(receipt())).isFalse();
             });
         }
-    }
-
-    private static void migrate(String changelog, String context) throws Exception {
-        var liquibase = new SpringLiquibase();
-        liquibase.setDataSource(SOURCE);
-        liquibase.setChangeLog(changelog);
-        liquibase.setContexts(context);
-        liquibase.afterPropertiesSet();
     }
 
     private static UUID insertSchedule(Instant nextFire) {

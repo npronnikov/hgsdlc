@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +16,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.net.URI;
@@ -58,16 +58,7 @@ class WorkerBenchmarkReportPostgresTest {
         jdbc = new JdbcTemplate(dataSource);
         manager = new DataSourceTransactionManager(dataSource);
         transaction = new TransactionTemplate(manager);
-        migrate(dataSource, "-cutover", "worker-v2-cutover");
-        migrate(dataSource, "", "worker-v2-schema");
-    }
-
-    private static void migrate(DriverManagerDataSource ds, String suffix, String context) throws Exception {
-        var liquibase = new SpringLiquibase();
-        liquibase.setDataSource(ds);
-        liquibase.setChangeLog("classpath:db/changelog/db.changelog-worker-execution-v2" + suffix + ".yaml");
-        liquibase.setContexts(context);
-        liquibase.afterPropertiesSet();
+        WorkerSchemaTestDatabase.migrate(dataSource);
     }
 
     @BeforeEach

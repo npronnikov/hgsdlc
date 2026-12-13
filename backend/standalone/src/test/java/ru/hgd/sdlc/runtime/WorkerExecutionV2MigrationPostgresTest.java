@@ -175,8 +175,8 @@ class WorkerExecutionV2MigrationPostgresTest {
     }
 
     private void bootApi(DriverManagerDataSource ds, String... liveWorkers) {
-        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+                .run("--server.port=0", "--hgsdlc.application.role=api",
                         "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
                         "--spring.datasource.password=" + ds.getPassword())) {
             var metrics = context.getBean(ServerMetricSampleRepository.class);
@@ -314,10 +314,11 @@ class WorkerExecutionV2MigrationPostgresTest {
     }
 
     @Test
-    void schemaAndReceiptCommitTogetherWhenLiquibaseCannotRecordTheChange() throws Exception {
+    void runtimeFailsOnExistingCleanupTableWithMissingReceipt() throws Exception {
         var ds = database("lost_schema_receipt");
         migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
         var jdbc = new JdbcTemplate(ds);
+        String cleanupReceipt = "SELECT id FROM databasechangelog WHERE id='138-create-workspace-cleanup-jobs'";
         jdbc.execute("""
                 CREATE FUNCTION fail_schema_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
@@ -330,20 +331,25 @@ class WorkerExecutionV2MigrationPostgresTest {
                 FOR EACH ROW EXECUTE FUNCTION fail_schema_receipt();
                 """);
 
-        assertThatThrownBy(() -> migrateSchemaCommand(ds)).hasStackTraceContaining("fixture refused cleanup table receipt");
+        assertThatThrownBy(() -> bootApi(ds)).hasStackTraceContaining("fixture refused cleanup table receipt");
 
-        assertThat(tableNames(jdbc)).doesNotContain("workspace_cleanup_jobs");
+        assertThat(tableNames(jdbc)).contains("workspace_cleanup_jobs");
+        assertThat(jdbc.queryForList(cleanupReceipt, String.class)).isEmpty();
         assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
         assertUnlocked(jdbc);
         jdbc.execute("DROP TRIGGER reject_schema_receipt ON databasechangelog");
 
-        migrateSchemaCommand(ds);
-        assertV2Schema(jdbc, "0");
+        assertThatThrownBy(() -> bootApi(ds))
+                .hasStackTraceContaining("138-create-workspace-cleanup-jobs")
+                .hasStackTraceContaining("relation \"workspace_cleanup_jobs\" already exists");
+        assertThat(jdbc.queryForList(cleanupReceipt, String.class)).isEmpty();
+        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
+        assertThat(setting(jdbc, COMPATIBILITY_SETTING)).isEmpty();
         assertUnlocked(jdbc);
     }
 
     @Test
-    void recoveryColumnsRollBackWhenLiquibaseCannotRecordTheChange() throws Exception {
+    void runtimeRetriesRecoveryColumnsAfterLiquibaseReceiptFails() throws Exception {
         var ds = database("lost_recovery_receipt");
         migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
         var jdbc = new JdbcTemplate(ds);
@@ -359,49 +365,24 @@ class WorkerExecutionV2MigrationPostgresTest {
                 FOR EACH ROW EXECUTE FUNCTION reject_recovery_receipt();
                 """);
 
-        assertThatThrownBy(() -> migrateSchemaCommand(ds)).hasStackTraceContaining("fixture refused worker recovery receipt");
-        assertThat(jdbc.queryForList("""
+        String recoveryColumns = """
                 SELECT column_name FROM information_schema.columns
                 WHERE table_schema='public' AND table_name='run_workers'
                   AND column_name IN ('recovery_problem_json', 'recovery_confirmations_json')
-                """, String.class)).isEmpty();
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM databasechangelog WHERE id='146-worker-operator-recovery'
-                """, Integer.class)).isZero();
+                """;
+        String recoveryReceipt = "SELECT exectype FROM databasechangelog WHERE id='146-worker-operator-recovery'";
+        assertThatThrownBy(() -> bootApi(ds)).hasStackTraceContaining("fixture refused worker recovery receipt");
+        assertThat(jdbc.queryForList(recoveryColumns, String.class))
+                .containsExactlyInAnyOrder("recovery_problem_json", "recovery_confirmations_json");
+        assertThat(jdbc.queryForList(recoveryReceipt, String.class)).isEmpty();
         assertUnlocked(jdbc);
         jdbc.execute("DROP TRIGGER reject_recovery_receipt ON databasechangelog");
 
-        migrateSchemaCommand(ds);
-        assertV2Schema(jdbc, "0");
-        assertUnlocked(jdbc);
-    }
+        bootApi(ds);
 
-    @Test
-    void schemaResumesAnOldCommittedCleanupChangesetOnlyIfItMatches() throws Exception {
-        var ds = database("orphan_schema_ddl");
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        var jdbc = new JdbcTemplate(ds);
-        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
-        jdbc.execute("""
-                DELETE FROM databasechangelog WHERE author='hgd' AND id='138-create-workspace-cleanup-jobs';
-                DELETE FROM system_settings WHERE setting_key='_internal.worker_execution_v2_compatibility';
-                DELETE FROM databasechangelog WHERE author='hgd' AND id='138-mark-worker-execution-v2-compatibility';
-                DELETE FROM databasechangelog WHERE author='hgd' AND id='138-mark-worker-execution-v2-schema';
-                ALTER TABLE workspace_cleanup_jobs DROP CONSTRAINT workspace_cleanup_jobs_target_key_check;
-                """);
-
-        assertThatThrownBy(() -> migrateSchemaCommand(ds)).hasStackTraceContaining("already exists");
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM databasechangelog WHERE id='138-create-workspace-cleanup-jobs'
-                """, Integer.class)).isZero();
-        assertThat(setting(jdbc, SCHEMA_SETTING)).containsExactly("1");
-        assertThat(setting(jdbc, COMPATIBILITY_SETTING)).isEmpty();
-
-        jdbc.execute("""
-                ALTER TABLE workspace_cleanup_jobs ADD CONSTRAINT workspace_cleanup_jobs_target_key_check
-                    CHECK (length(target_key) > 0)
-                """);
-        migrateSchemaCommand(ds);
+        assertThat(jdbc.queryForList(recoveryColumns, String.class))
+                .containsExactlyInAnyOrder("recovery_problem_json", "recovery_confirmations_json");
+        assertThat(jdbc.queryForList(recoveryReceipt, String.class)).containsExactly("EXECUTED");
         assertV2Schema(jdbc, "0");
         assertUnlocked(jdbc);
     }
@@ -421,7 +402,7 @@ class WorkerExecutionV2MigrationPostgresTest {
                 """, UUID.randomUUID(), yaml);
 
         migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        migrateSchemaCommand(ds);
+        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
 
         String checksum = jdbc.queryForObject("SELECT checksum FROM flows WHERE canonical_name='legacy-fixture@1.0'",
                 String.class);
@@ -436,14 +417,6 @@ class WorkerExecutionV2MigrationPostgresTest {
                 String.class)).isNull();
         assertThatThrownBy(() -> jdbc.update("UPDATE flows SET flow_yaml='changed' WHERE canonical_name='legacy-fixture@1.0'"))
                 .hasMessageContaining("Cannot update published");
-    }
-
-    private void migrateSchemaCommand(DriverManagerDataSource ds) {
-        HgdSdlcApplication.main(new String[] {
-                "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=worker-v2-schema",
-                "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
-                "--spring.datasource.password=" + ds.getPassword()
-        });
     }
 
     private DriverManagerDataSource database(String suffix) {

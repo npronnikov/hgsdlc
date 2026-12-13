@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
 
@@ -14,12 +13,6 @@ final class RoleApplication {
     }
 
     static void run(Class<?> source, ApplicationRole role, String[] args) {
-        var arguments = new DefaultApplicationArguments(args);
-        if (WorkerSchemaMigration.requested(arguments)) {
-            WorkerSchemaMigration.run(arguments);
-            return;
-        }
-
         String expectedRole = role.name().toLowerCase(Locale.ROOT);
         var application = new SpringApplication(source);
         // A routed command must read committed worker changes after the outbound HTTP request.
