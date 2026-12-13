@@ -571,7 +571,7 @@ export class World {
     };
     const contentBase64 = Buffer.from(JSON.stringify(questionnaire), 'utf8').toString('base64');
     const res = await this.request.post(`/api/gates/${gateId}/submit-input`, {
-      headers: this.authHeaders(),
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
       data: {
         expected_gate_version: expectedGateVersion,
         artifacts: [

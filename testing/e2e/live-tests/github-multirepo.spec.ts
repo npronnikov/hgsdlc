@@ -30,7 +30,8 @@ function checkoutPinnedSource(root: string, source: typeof sources[number]): str
     timeout: 90_000,
   }).trim();
   run(['init', '-q', '-b', 'main', path]);
-  run(['-C', path, 'fetch', '--depth=1', source.url, source.sha]);
+  // The worker fetches from this local repository and needs the pinned commit's ancestry.
+  run(['-C', path, 'fetch', source.url, source.sha]);
   run(['-C', path, 'update-ref', 'refs/heads/main', source.sha]);
   run(['-C', path, 'checkout', '-f', 'main']);
   expect(run(['-C', path, 'rev-parse', 'HEAD'])).toBe(source.sha);

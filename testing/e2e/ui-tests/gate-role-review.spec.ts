@@ -936,7 +936,7 @@ for (const [language, width] of [['ru', 390], ['en', 1440]] as const) {
     const confirm = drawer.getByTestId('gate-rework-confirm');
     await firstChoice.uncheck(); await expect(confirm).toBeDisabled();
     await firstChoice.check(); await expect(confirm).toBeEnabled();
-    const instruction = `• Иван Петров (QA): ${reason}`;
+    const instruction = '• Иван Петров (QA):\n> Проверьте обработку пустого значения.\n> Добавьте проверку перед сохранением.';
     await capture(page, `reviewer-rework-reasons-${language}`);
     await confirm.click();
     await expect.poll(() => model.commands.length).toBe(1);
@@ -965,7 +965,15 @@ for (const method of ['direct', 'start-review'] as const) {
     await openAction(page, 'Rework', method === 'direct' ? 'direct' : 'review');
     await expect(picker.getByRole('checkbox', { name: 'Include in instruction: Root context', exact: true })).toBeChecked({ indeterminate: true });
     const reads = model.reads.length; await expect.poll(() => model.reads.length, { timeout: 15000 }).toBeGreaterThan(reads);
-    const instruction = 'Manual rework instruction\n\nmain/src/review.ts · HEAD · L1:1–L1:17\n• developer (DEV): Root context\n  ↳ analyst (SA): Keep selected reply';
+    const instruction = [
+      'Manual rework instruction',
+      '',
+      'main/src/review.ts · HEAD · L1:1–L1:17',
+      '• developer (DEV):',
+      '> Root context',
+      '  ↳ analyst (SA):',
+      '> Keep selected reply',
+    ].join('\n');
     await capture(page, `rework-${method}-preview`);
     await expect(drawer.locator('.human-gate-decision-footer > button')).toHaveCount(1);
     await drawer.getByRole('button', { name: 'OK', exact: true }).click();

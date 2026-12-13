@@ -67,19 +67,24 @@ class MirrorReleasesTest(unittest.TestCase):
         self.end_headers()
         self.wfile.write(payload)
 
-    self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-    self.thread.start()
-    self.addCleanup(self.close_server)
+    self.server = self.start_server(Handler)
     self.base = f"http://127.0.0.1:{self.server.server_port}"
     self.gv = self.module.Api(self.base + "/gv", "source-token", "source/repo", "gitverse")
     self.gh = self.module.Api(self.base + "/gh", "target-token", "target/repo", "github",
                               uploads=self.base + "/uploads")
 
-  def close_server(self):
-    self.server.shutdown()
-    self.server.server_close()
-    self.thread.join()
+  def start_server(self, handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    self.addCleanup(self.close_server, server, thread)
+    return server
+
+  @staticmethod
+  def close_server(server, thread):
+    server.shutdown()
+    server.server_close()
+    thread.join()
 
   @staticmethod
   def release(tag="v1", id=1, **overrides):
@@ -358,7 +363,8 @@ class MirrorReleasesTest(unittest.TestCase):
     self.sync()
     asset = self.target[0]["assets"][0]
     del asset["digest"]
-    asset["redirect"] = self.base.replace("127.0.0.1", "localhost") + "/cdn/asset"
+    cdn_server = self.start_server(self.server.RequestHandlerClass)
+    asset["redirect"] = f"http://127.0.0.1:{cdn_server.server_port}/cdn/asset"
     self.sync()
     cdn = [h for _, p, h, _ in self.requests if p == "/cdn/asset"]
     self.assertEqual(len(cdn), 1)

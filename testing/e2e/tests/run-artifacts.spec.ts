@@ -7,17 +7,24 @@ test('run-artifacts: артефакт опросника сохранён на �
   const artifacts = new ArtifactsPage(page);
   const SUMMARY = 'artifacts e2e';
 
-  await test.step('Дано: ран smoke-flow с сабмитнутым опросником', async () => {
+  const initialVersion = await test.step('Дано: ран smoke-flow с сабмитнутым опросником', async () => {
     await world.launchSmokeRun();
+    const questionnaire = (await world.listArtifacts()).find((artifact) =>
+      artifact.artifact_key === 'questionnaire' && artifact.kind === 'human_input');
+    expect(questionnaire?.version_no).toBeDefined();
     await world.submitHumanInput({ summary: SUMMARY, risk: 'low' });
+    return questionnaire!.version_no!;
   });
 
   let versionId: string | undefined;
   await test.step('Тогда: артефакт опросника сохранён на ране', async () => {
     await expect
-      .poll(async () => (await world.listArtifacts()).find((a) => a.artifact_key === 'questionnaire'), { timeout: 15000 })
+      .poll(async () => {
+        versionId = (await world.listArtifacts()).find((artifact) => artifact.artifact_key === 'questionnaire'
+          && artifact.kind === 'human_input' && (artifact.version_no ?? 0) > initialVersion)?.artifact_version_id;
+        return versionId;
+      }, { timeout: 15000 })
       .toBeTruthy();
-    versionId = (await world.listArtifacts()).find((a) => a.artifact_key === 'questionnaire')?.artifact_version_id;
   });
 
   await test.step('И: контент артефакта читается и содержит сабмитнутый summary', async () => {

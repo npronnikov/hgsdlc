@@ -5,6 +5,14 @@ const leaveDialog = (page: Page) => page.getByRole('dialog', { name: 'Leave the 
 const flowsLink = (page: Page) => page.locator('.hg-breadcrumbs').getByRole('link', { name: 'Flows', exact: true });
 const saveButton = (page: Page) => page.getByRole('button', { name: 'Save', exact: true });
 
+async function assumeInitialSetupComplete(page: Page) {
+  await page.route('**/api/settings/first-run', (route) => route.fulfill({
+    json: { status: 'ok', data: {
+      scm_configured: true, agent_configured: true, catalog_empty: false, compatible_flow: true,
+    } },
+  }));
+}
+
 async function openDraft(page: Page, request: APIRequestContext, fixture: string) {
   const world = await new World(request).importFlow(fixture);
   const id = world.flowCanonicalName!.split('@')[0];
@@ -44,6 +52,7 @@ test('a native hash change can be cancelled and retried without losing the draft
 });
 
 test('rapid native hash changes restore the draft on cancel and replay the full traversal on discard', async ({ page }) => {
+  await assumeInitialSetupComplete(page);
   await page.goto('/#/flows');
   await page.getByRole('link', { name: 'New Flow' }).click();
   const id = page.getByRole('textbox', { name: 'Flow ID' });
@@ -99,6 +108,7 @@ test.describe('logout with an unsaved draft', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
   test('keeps the session on cancel and logs out once on discard', async ({ page }) => {
+    await assumeInitialSetupComplete(page);
     await page.goto('/#/login');
     await page.getByLabel('Username').fill(process.env.E2E_USER || 'admin');
     await page.getByLabel('Password').fill(process.env.E2E_PASSWORD || 'admin');

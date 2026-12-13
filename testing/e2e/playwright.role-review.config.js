@@ -14,7 +14,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm --prefix ../frontend run dev -- --host 127.0.0.1 --port 15317 --strictPort',
+    command: 'npm --prefix ../../frontend run dev -- --host 127.0.0.1 --port 15317 --strictPort',
     url: 'http://127.0.0.1:15317',
     reuseExistingServer: false,
   },
