@@ -14,21 +14,15 @@ export const BASE_EDITOR_OPTIONS = {
   lineHeight: 20,
 } as const;
 
-export interface SettingsSectionMeta {
-  key: string;
-  titleKey: string;
-  descKey: string;
-}
-
-export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
-  { key: 'Runtime Settings', titleKey: 'settingsPage.sectionRuntime', descKey: 'settingsPage.sectionRuntimeDesc' },
-  { key: 'Catalog Settings', titleKey: 'settingsPage.sectionCatalog', descKey: 'settingsPage.sectionCatalogDesc' },
-  { key: 'Git Settings', titleKey: 'settingsPage.sectionGit', descKey: 'settingsPage.sectionGitDesc' },
-  { key: 'MCP Servers', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
-  { key: 'API Keys Settings', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
-  { key: 'Server Settings', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
-  { key: 'Workers', titleKey: 'settingsPage.sectionWorkers', descKey: 'settingsPage.sectionWorkersDesc' },
-];
+export const SETTINGS_SECTIONS = [
+  { key: 'execution', titleKey: 'settingsPage.sectionRuntime', descKey: 'settingsPage.sectionRuntimeDesc' },
+  { key: 'catalog', titleKey: 'settingsPage.sectionCatalog', descKey: 'settingsPage.sectionCatalogDesc' },
+  { key: 'git', titleKey: 'settingsPage.sectionGit', descKey: 'settingsPage.sectionGitDesc' },
+  { key: 'mcp', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
+  { key: 'api-keys', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
+  { key: 'cleanup-metrics', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
+  { key: 'workers', titleKey: 'settingsPage.sectionWorkers', descKey: 'settingsPage.sectionWorkersDesc' },
+] as const;
 
 export function defaultAgentLaunchCommand(agent: string | null | undefined): string {
   const n = String(agent || '').trim().toLowerCase();

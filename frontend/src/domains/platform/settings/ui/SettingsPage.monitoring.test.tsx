@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
 
@@ -57,7 +57,48 @@ vi.mock('./AppLogsSection', () => ({
   AppLogsSection: () => <div data-testid="app-log-panel">server log</div>,
 }));
 
+function RouteProbe(): JSX.Element {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="settings-search">{search}</output>
+      <button type="button" onClick={() => navigate(-1)}>Back</button>
+      <button type="button" onClick={() => navigate(1)}>Forward</button>
+    </>
+  );
+}
+
 describe('SettingsPage workers', () => {
+  it('uses the URL for the settings section and keeps the selected worker and detail tab local', async () => {
+    auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
+    render(
+      <MemoryRouter initialEntries={['/settings?section=git&source=project']}>
+        <SettingsPage />
+        <RouteProbe />
+      </MemoryRouter>,
+    );
+
+    const search = screen.getByTestId('settings-search');
+    expect(screen.getByRole('heading', { name: 'Git Settings' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Catalog Settings' }));
+    expect(search.textContent).toBe('?section=catalog&source=project');
+    fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
+    expect(search.textContent).toBe('?section=execution&source=project');
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    expect(search.textContent).toBe('?section=workers&source=project');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Metrics' }));
+    fireEvent.click(screen.getByRole('button', { name: 'worker-b' }));
+    expect(screen.getByRole('tab', { name: 'Metrics' })).toHaveAttribute('aria-selected', 'true');
+    expect(search.textContent).toBe('?section=workers&source=project');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('shows read-only worker details to team members and loads the selected panel', async () => {
     auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
@@ -68,13 +109,17 @@ describe('SettingsPage workers', () => {
     expect(screen.getByRole('row', { name: /worker-a/ })).toHaveTextContent('Yes');
     expect(screen.getByRole('row', { name: /worker-b/ })).toHaveTextContent('No');
     expect(workerA).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('region', { name: 'worker-a' })).toContainElement(screen.getByTestId('monitoring-panel'));
     expect(screen.getByRole('region', { name: 'worker-a' })).toHaveTextContent('/worker/a');
     expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Cleanup' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Log' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring-panel')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Metrics' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('memory');
+    expect(screen.getByRole('region', { name: 'worker-a' })).not.toHaveTextContent('/worker/a');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Cleanup' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('cleanup');
@@ -110,7 +155,8 @@ describe('SettingsPage workers', () => {
     expect(within(history).getByText('previous-instance')).toBeInTheDocument();
     expect(within(history).getByText('Verified exit')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('row', { name: /worker-b/ }));
-    expect(screen.queryByRole('tab', { name: 'Recovery history' })).not.toBeInTheDocument();
+    expect(historyTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Recovery history' })).toHaveTextContent('No recovery confirmations yet.');
     expect(screen.getByRole('button', { name: 'worker-b' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -120,7 +166,6 @@ describe('SettingsPage workers', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
     fireEvent.click(await screen.findByRole('button', { name: 'worker-b' }));
-    expect(screen.getByRole('region', { name: 'worker-b' })).toContainElement(screen.getByTestId('monitoring-panel'));
     expect(screen.getByRole('region', { name: 'worker-b' })).toHaveTextContent('/worker/b');
     fireEvent.click(screen.getByRole('button', { name: 'Stop worker' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('worker-b');
@@ -140,7 +185,11 @@ describe('SettingsPage workers', () => {
     }] });
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm previous worker stopped' }));
+    const row = await screen.findByRole('row', { name: /worker-a/ });
+    expect(row).toHaveTextContent('Starting');
+    expect(row).toHaveTextContent('Waiting for shutdown confirmation');
+    const alert = within(screen.getByRole('region', { name: 'worker-a' })).getByRole('alert');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Confirm previous worker stopped' }));
     const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByText('worker-a · volume-a')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Confirm shutdown' })).toBeDisabled();

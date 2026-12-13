@@ -3,7 +3,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import type { ServerStateWorker } from '../model';
-import { workerDisplayState } from './WorkerTabs';
+import { getWorkerStatus } from './WorkerTabs';
 
 export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX.Element {
   const { t, i18n } = useTranslation();
@@ -36,14 +36,13 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
       key: 'state',
       width: '18%',
       render: (_, worker) => {
-        const state = workerDisplayState(worker);
-        const badge = state === 'READY' ? 'success' : state === 'UNREACHABLE' ? 'error'
-          : state === 'STOPPED' || state === 'UNKNOWN' ? 'default' : 'warning';
-        const label = state === 'STOPPING' && !worker.online ? 'workerStopUnconfirmed' : `workerStates.${state}`;
+        const { badge, labelKey } = getWorkerStatus(worker);
         return <>
-          <Badge status={badge} text={t(`settingsPage.serverState.${label}`)} />
+          <Badge status={badge} text={t(labelKey)} />
           {worker.recovery_problem && (
-            <div>{t(`settingsPage.serverState.workerRecovery.${worker.recovery_problem.code}`)}</div>
+            <div className="worker-table-recovery">
+              {t(`settingsPage.serverState.workerRecovery.${worker.recovery_problem.code}`)}
+            </div>
           )}
         </>;
       },

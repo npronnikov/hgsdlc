@@ -6,8 +6,8 @@
  * CatalogSettingsSection, GitSettingsSection, ApiKeysSection.
  */
 
-import { useEffect, useState } from 'react';
-import { Button, Form, Input, Modal, Select, Space, Tabs, Typography } from 'antd';
+import { useEffect } from 'react';
+import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
@@ -22,13 +22,9 @@ import { useSettings } from '../hooks';
 import { SETTINGS_SECTIONS } from '../lib';
 import type { ProviderFormValues, SettingsFormValues } from '../model';
 import { ApiKeysSection } from './ApiKeysSection';
-import { AppLogsSection } from './AppLogsSection';
 import { useWorkerSelection } from '../hooks/useWorkerSelection';
-import { useWorkerAcpStatus, useWorkerDiskSpace } from '../hooks/useWorkerProbe';
-import { WorkerOverview } from './WorkerTabs';
+import { WorkerDetails } from './WorkerDetails';
 import { WorkersTable } from './WorkersTable';
-import { WorkerShutdownControl } from './WorkerShutdownControl';
-import { WorkerRecoveryControl, WorkerRecoveryHistory } from './WorkerRecoveryControl';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
@@ -38,44 +34,22 @@ import { ServerStateSection } from './ServerStateSection';
 
 const { Text } = Typography;
 
-type ActiveSection =
-  | 'Runtime Settings'
-  | 'Catalog Settings'
-  | 'Git Settings'
-  | 'MCP Servers'
-  | 'API Keys Settings'
-  | 'Server Settings'
-  | 'Workers';
-
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
-  const [searchParams] = useSearchParams();
-  const gitSectionRequested = searchParams.get('section') === 'git';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedSection = searchParams.get('section');
+  const sectionMeta = SETTINGS_SECTIONS.find(({ key }) => key === requestedSection) ?? SETTINGS_SECTIONS[0];
+  const activeSection = sectionMeta.key;
   const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
-  const canViewAppLogs = canEditSettings(user);
-  const [activeSection, setActiveSection] = useState<ActiveSection>(
-    () => (gitSectionRequested ? 'Git Settings' : 'Runtime Settings'),
-  );
-  useEffect(() => {
-    if (gitSectionRequested) setActiveSection('Git Settings');
-  }, [gitSectionRequested]);
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const isReadOnlySettings = !canEditSettings(user);
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
-  const sections = SETTINGS_SECTIONS;
-  const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
-  const sectionMeta = sections.find((s) => s.key === effectiveSection);
-
-  const showRuntimeSettings = activeSection === 'Runtime Settings';
-  const showWorkers = activeSection === 'Workers';
+  const showRuntimeSettings = activeSection === 'execution';
+  const showWorkers = activeSection === 'workers';
   const workerSelection = useWorkerSelection(showWorkers || showRuntimeSettings);
-  const selectedWorker = workerSelection.selectedWorker;
-  const recoveryHistory = selectedWorker?.recovery_confirmations;
-  const acpStatus = useWorkerAcpStatus(workerSelection, showWorkers && canViewAppLogs && selectedWorker != null);
-  const workerDisk = useWorkerDiskSpace(workerSelection, showWorkers && selectedWorker != null);
   const settings = useSettings(isReadOnlySettings);
   const {
     loading,
@@ -118,11 +92,7 @@ export function SettingsPage(): JSX.Element {
     (option) => option.value === selectedProviderType,
   );
 
-  const isFormSection =
-    activeSection === 'Runtime Settings' ||
-    activeSection === 'Catalog Settings' ||
-    activeSection === 'Git Settings';
-
+  const isFormSection = showRuntimeSettings || activeSection === 'catalog' || activeSection === 'git';
 
   const handleOpenProviderModal = (provider: typeof editingProvider) => {
     const defaultProviderType =
@@ -155,7 +125,7 @@ export function SettingsPage(): JSX.Element {
               <Button
                 type="primary"
                 onClick={() => {
-                  if (activeSection === 'Catalog Settings' || activeSection === 'Git Settings') {
+                  if (activeSection === 'catalog' || activeSection === 'git') {
                     void handleSaveCatalog();
                   } else {
                     void handleSaveRuntime().then(workerSelection.refreshDirectory);
@@ -173,13 +143,18 @@ export function SettingsPage(): JSX.Element {
 
       <div className={showWorkers ? 'settings-body settings-workers' : 'settings-body'}>
         <nav className="settings-subnav">
-          {sections.map(({ key, titleKey }) => (
+          {SETTINGS_SECTIONS.map(({ key, titleKey }) => (
             <button
               type="button"
               key={key}
-              className={`settings-subnav-item${effectiveSection === key ? ' active' : ''}`}
-              aria-current={effectiveSection === key ? 'page' : undefined}
-              onClick={() => setActiveSection(key as ActiveSection)}
+              className={`settings-subnav-item${activeSection === key ? ' active' : ''}`}
+              aria-current={activeSection === key ? 'page' : undefined}
+              onClick={() => {
+                if (requestedSection === key) return;
+                const nextParams = new URLSearchParams(searchParams);
+                nextParams.set('section', key);
+                setSearchParams(nextParams);
+              }}
             >
               {t(titleKey)}
             </button>
@@ -188,8 +163,8 @@ export function SettingsPage(): JSX.Element {
 
         <div className="settings-content">
           <div className="settings-section-header">
-            <h1>{sectionMeta ? t(sectionMeta.titleKey) : activeSection}</h1>
-            {sectionMeta && <p>{t(sectionMeta.descKey)}</p>}
+            <h1>{t(sectionMeta.titleKey)}</h1>
+            {!showWorkers && <p>{t(sectionMeta.descKey)}</p>}
           </div>
 
           {!loading && initialValues && (
@@ -199,7 +174,7 @@ export function SettingsPage(): JSX.Element {
               component={false}
               disabled={isReadOnlySettings}
             >
-              {activeSection === 'Runtime Settings' && (
+              {showRuntimeSettings && (
                 <RuntimeSettingsSection
                   readOnly={isReadOnlySettings}
                   saving={saving}
@@ -214,7 +189,7 @@ export function SettingsPage(): JSX.Element {
                 />
               )}
 
-              {activeSection === 'Catalog Settings' && (
+              {activeSection === 'catalog' && (
                 <CatalogSettingsSection
                   scmProviderConfigs={scmProviderConfigs}
                   readOnly={isReadOnlySettings}
@@ -223,7 +198,7 @@ export function SettingsPage(): JSX.Element {
                 />
               )}
 
-              {activeSection === 'Git Settings' && (
+              {activeSection === 'git' && (
                 <GitSettingsSection
                   scmProviderConfigs={scmProviderConfigs}
                   scmProviderOptions={scmProviderOptions}
@@ -252,11 +227,11 @@ export function SettingsPage(): JSX.Element {
             </div>
           )}
 
-          {!isFormSection && !loading && activeSection === 'API Keys Settings' && (
+          {!loading && activeSection === 'api-keys' && (
             <ApiKeysSection readOnly={isReadOnlySettings} />
           )}
 
-          {!isFormSection && !loading && activeSection === 'Server Settings' && (
+          {!loading && activeSection === 'cleanup-metrics' && (
             <ServerStateSection
               mode="settings"
               readOnly={isReadOnlySettings}
@@ -266,77 +241,20 @@ export function SettingsPage(): JSX.Element {
           {showWorkers && !loading && (
             <>
               <WorkersTable selection={workerSelection} />
-              {selectedWorker && (
-                <section className="worker-details" id="worker-details" aria-labelledby="worker-details-name">
-                  <div className="worker-details-header">
-                    <h2 id="worker-details-name">
-                      {selectedWorker.worker_id === 'worker_solo'
-                        ? t('settingsPage.serverState.workerSolo') : selectedWorker.worker_id}
-                    </h2>
-                    {!isReadOnlySettings && (
-                      <WorkerShutdownControl worker={selectedWorker} refreshDirectory={workerSelection.refreshDirectory} />
-                    )}
-                  </div>
-                  {selectedWorker.recovery_problem && (
-                    <WorkerRecoveryControl key={selectedWorker.worker_id} worker={selectedWorker}
-                      refreshDirectory={workerSelection.refreshDirectory} />
-                  )}
-                  <WorkerOverview
-                    worker={selectedWorker}
-                    acpStatus={acpStatus}
-                    disk={workerDisk ?? null}
-                    showPools={canViewAppLogs}
-                    showRunCounts={false}
-                  />
-                  <Tabs
-                    size="small"
-                    tabBarGutter={20}
-                    destroyOnHidden
-                    items={[
-                      {
-                        key: 'memory',
-                        label: t('settingsPage.monitoringMetrics'),
-                        children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
-                      },
-                      {
-                        key: 'cleanup',
-                        label: t('settingsPage.monitoringCleanup'),
-                        children: <ServerStateSection key={selectedWorker.worker_id} mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
-                      },
-                      ...(canViewAppLogs ? [{
-                        key: 'log',
-                        label: t('settingsPage.monitoringLog'),
-                        children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={workerSelection} />,
-                      }] : []),
-                      ...(recoveryHistory?.length ? [{
-                        key: 'recovery',
-                        label: t('settingsPage.serverState.workerRecovery.history'),
-                        children: <WorkerRecoveryHistory decisions={recoveryHistory} />,
-                      }] : []),
-                    ]}
-                  />
-                </section>
+              {workerSelection.selectedWorker && (
+                <WorkerDetails
+                  worker={workerSelection.selectedWorker}
+                  selection={workerSelection}
+                  readOnly={isReadOnlySettings}
+                  monacoTheme={monacoTheme}
+                />
               )}
             </>
           )}
 
-          {!isFormSection && !loading && activeSection === 'MCP Servers' && (
+          {!loading && activeSection === 'mcp' && (
             <McpServersSection readOnly={isReadOnlyMcpSettings} />
           )}
-
-          {!isFormSection &&
-            !loading &&
-            activeSection !== 'API Keys Settings' &&
-            activeSection !== 'Server Settings' &&
-            !showWorkers &&
-            activeSection !== 'MCP Servers' &&
-            activeSection !== 'External Gates' && (
-              <div className="settings-stub">
-                {t('settingsPage.sectionComingSoon', {
-                  section: sectionMeta ? t(sectionMeta.titleKey) : activeSection,
-                })}
-              </div>
-            )}
         </div>
       </div>
 

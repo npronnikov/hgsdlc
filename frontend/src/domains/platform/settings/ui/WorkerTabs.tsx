@@ -1,4 +1,5 @@
 import { Badge, Tabs, Tooltip, Typography } from 'antd';
+import type { BadgeProps } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { formatBytes } from '../lib';
@@ -22,11 +23,8 @@ export function WorkerTabs({ selection, acpStatus, showPools = acpStatus != null
           activeKey={selectedWorker?.worker_id}
           onChange={selectWorker}
           items={workers.map((worker) => {
-            const state = workerDisplayState(worker);
-            const badge = state === 'READY' ? 'success'
-              : state === 'STOPPED' || state === 'UNREACHABLE' ? 'error' : 'warning';
-            const statusName = t(state === 'STOPPING' && !worker.online
-              ? 'settingsPage.serverState.workerStopUnconfirmed' : `settingsPage.serverState.workerStates.${state}`);
+            const { badge, labelKey } = getWorkerStatus(worker);
+            const statusName = t(labelKey);
             const workerName = worker.worker_id === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : worker.worker_id;
 
             return {
@@ -56,9 +54,13 @@ export function WorkerTabs({ selection, acpStatus, showPools = acpStatus != null
   );
 }
 
-export function workerDisplayState(worker: ServerStateWorker) {
-  return worker.shutdown_state ?? (worker.online || worker.state === 'STARTING'
+export function getWorkerStatus(worker: ServerStateWorker): { badge: BadgeProps['status']; labelKey: string } {
+  const state = worker.shutdown_state ?? (worker.online || worker.state === 'STARTING'
     ? worker.state ?? 'UNKNOWN' : 'UNREACHABLE');
+  const badge = state === 'READY' ? 'success' : state === 'UNREACHABLE' ? 'error'
+    : state === 'STOPPED' || state === 'UNKNOWN' ? 'default' : 'warning';
+  const label = state === 'STOPPING' && !worker.online ? 'workerStopUnconfirmed' : `workerStates.${state}`;
+  return { badge, labelKey: `settingsPage.serverState.${label}` };
 }
 
 interface WorkerOverviewProps {
@@ -66,70 +68,43 @@ interface WorkerOverviewProps {
   acpStatus?: AcpStatus | null;
   disk?: DiskSpaceInfo | null;
   showPools: boolean;
-  showRunCounts?: boolean;
 }
 
-export function WorkerOverview({
-  worker, acpStatus, disk, showPools, showRunCounts = true,
-}: WorkerOverviewProps): JSX.Element | null {
+export function WorkerOverview({ worker, acpStatus, disk, showPools }: WorkerOverviewProps): JSX.Element | null {
   const { t } = useTranslation();
   const pool = showPools ? acpStatus?.pool : undefined;
   const poolLimit = acpStatus?.max_live_processes ?? 0;
   const configuredCapacity = worker.configured_capacity;
   const workerStats = [
-    { key: 'workerQueued', value: showRunCounts ? worker.queued_runs : undefined },
-    { key: 'workerRunning', value: showRunCounts ? worker.running_runs : undefined },
+    { key: 'workerQueued', value: worker.queued_runs },
+    { key: 'workerRunning', value: worker.running_runs },
     { key: 'workerThreads', value: acpStatus?.configured_threads },
     { key: 'workerCapacity', value: pool && poolLimit === configuredCapacity ? undefined : configuredCapacity },
   ].filter(({ value }) => value != null);
   const showWorkspace = Boolean(worker.workspace_root) || disk !== undefined;
-  const showExecution = workerStats.length > 0 || showWorkspace;
-  if (!showExecution && !showPools) return null;
+  if (!workerStats.length && !showWorkspace && !showPools) return null;
   const byteUnits = ['Bytes', 'Kb', 'Mb', 'Gb', 'Tb']
     .map((unit) => t(`settingsPage.unit${unit}`));
 
   return (
     <div className="worker-overview">
-      {showExecution && (
+      {workerStats.length > 0 && (
         <div className="worker-overview-section">
-          <Typography.Text strong>{t('settingsPage.serverState.workerLoad')}</Typography.Text>
-          {workerStats.length > 0 && (
-            <dl className="worker-overview-stats">
-              {workerStats.map(({ key, value }) => (
-                <div key={key}>
-                  <dt>{t(`settingsPage.serverState.${key}`)}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {disk && (
-            <Typography.Text type="secondary" className="worker-overview-disk">
-              {t('settingsPage.diskFreeSpace', {
-                free: formatBytes(disk.free_bytes, byteUnits),
-                total: formatBytes(disk.total_bytes, byteUnits),
-              })}
-            </Typography.Text>
-          )}
-          {disk === null && (
-            <Typography.Text type="secondary" className="worker-overview-disk">
-              {t('settingsPage.serverState.diskUnavailable')}
-            </Typography.Text>
-          )}
-          {showWorkspace && (
-            <dl className="worker-overview-workspace">
-              <dt>{t('settingsPage.workspaceRoot')}</dt>
-              <dd>
-                {worker.workspace_root ? <code>{worker.workspace_root}</code> : t('settingsPage.workspaceRootPending')}
-              </dd>
-            </dl>
-          )}
+          <h3>{t('settingsPage.serverState.workerLoad')}</h3>
+          <dl className="worker-overview-stats">
+            {workerStats.map(({ key, value }) => (
+              <div key={key}>
+                <dt>{t(`settingsPage.serverState.${key}`)}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       )}
       {showPools && (
         <div className="worker-overview-section">
           <div className="worker-overview-pool-header">
-            <Typography.Text strong>{t('settingsPage.serverState.poolTitle')}</Typography.Text>
+            <h3>{t('settingsPage.serverState.poolTitle')}</h3>
             {pool && (
               <Typography.Text strong>
                 {t('settingsPage.serverState.poolOccupied', { used: pool.occupied, limit: poolLimit })}
@@ -163,6 +138,27 @@ export function WorkerOverview({
               </ul>
             </>
           ) : <Typography.Text type="secondary">{t('settingsPage.serverState.poolUnavailable')}</Typography.Text>}
+        </div>
+      )}
+      {showWorkspace && (
+        <div className="worker-overview-section">
+          <h3>{t('settingsPage.serverState.workerWorkspace')}</h3>
+          {disk && (
+            <Typography.Text className="worker-overview-disk">
+              {t('settingsPage.diskFreeSpace', {
+                free: formatBytes(disk.free_bytes, byteUnits),
+                total: formatBytes(disk.total_bytes, byteUnits),
+              })}
+            </Typography.Text>
+          )}
+          {disk === null && (
+            <Typography.Text type="secondary" className="worker-overview-disk">
+              {t('settingsPage.serverState.diskUnavailable')}
+            </Typography.Text>
+          )}
+          <div className="worker-overview-workspace">
+            {worker.workspace_root ? <code>{worker.workspace_root}</code> : t('settingsPage.workspaceRootPending')}
+          </div>
         </div>
       )}
     </div>

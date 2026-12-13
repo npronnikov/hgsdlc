@@ -1,4 +1,4 @@
-import { Alert, Button, Descriptions, Form, Input, List, Modal, Select, Typography } from 'antd';
+import { Alert, Button, Form, Input, Modal, Select, Typography } from 'antd';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWorkerRecovery } from '../hooks/useWorkerRecovery';
@@ -8,32 +8,37 @@ const recoveryKey = 'settingsPage.serverState.workerRecovery';
 
 export function WorkerRecoveryHistory({ decisions }: { decisions: WorkerRecoveryConfirmation[] }): JSX.Element {
   const { t, i18n } = useTranslation();
+  if (decisions.length === 0) {
+    return <Typography.Text type="secondary">{t(`${recoveryKey}.emptyHistory`)}</Typography.Text>;
+  }
+
   return (
-    <List
-      size="small"
-      dataSource={decisions}
-      rowKey={(decision) => decision.predecessor_incarnation_id}
-      renderItem={(decision) => (
-        <List.Item>
-          <Descriptions size="small" column={1}>
-            <Descriptions.Item label={t(`${recoveryKey}.confirmedBy`)}>
-              {decision.actor_name}
-            </Descriptions.Item>
-            <Descriptions.Item label={t(`${recoveryKey}.confirmedAt`)}>
-              <time dateTime={decision.confirmed_at}>
-                {new Date(decision.confirmed_at).toLocaleString(i18n.resolvedLanguage)}
-              </time>
-            </Descriptions.Item>
-            <Descriptions.Item label={t(`${recoveryKey}.predecessor`)}>
-              <Typography.Text code>{decision.predecessor_incarnation_id}</Typography.Text>
-            </Descriptions.Item>
-            <Descriptions.Item label={t(`${recoveryKey}.comment`)}>
-              <Typography.Text className="worker-recovery-comment">{decision.comment}</Typography.Text>
-            </Descriptions.Item>
-          </Descriptions>
-        </List.Item>
-      )}
-    />
+    <ul className="worker-recovery-history">
+      {decisions.map((decision) => (
+        <li key={decision.predecessor_incarnation_id}>
+          <div className="worker-recovery-heading">
+            <h3>{t(`${recoveryKey}.historyEntry`)}</h3>
+            <time dateTime={decision.confirmed_at} title={t(`${recoveryKey}.confirmedAt`)}>
+              {new Date(decision.confirmed_at).toLocaleString(i18n.resolvedLanguage)}
+            </time>
+          </div>
+          <dl>
+            <div>
+              <dt>{t(`${recoveryKey}.confirmedBy`)}</dt>
+              <dd>{decision.actor_name}</dd>
+            </div>
+            <div>
+              <dt>{t(`${recoveryKey}.predecessor`)}</dt>
+              <dd><code>{decision.predecessor_incarnation_id}</code></dd>
+            </div>
+            <div>
+              <dt>{t(`${recoveryKey}.comment`)}</dt>
+              <dd className="worker-recovery-comment">{decision.comment}</dd>
+            </div>
+          </dl>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -67,8 +72,17 @@ export function WorkerRecoveryControl({ worker, refreshDirectory }: {
   return (
     <>
       {problem && (
-        <Alert className="worker-details-alert" type="warning" showIcon message={t(`${key}.${problem.code}`)}
-          action={choices.length > 0 && <Button size="small" onClick={open}>{t(`${key}.action`)}</Button>} />
+        <Alert
+          className="worker-details-alert"
+          type="warning"
+          showIcon
+          message={t(`${key}.${problem.code}`)}
+          description={choices.length > 0 ? (
+            <Button className="worker-recovery-action" size="small" onClick={open}>
+              {t(`${key}.action`)}
+            </Button>
+          ) : undefined}
+        />
       )}
       <Modal title={t(`${key}.action`)} open={target != null} okText={t(`${key}.confirm`)}
         confirmLoading={sending} closable={!sending} maskClosable={!sending}

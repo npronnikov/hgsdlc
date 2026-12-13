@@ -9,7 +9,6 @@ export {
   getAgentConfiguration,
   type AgentConfiguration,
   runtimeDataToFormValues,
-  type SettingsSectionMeta,
 } from './settingsDefaults';
 export {
   DEFAULT_MCP_FORM_VALUES,
