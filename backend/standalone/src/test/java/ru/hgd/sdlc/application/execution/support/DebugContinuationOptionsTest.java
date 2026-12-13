@@ -80,8 +80,8 @@ class DebugContinuationOptionsTest {
         assertEquals(List.of(a1.getId(), a2.getId()), options.stream().map(o -> o.nodeExecutionId()).toList());
         assertTrue(options.stream().allMatch(DebugContinuationOptionsService.AttemptOption::available));
         assertEquals(List.of(1, 2), options.stream().map(o -> o.attemptNo()).toList());
-        Mockito.verify(workspace).verifyCheckpoint(run, a1.getId());
-        Mockito.verify(workspace).verifyCheckpoint(run, a2.getId());
+        Mockito.verify(workspace).verifyCheckpointForOptions(run, a1.getId());
+        Mockito.verify(workspace).verifyCheckpointForOptions(run, a2.getId());
     }
 
     @Test
@@ -91,18 +91,18 @@ class DebugContinuationOptionsTest {
         var invalid = add("A", 3, NodeExecutionStatus.CANCELLED, true, true);
         var absent = add("A", 4, NodeExecutionStatus.SUCCEEDED, true, true);
         start(excluded, missing, invalid, absent);
-        Mockito.when(workspace.verifyCheckpoint(run, invalid.getId()))
-                .thenThrow(new ConflictException("Checkpoint audit does not match repository"));
-        Mockito.when(workspace.verifyCheckpoint(run, absent.getId()))
-                .thenThrow(new ConflictException("WORKSPACE_MISSING: repository is absent"));
+        Mockito.doThrow(new ConflictException("Checkpoint audit does not match repository"))
+                .when(workspace).verifyCheckpointForOptions(run, invalid.getId());
+        Mockito.doThrow(new ConflictException("WORKSPACE_MISSING: repository is absent"))
+                .when(workspace).verifyCheckpointForOptions(run, absent.getId());
 
         var options = service.options(run, "A", true);
 
         assertEquals(List.of("NOT_CURRENT_LINE", "CHECKPOINT_MISSING", "CHECKPOINT_INVALID", "WORKSPACE_MISSING"),
                 options.stream().map(o -> o.reason()).toList());
         assertTrue(options.stream().noneMatch(DebugContinuationOptionsService.AttemptOption::available));
-        Mockito.verify(workspace, Mockito.never()).verifyCheckpoint(run, excluded.getId());
-        Mockito.verify(workspace, Mockito.never()).verifyCheckpoint(run, missing.getId());
+        Mockito.verify(workspace, Mockito.never()).verifyCheckpointForOptions(run, excluded.getId());
+        Mockito.verify(workspace, Mockito.never()).verifyCheckpointForOptions(run, missing.getId());
     }
 
     @Test
@@ -110,10 +110,10 @@ class DebugContinuationOptionsTest {
         var badAudit = add("A", 1, NodeExecutionStatus.SUCCEEDED, true, true);
         var missingBinding = add("A", 2, NodeExecutionStatus.FAILED, true, true);
         start(badAudit, missingBinding);
-        Mockito.when(workspace.verifyCheckpoint(run, badAudit.getId()))
-                .thenThrow(new ValidationException("Failed to parse JSON payload"));
-        Mockito.when(workspace.verifyCheckpoint(run, missingBinding.getId()))
-                .thenThrow(new ValidationException("Run repositories are missing"));
+        Mockito.doThrow(new ValidationException("Failed to parse JSON payload"))
+                .when(workspace).verifyCheckpointForOptions(run, badAudit.getId());
+        Mockito.doThrow(new ValidationException("Run repositories are missing"))
+                .when(workspace).verifyCheckpointForOptions(run, missingBinding.getId());
 
         var options = service.options(run, "A", true);
 
@@ -217,6 +217,14 @@ class DebugContinuationOptionsTest {
         });
         var realWorkspace = new RevisitWorkspaceService(executions, git, paths,
                 new JsonPayloads(new ObjectMapper()), null, runRepositories, null, checkpointAudits);
+
+        Mockito.when(git.readWorkBranch(primary)).thenReturn(new CommandResult(0, "work\n", "", null, null));
+        Mockito.when(git.readCheckpointCommit(primary, ref)).thenReturn(new CommandResult(0, "abc123\n", "", null, null));
+        realWorkspace.verifyCheckpointForOptions(run, a1.getId());
+        Mockito.verify(git, Mockito.never()).runGitCommand(Mockito.any(), Mockito.anyList(),
+                Mockito.any(Path.class), Mockito.any(Path.class), Mockito.any(Path.class));
+        Mockito.when(git.readCheckpointCommit(primary, ref)).thenReturn(new CommandResult(0, "different\n", "", null, null));
+        assertThrows(ConflictException.class, () -> realWorkspace.verifyCheckpointForOptions(run, a1.getId()));
 
         var frozen = realWorkspace.verifyCheckpoint(run, a1.getId());
 

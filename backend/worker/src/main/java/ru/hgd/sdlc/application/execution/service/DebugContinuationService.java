@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationDispatch;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
@@ -27,6 +28,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 @Service
 public class DebugContinuationService implements ExecutionDebugContinuationUseCase {
@@ -43,10 +45,16 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     private final JsonPayloads json;
     private final ObjectMapper mapper;
     private RoutedDebugContinuation owner;
+    private LocalDebugContinuationWorker localWorker;
 
     @Autowired(required = false)
     void configureOwner(RunOwnerDebugContinuation owner, DebugContinuationReceipts receipts) {
         this.owner = new RoutedDebugContinuation(authorization, continuations, json, owner, receipts);
+    }
+
+    @Autowired(required = false)
+    void configureLocalWorker(LocalDebugContinuationWorker localWorker) {
+        this.localWorker = localWorker;
     }
 
     public DebugContinuationService(AuthorizationService authorization, ExecutionRunRepository runs,
@@ -78,9 +86,24 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DebugContinuationOperation continueRun(UUID runId, String requestKey, UUID checkpointExecutionId,
             long expectedDraftVersion, long expectedRunVersion, User user, String authorization) {
-        return owner == null ? DebugContinuationOperation.from(continueRun(runId, requestKey, checkpointExecutionId,
-                expectedDraftVersion, expectedRunVersion, user)) : owner.continueRun(runId, requestKey,
-                        checkpointExecutionId, expectedDraftVersion, expectedRunVersion, user, authorization);
+        if (owner != null) {
+            return owner.continueRun(runId, requestKey, checkpointExecutionId, expectedDraftVersion,
+                    expectedRunVersion, user, authorization);
+        }
+        if (localWorker != null) {
+            requireRights(runId, user);
+            DebugContinuationRequest.validate(requestKey, checkpointExecutionId);
+            var saved = continuations.findByRunIdAndRequestKey(runId, requestKey).orElse(null);
+            if (saved != null && saved.getStatus() == DebugContinuationStatus.COMMITTED) {
+                var body = DebugContinuationRequest.body(json, checkpointExecutionId, expectedDraftVersion, expectedRunVersion);
+                DebugContinuationRequest.requireMatch(json, saved, body);
+                return DebugContinuationOperation.from(saved);
+            }
+            return onLocalWorker(runId, owned -> continueOwned(owned.fence(), owned.status(), requestKey,
+                    checkpointExecutionId, expectedDraftVersion, expectedRunVersion, user));
+        }
+        return DebugContinuationOperation.from(continueRun(runId, requestKey, checkpointExecutionId,
+                expectedDraftVersion, expectedRunVersion, user));
     }
 
     @Override
@@ -127,14 +150,39 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DebugContinuationOperation retryRestore(UUID runId, UUID operationId, User user, String authorization) {
-        return owner == null ? DebugContinuationOperation.from(retryRestore(runId, operationId, user))
-                : owner.retryRestore(runId, operationId, user, authorization);
+        if (owner != null) {
+            return owner.retryRestore(runId, operationId, user, authorization);
+        }
+        if (localWorker != null) {
+            requireRights(runId, user);
+            var saved = requireOperation(runId, operationId);
+            if (saved.getStatus() == DebugContinuationStatus.COMMITTED) {
+                return DebugContinuationOperation.from(saved);
+            }
+            return onLocalWorker(runId, owned -> retryOwned(owned.fence(), owned.status(), operationId, user));
+        }
+        return DebugContinuationOperation.from(retryRestore(runId, operationId, user));
     }
 
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DebugContinuationOperation retryOwned(RunWork work, RunStatus expectedStatus, UUID operationId, User user) {
         return DebugContinuationOperation.from(retryRestore(work, expectedStatus, work.runId(), operationId, user));
+    }
+
+    private DebugContinuationOperation onLocalWorker(UUID runId,
+            Function<OwnedRun, DebugContinuationOperation> command) {
+        var owned = localWorker.requireOwnedRun(runId);
+        DebugContinuationOperation operation;
+        try (var writer = localWorker.enterWriter(owned)) {
+            operation = command.apply(owned);
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ConflictException("RUN_ACTIVE");
+        }
+        if (operation.status() == DebugContinuationStatus.NEEDS_DISPATCH || operation.status() == DebugContinuationStatus.COMMITTED) {
+            localWorker.wake(runId);
+        }
+        return operation;
     }
 
     private DebugContinuationEntity retryRestore(RunWork work, RunStatus status, UUID runId, UUID operationId, User user) {

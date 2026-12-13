@@ -13,6 +13,7 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -142,6 +143,19 @@ public class RevisitWorkspaceService {
 
     /** Verify an exact active attempt without choosing a newer attempt or changing project files. */
     public RevisitCheckpoint verifyCheckpoint(RunEntity run, UUID executionId) {
+        var target = requireCheckpointTarget(run, executionId);
+        RevisitCheckpoint frozen = freezeCheckpoint(run, target, target.getNodeId(), false);
+        verifyFrozenRepositories(run, target.getNodeId(), frozen);
+        return frozen;
+    }
+
+    /** Check eligibility on the owner while leaving the Run's writer admission untouched. */
+    public void verifyCheckpointForOptions(RunEntity run, UUID executionId) {
+        var target = requireCheckpointTarget(run, executionId);
+        freezeCheckpoint(run, target, target.getNodeId(), false, true);
+    }
+
+    private NodeExecutionEntity requireCheckpointTarget(RunEntity run, UUID executionId) {
         if (!run.usesPerAttemptCheckpoints()) {
             throw new ConflictException("Per-attempt checkpoint is required");
         }
@@ -151,9 +165,7 @@ public class RevisitWorkspaceService {
             throw new ConflictException("Checkpoint execution is not in the current line");
         }
         requireWorkspace(run);
-        RevisitCheckpoint frozen = freezeCheckpoint(run, target, target.getNodeId(), false);
-        verifyFrozenRepositories(run, target.getNodeId(), frozen);
-        return frozen;
+        return target;
     }
 
     /** Verifies and restores the retry checkpoint while the caller owns the Run's writer registration. */
@@ -198,6 +210,11 @@ public class RevisitWorkspaceService {
 
     private RevisitCheckpoint freezeCheckpoint(RunEntity run, NodeExecutionEntity target,
             String targetNodeId, boolean keepChanges) {
+        return freezeCheckpoint(run, target, targetNodeId, keepChanges, false);
+    }
+
+    private RevisitCheckpoint freezeCheckpoint(RunEntity run, NodeExecutionEntity target,
+            String targetNodeId, boolean keepChanges, boolean readOnly) {
         var checkpoints = new ArrayList<RepositoryCheckpoint>();
         if (run.usesPerAttemptCheckpoints() || !keepChanges) {
             String primarySha = TextUtil.trimToNull(target.getPreAttemptSha());
@@ -222,11 +239,16 @@ public class RevisitWorkspaceService {
                         : repository == repositories.getFirst() ? primarySha : ref;
                 Path logs = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                         .resolve(".runtime/revisit-reset").resolve(repository.alias());
-                if (run.usesPerAttemptCheckpoints()) {
+                if (readOnly) {
+                    validateWorkBranch(primarySha, targetNodeId, repository.workBranch(),
+                            readCheckpointGit(() -> gitCommandRunner.readWorkBranch(repository.root())));
+                } else if (run.usesPerAttemptCheckpoints()) {
                     ensureStillOnWorkBranch(run, primarySha, repository.root(), logs, targetNodeId);
                 }
-                var resolved = runGitCommand(run.getId(), List.of("git", "rev-parse", "--verify", requested + "^{commit}"),
-                        repository.root(), logs.resolve("freeze.stdout.log"), logs.resolve("freeze.stderr.log"));
+                var resolved = readOnly
+                        ? readCheckpointGit(() -> gitCommandRunner.readCheckpointCommit(repository.root(), requested))
+                        : runGitCommand(run, List.of("git", "rev-parse", "--verify", requested + "^{commit}"),
+                                repository.root(), logs.resolve("freeze.stdout.log"), logs.resolve("freeze.stderr.log"));
                 if (run.usesPerAttemptCheckpoints() && (resolved.exitCode() != 0
                         || !expected.sha().equals(resolved.stdout().trim()))) {
                     throw new ConflictException("Frozen revisit checkpoint ref is missing or changed: " + ref);
@@ -389,7 +411,7 @@ public class RevisitWorkspaceService {
             Path logs = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                     .resolve(".runtime/revisit-reset").resolve(repository.alias());
             ensureStillOnWorkBranch(run, expected.commitSha(), repository.root(), logs, targetNodeId);
-            var resolved = runGitCommand(run.getId(), List.of("git", "rev-parse", "--verify",
+            var resolved = runGitCommand(run, List.of("git", "rev-parse", "--verify",
                     expected.checkpointRef() + "^{commit}"), repository.root(),
                     logs.resolve("prepare-verify.stdout.log"), logs.resolve("prepare-verify.stderr.log"));
             if (resolved.exitCode() != 0 || !expected.commitSha().equals(resolved.stdout().trim())) {
@@ -559,10 +581,10 @@ public class RevisitWorkspaceService {
             );
             boolean restored = false;
             if (frozen != null) {
-                var diff = runGitCommand(run.getId(), List.of("git", "diff", "--quiet", restoreTarget, "--", "."),
+                var diff = runGitCommand(run, List.of("git", "diff", "--quiet", restoreTarget, "--", "."),
                         repository.root(), repositoryOperationRoot.resolve("reconcile.stdout.log"), repositoryOperationRoot.resolve("reconcile.stderr.log"));
                 if (diff.exitCode() > 1) ensureCommandSuccess("reconcile checkpoint", restoreTarget, targetNodeId, diff);
-                var indexDiff = runGitCommand(run.getId(), List.of("git", "diff", "--cached", "--quiet", restoreTarget, "--", "."),
+                var indexDiff = runGitCommand(run, List.of("git", "diff", "--cached", "--quiet", restoreTarget, "--", "."),
                         repository.root(), repositoryOperationRoot.resolve("reconcile-index.stdout.log"), repositoryOperationRoot.resolve("reconcile-index.stderr.log"));
                 if (indexDiff.exitCode() > 1) ensureCommandSuccess("reconcile checkpoint index", restoreTarget, targetNodeId, indexDiff);
                 restored = diff.exitCode() == 0 && indexDiff.exitCode() == 0;
@@ -620,7 +642,7 @@ public class RevisitWorkspaceService {
                     TextUtil.trimToNull(downstreamExecution.getCheckpointRef())
             );
             deleteHiddenCheckpointRefIfExists(
-                    run.getId(),
+                    run,
                     downstreamRef,
                     repository.root(),
                     operationRoot.resolve(repository.alias()),
@@ -679,7 +701,7 @@ public class RevisitWorkspaceService {
         for (List<String> command : List.of(
                 List.of("git", "diff", "--quiet", checkpointSha, "--", "."),
                 List.of("git", "diff", "--cached", "--quiet", checkpointSha, "--", "."))) {
-            CommandResult result = runGitCommand(run.getId(), command, workingDirectory,
+            CommandResult result = runGitCommand(run, command, workingDirectory,
                     operationRoot.resolve("verify-tree.stdout.log"), operationRoot.resolve("verify-tree.stderr.log"));
             ensureCommandSuccess("verify restored checkpoint tree", checkpointSha, targetNodeId, result);
         }
@@ -694,13 +716,13 @@ public class RevisitWorkspaceService {
     ) {
         String headBefore = null;
         if (run.usesPerAttemptCheckpoints()) {
-            var head = runGitCommand(run.getId(), List.of("git", "rev-parse", "HEAD"), workingDirectory,
+            var head = runGitCommand(run, List.of("git", "rev-parse", "HEAD"), workingDirectory,
                     operationRoot.resolve("head-before.stdout.log"), operationRoot.resolve("head-before.stderr.log"));
             ensureCommandSuccess("resolve HEAD", checkpointSha, targetNodeId, head);
             headBefore = head.stdout().trim();
         }
         CommandResult restoreResult = runGitCommand(
-                run.getId(),
+                run,
                 run.usesPerAttemptCheckpoints()
                         ? List.of("git", "restore", "--source=" + checkpointSha, "--staged", "--worktree", "--", ".")
                         : List.of("git", "checkout", checkpointSha, "--", "."),
@@ -712,7 +734,7 @@ public class RevisitWorkspaceService {
 
         ensureStillOnWorkBranch(run, checkpointSha, workingDirectory, operationRoot, targetNodeId);
         if (headBefore != null) {
-            var head = runGitCommand(run.getId(), List.of("git", "rev-parse", "HEAD"), workingDirectory,
+            var head = runGitCommand(run, List.of("git", "rev-parse", "HEAD"), workingDirectory,
                     operationRoot.resolve("head-after.stdout.log"), operationRoot.resolve("head-after.stderr.log"));
             ensureCommandSuccess("resolve HEAD", checkpointSha, targetNodeId, head);
             if (!headBefore.equals(head.stdout().trim())) {
@@ -730,7 +752,7 @@ public class RevisitWorkspaceService {
             String logPrefix
     ) {
         CommandResult cleanResult = runGitCommand(
-                run.getId(),
+                run,
                 gitCleanCommand(run, workingDirectory),
                 workingDirectory,
                 operationRoot.resolve(logPrefix + ".stdout.log"),
@@ -754,14 +776,12 @@ public class RevisitWorkspaceService {
             String targetNodeId
     ) {
         CommandResult branchResult = runGitCommand(
-                run.getId(),
+                run,
                 List.of("git", "rev-parse", "--abbrev-ref", "HEAD"),
                 workingDirectory,
                 operationRoot.resolve("revisit_branch.stdout.log"),
                 operationRoot.resolve("revisit_branch.stderr.log")
         );
-        ensureCommandSuccess("git rev-parse --abbrev-ref HEAD", checkpointSha, targetNodeId, branchResult);
-        String branchName = TextUtil.trimToNull(branchResult.stdout());
         String expectedBranch = run.getWorkBranch();
         if (run.usesPerAttemptCheckpoints()) {
             expectedBranch = runRepositoryWorkspaceService.repositoriesForRun(run).stream()
@@ -770,6 +790,13 @@ public class RevisitWorkspaceService {
                     .findFirst()
                     .orElseThrow(() -> new ConflictException("Revisit repository is no longer selected"));
         }
+        validateWorkBranch(checkpointSha, targetNodeId, expectedBranch, branchResult);
+    }
+
+    private void validateWorkBranch(String checkpointSha, String targetNodeId, String expectedBranch,
+            CommandResult branchResult) {
+        ensureCommandSuccess("git rev-parse --abbrev-ref HEAD", checkpointSha, targetNodeId, branchResult);
+        String branchName = TextUtil.trimToNull(branchResult.stdout());
         if (!expectedBranch.equals(branchName)) {
             throw new NodeFailureException(
                     "REVISIT_WORKSPACE_RESET_FAILED",
@@ -783,6 +810,19 @@ public class RevisitWorkspaceService {
                     )
             );
         }
+    }
+
+    private CommandResult readCheckpointGit(CheckpointGitRead read) {
+        try {
+            return read.execute();
+        } catch (IOException ex) {
+            throw new NodeFailureException("CHECKPOINT_INVALID", "Could not read the Git checkpoint: " + ex.getMessage(), false);
+        }
+    }
+
+    @FunctionalInterface
+    private interface CheckpointGitRead {
+        CommandResult execute() throws IOException;
     }
 
     private List<NodeExecutionEntity> findDownstreamExecutions(
@@ -816,7 +856,7 @@ public class RevisitWorkspaceService {
     }
 
     private void deleteHiddenCheckpointRefIfExists(
-            UUID runId,
+            RunEntity run,
             String ref,
             Path workingDirectory,
             Path operationRoot,
@@ -824,7 +864,7 @@ public class RevisitWorkspaceService {
             String targetNodeId
     ) {
         CommandResult resolveResult = runGitCommand(
-                runId,
+                run,
                 List.of("git", "rev-parse", "--verify", ref + "^{commit}"),
                 workingDirectory,
                 operationRoot.resolve("revisit_ref_resolve.stdout.log"),
@@ -834,7 +874,7 @@ public class RevisitWorkspaceService {
             return;
         }
         CommandResult deleteResult = runGitCommand(
-                runId,
+                run,
                 List.of("git", "update-ref", "-d", ref),
                 workingDirectory,
                 operationRoot.resolve("revisit_ref_delete.stdout.log"),
@@ -844,14 +884,16 @@ public class RevisitWorkspaceService {
     }
 
     private CommandResult runGitCommand(
-            UUID runId,
+            RunEntity run,
             List<String> command,
             Path workingDirectory,
             Path stdoutPath,
             Path stderrPath
     ) {
         try {
-            return gitCommandRunner.runGitCommand(runId, command, workingDirectory, stdoutPath, stderrPath);
+            return run.getStatus() == RunStatus.CANCELLED
+                    ? gitCommandRunner.runGitCommandAfterCancellation(run.getId(), command, workingDirectory, stdoutPath, stderrPath)
+                    : gitCommandRunner.runGitCommand(run.getId(), command, workingDirectory, stdoutPath, stderrPath);
         } catch (IOException ex) {
             throw new NodeFailureException(
                     "REVISIT_WORKSPACE_RESET_FAILED",

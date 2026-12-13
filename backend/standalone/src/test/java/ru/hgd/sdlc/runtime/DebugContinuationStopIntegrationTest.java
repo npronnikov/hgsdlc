@@ -11,7 +11,6 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.domain.execution.*;
 
@@ -20,7 +19,6 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
@@ -59,9 +57,6 @@ class DebugContinuationStopIntegrationTest {
             lifecycle.cancelRun(run.getId(), null);
             RunEntity stopped = runs.findById(run.getId()).orElseThrow();
             RevisitWorkspaceService workspace = mock(RevisitWorkspaceService.class);
-            when(workspace.verifyCheckpoint(eq(stopped), eq(checkpoint.getId())))
-                    .thenReturn(new RevisitCheckpoint(checkpoint.getId(),
-                            checkpoint.getResourceVersion(), "A", "sha", "ref", List.of()));
             DebugContinuationOptionsService options = new DebugContinuationOptionsService(executions, audits,
                     workspace, repositories, new JsonPayloads(new ObjectMapper()));
 
@@ -69,6 +64,7 @@ class DebugContinuationStopIntegrationTest {
             assertEquals("WORKER_ACTIVE", options.runUnavailableReason(stopped, false), scenario.toString());
             assertNull(options.runUnavailableReason(stopped, true), scenario.toString());
             assertTrue(options.options(stopped, "A", true).getFirst().available(), scenario.toString());
+            verify(workspace).verifyCheckpointForOptions(stopped, checkpoint.getId());
         }
     }
 

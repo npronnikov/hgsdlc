@@ -25,6 +25,7 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
     private final DebugContinuationOptionsService continuationOptions;
     private final DebugWorkerEpochService workers;
     private RunOwnerDebugContinuation ownerRouting;
+    private LocalDebugContinuationWorker localWorker;
 
     public DebugContinuationQueryService(WorkflowRepository workflows, DebugFlowCompatibilityService compatibility,
             DebugContinuationOptionsService continuationOptions, DebugWorkerEpochService workers) {
@@ -39,10 +40,21 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
         this.ownerRouting = ownerRouting;
     }
 
+    @Autowired(required = false)
+    void setLocalWorker(LocalDebugContinuationWorker localWorker) {
+        this.localWorker = localWorker;
+    }
+
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public DebugContinuationOptionsResult options(RunEntity run, String nodeId, String authorization) {
-        return ownerRouting == null ? options(run, nodeId) : ownerRouting.options(run.getId(), nodeId, authorization);
+        if (ownerRouting != null) {
+            return ownerRouting.options(run.getId(), nodeId, authorization);
+        }
+        if (localWorker != null) {
+            localWorker.requireOwnedRun(run.getId());
+        }
+        return options(run, nodeId);
     }
 
     @Override

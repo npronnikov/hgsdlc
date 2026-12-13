@@ -53,7 +53,13 @@ test('debug run continues from an AI checkpoint using the updated draft instruct
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('radio').first()).toBeEnabled();
     await dialog.getByRole('radio').first().check();
+    const continueUrl = `/api/runs/${world.runId}/debug-continuations`;
+    const continued = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === continueUrl);
     await dialog.getByRole('button', { name: /^(Continue|Продолжить)$/ }).click();
+    const receipt = await continued;
+    expect(receipt.ok(), await receipt.text()).toBe(true);
+    const accepted = ((await receipt.json()) as { data: { operation_id: string } }).data;
 
     await expect.poll(() => nodeAttempts(request, world, 'ai-refine'), { timeout: 60_000 })
       .toBeGreaterThanOrEqual(2);
@@ -62,6 +68,14 @@ test('debug run continues from an AI checkpoint using the updated draft instruct
       return run.status === 'waiting_gate' && run.current_gate?.gate_kind === 'human_approval'
         && run.current_gate.gate_id !== firstGate ? run.current_gate.gate_id : null;
     }, { timeout: 60_000 }).not.toBeNull();
+    const key = await receipt.request().headerValue('Idempotency-Key');
+    expect(key).toBeTruthy();
+    const replay = await request.post(continueUrl, {
+      headers: world.authHeaders(world.adminToken, { 'Idempotency-Key': key! }),
+      data: receipt.request().postDataJSON(),
+    });
+    expect(replay.ok(), await replay.text()).toBe(true);
+    expect((await replay.json()).data).toMatchObject({ operation_id: accepted.operation_id, status: 'COMMITTED' });
     const nextGate = await world.currentGateId();
     await page.goto(`/#/gate-approval?runId=${world.runId}&gateId=${nextGate}`);
     await new GateConsole(page).approve('Continued run accepted');

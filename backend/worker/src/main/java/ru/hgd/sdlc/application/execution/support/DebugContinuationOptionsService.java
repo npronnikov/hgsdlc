@@ -90,7 +90,7 @@ public class DebugContinuationOptionsService {
             return "CHECKPOINT_MISSING";
         }
         try {
-            workspace.verifyCheckpoint(run, attempt.getId());
+            workspace.verifyCheckpointForOptions(run, attempt.getId());
             return null;
         } catch (ConflictException ex) {
             return ex.getMessage() != null && ex.getMessage().startsWith("WORKSPACE_MISSING")
