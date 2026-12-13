@@ -7,7 +7,6 @@
  */
 
 import { useEffect, useState } from 'react';
-import { HddOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Modal, Select, Space, Tabs, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +28,7 @@ import { useWorkerAcpStatus, useWorkerDiskSpace } from '../hooks/useWorkerProbe'
 import { WorkerOverview } from './WorkerTabs';
 import { WorkersTable } from './WorkersTable';
 import { WorkerShutdownControl } from './WorkerShutdownControl';
+import { WorkerRecoveryControl, WorkerRecoveryHistory } from './WorkerRecoveryControl';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
@@ -73,6 +73,7 @@ export function SettingsPage(): JSX.Element {
   const showWorkers = activeSection === 'Workers';
   const workerSelection = useWorkerSelection(showWorkers || showRuntimeSettings);
   const selectedWorker = workerSelection.selectedWorker;
+  const recoveryHistory = selectedWorker?.recovery_confirmations;
   const acpStatus = useWorkerAcpStatus(workerSelection, showWorkers && canViewAppLogs && selectedWorker != null);
   const workerDisk = useWorkerDiskSpace(workerSelection, showWorkers && selectedWorker != null);
   const settings = useSettings(isReadOnlySettings);
@@ -265,57 +266,57 @@ export function SettingsPage(): JSX.Element {
           {showWorkers && !loading && (
             <>
               <WorkersTable selection={workerSelection} />
-              <section className="worker-details" id="worker-details" aria-labelledby={selectedWorker ? 'worker-details-name' : undefined}>
-                {selectedWorker && (
-                  <>
-                    <div className="worker-details-header">
-                      <div className="worker-details-identity">
-                        <HddOutlined className="worker-details-icon" aria-hidden />
-                        <div>
-                          <div className="worker-details-label">{t('settingsPage.serverState.selectedWorker')}</div>
-                          <h2 id="worker-details-name">
-                            {selectedWorker.worker_id === 'worker_solo'
-                              ? t('settingsPage.serverState.workerSolo') : selectedWorker.worker_id}
-                          </h2>
-                        </div>
-                      </div>
-                      {!isReadOnlySettings && (
-                        <WorkerShutdownControl worker={selectedWorker} refreshDirectory={workerSelection.refreshDirectory} />
-                      )}
-                    </div>
-                    <WorkerOverview
-                      worker={selectedWorker}
-                      acpStatus={acpStatus}
-                      disk={workerDisk ?? null}
-                      showPools={canViewAppLogs}
-                      showRunCounts={false}
-                    />
-                  </>
-                )}
-                <Tabs
-                  className="worker-details-tabs"
-                  size="small"
-                  tabBarGutter={20}
-                  destroyOnHidden
-                  items={[
-                    {
-                      key: 'memory',
-                      label: t('settingsPage.monitoringMetrics'),
-                      children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
-                    },
-                    {
-                      key: 'cleanup',
-                      label: t('settingsPage.monitoringCleanup'),
-                      children: <ServerStateSection key={selectedWorker?.worker_id} mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
-                    },
-                    ...(canViewAppLogs ? [{
-                      key: 'log',
-                      label: t('settingsPage.monitoringLog'),
-                      children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={workerSelection} />,
-                    }] : []),
-                  ]}
-                />
-              </section>
+              {selectedWorker && (
+                <section className="worker-details" id="worker-details" aria-labelledby="worker-details-name">
+                  <div className="worker-details-header">
+                    <h2 id="worker-details-name">
+                      {selectedWorker.worker_id === 'worker_solo'
+                        ? t('settingsPage.serverState.workerSolo') : selectedWorker.worker_id}
+                    </h2>
+                    {!isReadOnlySettings && (
+                      <WorkerShutdownControl worker={selectedWorker} refreshDirectory={workerSelection.refreshDirectory} />
+                    )}
+                  </div>
+                  {selectedWorker.recovery_problem && (
+                    <WorkerRecoveryControl key={selectedWorker.worker_id} worker={selectedWorker}
+                      refreshDirectory={workerSelection.refreshDirectory} />
+                  )}
+                  <WorkerOverview
+                    worker={selectedWorker}
+                    acpStatus={acpStatus}
+                    disk={workerDisk ?? null}
+                    showPools={canViewAppLogs}
+                    showRunCounts={false}
+                  />
+                  <Tabs
+                    size="small"
+                    tabBarGutter={20}
+                    destroyOnHidden
+                    items={[
+                      {
+                        key: 'memory',
+                        label: t('settingsPage.monitoringMetrics'),
+                        children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                      },
+                      {
+                        key: 'cleanup',
+                        label: t('settingsPage.monitoringCleanup'),
+                        children: <ServerStateSection key={selectedWorker.worker_id} mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                      },
+                      ...(canViewAppLogs ? [{
+                        key: 'log',
+                        label: t('settingsPage.monitoringLog'),
+                        children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={workerSelection} />,
+                      }] : []),
+                      ...(recoveryHistory?.length ? [{
+                        key: 'recovery',
+                        label: t('settingsPage.serverState.workerRecovery.history'),
+                        children: <WorkerRecoveryHistory decisions={recoveryHistory} />,
+                      }] : []),
+                    ]}
+                  />
+                </section>
+              )}
             </>
           )}
 

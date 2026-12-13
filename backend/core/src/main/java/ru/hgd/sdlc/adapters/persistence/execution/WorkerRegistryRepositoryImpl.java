@@ -15,8 +15,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -62,7 +64,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
                     state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
                     execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL,
-                    schedule_leader = false,
+                    schedule_leader = false, recovery_problem_json = NULL,
                     operator_shutdown_requested_at = CASE WHEN operator_shutdown_completed_at IS NULL
                         THEN operator_shutdown_requested_at END,
                     operator_shutdown_requested_by = CASE WHEN operator_shutdown_completed_at IS NULL
@@ -189,6 +191,93 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                     completed == null ? null : completed.toInstant());
         }).stream().findFirst();
     }
+
+    @Override
+    public Optional<Recovery> findRecovery(Identity identity, Duration freshness) {
+        String heartbeatFresh = freshness.isZero() ? "FALSE"
+                : "last_heartbeat_at > " + heartbeatCutoff("statement_timestamp()");
+        return jdbc.query("""
+                SELECT CASE WHEN state = 'STARTING' THEN recovery_problem_json END AS recovery_problem_json,
+                    recovery_confirmations_json, %s AS heartbeat_fresh
+                FROM run_workers WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                """.formatted(heartbeatFresh), parameters(identity).addValue("timeoutMillis",
+                freshness.isZero() ? 0L : timeoutMillis(freshness)), (row, index) -> new Recovery(
+                        WorkerRecoveryJson.problem(row.getString("recovery_problem_json")),
+                        List.copyOf(WorkerRecoveryJson.confirmations(row.getString("recovery_confirmations_json")).values()),
+                        row.getBoolean("heartbeat_fresh"))).stream().findFirst();
+    }
+
+    @Override
+    public boolean updateRecoveryProblem(Identity identity, RecoveryProblem problem) {
+        return jdbc.update("""
+                UPDATE run_workers SET recovery_problem_json = :problem
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'STARTING'
+                """, parameters(identity).addValue("problem", WorkerRecoveryJson.write(problem), java.sql.Types.VARCHAR)) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public Optional<RecoveryConfirmation> confirmRecovery(Identity identity, UUID predecessorIncarnationId,
+            String comment, String actorId, String actorName, Duration freshness) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Worker recovery confirmation requires a transaction");
+        }
+        var current = jdbc.query("""
+                SELECT incarnation_id, state, last_heartbeat_at, workspace_binding_id,
+                    recovery_problem_json, recovery_confirmations_json
+                FROM run_workers WHERE worker_id = :workerId FOR UPDATE
+                """, parameters(identity), (row, index) -> new LockedRecovery(
+                        row.getObject("incarnation_id", UUID.class), State.valueOf(row.getString("state")),
+                        row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
+                        row.getObject("workspace_binding_id", UUID.class), row.getString("recovery_problem_json"),
+                        WorkerRecoveryJson.confirmations(row.getString("recovery_confirmations_json"))))
+                .stream().findFirst().orElse(null);
+        if (current == null || current.workspaceBindingId() == null) {
+            return Optional.empty();
+        }
+
+        var existing = current.confirmations().get(predecessorIncarnationId);
+        if (existing != null && existing.workspaceBindingId().equals(current.workspaceBindingId())) {
+            if (existing.requestingIncarnationId().equals(identity.incarnationId())
+                    && existing.actorId().equals(actorId) && existing.comment().equals(comment)) {
+                return Optional.of(existing);
+            }
+            return Optional.empty();
+        }
+        if (current.state() != State.STARTING || !current.incarnationId().equals(identity.incarnationId())
+                || current.incarnationId().equals(predecessorIncarnationId)) {
+            return Optional.empty();
+        }
+
+        var problem = WorkerRecoveryJson.problem(current.problemJson());
+        if (problem == null || !problem.confirmablePredecessors().contains(predecessorIncarnationId)) {
+            return Optional.empty();
+        }
+        // Read the clock after acquiring the lock so waiting for another writer cannot extend freshness.
+        var now = Objects.requireNonNull(jdbc.getJdbcTemplate().queryForObject("SELECT clock_timestamp()",
+                OffsetDateTime.class)).toInstant();
+        if (!current.lastHeartbeatAt().isAfter(now.minusMillis(timeoutMillis(freshness)))) {
+            return Optional.empty();
+        }
+
+        var confirmation = new RecoveryConfirmation(predecessorIncarnationId, problem.volumeId(),
+                current.workspaceBindingId(), identity.incarnationId(), comment, actorId, actorName, now);
+        var retained = new LinkedHashMap<UUID, RecoveryConfirmation>();
+        current.confirmations().forEach((predecessor, previous) -> {
+            if (problem.predecessors().contains(predecessor) && problem.volumeId().equals(previous.volumeId())
+                    && current.workspaceBindingId().equals(previous.workspaceBindingId())) {
+                retained.put(predecessor, previous);
+            }
+        });
+        retained.put(predecessorIncarnationId, confirmation);
+        jdbc.update("""
+                UPDATE run_workers SET recovery_confirmations_json = :confirmations WHERE worker_id = :workerId
+                """, parameters(identity).addValue("confirmations", WorkerRecoveryJson.write(retained)));
+        return Optional.of(confirmation);
+    }
+
+    private record LockedRecovery(UUID incarnationId, State state, Instant lastHeartbeatAt, UUID workspaceBindingId,
+                                  String problemJson, Map<UUID, RecoveryConfirmation> confirmations) {}
 
     @Override
     public boolean beginOperatorShutdown(Identity identity) {

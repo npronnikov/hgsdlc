@@ -49,9 +49,7 @@ public class WorkerProcessConfiguration {
             @Value("${hgsdlc.worker.process-cgroup:}") String delegatedCgroup,
             @Value("${hgsdlc.process-supervisor.path:}") String supervisorPath,
             @Value("${hgsdlc.process-supervisor.control-root:}") String controlRoot,
-            @Value("${hgsdlc.worker.previous-writer-proof-directory:}") String proofDirectory,
-            @Value("${hgsdlc.worker.startup-binding-required:false}") boolean startupBindingRequired,
-            @Value("${hgsdlc.worker.startup-binding-pod-uid:}") String startupBindingPodUid,
+            @Value("${hgsdlc.worker.operator-recovery-enabled:false}") boolean operatorRecoveryEnabled,
             ObjectMapper mapper, Environment environment, WorkerRegistryRepository registry) throws IOException, InterruptedException {
         var role = ApplicationRole.read(environment);
         String workerId = configuredWorkerId;
@@ -86,17 +84,9 @@ public class WorkerProcessConfiguration {
             lease.bindWorkspace(expectedBinding, incumbent != null);
             var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, identity.workerId(), mapper);
             var recycle = Platform.isLinux() && delegatedCgroup.isBlank() ? new WorkerRecycle() : null;
-            Path proof = proofDirectory.isBlank() ? null : Path.of(proofDirectory).toAbsolutePath().normalize();
-            if (proof != null && (proof.startsWith(root) || Files.exists(proof) && proof.toRealPath().startsWith(root))) {
-                throw new IllegalStateException("Previous writer evidence must be outside the worker workspace");
-            }
-            if (startupBindingRequired && (recycle == null || proof == null || startupBindingPodUid.isBlank())) {
-                throw new IllegalStateException("Startup binding requires the Linux supervisor, proof mount and Pod UID");
-            }
-            UUID bindingPodUid = startupBindingRequired ? UUID.fromString(startupBindingPodUid) : null;
             var generationDirectory = lease.launchDirectory().resolveSibling("generations");
             var fence = recycle != null || !Files.notExists(generationDirectory, NOFOLLOW_LINKS)
-                    ? new PreviousWriterFence(generationDirectory, volumeId, workerId, mapper, proof, bindingPodUid)
+                    ? new PreviousWriterFence(generationDirectory, volumeId, workerId, mapper)
                     : null;
             if (recycle == null && fence != null && !fence.unresolvedGenerations().isEmpty()) {
                 throw new IllegalStateException("Process adapter cannot bypass an unresolved supervisor generation");
@@ -104,7 +94,8 @@ public class WorkerProcessConfiguration {
             var platform = openPlatform(role, delegatedCgroup, supervisorPath,
                     controlRoot, root, lease, tickets, mapper, recycle);
             var processes = new WorkerRunProcesses(lease, volumeId, identity,
-                    new ManagedProcessController(tickets, platform), recycle == null ? null : fence, recycle);
+                    new ManagedProcessController(tickets, platform), recycle == null ? null : fence, recycle,
+                    operatorRecoveryEnabled ? registry : null);
             // Keep the channel reachable through JVM termination, even if Spring has
             // already destroyed the beans while native or Java cleanup is still running.
             JVM_LEASES.add(lease);

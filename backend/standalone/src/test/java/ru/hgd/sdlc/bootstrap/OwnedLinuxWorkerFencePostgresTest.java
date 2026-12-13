@@ -17,6 +17,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.PreviousWriterFence;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.execution.service.WorkerOperatorRecovery;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -31,13 +32,12 @@ import static org.awaitility.Awaitility.await;
 @EnabledOnOs(OS.LINUX)
 @EnabledIfSystemProperty(named = "hgsdlc.test.native-postgres.url", matches = ".+")
 @EnabledIfSystemProperty(named = "hgsdlc.test.s5.volume-root", matches = ".+")
-@EnabledIfSystemProperty(named = "hgsdlc.worker.previous-writer-proof-directory", matches = ".+")
 @ActiveProfiles("test")
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.test.worker-fixture=foundation", "hgsdlc.worker.id=linux-fence-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080",
-        "hgsdlc.worker.settings-poll-interval=200ms"
+        "hgsdlc.worker.settings-poll-interval=200ms", "hgsdlc.worker.operator-recovery-enabled=true"
 })
 class OwnedLinuxWorkerFencePostgresTest {
     private static final String WORKER_ID = "linux-fence-test";
@@ -55,7 +55,7 @@ class OwnedLinuxWorkerFencePostgresTest {
         try (var lease = WorkerWorkspaceLease.acquire(volume, VOLUME_ID, WORKER_ID)) {
             var tickets = new LaunchTicketStore(lease.launchDirectory(), VOLUME_ID, WORKER_ID, mapper);
             var fence = new PreviousWriterFence(lease.launchDirectory().resolveSibling("generations"),
-                    VOLUME_ID, WORKER_ID, mapper, null);
+                    VOLUME_ID, WORKER_ID, mapper);
             fence.recordActive(PREDECESSOR);
             tickets.persist(new LaunchTicket(VOLUME_ID, WORKER_ID, PREDECESSOR, STOPPING_RUN, LAUNCH,
                     volume.toRealPath(), null, null));
@@ -83,8 +83,11 @@ class OwnedLinuxWorkerFencePostgresTest {
     @Autowired
     WorkerProcessConfiguration.WorkerProcessResources resources;
 
+    @Autowired
+    WorkerOperatorRecovery operatorRecovery;
+
     @Test
-    void replacementRemainsStartingUntilOutsideWriterFencesTheExactPredecessor() throws Exception {
+    void replacementRemainsStartingUntilAnOperatorConfirmsTheExactPredecessor() throws Exception {
         insertRun(STOPPING_RUN, "STOPPING");
         insertRun(RUNNING_RUN, "RUNNING");
         Path launch = resources.lease().launchDirectory().resolve(LAUNCH + ".json");
@@ -98,8 +101,9 @@ class OwnedLinuxWorkerFencePostgresTest {
             assertThat(active).content().contains("ACTIVE");
         });
 
-        // The surrounding container test harness supplies evidence via a read-only mount.
-        Files.writeString(volume().resolve("request-proof"), PREDECESSOR.toString());
+        var saved = operatorRecovery.confirm(WORKER_ID, resources.processes().identity().incarnationId(), PREDECESSOR,
+                "Verified the previous container stopped", UUID.randomUUID(), "Operator");
+        assertThat(saved.predecessorIncarnationId()).isEqualTo(PREDECESSOR);
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
             assertThat(workerState()).isEqualTo("READY");

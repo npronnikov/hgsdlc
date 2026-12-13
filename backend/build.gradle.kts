@@ -94,7 +94,7 @@ fun Test.configureBackendTest() {
     // distinct context alive until the run ends.
     systemProperty("spring.test.context.cache.maxSize", "32")
     listOf("hgsdlc.process-supervisor.path", "hgsdlc.test.native-postgres.url",
-        "hgsdlc.test.native-postgres.username", "hgsdlc.worker.previous-writer-proof-directory",
+        "hgsdlc.test.native-postgres.username",
         "hgsdlc.test.s5.volume-root").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }

@@ -36,6 +36,9 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryConfirmation;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryProblem;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryProblemCode;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -50,6 +53,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -88,6 +92,7 @@ class WorkerRegistryPostgresTest {
             new Liquibase(SCHEMA, resources, database).update(new Contexts(),
                     new LabelExpression("!run-owner and !run-input-files and !run-pending-gate and !run-push-intent"));
             new Liquibase("db/changelog/144-worker-operator-shutdown.sql", resources, database).update(new Contexts());
+            new Liquibase("db/changelog/146-worker-operator-recovery.sql", resources, database).update(new Contexts());
         }
     }
 
@@ -105,7 +110,7 @@ class WorkerRegistryPostgresTest {
                 "state", "last_heartbeat_at", "capacity", "workspace_root", "execution_profile_key",
                 "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json", "workspace_binding_id",
                 "operator_shutdown_requested_at", "operator_shutdown_requested_by", "operator_shutdown_completed_at",
-                "platform_shutdown_started_at");
+                "platform_shutdown_started_at", "recovery_problem_json", "recovery_confirmations_json");
         assertThat(jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", String.class))
                 .containsExactlyInAnyOrder("run_workers", "idempotency_keys", "databasechangelog", "databasechangeloglock");
         assertThatThrownBy(() -> insert("wrong-state", "ONLINE", 1)).isInstanceOf(DataIntegrityViolationException.class);
@@ -128,6 +133,46 @@ class WorkerRegistryPostgresTest {
                 original.incarnationId())).isTrue();
         assertThat(registry.findByWorkerId(original.workerId()).orElseThrow().registration().workspaceBindingId())
                 .isEqualTo(binding);
+    }
+
+    @Test
+    void concurrentRecoveryConfirmationsSurviveReplacement() throws Exception {
+        var current = new Identity("recovering-worker", UUID.randomUUID());
+        var replacement = new Identity(current.workerId(), UUID.randomUUID());
+        var binding = UUID.randomUUID();
+        var volume = UUID.randomUUID();
+        var endpoint = URI.create("http://worker.test");
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        var unresolved = Set.of(first, second);
+        var freshness = Duration.ofMinutes(2);
+        assertThat(registry.insertStarting(new Registration(current, endpoint, "/workspace", "qwen", 1, binding))).isTrue();
+        assertThat(registry.updateRecoveryProblem(current, new RecoveryProblem(
+                RecoveryProblemCode.WAITING_FOR_PREVIOUS_WRITERS, volume, unresolved, unresolved))).isTrue();
+
+        RecoveryConfirmation accepted;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var decisions = List.of(first, second).stream().map(predecessor -> pool.submit(() -> {
+                start.await();
+                return registry.confirmRecovery(current, predecessor, "Verified stop", "operator", "Operator", freshness)
+                        .orElseThrow();
+            })).toList();
+            start.countDown();
+            accepted = decisions.getFirst().get(5, TimeUnit.SECONDS);
+            assertThat(decisions.getLast().get(5, TimeUnit.SECONDS).predecessorIncarnationId()).isEqualTo(second);
+        }
+
+        assertThat(registry.replaceStarting(new Registration(replacement, endpoint, "/workspace", "qwen", 1, binding),
+                current.incarnationId())).isTrue();
+        var persisted = registry.findRecovery(replacement, freshness).orElseThrow();
+        assertThat(persisted.problem()).isNull();
+        assertThat(persisted.confirmations()).extracting(RecoveryConfirmation::predecessorIncarnationId)
+                .containsExactlyInAnyOrder(first, second);
+        assertThat(registry.confirmRecovery(current, first, "Verified stop", "operator", "Operator", freshness))
+                .contains(accepted);
+        assertThat(registry.confirmRecovery(current, first, "Different comment", "operator", "Operator", freshness))
+                .isEmpty();
     }
 
     @Test

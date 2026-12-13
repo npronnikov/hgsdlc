@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Badge, Button, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
@@ -13,43 +13,51 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
       title: t('settingsPage.serverState.workerColumn'),
       dataIndex: 'worker_id',
       width: '33%',
-      render: (workerId: string, worker) => (
-        <div className="worker-table-identity">
-          <Tooltip title={workerId}>
-            <Button
-              type="text"
-              size="small"
-              className="worker-table-select"
-              aria-pressed={workerId === selectedWorker?.worker_id}
-              aria-controls="worker-details"
-              onClick={(event) => {
-                event.stopPropagation();
-                selectWorker(workerId);
-              }}
-            >
-              {workerId === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : workerId}
-            </Button>
-          </Tooltip>
-          {worker.schedule_leader && <Tag>{t('settingsPage.serverState.scheduleLeader')}</Tag>}
-        </div>
+      render: (workerId: string) => (
+        <Tooltip title={workerId}>
+          <Button
+            type="text"
+            size="small"
+            className="worker-table-select"
+            aria-pressed={workerId === selectedWorker?.worker_id}
+            aria-controls="worker-details"
+            onClick={(event) => {
+              event.stopPropagation();
+              selectWorker(workerId);
+            }}
+          >
+            {workerId === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : workerId}
+          </Button>
+        </Tooltip>
       ),
     },
     {
       title: t('settingsPage.status'),
       key: 'state',
-      width: '23%',
+      width: '18%',
       render: (_, worker) => {
         const state = workerDisplayState(worker);
         const badge = state === 'READY' ? 'success' : state === 'UNREACHABLE' ? 'error'
           : state === 'STOPPED' || state === 'UNKNOWN' ? 'default' : 'warning';
         const label = state === 'STOPPING' && !worker.online ? 'workerStopUnconfirmed' : `workerStates.${state}`;
-        return <Badge status={badge} text={t(`settingsPage.serverState.${label}`)} />;
+        return <>
+          <Badge status={badge} text={t(`settingsPage.serverState.${label}`)} />
+          {worker.recovery_problem && (
+            <div>{t(`settingsPage.serverState.workerRecovery.${worker.recovery_problem.code}`)}</div>
+          )}
+        </>;
       },
+    },
+    {
+      title: t('settingsPage.serverState.scheduleLeader'),
+      dataIndex: 'schedule_leader',
+      width: '17%',
+      render: (leader?: boolean) => t(leader ? 'common.yes' : 'common.no'),
     },
     {
       title: t('settingsPage.serverState.lastHeartbeat'),
       dataIndex: 'last_heartbeat_at',
-      width: '20%',
+      width: '13%',
       className: 'worker-table-time',
       render: (value: string | undefined) => {
         if (!value) return '—';
@@ -86,7 +94,7 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
         size="small"
         tableLayout="fixed"
         pagination={false}
-        scroll={{ x: 550 }}
+        scroll={{ x: 680 }}
         loading={!workerDirectoryLoaded && !workerDiscoveryFailed}
         locale={{ emptyText: workerDiscoveryFailed ? '—' : t('settingsPage.serverState.noWorkers') }}
         onRow={(worker) => ({
@@ -95,11 +103,6 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
             ? 'worker-table-row worker-table-row-selected' : 'worker-table-row',
         })}
       />
-      {workerDirectoryLoaded && !workerDiscoveryFailed && !workers.some((worker) => worker.schedule_leader) && (
-        <Typography.Text type="secondary" className="worker-table-note">
-          {t('settingsPage.serverState.noScheduleLeader')}
-        </Typography.Text>
-      )}
     </div>
   );
 }

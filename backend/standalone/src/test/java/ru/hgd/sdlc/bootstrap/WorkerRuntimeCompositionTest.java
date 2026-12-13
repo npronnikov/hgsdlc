@@ -294,7 +294,7 @@ class WorkerRuntimeCompositionTest {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
         try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, "worker-0")) {
             var fence = new PreviousWriterFence(lease.launchDirectory().resolveSibling("generations"),
-                    volumeId, "worker-0", new ObjectMapper(), null);
+                    volumeId, "worker-0", new ObjectMapper());
             fence.recordActive(UUID.randomUUID());
         }
 

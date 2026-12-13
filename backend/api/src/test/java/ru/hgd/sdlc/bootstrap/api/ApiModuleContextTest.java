@@ -25,6 +25,8 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryProblem;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryProblemCode;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationRequest;
 import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
@@ -69,6 +71,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -87,6 +90,7 @@ class ApiModuleContextTest {
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--spring.config.import=classpath:scm-defaults.properties",
                 "--hgsdlc.worker.execution-profile-key=api-context",
+                "--hgsdlc.worker.operator-recovery-enabled=true",
                 "--management.endpoint.health.probes.enabled=true",
                 "--management.endpoint.health.group.readiness.include=readinessState,db,workerWriterFence",
                 "--app.version=99.1.0",
@@ -350,7 +354,60 @@ class ApiModuleContextTest {
             assertDebugContinuationReceipts(context, http, mapper, base, headers, runId);
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
             checkPublicationModeration(context, http, mapper, base, headers);
+            assertWorkerRecovery(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers, teamMember);
         }
+    }
+
+    private static void assertWorkerRecovery(WorkerRegistryRepository registry, TestRestTemplate http,
+            ObjectMapper mapper, String base, HttpHeaders admin, HttpHeaders member) throws Exception {
+        var worker = new Identity("recovery-target", UUID.randomUUID());
+        UUID predecessor = UUID.randomUUID();
+        UUID volume = UUID.randomUUID();
+        var registration = new Registration(worker, URI.create("http://worker.test"),
+                "/tmp/recovery-target", "api-context", 1, UUID.randomUUID());
+        assertThat(registry.insertStarting(registration)).isTrue();
+        var problem = new RecoveryProblem(RecoveryProblemCode.WAITING_FOR_PREVIOUS_WRITERS, volume,
+                Set.of(predecessor), Set.of(predecessor));
+        assertThat(registry.updateRecoveryProblem(worker, problem)).isTrue();
+
+        String workersUrl = base + "/api/runtime/server-state/workers";
+        String confirm = workersUrl + "/recovery/confirm";
+        Map<String, Object> input = new java.util.HashMap<>(Map.of("worker_id", worker.workerId(),
+                "incarnation_id", worker.incarnationId(), "predecessor_incarnation_id", predecessor, "comment", " "));
+        assertThat(http.postForEntity(confirm, new HttpEntity<>(input, admin), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        input.put("comment", " Verified container exit ");
+        assertThat(http.postForEntity(confirm, new HttpEntity<>(input, member), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        input.put("incarnation_id", UUID.randomUUID());
+        assertThat(http.postForEntity(confirm, new HttpEntity<>(input, admin), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        input.put("incarnation_id", worker.incarnationId());
+        input.put("predecessor_incarnation_id", UUID.randomUUID());
+        assertThat(http.postForEntity(confirm, new HttpEntity<>(input, admin), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        input.put("predecessor_incarnation_id", predecessor);
+        var accepted = http.postForEntity(confirm, new HttpEntity<>(input, admin), String.class);
+        assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var decision = mapper.readTree(accepted.getBody()).path("data");
+        assertThat(decision.path("comment").asText()).isEqualTo("Verified container exit");
+        assertThat(decision.path("volume_id").asText()).isEqualTo(volume.toString());
+        assertThat(decision.path("actor_name").asText()).isEqualTo("Role test admin");
+        assertThat(registry.findByWorkerId(worker.workerId()).orElseThrow().state()).isEqualTo(State.STARTING);
+
+        var directory = http.exchange(workersUrl, HttpMethod.GET, new HttpEntity<>(member), String.class);
+        assertThat(mapper.readTree(directory.getBody()).at("/data/workers"))
+                .filteredOn(row -> row.path("worker_id").asText().equals(worker.workerId()))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.at("/recovery_problem/code").asText()).isEqualTo(problem.code().name());
+                    assertThat(row.at("/recovery_problem/confirmable_predecessors").isMissingNode()).isTrue();
+                    assertThat(row.has("recovery_confirmations")).isFalse();
+                });
+        assertThat(registry.recordSettingsApplied(worker, 0, 1)).isTrue();
+        assertThat(registry.markReady(worker, 0)).isTrue();
+        var repeated = http.postForEntity(confirm, new HttpEntity<>(input, admin), String.class);
+        assertThat(repeated.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(repeated.getBody()).path("data")).isEqualTo(decision);
     }
 
     private static void checkPublicationModeration(ApplicationContext context, TestRestTemplate http,

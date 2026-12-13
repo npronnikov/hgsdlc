@@ -11,7 +11,7 @@
 - `testing/e2e/` contains Playwright tests, API fixtures, page objects, and the isolated local test runner.
 - `testing/tools/` contains the demo MCP server, Jenkins emulator, and webhook receiver.
 - `cli/`: npm CLI (`cli/npm/hgsdlc-cli`), distribution server, and CLI tests.
-- `deploy/` contains Dockerfiles, Compose and Kubernetes manifests, deployment scripts, and the lab utility in `deploy/worker-recovery/`.
+- `deploy/` contains Dockerfiles, Compose and Kubernetes manifests, and deployment scripts.
 - `docs/`: technical specs (`docs/spec/README.md`), developer onboarding (`docs/onboarding/developer-onboarding.md`), user guide, and product documentation.
 - `openspec/`: capability specs and change proposals; consult relevant specs and existing change artifacts when working on a feature.
 - `.gitverse/workflows/`: CI and release workflows; `.gitverse/workflows/ci.yml` defines the build and regression checks.

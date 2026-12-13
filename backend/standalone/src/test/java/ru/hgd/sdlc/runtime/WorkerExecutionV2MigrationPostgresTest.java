@@ -343,6 +343,40 @@ class WorkerExecutionV2MigrationPostgresTest {
     }
 
     @Test
+    void recoveryColumnsRollBackWhenLiquibaseCannotRecordTheChange() throws Exception {
+        var ds = database("lost_recovery_receipt");
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        var jdbc = new JdbcTemplate(ds);
+        jdbc.execute("""
+                CREATE FUNCTION reject_recovery_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.id = '146-worker-operator-recovery' THEN
+                        RAISE EXCEPTION 'fixture refused worker recovery receipt';
+                    END IF;
+                    RETURN NEW;
+                END; $$;
+                CREATE TRIGGER reject_recovery_receipt BEFORE INSERT ON databasechangelog
+                FOR EACH ROW EXECUTE FUNCTION reject_recovery_receipt();
+                """);
+
+        assertThatThrownBy(() -> migrateSchemaCommand(ds)).hasStackTraceContaining("fixture refused worker recovery receipt");
+        assertThat(jdbc.queryForList("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='run_workers'
+                  AND column_name IN ('recovery_problem_json', 'recovery_confirmations_json')
+                """, String.class)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM databasechangelog WHERE id='146-worker-operator-recovery'
+                """, Integer.class)).isZero();
+        assertUnlocked(jdbc);
+        jdbc.execute("DROP TRIGGER reject_recovery_receipt ON databasechangelog");
+
+        migrateSchemaCommand(ds);
+        assertV2Schema(jdbc, "0");
+        assertUnlocked(jdbc);
+    }
+
+    @Test
     void schemaResumesAnOldCommittedCleanupChangesetOnlyIfItMatches() throws Exception {
         var ds = database("orphan_schema_ddl");
         migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
@@ -616,7 +650,8 @@ class WorkerExecutionV2MigrationPostgresTest {
                 "run_workers.workspace_binding_id:uuid:YES", "run_workers.operator_shutdown_requested_at:timestamptz:YES",
                 "run_workers.operator_shutdown_requested_by:varchar:YES:128",
                 "run_workers.operator_shutdown_completed_at:timestamptz:YES",
-                "run_workers.platform_shutdown_started_at:timestamptz:YES",
+                "run_workers.platform_shutdown_started_at:timestamptz:YES", "run_workers.recovery_problem_json:text:YES",
+                "run_workers.recovery_confirmations_json:text:YES",
                 "run_input_files.run_id:uuid:NO", "run_input_files.source_id:uuid:NO", "run_input_files.file_no:int4:NO",
                 "run_input_files.gate_id:uuid:YES", "run_input_files.file_name:varchar:NO:1024", "run_input_files.content:bytea:NO",
                 "workspace_cleanup_jobs.worker_id:varchar:NO:160", "workspace_cleanup_jobs.target_kind:varchar:NO:32",

@@ -110,6 +110,9 @@ prepare_config() {
   if [[ ! -s "$state_dir/db.password" ]]; then
     printf '%s' "$(openssl rand -hex 24)" > "$state_dir/db.password"
   fi
+  if [[ "$mode" == kubernetes && ! -s "$state_dir/worker-db.password" ]]; then
+    printf '%s' "$(openssl rand -hex 24)" > "$state_dir/worker-db.password"
+  fi
   if [[ ! -s "$state_dir/encryption-key" ]]; then
     printf '%s' "$(openssl rand -base64 32)" > "$state_dir/encryption-key"
   fi
@@ -180,17 +183,16 @@ install_kubernetes() {
     kube_secret hgsdlc-initial-admin --from-literal=username="$admin_user" \
       --from-file=password="$state_dir/$admin_user.password"
     apply_kubernetes deploy/k8s-bootstrap
-  else
-    apply_kubernetes deploy/k8s
   fi
   app_kube rollout status deployment/frontend --timeout=180s
   app_kube rollout status deployment/hgsdlc-api --timeout=240s
+  bash deploy/k8s/provision-worker-postgres.sh docker-desktop hgsdlc "$state_dir/worker-db.password"
   forward_frontend
   wait_for_frontend
   login "$admin_user" "$session_dir/admin-header"
+  apply_kubernetes deploy/k8s
+  app_kube rollout status deployment/hgsdlc-api --timeout=240s
   if [[ ! -f "$state_dir/bootstrap-complete" ]]; then
-    apply_kubernetes deploy/k8s
-    app_kube rollout status deployment/hgsdlc-api --timeout=240s
     app_kube delete secret hgsdlc-initial-admin
     touch "$state_dir/bootstrap-complete"
   fi

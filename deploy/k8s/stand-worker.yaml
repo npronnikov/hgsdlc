@@ -23,42 +23,30 @@ spec:
               value: -Xmx2g
             - name: SPRING_PROFILES_ACTIVE
               value: prod,postgres
+            - name: SPRING_LIQUIBASE_ENABLED
+              value: "false"
+            - name: HGSDLC_WORKER_OPERATOR_RECOVERY_ENABLED
+              value: "true"
             - name: HGSDLC_WORKER_WORKSPACE_VOLUME_ID
               valueFrom:
                 configMapKeyRef:
                   name: hgsdlc-worker-volume
                   key: workspace-volume-id
-            - name: HGSDLC_WORKER_PREVIOUS_WRITER_PROOF_DIRECTORY
-              value: /run/hgsdlc-writer-evidence
-            - name: HGSDLC_WORKER_STARTUP_BINDING_REQUIRED
-              valueFrom:
-                configMapKeyRef:
-                  name: hgsdlc-worker-volume
-                  key: startup-binding-required
-                  optional: true
-            - name: HGSDLC_WORKER_STARTUP_BINDING_POD_UID
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.uid
             - name: DB_USERNAME
               valueFrom:
                 secretKeyRef:
-                  name: hgsdlc-postgres
+                  name: hgsdlc-worker-postgres
                   key: username
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: hgsdlc-postgres
+                  name: hgsdlc-worker-postgres
                   key: password
             - name: HGSDLC_SECRET_STORE_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
                   name: hgsdlc-runtime
                   key: encryption-key
-          volumeMounts:
-            - name: writer-evidence
-              mountPath: /run/hgsdlc-writer-evidence
-              readOnly: true
       volumes:
         - name: workspace
           persistentVolumeClaim:
@@ -67,7 +55,3 @@ spec:
           secret:
             secretName: hgsdlc-qwen
             defaultMode: 0440
-        - name: writer-evidence
-          persistentVolumeClaim:
-            claimName: hgsdlc-worker-evidence
-            readOnly: true

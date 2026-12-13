@@ -54,6 +54,17 @@ describe('AppLogsSection', () => {
     expect(screen.queryByText(/log tail/)).not.toBeInTheDocument();
   });
 
+  it('distinguishes connecting, reconnecting and an empty log', () => {
+    const { rerender } = render(<AppLogsSection monacoTheme="vs" />);
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting to the log stream');
+    streamState.status = 'reconnecting';
+    rerender(<AppLogsSection monacoTheme="vs" />);
+    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting to the log stream');
+    streamState.status = 'live';
+    rerender(<AppLogsSection monacoTheme="vs" />);
+    expect(screen.getByRole('status')).toHaveTextContent('No log entries yet');
+  });
+
   it('shows a disabled alert instead of the viewer', () => {
     streamState.status = 'disabled';
 

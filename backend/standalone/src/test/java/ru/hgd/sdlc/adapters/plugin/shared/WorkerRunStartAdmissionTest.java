@@ -4,7 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Recovery;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryConfirmation;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry.RunStoppingException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
@@ -13,15 +16,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,38 +44,16 @@ class WorkerRunStartAdmissionTest {
     Path volume;
 
     @Test
-    void startupReceiptPrecedesAnActiveGenerationAndWriterAdmission() throws Exception {
+    void firstAdmissionRecordsTheActiveGeneration() throws Exception {
         UUID volumeId = UUID.randomUUID();
         var worker = new Identity("worker-0", UUID.randomUUID());
-        UUID pod = UUID.randomUUID();
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
         try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
-            var mapper = new ObjectMapper();
-            var receipt = new AtomicReference<byte[]>();
-            var fence = new PreviousWriterFence(ignored -> null, ignored -> receipt.get(), pod,
-                    lease.launchDirectory().resolveSibling("generations"), volumeId, worker.workerId(), mapper);
-            var controller = mock(ManagedProcessController.class);
-            var processes = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);
-
-            processes.recordPreparingGeneration();
-            assertTrue(fence.hasRecordedGenerations());
-            assertEquals(Set.of(), fence.unresolvedGenerations());
-            assertFalse(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            var fence = new PreviousWriterFence(lease.launchDirectory().resolveSibling("generations"),
+                    volumeId, worker.workerId(), new ObjectMapper());
+            var processes = new WorkerRunProcesses(lease, volumeId, worker,
+                    mock(ManagedProcessController.class), fence, null);
             assertFalse(processes.previousWritersGone());
-
-            var record = mapper.createObjectNode().put("version", 1).put("workerId", worker.workerId())
-                    .put("volumeId", volumeId.toString()).put("incarnationId", worker.incarnationId().toString())
-                    .put("kind", "LIVE_CONTAINER_BOUND").put("podUid", UUID.randomUUID().toString())
-                    .put("containerId", "a".repeat(64));
-            receipt.set(mapper.writeValueAsBytes(record));
-            assertFalse(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
-            assertEquals(Set.of(), fence.unresolvedGenerations());
-
-            record.put("podUid", pod.toString()).put("containerId", "truncated");
-            receipt.set(mapper.writeValueAsBytes(record));
-            assertFalse(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
-            record.put("containerId", "a".repeat(64));
-            receipt.set(mapper.writeValueAsBytes(record));
             assertTrue(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
             assertTrue(processes.previousWritersGone());
             assertEquals(Set.of(worker.incarnationId()), fence.unresolvedGenerations());
@@ -85,28 +67,31 @@ class WorkerRunStartAdmissionTest {
         UUID previous = UUID.randomUUID();
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
         try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
-            var mapper = new ObjectMapper();
+            UUID binding = lease.bindWorkspace(null, false);
             var ticket = new LaunchTicket(volumeId, worker.workerId(), previous, UUID.randomUUID(),
                     UUID.randomUUID(), volume, null, null);
             var controller = mock(ManagedProcessController.class);
             when(controller.readLaunches()).thenReturn(List.of(ticket), List.of());
-            var proof = mapper.createObjectNode().put("version", 1).put("workerId", worker.workerId())
-                    .put("volumeId", volumeId.toString()).put("incarnationId", previous.toString())
-                    .put("kind", "CONTAINER_TERMINATED");
-            var external = new AtomicReference<>(mapper.writeValueAsBytes(proof));
-            var fence = new PreviousWriterFence(ignored -> external.get(),
-                    lease.launchDirectory().resolveSibling("generations"), volumeId, worker.workerId(), mapper);
-            doAnswer(call -> {
-                external.set(null);
-                throw new IOException("Retirement interrupted after deleting the ticket");
-            }).when(controller).retireFencedLaunches(Set.of(previous));
+            var fence = new PreviousWriterFence(lease.launchDirectory().resolveSibling("generations"),
+                    volumeId, worker.workerId(), new ObjectMapper());
+            var registry = mock(WorkerRegistryRepository.class);
+            var confirmation = new RecoveryConfirmation(previous, volumeId, binding, worker.incarnationId(),
+                    "Verified stopped container", "operator", "Operator", Instant.now());
+            when(registry.findRecovery(worker, Duration.ZERO))
+                    .thenReturn(Optional.of(new Recovery(null, List.of(confirmation), false)));
+            doThrow(new IOException("Retirement interrupted after deleting the ticket")).doNothing()
+                    .when(controller).retireFencedLaunches(Set.of(previous));
 
-            var first = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);
+            var first = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null, registry);
             assertThrows(IOException.class, () -> first.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
             assertEquals(Set.of(previous), fence.unresolvedGenerations());
             var replacement = new Identity(worker.workerId(), UUID.randomUUID());
-            var restarted = new WorkerRunProcesses(lease, volumeId, replacement, controller, fence, null);
+            var restarted = new WorkerRunProcesses(lease, volumeId, replacement, controller, fence, null, registry);
             assertFalse(restarted.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            when(registry.findRecovery(replacement, Duration.ZERO))
+                    .thenReturn(Optional.of(new Recovery(null, List.of(confirmation), false)));
+            assertTrue(restarted.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertEquals(Set.of(replacement.incarnationId()), fence.unresolvedGenerations());
         }
     }
 
@@ -119,8 +104,7 @@ class WorkerRunStartAdmissionTest {
             var controller = mock(ManagedProcessController.class);
             var fence = mock(PreviousWriterFence.class);
             when(fence.unresolvedGenerations()).thenReturn(Set.of(), Set.of(worker.incarnationId()));
-            when(fence.allowsRecovery(Set.of())).thenReturn(true);
-            when(fence.allowsWriterAdmission(worker.incarnationId())).thenReturn(true);
+            when(fence.unresolvedGenerations(Set.of())).thenReturn(Set.of());
             doThrow(new IOException("Directory sync failed after rename")).doNothing()
                     .when(fence).recordActive(worker.incarnationId());
             var processes = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);

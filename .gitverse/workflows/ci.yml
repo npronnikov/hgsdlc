@@ -180,8 +180,8 @@ jobs:
           retention-days: 1
 
       # The job container runs its own PostgreSQL. OwnedRunStopPostgresTest requires
-      # Docker. OwnedLinuxWorkerFencePostgresTest requires an external read-only
-      # proof mount. Those fixtures are available on the acceptance stands.
+      # Docker. OwnedLinuxWorkerFencePostgresTest uses a separate database and workspace
+      # on the acceptance stand.
       - name: Test Java owner and Stop with the real Linux supervisor
         working-directory: backend
         run: |

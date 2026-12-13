@@ -32,6 +32,7 @@ export type {
   ServerStateMetrics,
   ServerStateWorker,
   ServerStateWorkers,
+  WorkerRecoveryConfirmation,
 } from './types';
 
 export * from './serverStateWindow';

@@ -26,6 +26,7 @@ import type {
   RunPurgeResult,
   ServerStateMetrics,
   ServerStateWorkers,
+  WorkerRecoveryConfirmation,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -316,6 +317,19 @@ export function shutdownWorker(workerId: string, incarnationId: string): Promise
   return apiRequest<void>('/runtime/server-state/workers/shutdown', {
     method: 'POST',
     body: { worker_id: workerId, incarnation_id: incarnationId },
+  });
+}
+
+export function confirmWorkerRecovery(workerId: string, incarnationId: string,
+  predecessorId: string, comment: string): Promise<WorkerRecoveryConfirmation> {
+  return apiRequest<WorkerRecoveryConfirmation>('/runtime/server-state/workers/recovery/confirm', {
+    method: 'POST',
+    body: {
+      worker_id: workerId,
+      incarnation_id: incarnationId,
+      predecessor_incarnation_id: predecessorId,
+      comment,
+    },
   });
 }
 

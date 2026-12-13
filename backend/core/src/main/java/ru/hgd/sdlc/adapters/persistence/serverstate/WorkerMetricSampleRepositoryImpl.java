@@ -12,6 +12,8 @@ import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerRecoveryConfirmation;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerRecoveryProblem;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -21,9 +23,11 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 @Transactional
 public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepository {
@@ -52,14 +56,22 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     private final Supplier<Identity> localWorker;
     private final Supplier<Duration> heartbeatTimeout;
     private final BooleanSupplier lockRetentionLeader;
+    private final WorkerRegistryRepository recoveryRegistry;
 
     public WorkerMetricSampleRepositoryImpl(JdbcTemplate jdbc, Supplier<Identity> localWorker,
             Supplier<Duration> heartbeatTimeout, BooleanSupplier lockRetentionLeader) {
+        this(jdbc, localWorker, heartbeatTimeout, lockRetentionLeader, null);
+    }
+
+    public WorkerMetricSampleRepositoryImpl(JdbcTemplate jdbc, Supplier<Identity> localWorker,
+            Supplier<Duration> heartbeatTimeout, BooleanSupplier lockRetentionLeader,
+            WorkerRegistryRepository recoveryRegistry) {
         this.jdbc = jdbc;
         dialect = RuntimePersistenceDialect.from(jdbc);
         this.localWorker = localWorker;
         this.heartbeatTimeout = heartbeatTimeout;
         this.lockRetentionLeader = lockRetentionLeader;
+        this.recoveryRegistry = recoveryRegistry;
     }
 
     @Override
@@ -146,7 +158,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     @Transactional(readOnly = true)
     public List<Worker> findWorkers() {
         return jdbc.query(WORKER_QUERY + " WHERE worker_id <> ? ORDER BY worker_id", WORKER, heartbeatCutoff(),
-                WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
+                WorkerRegistryRepository.LEGACY_HISTORY_OWNER).stream().map(this::withRecovery).toList();
     }
 
     @Override
@@ -156,7 +168,30 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
             return Optional.empty();
         }
         return jdbc.query(WORKER_QUERY + " WHERE worker_id = ?", WORKER, heartbeatCutoff(), workerId)
-                .stream().findFirst();
+                .stream().findFirst().map(this::withRecovery);
+    }
+
+    private Worker withRecovery(Worker worker) {
+        if (recoveryRegistry == null) {
+            return worker;
+        }
+        var identity = new Identity(worker.workerId(), worker.incarnationId());
+        return recoveryRegistry.findRecovery(identity, heartbeatTimeout.get()).map(recovery -> {
+            var problem = recovery.problem();
+            var confirmations = recovery.confirmations().stream()
+                    .map(value -> new WorkerRecoveryConfirmation(value.predecessorIncarnationId(), value.volumeId(),
+                            value.comment(), value.actorName(), value.confirmedAt())).toList();
+            var recoveryProblem = problem == null || !"STARTING".equals(worker.state()) ? null
+                    : new WorkerRecoveryProblem(problem.code().name(), problem.volumeId(), problem.predecessors(),
+                            recovery.heartbeatFresh() ? problem.confirmablePredecessors().stream()
+                                    .filter(id -> confirmations.stream().noneMatch(value ->
+                                            value.predecessorIncarnationId().equals(id)
+                                                    && value.volumeId().equals(problem.volumeId())))
+                                    .collect(Collectors.toUnmodifiableSet()) : Set.of());
+            return new Worker(worker.workerId(), worker.incarnationId(), worker.online(), worker.state(),
+                    worker.shutdownState(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
+                    worker.lastHeartbeatAt(), worker.scheduleLeader(), recoveryProblem, confirmations);
+        }).orElse(worker);
     }
 
     @Override

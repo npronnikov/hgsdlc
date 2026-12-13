@@ -3,7 +3,12 @@ package ru.hgd.sdlc.adapters.plugin.shared;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunStopProcessPort;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Recovery;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryConfirmation;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryProblem;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryProblemCode;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
@@ -13,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -28,6 +34,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     private final ManagedProcessController controller;
     private final PreviousWriterFence writerFence;
     private final WorkerRecycle recycle;
+    private final WorkerRegistryRepository recoveryRegistry;
     private final RunActivityRegistry activities;
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<UUID, Group> unconfirmedGroups = new ConcurrentHashMap<>();
@@ -42,12 +49,19 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
 
     public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
             ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle) {
+        this(workspace, instanceId, worker, controller, writerFence, recycle, null);
+    }
+
+    public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
+            ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
+            WorkerRegistryRepository recoveryRegistry) {
         this.workspace = workspace;
         this.instanceId = instanceId;
         this.worker = worker;
         this.controller = controller;
         this.writerFence = writerFence;
         this.recycle = recycle;
+        this.recoveryRegistry = recoveryRegistry;
         this.activities = new RunActivityRegistry(() -> !isQuarantined());
     }
 
@@ -84,13 +98,6 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
-    public void recordPreparingGeneration() throws IOException {
-        requireWorkspace();
-        if (writerFence != null) {
-            writerFence.recordPreparing(worker.incarnationId());
-        }
-    }
-
     public synchronized boolean tryRecoverPreviousLaunches(Duration timeout) throws IOException, InterruptedException {
         requireWorkspace();
         if (recovered) {
@@ -112,34 +119,67 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 || writerFence.unresolvedGenerations().stream().anyMatch(id -> !id.equals(worker.incarnationId()))) {
             return false;
         }
-        if (!writerFence.allowsWriterAdmission(worker.incarnationId())) {
-            return false;
-        }
         // A retry can finish syncing this JVM's own marker. A new JVM must fence it.
+        requireWorkspace();
         writerFence.recordActive(worker.incarnationId());
+        publishRecoveryProblem(null);
         recovered = true;
         return true;
     }
 
     private boolean recoverPredecessors() throws IOException {
-        var predecessors = new HashSet<>(writerFence.unresolvedGenerations());
-        for (var ticket : controller.readLaunches()) {
-            var incarnation = ticket.incarnationId();
-            if (incarnation.equals(worker.incarnationId())) {
+        Set<UUID> predecessors;
+        Set<UUID> unresolved;
+        try {
+            predecessors = new HashSet<>(writerFence.unresolvedGenerations());
+            for (var ticket : controller.readLaunches()) {
+                var incarnation = ticket.incarnationId();
+                if (incarnation.equals(worker.incarnationId())) {
+                    throw new IOException("Current generation already has a launch ticket");
+                }
+                if (predecessors.add(incarnation)) {
+                    writerFence.recordActive(incarnation);
+                }
+            }
+            if (predecessors.contains(worker.incarnationId())) {
+                throw new IOException("Current generation is already recorded as active");
+            }
+            unresolved = writerFence.unresolvedGenerations(predecessors);
+        } catch (IOException failure) {
+            publishRecoveryProblem(new RecoveryProblem(RecoveryProblemCode.RECOVERY_METADATA_UNAVAILABLE,
+                    instanceId, Set.of(), Set.of()));
+            throw failure;
+        }
+        if (!unresolved.isEmpty()) {
+            var waiting = new HashSet<>(unresolved);
+            recoveryConfirmations().stream()
+                    .filter(confirmation -> instanceId.equals(confirmation.volumeId())
+                            && confirmation.workspaceBindingId().equals(workspace.workspaceBindingId()))
+                    .map(RecoveryConfirmation::predecessorIncarnationId)
+                    .forEach(waiting::remove);
+            if (!waiting.isEmpty()) {
+                publishRecoveryProblem(new RecoveryProblem(RecoveryProblemCode.WAITING_FOR_PREVIOUS_WRITERS,
+                        instanceId, unresolved, waiting));
                 return false;
             }
-            if (predecessors.add(incarnation)) {
-                writerFence.recordActive(incarnation);
-            }
         }
-        if (predecessors.contains(worker.incarnationId()) || !writerFence.allowsRecovery(predecessors)) {
-            return false;
-        }
+        requireWorkspace();
         controller.retireFencedLaunches(predecessors);
         for (var predecessor : predecessors) {
             writerFence.recordClean(predecessor);
         }
         return true;
+    }
+
+    private List<RecoveryConfirmation> recoveryConfirmations() {
+        return recoveryRegistry == null ? List.of()
+                : recoveryRegistry.findRecovery(worker, Duration.ZERO).map(Recovery::confirmations).orElseGet(List::of);
+    }
+
+    private void publishRecoveryProblem(RecoveryProblem problem) {
+        if (recoveryRegistry != null) {
+            recoveryRegistry.updateRecoveryProblem(worker, problem);
+        }
     }
 
     public void closeWorkerAdmission() {

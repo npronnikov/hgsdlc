@@ -38,6 +38,8 @@ export function AppLogsSection({ monacoTheme, workerSelection }: AppLogsSectionP
     && (!workerSelection.workerSelectionRequired || worker?.online === true));
   const { content, status, trimmedBytes } = useAppLogStream(worker?.worker_id, canStream, worker?.incarnation_id);
   const offline = status === 'offline' || (worker != null && !worker.online);
+  const emptyLogKey = status === 'live' ? 'logsEmpty'
+    : status === 'reconnecting' ? 'logsReconnecting' : 'logsConnecting';
   const { onMount, showJump, scrollbarWidth, jumpToLatest } = useMonacoLogFollowing(content);
 
   return (
@@ -54,6 +56,8 @@ export function AppLogsSection({ monacoTheme, workerSelection }: AppLogsSectionP
             message={t('settingsPage.logsDisabledTitle')}
             description={t('settingsPage.logsDisabledDesc')}
           />
+        ) : !content ? (
+          <Typography.Text type="secondary" role="status">{t(`settingsPage.${emptyLogKey}`)}</Typography.Text>
         ) : (
           <>
             <div style={{ position: 'relative' }}>

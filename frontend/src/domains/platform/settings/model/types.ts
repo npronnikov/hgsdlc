@@ -306,6 +306,21 @@ export interface ServerStateWorker {
   queued_runs?: number;
   running_runs?: number;
   configured_capacity?: number;
+  recovery_problem?: {
+    code: 'WAITING_FOR_PREVIOUS_WRITERS' | 'RECOVERY_METADATA_UNAVAILABLE';
+    volume_id: string;
+    predecessors: string[];
+    confirmable_predecessors?: string[];
+  };
+  recovery_confirmations?: WorkerRecoveryConfirmation[];
+}
+
+export interface WorkerRecoveryConfirmation {
+  predecessor_incarnation_id: string;
+  volume_id: string;
+  comment: string;
+  actor_name: string;
+  confirmed_at: string;
 }
 
 export interface ServerStateWorkers {

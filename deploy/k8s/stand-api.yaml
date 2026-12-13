@@ -13,6 +13,8 @@ spec:
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: prod,postgres
+            - name: HGSDLC_WORKER_OPERATOR_RECOVERY_ENABLED
+              value: "true"
             - name: DB_USERNAME
               valueFrom:
                 secretKeyRef:

@@ -63,6 +63,49 @@ public interface WorkerRegistryRepository {
         }
     }
 
+    enum RecoveryProblemCode {
+        WAITING_FOR_PREVIOUS_WRITERS, RECOVERY_METADATA_UNAVAILABLE
+    }
+
+    record RecoveryProblem(RecoveryProblemCode code, UUID volumeId, Set<UUID> predecessors,
+                           Set<UUID> confirmablePredecessors) {
+        public RecoveryProblem {
+            Objects.requireNonNull(code, "recovery problem code");
+            Objects.requireNonNull(volumeId, "workspace volume");
+            predecessors = Set.copyOf(predecessors);
+            confirmablePredecessors = Set.copyOf(confirmablePredecessors);
+            if (!predecessors.containsAll(confirmablePredecessors)
+                    || (code == RecoveryProblemCode.RECOVERY_METADATA_UNAVAILABLE && !confirmablePredecessors.isEmpty())) {
+                throw new IllegalArgumentException("Invalid confirmable predecessors for recovery problem");
+            }
+        }
+    }
+
+    record RecoveryConfirmation(UUID predecessorIncarnationId, UUID volumeId, UUID workspaceBindingId,
+                                UUID requestingIncarnationId, String comment, String actorId, String actorName,
+                                Instant confirmedAt) {
+        public RecoveryConfirmation {
+            Objects.requireNonNull(predecessorIncarnationId, "predecessor incarnation");
+            Objects.requireNonNull(volumeId, "workspace volume");
+            Objects.requireNonNull(workspaceBindingId, "workspace binding");
+            Objects.requireNonNull(requestingIncarnationId, "requesting incarnation");
+            Objects.requireNonNull(comment, "recovery comment");
+            Objects.requireNonNull(actorId, "recovery actor ID");
+            Objects.requireNonNull(actorName, "recovery actor name");
+            Objects.requireNonNull(confirmedAt, "recovery confirmation time");
+            if (requestingIncarnationId.equals(predecessorIncarnationId) || comment.isBlank()
+                    || comment.codePointCount(0, comment.length()) > 1000 || actorId.isBlank()) {
+                throw new IllegalArgumentException("Invalid worker recovery confirmation");
+            }
+        }
+    }
+
+    record Recovery(RecoveryProblem problem, List<RecoveryConfirmation> confirmations, boolean heartbeatFresh) {
+        public Recovery {
+            confirmations = List.copyOf(confirmations);
+        }
+    }
+
     /** Snapshot for addressing existing workers; does not participate in placement or take row locks. */
     List<Route> findRoutes();
 
@@ -91,6 +134,15 @@ public interface WorkerRegistryRepository {
     boolean requestOperatorShutdown(Identity identity, String actorId, Duration freshness);
 
     Optional<OperatorShutdown> findOperatorShutdown(Identity identity);
+
+    Optional<Recovery> findRecovery(Identity identity, Duration freshness);
+
+    /** Publishes or clears a problem for the current STARTING incarnation. */
+    boolean updateRecoveryProblem(Identity identity, RecoveryProblem problem);
+
+    /** Returns the committed decision, including an exact replay, or empty on conflict. */
+    Optional<RecoveryConfirmation> confirmRecovery(Identity identity, UUID predecessorIncarnationId, String comment,
+                                                   String actorId, String actorName, Duration freshness);
 
     /** Resumes a pending shutdown for a STARTING replacement after predecessor recovery. */
     boolean beginOperatorShutdown(Identity identity);

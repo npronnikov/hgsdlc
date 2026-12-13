@@ -122,7 +122,6 @@ export function WorkerOverview({
               <dd>
                 {worker.workspace_root ? <code>{worker.workspace_root}</code> : t('settingsPage.workspaceRootPending')}
               </dd>
-              <dd>{t('settingsPage.workspaceRootHint')}</dd>
             </dl>
           )}
         </div>

@@ -32,4 +32,5 @@ export {
   getServerStateMetrics,
   getServerStateWorkers,
   shutdownWorker,
+  confirmWorkerRecovery,
 } from './settingsApi';

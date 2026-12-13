@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -38,13 +39,14 @@ public class ServerStateController {
     @GetMapping("/runtime/server-state/workers")
     public ServerStateWorkersResponse getServerStateWorkers(@AuthenticationPrincipal User user) {
         authorizationService.requireSettingsView(user);
-        Map<String, WorkerLoad> loads = authorizationService.isPlatformOperator(user)
+        boolean platformOperator = authorizationService.isPlatformOperator(user);
+        Map<String, WorkerLoad> loads = platformOperator
                 ? workerLive.map(WorkerLiveObservability::loads).orElseGet(Map::of) : Map.of();
         boolean workerScoped = serverMetricQueryService.workerScoped();
         return new ServerStateWorkersResponse(workerScoped,
                 workerScoped ? serverMetricQueryService.findExecutionSettingsRevision().orElse(null) : null,
                 serverMetricQueryService.findWorkers().stream()
-                        .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId())))
+                        .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId()), platformOperator))
                         .toList());
     }
 
@@ -86,16 +88,44 @@ public class ServerStateController {
             @JsonProperty("schedule_leader") boolean scheduleLeader,
             @JsonProperty("queued_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long queuedRuns,
             @JsonProperty("running_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long runningRuns,
-            @JsonProperty("configured_capacity") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredCapacity
+            @JsonProperty("configured_capacity") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredCapacity,
+            @JsonProperty("recovery_problem") @JsonInclude(JsonInclude.Include.NON_NULL)
+            WorkerRecoveryProblemResponse recoveryProblem,
+            @JsonProperty("recovery_confirmations") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+            List<WorkerRecoveryConfirmationResponse> recoveryConfirmations
     ) {
-        private static ServerStateWorkerResponse from(Worker worker, WorkerLoad load) {
+        private static ServerStateWorkerResponse from(Worker worker, WorkerLoad load, boolean platformOperator) {
+            var problem = worker.recoveryProblem();
+            var recoveryProblem = problem == null ? null : new WorkerRecoveryProblemResponse(problem.code(),
+                    problem.volumeId(), problem.predecessors(), platformOperator ? problem.confirmablePredecessors() : Set.of());
+            List<WorkerRecoveryConfirmationResponse> confirmations = platformOperator
+                    ? worker.recoveryConfirmations().stream()
+                            .map(value -> new WorkerRecoveryConfirmationResponse(value.predecessorIncarnationId(),
+                                    value.volumeId(), value.comment(), value.actorName(), value.confirmedAt())).toList()
+                    : List.of();
             return new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online(),
                     worker.state(), worker.shutdownState(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
                     worker.lastHeartbeatAt(), worker.scheduleLeader(),
                     load == null ? null : load.queuedRuns(), load == null ? null : load.runningRuns(),
-                    load == null ? null : load.configuredCapacity());
+                    load == null ? null : load.configuredCapacity(), recoveryProblem, confirmations);
         }
     }
+
+    public record WorkerRecoveryProblemResponse(
+            String code,
+            @JsonProperty("volume_id") UUID volumeId,
+            @JsonProperty("predecessors") Set<UUID> predecessors,
+            @JsonProperty("confirmable_predecessors") @JsonInclude(JsonInclude.Include.NON_EMPTY)
+            Set<UUID> confirmablePredecessors
+    ) {}
+
+    public record WorkerRecoveryConfirmationResponse(
+            @JsonProperty("predecessor_incarnation_id") UUID predecessorIncarnationId,
+            @JsonProperty("volume_id") UUID volumeId,
+            String comment,
+            @JsonProperty("actor_name") String actorName,
+            @JsonProperty("confirmed_at") Instant confirmedAt
+    ) {}
 
     public record ServerStateMetricsResponse(
             @JsonProperty("samples") List<ServerStateMetricSampleResponse> samples,
