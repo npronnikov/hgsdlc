@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Select } from 'antd';
+import { Button, Form, Input, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { formatErrorMessage } from '@shared/index';
 import type { ProviderFormValues, ScmProviderConfig, ScmProviderOption } from '../model';
 
 export function FirstRunScmStep({ options, providers, providerId, addProvider, onContinue }: {
@@ -16,15 +16,17 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
   const [selection, setSelection] = useState(providerId ?? providers[0]?.id);
   const [adding, setAdding] = useState(providers.length === 0);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
   const defaultOption = options.find((option) => option.default_provider) ?? options[0];
 
   async function submit(values: ProviderFormValues) {
     setSaving(true);
+    setSaveError(undefined);
     try {
       const provider = await addProvider(values);
       onContinue(provider.id);
     } catch (error) {
-      message.errorFrom(error, t('settingsPage.failedSaveScmProvider'));
+      setSaveError(formatErrorMessage(t('settingsPage.failedSaveScmProvider'), error));
     } finally {
       setSaving(false);
     }
@@ -51,7 +53,7 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
     );
   }
 
-  if (!defaultOption) return <Alert type="warning" showIcon message={t('firstRun.noProviderTypes')} />;
+  if (!defaultOption) return <p className="first-run-error">{t('firstRun.noProviderTypes')}</p>;
 
   return (
     <Form
@@ -59,6 +61,7 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
       layout="vertical"
       disabled={saving}
       onFinish={(values) => void submit(values)}
+      onValuesChange={() => setSaveError(undefined)}
       initialValues={{ scm_provider: defaultOption.value, api_base_url: defaultOption.default_api_base_url }}
     >
       <div className="first-run-fields">
@@ -78,8 +81,14 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
         <Form.Item label={t('settingsPage.scmUsername')} name="username"><Input autoComplete="off" /></Form.Item>
         <Form.Item label={t('settingsPage.apiToken')} name="api_token"><Input.Password autoComplete="new-password" /></Form.Item>
       </div>
+      {saveError && <p className="first-run-error" role="alert">{saveError}</p>}
       <div className="first-run-actions">
-        {providers.length > 0 && <Button onClick={() => setAdding(false)}>{t('common.cancel')}</Button>}
+        {providers.length > 0 && (
+          <Button onClick={() => {
+            setSaveError(undefined);
+            setAdding(false);
+          }}>{t('common.cancel')}</Button>
+        )}
         <Button type="primary" htmlType="submit" loading={saving}>{t('firstRun.saveAndContinue')}</Button>
       </div>
     </Form>

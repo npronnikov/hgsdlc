@@ -10,7 +10,7 @@ import {
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
-import { FirstRunSetupEntry, FirstRunSetupProvider } from '@domains/platform/settings';
+import { FirstRunSetupEntry } from '@domains/platform/settings';
 
 // После редеплоя устаревшая вкладка может ссылаться на уже удалённый чанк
 // (assets/index-<hash>.js); lazy import() тогда падает с "Failed to fetch
@@ -105,10 +105,8 @@ export function AppRoutes(): JSX.Element {
         path="/"
         element={
           <RequireAuth>
-            <FirstRunSetupProvider>
-              <AppShell />
-              <AssistantOverlay hidden={Boolean(clarificationRoute)} />
-            </FirstRunSetupProvider>
+            <AppShell />
+            <AssistantOverlay hidden={Boolean(clarificationRoute)} />
           </RequireAuth>
         }
       >

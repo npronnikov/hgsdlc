@@ -14,6 +14,7 @@
 }
 
 .first-run-heading h1,
+.first-run-step-heading h1,
 .first-run-step-heading h2 {
   margin: 0 0 6px;
 }
@@ -51,14 +52,35 @@
   margin-top: 16px;
 }
 
-.first-run-defer,
+.first-run-complete {
+  display: grid;
+  min-height: 100%;
+  align-content: center;
+  text-align: center;
+}
+
+.first-run-complete .first-run-actions {
+  justify-content: center;
+}
+
 .first-run-loading {
   text-align: center;
   margin-top: 12px;
 }
 
-.first-run-resume {
-  margin: 12px;
+.first-run-error,
+.first-run-import-summary p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.first-run-error {
+  color: var(--danger);
+}
+
+.first-run-import-summary p {
+  margin-top: 4px;
+  color: var(--text-muted);
 }
 
 .first-run-template {

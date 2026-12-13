@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiRequestError, message } from '@shared/index';
+import { ApiRequestError, formatErrorMessage } from '@shared/index';
 import {
   getAgentLaunchCommand, saveFirstRunModel, updateAgentRuntimeSettings, type FirstRunStatus,
 } from '../api/settingsApi';
@@ -32,6 +32,7 @@ export function useFirstRunAgent(
   const [readModels, setReadModels] = useState(false);
   const [checkOpen, setCheckOpen] = useState(false);
   const [model, setModel] = useState<string>();
+  const [formError, setFormError] = useState<string>();
   const commandRequest = useRef(0);
 
   const agent = draft.coding_agent || 'qwen';
@@ -51,6 +52,7 @@ export function useFirstRunAgent(
 
   async function selectAgent(codingAgent: string) {
     const request = ++commandRequest.current;
+    setFormError(undefined);
     setReadModels(false);
     setModel(undefined);
     setLoadingCommand(true);
@@ -66,13 +68,16 @@ export function useFirstRunAgent(
       const configured = await getAgentLaunchCommand(codingAgent);
       if (request === commandRequest.current) setDraft((current) => ({ ...current, ...configured }));
     } catch (error) {
-      if (request === commandRequest.current) message.errorFrom(error, t('settingsPage.failedLoadAgentCommands'));
+      if (request === commandRequest.current) {
+        setFormError(formatErrorMessage(t('settingsPage.failedLoadAgentCommands'), error));
+      }
     } finally {
       if (request === commandRequest.current) setLoadingCommand(false);
     }
   }
 
   function changeCommand(command: string) {
+    setFormError(undefined);
     setDraft((current) => ({ ...current, agent_launch_command: command }));
     setReadModels(false);
     setModel(undefined);
@@ -80,6 +85,7 @@ export function useFirstRunAgent(
 
   async function saveAndCheck() {
     setSaving(true);
+    setFormError(undefined);
     try {
       const updated = await updateAgentRuntimeSettings({
         coding_agent: agent,
@@ -94,7 +100,7 @@ export function useFirstRunAgent(
       setStartCheck(true);
       setCheckOpen(true);
     } catch (error) {
-      message.errorFrom(error, t('settingsPage.failedSaveSettings'));
+      setFormError(formatErrorMessage(t('settingsPage.failedSaveSettings'), error));
     } finally {
       setSaving(false);
     }
@@ -106,6 +112,7 @@ export function useFirstRunAgent(
   async function saveModel() {
     if (!modelReady || !model || !check.status) return;
     setSaving(true);
+    setFormError(undefined);
     try {
       const status = await saveFirstRunModel(check.status.check_id, model);
       onModelSaved({ ...saved, default_coding_model: model }, status);
@@ -113,9 +120,9 @@ export function useFirstRunAgent(
       if (error instanceof ApiRequestError && error.status === 409) {
         setReadModels(false);
         setModel(undefined);
-        message.error(t('firstRun.checkAgain'));
+        setFormError(t('firstRun.checkAgain'));
       } else {
-        message.errorFrom(error, t('settingsPage.failedSaveSettings'));
+        setFormError(formatErrorMessage(t('settingsPage.failedSaveSettings'), error));
       }
     } finally {
       setSaving(false);
@@ -124,7 +131,7 @@ export function useFirstRunAgent(
 
   return {
     agent, launchCommand, template: draft.agent_settings_json_template,
-    loadingCommand, saving, model, modelReady, models, check, checkOpen, setCheckOpen,
+    loadingCommand, saving, model, modelReady, models, check, checkOpen, setCheckOpen, formError,
     checked: readModels && !dirty && check.status?.state === 'SUCCEEDED',
     selectAgent, changeCommand, saveAndCheck, setModel, saveModel,
   };

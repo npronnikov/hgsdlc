@@ -80,6 +80,7 @@ export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved }: {
             />
           </Form.Item>
         )}
+        {agent.formError && <p className="first-run-error" role="alert">{agent.formError}</p>}
         <div className="first-run-actions">
           <Space wrap>
             <Button
