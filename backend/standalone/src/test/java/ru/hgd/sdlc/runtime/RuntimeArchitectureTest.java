@@ -99,7 +99,8 @@ class RuntimeArchitectureTest {
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreator")
-                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase"))) {
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.WorkerOperatorRecoveryUseCase"))) {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.result")) {

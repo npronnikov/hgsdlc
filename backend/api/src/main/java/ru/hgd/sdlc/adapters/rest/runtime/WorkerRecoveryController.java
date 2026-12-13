@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.service.WorkerOperatorRecovery;
+import ru.hgd.sdlc.application.execution.port.in.WorkerOperatorRecoveryUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
@@ -15,10 +15,10 @@ import java.util.UUID;
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.worker.operator-recovery-enabled", havingValue = "true")
 public class WorkerRecoveryController {
-    private final WorkerOperatorRecovery recovery;
+    private final WorkerOperatorRecoveryUseCase recovery;
     private final AuthorizationService authorization;
 
-    public WorkerRecoveryController(WorkerOperatorRecovery recovery, AuthorizationService authorization) {
+    public WorkerRecoveryController(WorkerOperatorRecoveryUseCase recovery, AuthorizationService authorization) {
         this.recovery = recovery;
         this.authorization = authorization;
     }
