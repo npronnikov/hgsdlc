@@ -38,6 +38,57 @@ export function useAssistantProposalCapability(): boolean {
 // clean return means the socket dropped — resubscribe after a short delay.
 const RECONNECT_DELAY_MS = 5000;
 
+function abortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
+}
+
+/**
+ * Waits for ms and resolves early when wake() is called; rejects as soon as the
+ * signal aborts. wake() lets a visibility change cut the wait short.
+ */
+function interruptibleDelay(ms: number, signal: AbortSignal): { promise: Promise<void>; wake: () => void } {
+  const control: { finish?: () => void } = {};
+  const promise = new Promise<void>((resolve, reject) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      delete control.finish;
+    };
+    const timer = setTimeout(() => { done(); resolve(); }, ms);
+    const onAbort = (): void => { done(); reject(abortError(signal)); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    control.finish = (): void => { done(); resolve(); };
+  });
+  // The signal may have been aborted before the listener was attached
+  if (signal.aborted) control.finish?.();
+  return { promise, wake: (): void => control.finish?.() };
+}
+
+/** Network failures and server-side answers deserve another attempt; a rejected request does not. */
+function retryableLookup(error: unknown): boolean {
+  if (isAbort(error)) return false;
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === 'number') return status >= 500 || status === 408 || status === 429;
+  return !/^4\d\d\b/.test((error as Error)?.message ?? '');
+}
+
+/**
+ * Final statuses of a conversation's proposals. A transient failure is retried until it
+ * succeeds: the stream may already be open again, and a missed DECLINED would otherwise
+ * leave the declined edit in the editor until the next reconnect, which may never come.
+ */
+async function finalStatuses(conversationId: string, signal: AbortSignal): Promise<Map<string, AssistantProposal['status']>> {
+  for (;;) {
+    try {
+      const history = await fetchProposals(conversationId, signal);
+      return new Map(history.map((p) => [p.id, p.status]));
+    } catch (error) {
+      if (signal.aborted || !retryableLookup(error)) throw error;
+      await interruptibleDelay(RECONNECT_DELAY_MS, signal).promise;
+    }
+  }
+}
+
 /**
  * A PENDING proposal missing from the list was decided elsewhere — e.g. in another
  * tab while this one was hidden. The decision frame itself is gone, so the final
@@ -51,10 +102,13 @@ async function applyDecisionsMadeElsewhere(gone: AssistantProposal[], signal: Ab
     byConversation.set(proposal.conversationId, [...(byConversation.get(proposal.conversationId) ?? []), proposal]);
   }
   for (const [conversationId, proposals] of byConversation) {
-    // A failed lookup leaves the records as they are; the next (re)connect tries again.
-    const history = await fetchProposals(conversationId, signal).catch(() => null);
-    if (history === null) continue;
-    const statusOf = new Map(history.map((p) => [p.id, p.status]));
+    let statusOf: Map<string, AssistantProposal['status']>;
+    try {
+      statusOf = await finalStatuses(conversationId, signal);
+    } catch {
+      // The subscription closed, or the request was rejected: the records stay as they are.
+      continue;
+    }
     for (const proposal of proposals) {
       // Not listed even with its conversation (conversation deleted): it can no longer be accepted.
       markAssistantProposalDecided(proposal.id, statusOf.get(proposal.id) ?? 'DECLINED');
@@ -76,6 +130,8 @@ export function useAssistantProposalEvents(enabled = true): void {
     let controller: AbortController | null = null;
     let stopped = false;
     let running = false;
+    // The reconnect wait in progress: a visibility change wakes it instead of waiting it out
+    let waiting: { wake: () => void } | null = null;
     // After a 401 the session is over: AuthProvider redirects, reconnecting is pointless.
     let sessionOver = false;
 
@@ -94,7 +150,9 @@ export function useAssistantProposalEvents(enabled = true): void {
       controller = own;
       running = true;
       try {
-        while (!stopped && !sessionOver && !document.hidden) {
+        // An aborted controller belongs to a closed attempt: waiting on it resolves at once and
+        // would spin the loop. The finally block starts a fresh attempt when the tab is visible.
+        while (!stopped && !sessionOver && !document.hidden && !own.signal.aborted) {
           // The bus has no replay: a frame published while disconnected is gone for
           // good, so rehydrate the owner's PENDING proposals on every (re)connect
           // (F16). The list is authoritative — a local PENDING record absent from it
@@ -126,10 +184,15 @@ export function useAssistantProposalEvents(enabled = true): void {
             }
           }
           if (stopped || document.hidden) return;
-          await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
+          const delay = interruptibleDelay(RECONNECT_DELAY_MS, own.signal);
+          waiting = delay;
+          // An abort (tab hidden or unmounted) ends the wait; the loop condition then ends the loop
+          await delay.promise.catch(() => undefined);
+          waiting = null;
         }
       } finally {
         running = false;
+        waiting = null;
         // The tab may have been hidden and shown again before the closed socket
         // let the loop out: the visibility handler saw it as still running.
         if (!sessionOver && !stopped && !document.hidden) void run();
@@ -137,8 +200,16 @@ export function useAssistantProposalEvents(enabled = true): void {
     };
 
     const onVisibilityChange = (): void => {
-      if (document.hidden) controller?.abort();
-      else if (!running && !stopped && !sessionOver) void run();
+      if (document.hidden) {
+        controller?.abort();
+        // The loop may be sleeping until the next attempt: wake it so it sees the tab is hidden
+        waiting?.wake();
+      } else if (!running && !stopped && !sessionOver) {
+        void run();
+      } else {
+        // Still running, possibly inside the reconnect delay: do not wait out what is left of it
+        waiting?.wake();
+      }
     };
 
     if (!document.hidden) void run();
@@ -147,6 +218,7 @@ export function useAssistantProposalEvents(enabled = true): void {
     return () => {
       stopped = true;
       controller?.abort();
+      waiting?.wake();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [enabled]);

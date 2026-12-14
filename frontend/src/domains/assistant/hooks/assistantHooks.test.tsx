@@ -8,7 +8,7 @@ import type { ConversationCreated, ConversationSummary, RunGateSummary } from '.
 import { detectGateContext, useAssistantMode } from './useAssistantMode';
 import type { AssistantMode } from './useAssistantMode';
 import type { MockInstance } from 'vitest';
-import { streamAssistantEvents, unauthorizedError, type AssistantSseEvent } from '@shared/index';
+import { ApiRequestError, streamAssistantEvents, unauthorizedError, type AssistantSseEvent } from '@shared/index';
 import { getAssistantProposals, resetAssistantProposals, upsertAssistantProposal, type AssistantProposal, derivePageContext } from '../model';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { useAssistantProposalEvents } from './useAssistantProposalEvents';
@@ -318,6 +318,61 @@ describe('useAssistantProposalEvents (rehydrate reconcile)', () => {
     expect(getAssistantProposals().find((p) => p.id === 'p-unreachable')?.status).toBe('PENDING');
   });
 
+  it('retries a decision lookup that failed once while the stream stays open', async () => {
+    // The stream is open and no reconnect is coming: without a retry the DECLINED decision
+    // would stay unapplied, and the declined edit would remain in the editor.
+    vi.useFakeTimers();
+    try {
+      upsertAssistantProposal(proposal('p-stale'));
+      fetchMock.mockResolvedValue([]);
+      vi.mocked(fetchProposals).mockRejectedValueOnce(new Error('network'))
+        .mockResolvedValue([{ ...proposal('p-stale'), status: 'DECLINED' }]);
+
+      renderHook(() => useAssistantProposalEvents());
+
+      const flush = (): Promise<void> => act(async () => {
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      });
+      await flush();
+      expect(fetchProposals).toHaveBeenCalledTimes(1);
+      expect(getAssistantProposals().find((p) => p.id === 'p-stale')?.status).toBe('PENDING');
+
+      // The retry waits out the reconnect delay (five seconds)
+      await act(() => vi.advanceTimersByTimeAsync(4999));
+      expect(fetchProposals).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      await flush();
+      expect(fetchProposals).toHaveBeenCalledTimes(2);
+      expect(getAssistantProposals().find((p) => p.id === 'p-stale')?.status).toBe('DECLINED');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry a lookup the server rejected', async () => {
+    vi.useFakeTimers();
+    try {
+      upsertAssistantProposal(proposal('p-forbidden'));
+      fetchMock.mockResolvedValue([]);
+      vi.mocked(fetchProposals).mockRejectedValue(new ApiRequestError('Forbidden', 'forbidden', [], 403));
+
+      renderHook(() => useAssistantProposalEvents());
+
+      await act(async () => {
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      });
+      await act(() => vi.advanceTimersByTimeAsync(30000));
+      await act(async () => {
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      });
+
+      expect(fetchProposals).toHaveBeenCalledTimes(1);
+      expect(getAssistantProposals().find((p) => p.id === 'p-forbidden')?.status).toBe('PENDING');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a proposal frame arriving while the rehydrate fetch is in flight', async () => {
     let resolveFetch!: (items: AssistantProposal[]) => void;
     fetchMock.mockImplementation(
@@ -426,6 +481,28 @@ describe('useAssistantProposalEvents (visible tab only)', () => {
 
     await act(() => closeSocket(new DOMException('Aborted', 'AbortError')));
     await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('reconnects at once when the tab is shown again during the reconnect delay', async () => {
+    // The socket dropped on its own: the loop waits out five seconds before the next attempt
+    let dropped = false;
+    streamMock.mockImplementation(({ signal }) => new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      reject(new Error('socket dropped'));
+    }).finally(() => {
+      dropped = true;
+    }));
+    mount();
+    await waitFor(() => expect(dropped).toBe(true));
+    await act(() => Promise.resolve());
+    expect(streamMock).toHaveBeenCalledTimes(1);
+
+    // Hidden and shown again inside the delay: the next attempt does not wait for the old timer
+    setVisibility(true);
+    expect(streamMock).toHaveBeenCalledTimes(1);
+    setVisibility(false);
+
+    await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(2), { timeout: 1000 });
   });
 
   it('does not come back after a 401 when the tab is toggled', async () => {
