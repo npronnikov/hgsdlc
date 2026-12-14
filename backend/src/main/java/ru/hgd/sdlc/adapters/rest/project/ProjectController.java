@@ -39,9 +39,7 @@ public class ProjectController {
 
     @GetMapping
     public List<ProjectSummaryResponse> list(@AuthenticationPrincipal User user) {
-        return authorizationService.listAccessibleProjects(user).stream()
-                .map(mapper::toProjectSummaryResponse)
-                .toList();
+        return mapper.toProjectSummaryResponses(authorizationService.listAccessibleProjects(user));
     }
 
     @PostMapping

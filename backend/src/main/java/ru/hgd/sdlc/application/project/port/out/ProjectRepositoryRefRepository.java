@@ -10,6 +10,8 @@ import java.util.UUID;
 public interface ProjectRepositoryRefRepository {
     List<ProjectRepositoryEntity> findByProjectIdOrderByAliasAsc(UUID projectId);
 
+    List<ProjectRepositoryEntity> findByProjectIdInOrderByProjectIdAscAliasAsc(Collection<UUID> projectIds);
+
     Optional<ProjectRepositoryEntity> findByProjectIdAndAlias(UUID projectId, String alias);
 
     List<ProjectRepositoryEntity> saveAll(List<ProjectRepositoryEntity> repositories);

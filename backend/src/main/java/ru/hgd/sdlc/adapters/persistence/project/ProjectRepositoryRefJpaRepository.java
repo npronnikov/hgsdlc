@@ -11,6 +11,8 @@ import java.util.UUID;
 public interface ProjectRepositoryRefJpaRepository extends JpaRepository<ProjectRepositoryEntity, UUID> {
     List<ProjectRepositoryEntity> findByProjectIdOrderByAliasAsc(UUID projectId);
 
+    List<ProjectRepositoryEntity> findByProjectIdInOrderByProjectIdAscAliasAsc(Collection<UUID> projectIds);
+
     Optional<ProjectRepositoryEntity> findByProjectIdAndAlias(UUID projectId, String alias);
 
     void deleteByProjectIdAndAliasIn(UUID projectId, Collection<String> aliases);

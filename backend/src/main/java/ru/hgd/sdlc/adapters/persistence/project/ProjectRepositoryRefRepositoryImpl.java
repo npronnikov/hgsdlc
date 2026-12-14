@@ -23,6 +23,14 @@ public class ProjectRepositoryRefRepositoryImpl implements ProjectRepositoryRefR
     }
 
     @Override
+    public List<ProjectRepositoryEntity> findByProjectIdInOrderByProjectIdAscAliasAsc(Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByProjectIdInOrderByProjectIdAscAliasAsc(projectIds);
+    }
+
+    @Override
     public Optional<ProjectRepositoryEntity> findByProjectIdAndAlias(UUID projectId, String alias) {
         return repository.findByProjectIdAndAlias(projectId, alias);
     }

@@ -1,5 +1,12 @@
 server:
   port: 8080
+  compression:
+    # Список проектов на 10 000 записей — около 7 МБ JSON. В Docker-поставке то же делает nginx,
+    # здесь — чтобы прямой доступ к backend (локальный запуск) не отличался.
+    enabled: true
+    # Потоки (text/event-stream, application/x-ndjson) в список не входят: их читают по мере поступления
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,text/css,text/javascript,application/javascript
+    min-response-size: 2KB
 
 
 spring:

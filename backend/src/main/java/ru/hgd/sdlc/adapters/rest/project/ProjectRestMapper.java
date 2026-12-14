@@ -26,6 +26,10 @@ import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 @Component
@@ -150,20 +154,57 @@ public class ProjectRestMapper {
         );
     }
 
-    public ProjectSummaryResponse toProjectSummaryResponse(Project project) {
-        Team team = project.getTeamId() == null ? null : teamRepository.findById(project.getTeamId()).orElse(null);
+    /**
+     * Список проектов одним пакетом: команды и репозитории читаются по запросу на весь список,
+     * а не по два запроса на каждый проект. При тысячах проектов это разница между несколькими
+     * запросами и десятками тысяч.
+     */
+    public List<ProjectSummaryResponse> toProjectSummaryResponses(List<Project> projects) {
+        if (projects.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, String> teamNames = new HashMap<>();
+        List<UUID> teamIds = projects.stream().map(Project::getTeamId).filter(Objects::nonNull).distinct().toList();
+        if (!teamIds.isEmpty()) {
+            for (Team team : teamRepository.findAllById(teamIds)) {
+                teamNames.put(team.getId(), team.getName());
+            }
+        }
+        Map<UUID, List<ProjectRepositoryEntity>> repositoriesByProject = repositoryRefs
+                .findByProjectIdInOrderByProjectIdAscAliasAsc(projects.stream().map(Project::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(ProjectRepositoryEntity::getProjectId));
+        return projects.stream()
+                .map(project -> toProjectSummaryResponse(
+                        project,
+                        teamNames.get(project.getTeamId()),
+                        repositoriesByProject.getOrDefault(project.getId(), List.of())))
+                .toList();
+    }
+
+    private ProjectSummaryResponse toProjectSummaryResponse(
+            Project project,
+            String teamName,
+            List<ProjectRepositoryEntity> repositories
+    ) {
         return new ProjectSummaryResponse(
                 project.getId(),
                 project.getName(),
                 project.getDescription(),
                 project.getTeamId(),
-                team == null ? null : team.getName(),
+                teamName,
                 project.getScmProviderId(),
                 project.getStatus().name().toLowerCase(),
                 project.getLastRunId(),
                 project.getUpdatedAt(),
                 project.getResourceVersion(),
-                toRepositoryResponses(project)
+                repositories.stream()
+                        .map(repo -> new ProjectRepositoryResponse(
+                                repo.getId(),
+                                repo.getAlias(),
+                                repo.getRepoUrl(),
+                                repo.getDefaultBranch()))
+                        .toList()
         );
     }
 
