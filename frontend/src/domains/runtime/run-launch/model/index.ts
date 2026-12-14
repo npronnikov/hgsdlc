@@ -11,6 +11,7 @@ export type {
   PipelineFlowLite,
   CodingAgentModel,
   UnavailableModelNode,
+  ModelCatalogConfirmation,
   RunModelPreflightResponse,
   McpRefIssue,
 } from './types';

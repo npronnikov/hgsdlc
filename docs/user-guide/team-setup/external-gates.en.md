@@ -22,7 +22,7 @@ After rework, the Flow must return to this gate: the remote branch is updated, a
 ## Before you begin
 
 1. Ensure the backend can reach Jenkins/GitLab and the selected job or pipeline can check the Run branch. HG SDLC pushes the working branch to the remote when entering the gate. Configure the repository URL and branch parameters in the adapter YAML as shown below.
-2. Set the required `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` so adapter secrets survive backend restarts encrypted in the database. Without it, the backend will not start. For `CALLBACK`, also set `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` to a URL the external system can reach. See [local installation](../getting-started/local-installation.md#настроить-external-gates) or [Docker Compose](../getting-started/docker-installation.md).
+2. Set the required `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` so adapter secrets survive backend restarts encrypted in the database. Without it, the backend will not start. For `CALLBACK`, also set `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` to a URL the external system can reach. See [local installation](../getting-started/local-installation.md#настроить-callback-для-external-gates) or [Docker Compose](../getting-started/docker-installation.md).
 3. Prepare a Jenkins username and API token or a GitLab access token with access to the target project and pipeline. Enter the secret separately from YAML; it cannot be read back.
 
 ## Create and test an adapter

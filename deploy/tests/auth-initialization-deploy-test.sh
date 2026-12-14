@@ -28,6 +28,13 @@ if ! grep -q 'SPRING_PROFILES_ACTIVE: prod' <<<"${rendered_config}"; then
   echo "production compose must force the prod Spring profile" >&2
   exit 1
 fi
+if ! grep -q 'HGSDLC_APPLICATION_ROLE: standalone' <<<"${rendered_config}" ||
+   ! grep -q 'HGSDLC_WORKER_WORKSPACE_ROOT: /tmp/workspace' <<<"${rendered_config}" ||
+   ! grep -q 'HGSDLC_WORKER_WORKSPACE_VOLUME_ID:' <<<"${rendered_config}" ||
+   ! grep -Eq 'stop_grace_period: (1m0s|60s)' <<<"${rendered_config}"; then
+  echo "production compose must configure the standalone worker and its mounted workspace" >&2
+  exit 1
+fi
 if ! grep -q 'AUTH_INITIALIZATION_MODE: bootstrap' <<<"${rendered_config}"; then
   echo "production compose must force bootstrap initialization" >&2
   exit 1

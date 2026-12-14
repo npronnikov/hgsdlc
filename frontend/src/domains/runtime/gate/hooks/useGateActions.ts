@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
-import { isHumanForm, message, validateHumanForm } from '@shared/index';
+import { idempotencyHeader, isHumanForm, message, validateHumanForm } from '@shared/index';
 import {
   reworkGate,
   submitInput as submitInputApi,
@@ -25,11 +25,83 @@ import type {
   TakeoverStartMode,
 } from '../model/types';
 
+import type { ReworkRequest as GateReworkRequest, SubmitInputRequest } from '../api/gateApi';
+import type { ReworkDiscussionSelection } from '../model/reworkComments';
+import { isGateCommandReceipt } from '../model/reviewTypes';
+import type { GateCommandReceipt } from '../model/reviewTypes';
 import type { UseGateReviewResult } from './useGateReview';
+
+interface FrozenGateSubmission<P> {
+  context: string;
+  requestId: string;
+  params: P;
+}
+
+type ReworkSubmission = FrozenGateSubmission<GateReworkRequest>;
+
+interface PendingRework {
+  submission: ReworkSubmission;
+  persisted: boolean;
+}
+
+function readSubmission<P>(storageKey?: string): FrozenGateSubmission<P> | null | undefined {
+  if (!storageKey) return undefined;
+  let raw: string | null;
+  try {
+    raw = sessionStorage.getItem(storageKey);
+  } catch {
+    return undefined;
+  }
+  try {
+    const saved: FrozenGateSubmission<P> | null = raw ? JSON.parse(raw) : null;
+    return saved && typeof saved.context === 'string' && typeof saved.requestId === 'string'
+      && saved.params && typeof saved.params === 'object' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function readInputSubmission(storageKey?: string) {
+  const saved = readSubmission<SubmitInputRequest>(storageKey);
+  return Array.isArray(saved?.params.edits) ? saved : null;
+}
+
+function readReworkSubmission(storageKey?: string) {
+  const saved = readSubmission<GateReworkRequest>(storageKey);
+  if (!saved) return saved;
+  const { params } = saved;
+  return (typeof params.expectedGateVersion === 'number' || typeof params.expectedGateVersion === 'string')
+    && typeof params.instruction === 'string' && typeof params.comment === 'string'
+    && typeof params.keepChanges === 'boolean' && typeof params.sessionPolicy === 'string' ? saved : null;
+}
+
+function restorePendingRework(storageKey?: string): PendingRework | null {
+  const submission = readReworkSubmission(storageKey);
+  return submission ? { submission, persisted: true } : null;
+}
+
+function sameSubmission(first: FrozenGateSubmission<unknown> | null | undefined, second: FrozenGateSubmission<unknown>) {
+  return first?.context === second.context && first.requestId === second.requestId;
+}
+
+function updateSubmission(storageKey: string | undefined, submission: FrozenGateSubmission<unknown>, keep: boolean) {
+  if (!storageKey) return false;
+  try {
+    if (keep) {
+      sessionStorage.setItem(storageKey, JSON.stringify(submission));
+    } else if (sameSubmission(readSubmission(storageKey), submission)) {
+      sessionStorage.removeItem(storageKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface UseGateActionsArgs {
   approvalReview?: UseGateReviewResult;
   gateId?: string | null;
+  inputDraftKey?: string;
   // gate (для expected_gate_version и выхода из submit-флоу)
   gateExpectedVersion: number | string | undefined;
   // comments / policy
@@ -37,6 +109,7 @@ export interface UseGateActionsArgs {
   reworkComment: string;
   reworkInstruction: string;
   reviewCommentsIncluded?: boolean;
+  reworkDiscussion?: ReworkDiscussionSelection;
   effectiveKeepChanges: boolean;
   effectiveSessionPolicy: string;
   reworkDiscardBlocked: boolean;
@@ -74,6 +147,8 @@ export interface UseGateActionsArgs {
   // refresh + onResolved
   refresh: () => Promise<void>;
   onResolved?: () => void | Promise<void>;
+  onAcceptedCommand?: (receipt: GateCommandReceipt) => void;
+  onInputReworkConflict?: () => void;
 }
 
 export interface UseGateActionsResult {
@@ -82,17 +157,21 @@ export interface UseGateActionsResult {
   requestRework: () => Promise<boolean>;
   startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
   continueTakeover: (options: ContinueTakeoverOptions) => Promise<boolean>;
+  canRetryInput: boolean;
+  canRetryRework: boolean;
   submitInput: () => Promise<void>;
 }
 
 export function useGateActions({
   approvalReview,
   gateId,
+  inputDraftKey,
   gateExpectedVersion,
   approveComment,
   reworkComment,
   reworkInstruction,
   reviewCommentsIncluded,
+  reworkDiscussion,
   effectiveKeepChanges,
   effectiveSessionPolicy,
   reworkDiscardBlocked,
@@ -108,6 +187,8 @@ export function useGateActions({
   setTakeoverPanelMode,
   refresh,
   onResolved,
+  onAcceptedCommand,
+  onInputReworkConflict,
 }: UseGateActionsArgs): UseGateActionsResult {
   const { t } = useTranslation();
   const visible = usePermissionVisibility();
@@ -120,12 +201,29 @@ export function useGateActions({
   // Gate IDs alone cannot distinguish A → B → A or a response after unmount.
   const selectionEpoch = useRef(0);
   const takeoverSequence = useRef(0);
+  const inputContext = inputDraftKey ?? gateId ?? '';
+  const selectedContext = useRef(inputContext);
+  selectedContext.current = inputContext;
+  const inputStorageKey = inputDraftKey ? 'hgsdlc.gate.input.' + inputDraftKey : undefined;
+  const reworkStorageKey = inputDraftKey ? 'hgsdlc.gate.rework.' + inputDraftKey : undefined;
+  const [pendingInput, setPendingInput] = useState(() => readInputSubmission(inputStorageKey));
+  const [pendingRework, setPendingRework] = useState(() => restorePendingRework(reworkStorageKey));
+  const activeInput = useRef(new Set<string>());
+  const activeRework = useRef(new Set<string>());
+  const retryInput = pendingInput?.context === inputContext ? pendingInput : null;
+  const retryRework = pendingRework?.submission.context === inputContext ? pendingRework : null;
+
+  useEffect(() => {
+    setPendingInput(readInputSubmission(inputStorageKey));
+    setPendingRework(restorePendingRework(reworkStorageKey));
+  }, [inputStorageKey, reworkStorageKey]);
+
 
   useEffect(() => {
     ++selectionEpoch.current;
-    setSubmitting(null);
+    setSubmitting(activeRework.current.has(inputContext) ? 'rework' : activeInput.current.has(inputContext) ? 'submit' : null);
     return () => { ++selectionEpoch.current; };
-  }, [gateId]);
+  }, [gateId, inputContext]);
 
   const beginTakeover = useCallback(() => {
     const epoch = selectionEpoch.current;
@@ -140,52 +238,114 @@ export function useGateActions({
     return approvalReview ? approvalReview.approve(approveComment) : false;
   }, [approvalReview, approveComment]);
 
+  const clearPendingRework = useCallback((submission: ReworkSubmission) => {
+    updateSubmission(reworkStorageKey, submission, false);
+    setPendingRework((current) => sameSubmission(current?.submission, submission) ? null : current);
+  }, [reworkStorageKey]);
+
   const requestRework = useCallback(async (): Promise<boolean> => {
-    if (!gateId || gateExpectedVersion === undefined) return false;
-    if (reworkDiscardBlocked) {
-      message.warning(t(reworkDiscardBlockedReason));
+    if (!gateId) return false;
+    if (!approvalReview && (!permissionVisible.current || selectedContext.current !== inputContext
+        || selectedGate.current !== gateId || activeInput.current.has(inputContext) || activeRework.current.has(inputContext))) {
       return false;
     }
-    if (!canSubmitRework) {
-      message.warning(t('gate.reworkInstructionRequired'));
+
+    // A second panel for the same Gate may have already saved this intent in the same browser session.
+    const stored = approvalReview ? undefined : readReworkSubmission(reworkStorageKey);
+    const storedRequest = stored?.context === inputContext ? stored : null;
+    if (stored !== undefined && !storedRequest && retryRework?.persisted) {
+      clearPendingRework(retryRework.submission);
       return false;
     }
-    if (approvalReview) return approvalReview.rework({
-      comment: reworkComment,
-      instruction: reworkInstruction,
-      reviewCommentsIncluded,
-      keepChanges: effectiveKeepChanges,
-      sessionPolicy: effectiveSessionPolicy,
-      reviewedArtifactVersionIds: [],
-    });
-    setSubmitting('rework');
-    try {
-      await reworkGate(gateId, {
-        expectedGateVersion: gateExpectedVersion,
+    let submission = storedRequest ?? retryRework?.submission;
+    if (approvalReview || !submission) {
+      if (gateExpectedVersion === undefined) return false;
+      if (reworkDiscardBlocked) {
+        message.warning(t(reworkDiscardBlockedReason));
+        return false;
+      }
+      if (!canSubmitRework) {
+        message.warning(t('gate.reworkInstructionRequired'));
+        return false;
+      }
+      if (approvalReview) return approvalReview.rework({
         comment: reworkComment,
-        instruction: reviewCommentsIncluded ? reworkInstruction : composeReworkInstruction(reworkInstruction, inputReworkRequests ?? []),
+        instruction: reworkInstruction,
         reviewCommentsIncluded,
+        ...reworkDiscussion,
         keepChanges: effectiveKeepChanges,
         sessionPolicy: effectiveSessionPolicy,
         reviewedArtifactVersionIds: [],
       });
-      message.success(t('gate.reworkRequested'));
-      await onResolved?.();
-      return true;
+      submission = {
+        context: inputContext,
+        requestId: idempotencyHeader(),
+        params: {
+          expectedGateVersion: gateExpectedVersion,
+          comment: reworkComment,
+          instruction: reviewCommentsIncluded ? reworkInstruction : composeReworkInstruction(reworkInstruction, inputReworkRequests ?? []),
+          reviewCommentsIncluded,
+          keepChanges: effectiveKeepChanges,
+          sessionPolicy: effectiveSessionPolicy,
+          reviewedArtifactVersionIds: [],
+        },
+      };
+    }
+
+    const epoch = selectionEpoch.current;
+    const isSelected = () => selectedGate.current === gateId && selectedContext.current === inputContext;
+    const isCurrent = () => epoch === selectionEpoch.current && isSelected();
+    activeRework.current.add(inputContext);
+    const pending = { submission, persisted: !!storedRequest || retryRework?.persisted === true
+      || updateSubmission(reworkStorageKey, submission, true) };
+    if (storedRequest || retryRework) setPendingRework(pending);
+    setSubmitting('rework');
+    let receipt: unknown;
+    try {
+      receipt = await reworkGate(gateId, submission.params, submission.requestId);
     } catch (err) {
-      message.errorFrom(err, t('gate.requestReworkFailed'));
-      await refresh();
+      const status = (err as { status?: number } | null)?.status;
+      const uncertain = status === undefined || status >= 500;
+      if (uncertain) {
+        if (isSelected()) setPendingRework((current) => !current || sameSubmission(current.submission, pending.submission) ? pending : current);
+      } else {
+        clearPendingRework(submission);
+      }
+      if (isCurrent()) {
+        message.errorFrom(err, t('gate.requestReworkFailed'));
+        if (!uncertain) {
+          if (status === 409) onInputReworkConflict?.();
+          await refresh();
+        }
+      }
       return false;
     } finally {
-      setSubmitting(null);
+      activeRework.current.delete(inputContext);
+      if (isSelected()) setSubmitting((current) => current === 'rework' ? null : current);
     }
+
+    clearPendingRework(submission);
+    if (!isCurrent()) return false;
+    message.success(t('gate.reworkRequested'));
+    if (isGateCommandReceipt(receipt)) {
+      onAcceptedCommand?.(receipt);
+      await refresh();
+    } else {
+      await onResolved?.();
+    }
+    return isCurrent();
   }, [
     approvalReview,
     canSubmitRework,
+    clearPendingRework,
     effectiveKeepChanges,
     effectiveSessionPolicy,
+    reworkDiscussion,
     gateExpectedVersion,
     gateId,
+    inputContext,
+    onAcceptedCommand,
+    onInputReworkConflict,
     onResolved,
     refresh,
     reworkComment,
@@ -194,6 +354,8 @@ export function useGateActions({
     reworkInstruction,
     reviewCommentsIncluded,
     inputReworkRequests,
+    retryRework,
+    reworkStorageKey,
     t,
   ]);
 
@@ -302,67 +464,110 @@ export function useGateActions({
   );
 
   const submitInput = useCallback(async (): Promise<void> => {
-    if (!gateId || gateExpectedVersion === undefined) return;
-    // У гейта вообще нет редактируемых артефактов → редактировать/отправлять нечего.
-    if (editableArtifacts.length === 0) {
-      message.warning(t('gate.noEditableArtifacts'));
-      return;
-    }
-    const changedArtifacts = editableArtifacts
-      .filter((artifact) => isArtifactChanged(artifact))
-      .map((artifact) => ({
-        artifact,
-        content: bufferContentForArtifact(artifact),
-      }));
+    if (!gateId || !permissionVisible.current || selectedContext.current !== inputContext || selectedGate.current !== gateId
+        || activeInput.current.has(inputContext) || activeRework.current.has(inputContext)) return;
 
-    // Pre-submit guard: обязательные (required) артефакты, которые ещё не изменены.
-    const unmodifiedRequired = editableArtifacts.filter(
-      (artifact) => artifact && artifact.required && !isArtifactChanged(artifact),
-    );
-    if (unmodifiedRequired.length > 0) {
-      const names = unmodifiedRequired.map((artifact) => artifact.path).join(', ');
-      message.warning(t('gate.mustModifyRequired', { names }));
-      return;
-    }
-    if (changedArtifacts.length === 0) {
-      message.warning(t('gate.noChangedArtifacts'));
-      return;
-    }
-    for (const { content } of changedArtifacts) {
-      const formError = validateHumanForm(isHumanForm(content));
-      if (formError) {
-        message.warning(formError);
+    let draft = retryInput;
+    if (!draft) {
+      if (gateExpectedVersion === undefined) return;
+      // У гейта вообще нет редактируемых артефактов → редактировать/отправлять нечего.
+      if (editableArtifacts.length === 0) {
+        message.warning(t('gate.noEditableArtifacts'));
         return;
       }
+      const changedArtifacts = editableArtifacts
+        .filter((artifact) => isArtifactChanged(artifact))
+        .map((artifact) => ({
+          artifact,
+          content: bufferContentForArtifact(artifact),
+        }));
+
+      // Pre-submit guard: обязательные (required) артефакты, которые ещё не изменены.
+      const unmodifiedRequired = editableArtifacts.filter(
+        (artifact) => artifact && artifact.required && !isArtifactChanged(artifact),
+      );
+      if (unmodifiedRequired.length > 0) {
+        const names = unmodifiedRequired.map((artifact) => artifact.path).join(', ');
+        message.warning(t('gate.mustModifyRequired', { names }));
+        return;
+      }
+      if (changedArtifacts.length === 0) {
+        message.warning(t('gate.noChangedArtifacts'));
+        return;
+      }
+      for (const { content } of changedArtifacts) {
+        const formError = validateHumanForm(isHumanForm(content));
+        if (formError) {
+          message.warning(formError);
+          return;
+        }
+      }
+      draft = {
+        context: inputContext,
+        requestId: idempotencyHeader(),
+        params: {
+          expectedGateVersion: gateExpectedVersion,
+          comment: 'submitted from unified human gate',
+          edits: changedArtifacts.map(({ artifact, content }) => ({
+            artifactKey: artifact.artifact_key,
+            path: artifact.path,
+            scope: artifact.scope || 'run',
+            content: content || '',
+          })),
+        },
+      };
     }
+
+    const submission = draft;
+    const epoch = selectionEpoch.current;
+    const isSelected = () => selectedGate.current === gateId && selectedContext.current === inputContext;
+    const isCurrent = () => epoch === selectionEpoch.current && isSelected();
+    activeInput.current.add(inputContext);
+    setPendingInput(submission);
+    updateSubmission(inputStorageKey, submission, true);
     setSubmitting('submit');
+    let receipt: unknown;
     try {
-      await submitInputApi(gateId, {
-        expectedGateVersion: gateExpectedVersion,
-        comment: 'submitted from unified human gate',
-        edits: changedArtifacts.map(({ artifact, content }) => ({
-          artifactKey: artifact.artifact_key,
-          path: artifact.path,
-          scope: artifact.scope || 'run',
-          content: content || '',
-        })),
-      });
-      message.success(t('gate.inputSubmitted'));
-      await onResolved?.();
+      receipt = await submitInputApi(gateId, submission.params, submission.requestId);
     } catch (err) {
-      message.errorFrom(err, t('gate.submitInputFailed'));
-      await refresh();
+      const httpStatus = (err as { status?: number } | null)?.status;
+      const uncertain = httpStatus === undefined || httpStatus >= 500;
+      if (!uncertain) {
+        updateSubmission(inputStorageKey, submission, false);
+        if (isCurrent()) setPendingInput(null);
+      }
+      if (isCurrent()) {
+        message.errorFrom(err, t('gate.submitInputFailed'));
+        if (!uncertain) await refresh();
+      }
+      return;
     } finally {
-      setSubmitting(null);
+      activeInput.current.delete(inputContext);
+      if (isSelected()) setSubmitting((current) => current === 'submit' ? null : current);
+    }
+
+    updateSubmission(inputStorageKey, submission, false);
+    if (!isCurrent()) return;
+    setPendingInput(null);
+    message.success(t('gate.inputSubmitted'));
+    if (isGateCommandReceipt(receipt)) {
+      onAcceptedCommand?.(receipt);
+      await refresh();
+    } else {
+      await onResolved?.();
     }
   }, [
     bufferContentForArtifact,
     editableArtifacts,
     gateExpectedVersion,
     gateId,
+    inputContext,
+    inputStorageKey,
     isArtifactChanged,
+    onAcceptedCommand,
     onResolved,
     refresh,
+    retryInput,
     t,
   ]);
 
@@ -372,6 +577,8 @@ export function useGateActions({
     requestRework,
     startTakeover,
     continueTakeover,
+    canRetryInput: !!retryInput && submitting !== 'submit',
+    canRetryRework: !!retryRework && visible,
     submitInput,
   };
 }

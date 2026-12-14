@@ -10,6 +10,7 @@ import {
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
+import { FirstRunSetupEntry } from '@domains/platform/settings';
 
 // После редеплоя устаревшая вкладка может ссылаться на уже удалённый чанк
 // (assets/index-<hash>.js); lazy import() тогда падает с "Failed to fetch
@@ -77,6 +78,7 @@ const ProjectSettingsPage = lazyWithRetry(() => import('@domains/project').then(
 const UsersPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.UsersPage })));
 const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProductPipelinePage })));
 const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) => ({ default: m.AnalyticsPage })));
+const FirstRunSetupPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.FirstRunSetupPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
 const BenchmarkRegistryPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.RegistryPage })));
 const BenchmarkWizardPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.WizardPage })));
@@ -109,7 +111,8 @@ export function AppRoutes(): JSX.Element {
         }
       >
         <Route index element={<Navigate to="/overview" replace />} />
-        <Route path="overview" element={<OverviewPage />} />
+        <Route path="overview" element={<FirstRunSetupEntry><OverviewPage /></FirstRunSetupEntry>} />
+        <Route path="first-run-setup" element={<FirstRunSetupPage />} />
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId/rules" element={<LegacyProjectRulesRedirect />} />

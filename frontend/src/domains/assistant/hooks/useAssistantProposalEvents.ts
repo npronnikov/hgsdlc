@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
-import { fetchPendingProposals, fetchProposals } from '../api';
+import { fetchAssistantCapabilities, fetchPendingProposals, fetchProposals } from '../api';
 import {
   dispatchAssistantEvent,
   getAssistantProposals,
@@ -9,6 +9,30 @@ import {
 } from '../model';
 import type { AssistantProposal } from '../model';
 import { isAbort } from './assistantThreadStore';
+
+export function useAssistantProposalCapability(): boolean {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout>;
+    const load = (): void => {
+      fetchAssistantCapabilities(controller.signal)
+        .then(({ proposals_enabled }) => {
+          if (!controller.signal.aborted) setEnabled(proposals_enabled);
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted || isAbort(error) || ((error as Error)?.message ?? '').startsWith('401')) return;
+          retry = setTimeout(load, RECONNECT_DELAY_MS);
+        });
+    };
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, []);
+  return enabled;
+}
 
 // Server never ends the SSE stream on purpose (heartbeat keeps it alive), so a
 // clean return means the socket dropped — resubscribe after a short delay.
@@ -40,12 +64,12 @@ async function applyDecisionsMadeElsewhere(gone: AssistantProposal[], signal: Ab
 
 // Per-user SSE subscription (FEAT-1): frames are dispatched by name through the
 // typed registry in model/assistantEvents (`proposal` → store cards + Flow Editor
-// preview, `proposal_decided` → decision sync). Mounted once in AssistantOverlay —
-// alive while logged in, but only while the tab is visible: a browser allows six
-// HTTP/1.1 connections per host, and with one open stream per tab six tabs took
-// them all. A tab that becomes visible reconnects and re-reads pending proposals.
-export function useAssistantProposalEvents(): void {
+// preview, `proposal_decided` → decision sync). Runs in visible tabs when the server
+// enables proposals. Closing the stream in hidden tabs frees HTTP/1.1 connections.
+// A tab that becomes visible reconnects and re-reads pending proposals.
+export function useAssistantProposalEvents(enabled = true): void {
   useEffect(() => {
+    if (!enabled) return;
     let controller: AbortController | null = null;
     let stopped = false;
     let running = false;
@@ -122,5 +146,5 @@ export function useAssistantProposalEvents(): void {
       controller?.abort();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, []);
+  }, [enabled]);
 }

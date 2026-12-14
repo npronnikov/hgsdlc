@@ -1,1 +1,1 @@
-export { SettingsPage } from './settings';
+export { FirstRunSetupPage, SettingsPage } from './settings';

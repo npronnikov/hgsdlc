@@ -17,6 +17,7 @@ export const ACTIVE_RUN_STATUSES = [
   // waiting_external_gate: ран припаркован на узле external_gate и ждёт результата
   // внешней системы (polling/callback) — поллинг продолжается.
   'waiting_external_gate',
+  'stopping',
 ] as const;
 
 export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
@@ -39,6 +40,7 @@ export const ALL_RUN_STATUSES = [
   'publish_failed',
   'awaiting_merge',
   'waiting_external_gate',
+  'stopping',
   'crashed',
   'completed',
   'failed',

@@ -27,7 +27,7 @@ Describe one task the reader can solve with HG SDLC. Start with its benefit and 
 | [`observability`](observability/overview-dashboard.md) | Run Console, audit, runtime status, team and autonomy analytics. |
 | [`benchmarks`](benchmarks/benchmarking.md) | Experimental comparison of variants on task sets, judges, and export. |
 | [`assistant`](assistant/contextual-assistant.md) | Contextual AI assistant. |
-| [`operations`](operations/cli.md) | Installing, running, and updating the application through the CLI. |
+| [`operations`](operations/first-run-setup.md) | Initial configuration after installation. |
 
 ## Required YAML frontmatter
 

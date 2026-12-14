@@ -64,7 +64,7 @@ cfg.setTemplateExceptionHandler(RETHROW_HANDLER);           // пробрасы�
 
 Система разрешает резюме шага в порядке приоритета:
 
-1. **Файл**: `<workspaceRoot>/<runId>/<nodeId>/<attemptNo>/step-summary.json`
+1. **Файл**: `<workspaceRoot>/runs/<runId>/.hgsdlc/nodes/<nodeId>/attempt-<attemptNo>/step-summary.json`
 2. **Stdout**: последняя строка вида `STEP_SUMMARY:<json>` в stdout агента
 
 Файл имеет приоритет над stdout. Если оба отсутствуют или невалидны, у ноды нет записи в `step`.

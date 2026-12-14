@@ -10,14 +10,15 @@
 
 Для запуска из исходников нужны:
 
-- macOS или Linux; Windows — через совместимый shell/WSL;
+- macOS или Linux (на Windows используйте WSL с Linux-инструментами);
 - Git;
 - Java 21;
-- Node.js 18 или новее и npm;
-- Docker Engine/Desktop с Compose plugin — если используется PostgreSQL;
-- CLI или ACP adapter выбранного coding agent.
+- Node.js 22 (версия в `.nvmrc`) и npm;
+- PostgreSQL или Docker Engine/Desktop с Compose plugin для её запуска;
+- на Linux и WSL — Rust/Cargo и системные зависимости для [сборки process supervisor](../../../native/process-supervisor/README.md);
+- для запуска AI-нод — CLI или ACP adapter выбранного coding agent.
 
-Backend может работать с H2 без Docker, но данные этого режима не сохраняются между чистыми запусками. Для полноценной локальной работы используйте PostgreSQL.
+Для браузерных регрессий предусмотрен [изолированный стенд E2E с H2](../../../testing/e2e/README.md).
 
 ## Docker Compose
 

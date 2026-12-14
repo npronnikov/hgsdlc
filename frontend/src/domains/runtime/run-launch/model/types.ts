@@ -119,11 +119,18 @@ export interface UnavailableModelNode {
   effective_model: string;
 }
 
+export interface ModelCatalogConfirmation {
+  schema_version: 1;
+  profile_key: string;
+  catalog_revision: number;
+}
+
 export interface RunModelPreflightResponse {
   available_models: CodingAgentModel[];
   selected_model: string;
   defaulted_node_ids: string[];
   unavailable_model_nodes: UnavailableModelNode[];
+  catalog?: ModelCatalogConfirmation;
 }
 
 export interface McpRefIssue {

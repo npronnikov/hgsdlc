@@ -1,0 +1,290 @@
+package ru.hgd.sdlc.adapters.internal.worker;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogChunk;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogReader;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceReader;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.result.GateDiffResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
+import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
+import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
+import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
+import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.application.execution.result.TakeoverResult;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import ru.hgd.sdlc.domain.auth.User;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
+        RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader, BenchmarkJudgeLogReader {
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+
+    private final RunWorkerQueueRepository queue;
+    private final WorkerRouteDirectory routes;
+    private final ObjectMapper mapper;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+
+    public WorkerRunWorkspaceClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+        this.queue = queue;
+        this.routes = routes;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public RunCodeTreeResult readTree(UUID runId, String path, String authorization) {
+        return exchange(runId, "tree", authorization, RunCodeTreeResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+    }
+
+    @Override
+    public RunCodeChangesResult readChanges(UUID runId, String authorization) {
+        return exchange(runId, "changes", authorization, RunCodeChangesResult.class, identity -> new WorkerRunWorkspaceRequest(identity, null));
+    }
+
+    @Override
+    public GateChangesResult readGateChanges(UUID runId, UUID gateId, String authorization) {
+        return exchange(runId, "gate-changes", authorization, GateChangesResult.class,
+                identity -> WorkerRunWorkspaceRequest.forGate(identity, gateId, null, null));
+    }
+
+    @Override
+    public GateDiffResult readGateDiff(UUID runId, UUID gateId, String path, String reviewHeadSha, String authorization) {
+        return exchange(runId, "gate-diff", authorization, GateDiffResult.class,
+                identity -> WorkerRunWorkspaceRequest.forGate(identity, gateId, path, reviewHeadSha));
+    }
+
+    @Override
+    public RunFileDiffResult readDiff(UUID runId, String path, String authorization) {
+        return exchange(runId, "diff", authorization, RunFileDiffResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+    }
+
+    @Override
+    public RunFileContentResult readFile(UUID runId, String path, String authorization) {
+        return exchange(runId, "file", authorization, RunFileContentResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+    }
+
+    @Override
+    public RunRawFileResult readRawFile(UUID runId, String path, String authorization) {
+        return exchange(runId, "file-raw", authorization, RunRawFileResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+    }
+
+    @Override
+    public List<RunPrStateView> readPrStates(UUID runId, String authorization) {
+        return List.of(exchange(runId, "pr-states", authorization, RunPrStateView[].class,
+                identity -> new WorkerRunWorkspaceRequest(identity, null)));
+    }
+
+    @Override
+    public ArtifactContentResult readArtifact(UUID runId, UUID versionId, String authorization) {
+        return exchange(runId, "artifact", authorization, ArtifactContentResult.class,
+                identity -> new WorkerRunWorkspaceRequest(identity, versionId, null, null));
+    }
+
+    @Override
+    public NodeLogResult readNodeLog(UUID runId, UUID attemptId, long offset, NodeLogSource source, String authorization) {
+        return exchange(runId, "node-log", authorization, NodeLogResult.class,
+                identity -> new WorkerRunWorkspaceRequest(identity, attemptId, offset, source));
+    }
+
+    @Override
+    public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash, String authorization) {
+        return exchange(runId, "save-file", authorization, SaveRunFileResult.class,
+                identity -> new WorkerRunFileEditRequest(identity.workerId(), identity.incarnationId(), path, content, baseHash));
+    }
+
+    @Override
+    public String confirmComment(UUID runId, UUID gateId, CreateGateReviewCommentCommand selection, String authorization) {
+        return exchange(runId, "confirm-gate-context", authorization, WorkerGateContextRequest.Confirmation.class,
+                identity -> new WorkerGateContextRequest(identity.workerId(), identity.incarnationId(), gateId, selection))
+                .contextSignature();
+    }
+
+    @Override
+    public void retry(UUID runId, long expectedRunVersion, User user, String authorization) {
+        exchange(runId, "retry", authorization, Void.class,
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public void recover(UUID runId, long expectedRunVersion, User user, String authorization) {
+        exchange(runId, "recover", authorization, Void.class,
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public void resume(UUID runId, long expectedRunVersion, User user, String authorization) {
+        exchange(runId, "resume", authorization, Void.class,
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public TakeoverResult startTakeover(UUID runId, UUID gateId, StartTakeoverCommand command, String authorization) {
+        return exchange(runId, "takeover-start", authorization, TakeoverResult.class,
+                identity -> new WorkerTakeoverRequest.Start(identity.workerId(), identity.incarnationId(), gateId, command));
+    }
+
+    @Override
+    public TakeoverResult completeTakeover(UUID runId, UUID gateId, CompleteTakeoverCommand command, String authorization) {
+        return exchange(runId, "takeover-complete", authorization, TakeoverResult.class,
+                identity -> new WorkerTakeoverRequest.Complete(identity.workerId(), identity.incarnationId(), gateId, command));
+    }
+
+    @Override
+    public void retryPublish(UUID runId, long expectedRunVersion, User user, String authorization) {
+        exchange(runId, "retry-publish", authorization, Void.class,
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public BenchmarkSourceHealth inspectSource(UUID runId, Identity expectedOwner, long sourceVersion, List<String> aliases,
+            String authorization) {
+        return exchange(runId, WorkerBenchmarkSourceRequest.OPERATION_PATH, authorization,
+                BenchmarkSourceHealth.class, identity -> {
+                    if (!expectedOwner.equals(identity)) {
+                        if (expectedOwner.workerId().equals(identity.workerId())) {
+                            routes.refreshAfterMismatch(identity);
+                        }
+                        throw unavailable();
+                    }
+                    return new WorkerBenchmarkSourceRequest(identity, sourceVersion, aliases);
+                });
+    }
+
+    @Override
+    public BenchmarkJudgeLogChunk readLog(String workerId, UUID benchmarkId, UUID caseId, UUID evaluationId,
+            String source, long offset, String authorization) {
+        String path = WorkerBenchmarkJudgeLogRequest.PATH.replace("{runId}", benchmarkId.toString())
+                .replace("{caseId}", caseId.toString()).replace("{evaluationId}", evaluationId.toString());
+        String credential = authorization == null ? requestAuthorization() : authorization;
+        return exchangeOnRoute(routes.lookup(workerId), path, credential, null, BenchmarkJudgeLogChunk.class,
+                identity -> new WorkerBenchmarkJudgeLogRequest(
+                        identity.workerId(), identity.incarnationId(), source, offset));
+    }
+
+    private static String requestAuthorization() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            return attributes.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
+        }
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.isAuthenticated() && authentication.getCredentials() instanceof String token
+                ? "Bearer " + token : null;
+    }
+
+    private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,
+            Function<Identity, ?> payloadFactory) {
+        return exchange(runId, operation, authorization, null, resultType, payloadFactory);
+    }
+
+    <T> T exchange(UUID runId, String operation, String authorization, String idempotencyKey, Class<T> resultType,
+            Function<Identity, ?> payloadFactory) {
+        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation;
+        return exchangeOnRoute(queue.findOwner(runId).flatMap(routes::lookup), path, authorization, idempotencyKey,
+                resultType, payloadFactory);
+    }
+
+    private <T> T exchangeOnRoute(Optional<Route> availableRoute,
+            String path, String authorization, String idempotencyKey, Class<T> resultType, Function<Identity, ?> payloadFactory) {
+        if (authorization == null || authorization.isBlank()) {
+            throw new AuthException("A user credential is required for worker I/O");
+        }
+        var destination = availableRoute
+                .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
+                .orElseThrow(this::unavailable);
+        URI endpoint = destination.endpoint();
+        if (endpoint.getHost() == null || endpoint.getUserInfo() != null
+                || !("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
+            throw unavailable();
+        }
+        var identity = destination.identity();
+        try {
+            var payload = payloadFactory.apply(identity);
+            var builder = WorkerHttpProtocol.request(endpoint.resolve(path))
+                    .timeout(REQUEST_TIMEOUT)
+                    .header(HttpHeaders.AUTHORIZATION, authorization)
+                    .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)));
+            if (idempotencyKey != null) {
+                builder.header("Idempotency-Key", idempotencyKey);
+            }
+            var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() == 204 && resultType == Void.class) {
+                return null;
+            }
+            if (response.statusCode() == 200) {
+                return mapper.readValue(response.body(), resultType);
+            }
+            if (WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
+                throw unavailable();
+            }
+            throw workerError(response);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (JsonProcessingException invalid) {
+            throw unavailable();
+        } catch (IOException failure) {
+            routes.refreshAfterFailure(destination);
+            throw unavailable();
+        }
+    }
+
+    private RuntimeException workerError(HttpResponse<byte[]> response) throws IOException {
+        return switch (response.statusCode()) {
+            case 400 -> new ValidationException(readWorkerMessage(response));
+            case 401 -> new AuthException("Worker session authorization expired");
+            case 403 -> new AccessDeniedException("Worker denied access to the Run");
+            case 404 -> new NotFoundException(readWorkerMessage(response));
+            case 409 -> new ConflictException(readWorkerMessage(response));
+            default -> unavailable();
+        };
+    }
+
+    private String readWorkerMessage(HttpResponse<byte[]> response) throws IOException {
+        return mapper.readTree(response.body()).path("error").path("message").asText("Worker request failed");
+    }
+
+    private RunWorkerUnavailableException unavailable() {
+        return new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+    }
+}

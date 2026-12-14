@@ -172,6 +172,7 @@ export async function submitGateInput(
 ): Promise<void> {
   await apiRequest(`/gates/${gateId}/submit-input`, {
     method: 'POST',
+    headers: withIdempotencyKey(),
     body: JSON.stringify(payload),
   });
 }

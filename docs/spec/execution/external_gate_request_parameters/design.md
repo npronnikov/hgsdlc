@@ -11,8 +11,7 @@ last_updated: 2026-11-12
 при запуске Jenkins job или GitLab pipeline. Объект run не меняется;
 добавлены отдельные repositories и gate.
 
-Порядок работ, тестовые сценарии и команды — в
-[плане реализации и проверок](../../../superpowers/plans/2026-11-11-jenkins-request-parameters.md).
+Действующий порядок приёма callback и выполнения запросов описан в [дизайне внешнего гейта](../external_gate/design.md#приём-callback-и-исполнение-гейта).
 
 ## Исходная основа до расширения
 
@@ -30,9 +29,9 @@ last_updated: 2026-11-12
 
 Ссылки на основную реализацию:
 
-- [Jenkins provider](../../../../backend/src/main/java/ru/hgd/sdlc/adapters/externalgate/jenkins/JenkinsExternalGateProvider.java).
-- [Контекст шаблона](../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/StepContextResolver.java).
-- [Dispatch worker](../../../../backend/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchWorker.java).
+- [Jenkins provider](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/externalgate/jenkins/JenkinsExternalGateProvider.java).
+- [Контекст шаблона](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/service/StepContextResolver.java).
+- [Dispatch worker](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/externalgate/service/OwnedExternalGateWorker.java).
 - [Форма адаптера](../../../../frontend/src/domains/project/settings/ui/ExternalGatesSection.tsx).
 
 ## Модель контекста

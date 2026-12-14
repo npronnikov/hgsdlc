@@ -79,7 +79,6 @@ HG SDLC не заменяет качественную постановку за
 Способы установки описаны в [README проекта](../../../README.md). Выберите подходящий вместе с тем, кто будет обслуживать платформу:
 
 - [Локально из исходников](../../user-guide/getting-started/local-installation.md) — backend и frontend работают на вашей машине, PostgreSQL — в Docker. Основной путь для знакомства и разработки.
-- [Через пользовательский CLI](../../user-guide/getting-started/cli-installation.md) — установка опубликованной JAR-сборки без клонирования исходников.
 - [Production Docker Compose](../../user-guide/getting-started/docker-installation.md) — развёртывание PostgreSQL, backend и frontend на одной Linux VM.
 
 **Текущий backend Docker image устанавливает только Qwen CLI.** Claude, GigaCode, Codex и OpenCode поддерживаются средой выполнения при локальной установке соответствующего CLI или ACP adapter. Готовых контейнерных образов для них в репозитории нет.

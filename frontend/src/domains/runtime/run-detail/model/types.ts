@@ -72,6 +72,8 @@ export interface RunPrStateLike {
 
 export interface RunLike {
   run_id?: string;
+  worker_id?: string | null;
+  workspace_root?: string | null;
   status?: string;
   feature_request?: string;
   project_id?: string;
@@ -83,7 +85,7 @@ export interface RunLike {
   publish_mode?: string | null;
   publish_error_step?: string | null;
   /** Серверный признак возможности сохранить текущее Git-дерево упавшего запуска. */
-  failure_snapshot_available?: boolean;
+  failure_snapshot_available?: boolean | null;
   error_code?: string | null;
   error_message?: string | null;
   current_node_id?: string;

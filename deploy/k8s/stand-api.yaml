@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hgsdlc-api
+spec:
+  replicas: 2
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: desktop-control-plane
+      containers:
+        - name: api
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod,postgres
+            - name: HGSDLC_WORKER_OPERATOR_RECOVERY_ENABLED
+              value: "true"
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-postgres
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-postgres
+                  key: password
+            - name: HGSDLC_SECRET_STORE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-runtime
+                  key: encryption-key

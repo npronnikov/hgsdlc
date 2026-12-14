@@ -1,157 +1,64 @@
 ---
-version: "1.0"
-last_updated: 2026-11-03
+version: "2.0"
+status: implemented
+last_updated: 2026-12-12
 ---
 
 # Дизайн: Run Lifecycle (Жизненный цикл запуска)
 
-## Обзор
+[Спецификация поведения](spec.md) · [История проектирования](worker-execution-design-v2.html) · [Приёмка backend-модулей](../../../releases/backend-module-release-acceptance.md) · [Проверки в Kubernetes](../../../releases/worker-execution-v2-kubernetes-baseline.md)
 
-Жизненный цикл запуска реализован на трёх сервисных уровнях: `RunLifecycleService` (публичный фасад), `RunStepService` (движок tick-цикла) и `RunStateTxService` (атомарные мутации состояния). Разделение гарантирует, что изменения состояния всегда коммитятся в собственных транзакциях, независимо от окружающей логики выполнения.
+## Роли backend
 
----
+| Модуль | Ответственность |
+| --- | --- |
+| `api` | Принимает публичные команды, проверяет права, читает сохранённые данные из PostgreSQL и направляет файловые операции владельцу Run |
+| `core` | Общие модели, контракты, persistence, миграции, транзакции назначения и приёма команд |
+| `worker` | Готовит workspace, исполняет ноды, управляет процессами, обрабатывает принятые решения по гейтам, публикует и очищает файлы |
+| `standalone` | Собирает API и worker в одной JVM. По умолчанию регистрирует `worker_solo` и обслуживает операции владельца локально |
 
-## Ключевые классы
+Раздельные API и worker используют общую PostgreSQL. API обращается к владельцу для дерева и файлов Run, diff, содержимого артефактов и логов попыток. Маршрут привязан к актуальному поколению владельца `(worker_id, incarnation_id)`. Если владелец недоступен, файловый запрос получает `503 run_worker_unavailable`. Сохранённые в БД метаданные остаются доступны через API. [Маршрутизация workspace](../../../../backend/api/src/main/java/ru/hgd/sdlc/adapters/internal/worker/WorkerRunWorkspaceClient.java) · [Локальная композиция](../../../../backend/standalone/src/main/java/ru/hgd/sdlc/bootstrap/LocalRunOwnerLifecycle.java)
 
-| Класс | Ответственность |
-|-------|----------------|
-| `RunLifecycleService` | Публичный API: create, start, cancel, retry, recoverActiveRuns |
-| `RunStepService` | Tick-цикл: итерирует граф до паузы или завершения |
-| `NodeExecutionRouter` | Диспетчеризует выполнение в правильный `NodeExecutor` по типу ноды |
-| `RunStateTxService` | Атомарные мутации состояния (транзакции `REQUIRES_NEW`) |
-| `NodeExecutor` (интерфейс) | Выполняется для каждой ноды; возвращает `NodeTransition` |
-| `AiNodeExecutor` | Обрабатывает ноды типа `ai` |
-| `CommandNodeExecutor` | Обрабатывает ноды типа `command` |
-| `HumanApprovalNodeExecutor` | Открывает гейт согласования |
-| `HumanInputNodeExecutor` | Открывает гейт ввода |
-| `TerminalNodeExecutor` | Завершает или проваливает запуск |
+## Назначение и очередь
 
----
+1. Создание Run проверяет параметры запуска и права, затем сохраняет снимок Flow и других входов. В транзакции создания `OwnedRunAdmission` выбирает доступного воркера и записывает назначение в `runs.worker_id`. В этой же транзакции сохраняются вложения запуска. [Приём Run](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/service/OwnedRunAdmission.java)
+2. Кандидат на новое назначение должен быть в `READY`, иметь свежий heartbeat, положительную ёмкость, подходящий профиль исполнения и применённую ревизию настроек. При равной длине очереди выбор определяется `worker_id`. Benchmark Run закрепляется за владельцем эталона. [Выбор владельца](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/service/WorkerPlacementService.java) · [Реестр](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/WorkerRegistryRepositoryImpl.java)
+3. `OwnedRunDispatcher` выбирает работу по состоянию назначенных ему Run. В `CREATED` владелец готовит checkout и входные файлы, затем переводит Run в `QUEUED`. В `QUEUED` выполняется очередная нода или принятая команда гейта. Для публикации, внешних гейтов и остановки предусмотрены отдельные стадии диспетчера. [Очередь](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/RunWorkerQueueRepositoryImpl.java) · [Стадии](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/OwnedRunDispatchStages.java)
+4. `RunStepService.processOwnedExecutionStep` проверяет назначение и версию Run, выбирает ноду из сохранённого Flow и передаёт её соответствующему сервису. Перед выполнением AI/command-ноды фиксируется попытка с checkpoint. При нехватке ACP-слота Run остаётся в очереди; переход графа к следующей ноде также может вернуть Run в `QUEUED`. [Исполнение нод](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java)
 
-## Tick-цикл — `RunStepService.processRunStep(UUID runId)`
+При назначении Run в `runs.workspace_root` записывается абсолютный путь `<workspaceRoot>/runs/<runId>`. После фиксации транзакции воркер создаёт каталог, включая родительский `runs/` при первом запуске. Retention и purge сверяют сохранённый путь с расположением Run на томе владельца. [Вычисление пути](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/support/RunWorkspaceRoot.java)
 
-```
-1. Загрузить RunEntity (статус должен быть RUNNING)
-2. Распарсить flow_snapshot_json → FlowModel
-3. Разрешить NodeModel по current_node_id
-4. Создать NodeExecutionEntity (attemptNo++)
-5. takePreAttemptCheckpoint() — скрытый git-коммит
-6. NodeExecutionRouter.execute(run, node, execution) → NodeTransition
-   ├── успех → определить следующую ноду, applyTransition()
-   └── NodeFailureException →
-       ├── AI / COMMAND нода:
-       │   ├── подходит для autoRetry? → scheduleRevisit(RESUME_PREVIOUS_SESSION)
-       │   ├── failure_node_id в flow? → applyTransition(IMPLICIT_FAILURE)
-       │   └── иначе → failRun(errorCode)
-       └── GATE / TERMINAL нода → failRun(errorCode)
-7. Если следующая нода не гейт и не терминал → tick() снова (асинхронно)
-```
+Между IO и фиксацией результата отдельные транзакции сверяют владельца, поколение воркера, статус и версию Run, активную ноду и попытку. Локальная регистрация работы защищает workspace от параллельных операций, а проверка поколения в БД отсеивает запоздалый результат прежнего владельца. [Блокировка перехода](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/RunWorkerQueueRepositoryImpl.java) · [Фиксация переходов](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/RunNodeTransitionTxService.java)
 
-**Защита от переполнения**: если счётчик итераций превышает `MAX_TICK_ITERATIONS = 128`, `failRun(RUNTIME_TICK_OVERFLOW)`.
+## Повтор ноды и публикация
 
----
+- Автоматический retry применяет `retry_policy` ноды к подходящему коду ошибки. Владелец восстанавливает checkpoint, фиксирует неудачную попытку и ставит повтор в очередь. Исчерпание лимита сохраняется в аудите как `node_auto_retry_exhausted`, код ошибки остаётся кодом исходного сбоя. [Исполнение retry](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) · [Транзакция retry](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/RunNodeTransitionTxService.java)
+- Ручной Retry возвращает разрешённую failed-ноду в очередь того же владельца после восстановления checkpoint. Recover — отдельная команда для допустимого `CRASHED` Run. Для Debug Run применяется продолжение с выбранной попытки. [Пользовательские команды](../../../user-guide/reference/run-lifecycle.md#retry-recover-repeat)
+- Успешная терминальная нода ставит публикацию в `WAITING_PUBLISH`. Владелец фиксирует результат для каждого репозитория. Для группы PR Run переходит в `AWAITING_MERGE`, затем в `COMPLETED` после слияния всех PR. Ошибка публикации ведёт в `PUBLISH_FAILED`, откуда возможен ручной Retry publish. [Транзакции публикации](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/PublishPipelineTxService.java)
 
-## Разрешение политики Auto-Retry
+## Остановка и восстановление
 
-YAML ноды:
-```yaml
-retry_policy:
-  attempts: 3
-  on_errors: ["AGENT_TIMEOUT", "PROCESS_EXIT_NONZERO"]
-```
+`POST /api/runs/{runId}/cancel` сохраняет `STOPPING` и отвечает `202`, пока остановка ожидает подтверждения. Владелец закрывает допуск новой работы по Run, дожидается подтверждённого выхода процессов и завершает остановку. Финализация закрывает открытые гейты и фиксирует `CANCELLED`. Если воркер временно недоступен, принятый Stop остаётся в БД. [Приём Stop](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/service/OwnedRunStopService.java) · [Подтверждение Stop](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/OwnedRunStopFinalizer.java)
 
-Алгоритм:
-1. Подсчитать `usedRetries` = последовательные сбои, совпадающие с `on_errors`, в истории `NodeExecution` для этого `nodeId`.
-2. Если `usedRetries < attempts` → `RevisitDecision` с `rework_session_policy = RESUME_PREVIOUS_SESSION`.
-3. Если `usedRetries >= attempts` → `NODE_AUTO_RETRY_EXHAUSTED`; переход к неявному сбою / failRun.
-4. Аудит: `NODE_AUTO_RETRY_SCHEDULED` / `NODE_AUTO_RETRY_EXHAUSTED`.
+Стабильный `worker_id` сохраняет назначения, `incarnation_id` меняется при каждом старте. Воркер проверяет UUID и привязку workspace, применяет текущую ревизию настроек и сверяет остаточную работу прежних поколений перед переходом в `READY`. На Linux неподтверждённый выход прежних процессов удерживает воркер в `STARTING`. После штатной остановки достаточно локального `CLEAN`. После аварии в Kubernetes оператор проверяет остановку прежних писателей или прекращение их доступа к workspace и подтверждает каждое ожидающее поколение. API сохраняет подтверждение в PostgreSQL, где его читает воркер при следующей проверке допуска. [Допуск воркера](../../../../backend/worker/src/main/java/ru/hgd/sdlc/bootstrap/WorkerRuntimeLifecycle.java) · [Восстановление воркера](../../../../deploy/k8s/README.md#аварийное-восстановление)
 
----
+| Сохранённое состояние | Действие при восстановлении |
+| --- | --- |
+| `CREATED`, `QUEUED` | Остаются работой назначенного воркера после его готовности |
+| `RUNNING` | Прерванные Run и активная попытка переходят в `CRASHED` с кодом `RUNTIME_CRASHED`. Допустимый Recover требует явной команды |
+| `STOPPING` | После подтверждения остановки завершается в `CANCELLED` |
+| `WAITING_PUBLISH` | Публикация в `PENDING` остаётся в очереди. Прерванная публикация переходит в `PUBLISH_FAILED` с `PUBLISH_INTERRUPTED` |
+| `WAITING_GATE`, `HUMAN_TAKEOVER` | Состояние ожидания сохраняется |
+| `WAITING_EXTERNAL_GATE` | Диспетчер обрабатывает сохранённый результат. Прерванная отправка с неизвестным результатом сверяется без автоматического повторного trigger |
 
-## RunLifecycleService — ключевые операции
+[Сверка при старте](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/OwnedRunStartupRecovery.java) · [Переход в CRASHED](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/RunRecoveryTxService.java) · [Восстановление внешней отправки](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchRecovery.java)
 
-### `createRun()`
-1. Валидация: проект ACTIVE, flow PUBLISHED (DRAFT если debugMode), flow не DEPRECATED.
-2. Защита от параллельных запусков: если `allowParallelRuns = false` и активный запуск существует → отклонить.
-3. Собрать обязательные env-переменные от AI-нод; сравнить с предоставленными переменными.
-4. Создать директорию рабочего пространства.
-5. `RunStateTxService.createRun()` — сохранить со `status=CREATED`.
-Исходящие вебхуки не требуют регистрации при создании запуска: при каждом событии используется актуальный каталог проекта запуска, если отправка включена в настройках этого проекта.
+## Данные и очистка
 
-### `startRun()`
-1. `status == CREATED` → `markRunStarted(status=RUNNING)`.
-2. Инициализировать рабочее пространство: `git checkout target_branch`.
-3. Вызвать `processRunStep(runId)` — первый tick.
+- `runs` хранит владельца, версию, статус, текущую ноду и снимок Flow. `node_executions` хранит попытки и checkpoint, `run_repositories` — состояние checkout и публикации по каждому репозиторию.
+- `run_workers` хранит поколение, маршрут, состояние регистрации, heartbeat и применённую ревизию настроек. Документы воркера на томе подтверждают его привязку к workspace между рестартами.
+- При purge метаданные и задания в `workspace_cleanup_jobs` фиксируются транзакционно. Файлы удаляет владелец на проверенном томе после остановки писателей. Задание сохраняется, пока владелец недоступен. [Очередь очистки](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/WorkspaceCleanupQueueImpl.java) · [Исполнитель очистки](../../../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/WorkerWorkspaceCleanupExecutor.java)
 
-### `retryRun()`
-Только для `status=FAILED`:
+## Переход с прежнего исполнения
 
-| Код ошибки | Действие |
-|-----------|---------|
-| `NODE_VALIDATION_FAILED` | `resetRunForValidationRetry()` — сброс к сбойной ноде |
-| Повторяемые коды ошибок агента | `resetRunForAgentRetry()` — сброс к агентной ноде |
-
-### `recoverActiveRuns()`
-Вызывается при старте приложения:
-
-| Статус запуска | Действие |
-|--------------|---------|
-| `RUNNING` | `processRunStep(runId)` немедленно |
-| `WAITING_PUBLISH` | `RunPublishService.dispatchPublish()` |
-| `WAITING_GATE` | Нет действий — гейт ожидает решения человека |
-
----
-
-## RunStateTxService — атомарные мутации состояния
-
-Каждый метод — `@Transactional(Propagation.REQUIRES_NEW)` — каждая запись статуса коммитится независимо от окружающей транзакции выполнения.
-
-| Метод | Действие |
-|-------|---------|
-| `createRun()` | Сохранить, аудит `run_created`, синхронизировать расписание |
-| `markRunStarted()` | `status=RUNNING`, установить `startedAt` |
-| `applyTransition()` | Обновить `currentNodeId`, `status=RUNNING`, аудит `transition_applied` |
-| `completeRun()` | `status=COMPLETED/FAILED`, статусы публикации, синхронизировать расписание |
-| `failRun()` | `status=FAILED`, установить `errorCode`/`errorMessage`, publish=SKIPPED |
-| `cancelRun()` | `status=CANCELLED`, закрыть гейты, отменить выполнения нод |
-
-`applyTransition()` при `IMPLICIT_FAILURE` также устанавливает `errorCode` / `errorMessage` из payload перехода.
-
-Каждый метод, изменяющий статус, вызывает `syncScheduleLastRunStatus()`, когда `run.scheduleId != null`.
-
----
-
-## RunEntity — ключевые поля
-
-| Поле | Тип | Примечания |
-|------|-----|-----------|
-| `id` | UUID | Идентификатор запуска |
-| `flow_snapshot_json` | TEXT | Неизменяемый снимок flow YAML на момент создания |
-| `status` | `RunStatus` | Статус машины состояний |
-| `current_node_id` | String | ID активной ноды |
-| `feature_request` | TEXT | Ввод оператора — инжектируется как раздел Task в промпт агента |
-| `pending_rework_instruction` | TEXT | Последняя инструкция доработки — инжектируется как раздел Clarification |
-| `work_branch` | String | Ветка, в которой работает агент |
-| `target_branch` | String | Целевая ветка для финального PR |
-| `publish_mode` | Enum | `LOCAL` / `PR` |
-| `workspace_root` | String | Путь к рабочей директории проекта |
-| `resource_version` | long | `@Version` оптимистическая блокировка — предотвращает гонки при параллельных гейтах |
-
----
-
-## Проектные решения
-
-### Решение: REQUIRES_NEW для мутаций состояния
-**Выбор:** Каждая мутация состояния выполняется в собственной транзакции (`REQUIRES_NEW`).  
-**Обоснование:** Если логика выполнения вокруг мутации даёт сбой (например, краш агента), запись статуса всё равно коммитится. Без этого краш после выполнения ноды, но до коммита статуса, оставил бы запуск в несогласованном состоянии, которое восстановление не может разрешить.  
-**Альтернативы:** Единая транзакция для всего tick'а — отклонено, так как частичный сбой откатил бы обновление статуса.
-
-### Решение: Tick-цикл с защитой от переполнения
-**Выбор:** Синхронный цикл с жёстким лимитом 128 итераций.  
-**Обоснование:** Flow с циклами (циклы доработки) должны завершаться. 128 охватывает реалистичные глубины flow; превышение этого значения почти наверняка указывает на неправильно настроенный бесконечный цикл в графе flow.  
-**Альтернативы:** Асинхронное планирование каждого tick'а — отклонено, так как добавляет задержку и сложность для типичного случая (линейные flow без циклов).
-
-### Решение: Восстановление перезапускает RUNNING-запуски при старте
-**Выбор:** При перезапуске любой запуск в состоянии `RUNNING` немедленно получает tick.  
-**Обоснование:** Запуск был в процессе выполнения; механизм checkpoint'ов обеспечивает идемпотентный повторный вход в текущую ноду. Без восстановления RUNNING-запусков они остались бы навсегда зависшими.  
-**Альтернативы:** Ручной повтор оператором — отклонено, так как нарушает плановые/автоматизированные flow.
+При штатном обновлении Liquibase сохраняет историю выполнения и закрепляет старые записи за служебным владельцем истории. Незавершённые запуски прежнего исполнения переводятся в `CANCELLED`, а расписания приостанавливаются с сохранением связей с прошлыми Run. [Миграция 143](../../../../backend/core/src/main/resources/db/changelog/143-worker-execution-v2-preserve-history.sql) · [Порядок обновления](../../../user-guide/operations/upgrading.md#обновление)

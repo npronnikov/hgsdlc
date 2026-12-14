@@ -5,9 +5,12 @@ import { apiRequest } from '@shared/index';
 import { startDebugRun, applyVersionToDraft } from './api/flowDebugApi';
 import { fetchFlowVersion, saveFlow } from '@domains/runtime/flow-editor/api/flowApi';
 
-vi.mock('@shared/index', () => ({
+const debugRequestKey = vi.hoisted(() => '2de13470-3f0e-4211-ab7c-aa00944056f4');
+
+vi.mock('@shared/index', async () => ({
+  ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   apiRequest: vi.fn(),
-  withIdempotencyKey: () => ({ 'Idempotency-Key': 'test-key' }),
+  idempotencyHeader: () => debugRequestKey,
 }));
 vi.mock('@shared/lib/envVariables', () => ({
   buildEnvObject: () => ({}),
@@ -59,11 +62,17 @@ describe('startDebugRun — repository_aliases', () => {
 
   it('pins debug launch invariants: publish_mode=local, debug_mode, no work_branch', async () => {
     await startDebugRun(baseArgs);
+    expect(apiRequest).toHaveBeenCalledOnce();
+    expect(apiRequest).toHaveBeenCalledWith('/runs', expect.objectContaining({
+      method: 'POST',
+      headers: { 'Idempotency-Key': debugRequestKey },
+    }));
     expect(lastBody()).toMatchObject({ publish_mode: 'local', debug_mode: true });
     expect(lastBody()).not.toHaveProperty('work_branch');
   });
 
   it('sends model, gate bindings, branch choice and draft revision', async () => {
+    const catalog = { schema_version: 1, profile_key: 'v1:' + 'a'.repeat(64), catalog_revision: 3 } as const;
     await startDebugRun({
       ...baseArgs,
       repositoryAliases: ['main'],
@@ -72,6 +81,7 @@ describe('startDebugRun — repository_aliases', () => {
       runModel: 'model-b',
       externalGateBindings: { approval: 'adapter-1' },
       confirmedModelReplacements: [{ node_id: 'ai', configured_model: 'old', effective_model: 'model-b' }],
+      modelCatalogConfirmation: catalog,
       expectedDraftResourceVersion: 7,
     });
     expect(lastBody()).toMatchObject({
@@ -81,6 +91,7 @@ describe('startDebugRun — repository_aliases', () => {
       run_model: 'model-b',
       external_gate_bindings: { approval: 'adapter-1' },
       confirmed_model_replacements: [{ node_id: 'ai', configured_model: 'old', effective_model: 'model-b' }],
+      model_catalog_confirmation: catalog,
       expected_draft_resource_version: 7,
     });
   });

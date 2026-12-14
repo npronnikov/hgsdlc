@@ -1,0 +1,79 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class OwnedRunStartupRecovery implements WorkerRunRecovery {
+    private static final int PAGE_SIZE = 100;
+
+    private final RunWorkerQueueRepository queue;
+    private final OwnedRunRecoveryState state;
+    private final PublishPipelineTxService publish;
+    private final OwnedRunStopFinalizer stops;
+    private final DebugContinuationTxService debugContinuations;
+    private final ExternalGateDispatchRecovery externalGateDispatches;
+
+    /** Invoked by the registration session after the previous generation's writers have exited. */
+    @Override
+    public boolean reconcileBeforeReady(Identity worker) {
+        UUID afterRunId = null;
+        while (true) {
+            var runs = queue.findInterruptedRuns(worker, afterRunId, PAGE_SIZE);
+            for (var run : runs) {
+                boolean reconciled = switch (run.status()) {
+                    case FAILED -> state.releaseOwnedRetryReservation(run.fence());
+                    case WAITING_PUBLISH -> publish.interruptOwnedPublish(run.fence());
+                    case STOPPING -> stops.finishStop(run.fence());
+                    default -> state.reconcileInterruptedOwnedExecution(run.fence(), run.status());
+                };
+                if (!reconciled) {
+                    return false;
+                }
+            }
+            if (runs.size() < PAGE_SIZE) {
+                return reconcileInterruptedDebugRestores(worker) && externalGateDispatches.recoverBeforeReady(worker);
+            }
+            afterRunId = runs.getLast().fence().runId();
+        }
+    }
+
+    /** Records failures for remaining active Runs after this worker has stopped all its writers. */
+    @Override
+    public void reconcileAfterShutdown(Identity worker) {
+        UUID afterRunId = null;
+        while (true) {
+            var runs = queue.findShutdownRuns(worker, afterRunId, PAGE_SIZE);
+            for (var run : runs) {
+                state.reconcileShutdownOwnedExecution(run.fence());
+            }
+            if (runs.size() < PAGE_SIZE) {
+                return;
+            }
+            afterRunId = runs.getLast().fence().runId();
+        }
+    }
+
+    private boolean reconcileInterruptedDebugRestores(Identity worker) {
+        UUID afterRunId = null;
+        while (true) {
+            var runs = queue.findInterruptedDebugRestores(worker, afterRunId, PAGE_SIZE);
+            for (var run : runs) {
+                if (!debugContinuations.reconcileInterruptedRestore(run.fence(), run.status())) {
+                    return false;
+                }
+            }
+            if (runs.size() < PAGE_SIZE) {
+                return true;
+            }
+            afterRunId = runs.getLast().fence().runId();
+        }
+    }
+}

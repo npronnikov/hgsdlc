@@ -20,15 +20,25 @@ export interface ScmProviderConfig {
   [key: string]: unknown;
 }
 
-export interface AcpStatus {
+export interface AcpStatus extends WorkerMeasurement {
   live_processes: number;
   max_live_processes: number;
+  configured_threads?: number;
   /** Live assistant (in-app chat) ACP sessions — same capacity knob as run
    *  processes once rank#1 unifies the runtimes. Optional: older backends omit
    *  it, in which case the tag is hidden. */
   assistant_live_sessions?: number;
   /** Occupied benchmark ACP slots (candidates and judges); older backends omit it. */
   benchmark_live_sessions?: number;
+  pool?: {
+    occupied: number;
+    run_slots: number;
+    assistant_slots: number;
+    assistant_limit: number;
+    benchmark_slots: number;
+    benchmark_limit: number;
+    model_probe_slots: number;
+  };
 }
 
 /** GET /settings/coding-agent/models — модель ACP-каталога для дропдауна. */
@@ -77,7 +87,6 @@ export interface RuntimeSettingsData {
 }
 
 export interface SettingsFormValues {
-  workspace_root: string;
   coding_agent: string;
   default_coding_model?: string;
   ai_timeout_seconds: number;
@@ -228,6 +237,7 @@ export type WorkspaceCleanupReason = 'age' | 'low_space';
 
 /** Строка лога очистки воркспейса рана (GET /runtime/workspace-cleanup). */
 export interface WorkspaceCleanupLogEntry {
+  worker_id?: string;
   run_id: string;
   run_status: string;
   size_bytes: number;
@@ -241,9 +251,15 @@ export interface DiskSpaceInfo {
   total_bytes: number;
 }
 
-export interface WorkspaceCleanupStatus {
+interface WorkerMeasurement {
+  worker_id?: string;
+  incarnation_id?: string;
+  captured_at?: string;
+}
+
+export interface WorkspaceCleanupStatus extends WorkerMeasurement {
   log: WorkspaceCleanupLogEntry[];
-  disk: DiskSpaceInfo;
+  disk: DiskSpaceInfo | null;
 }
 
 export interface RunPurgeResult {
@@ -262,14 +278,53 @@ export interface ServerStateSettings {
   server_metric_retention_days: number;
 }
 
-/** Строка таблицы server_metric_samples (GET /runtime/server-state/metrics), ASC по captured_at. */
+/** Точка истории метрик, ASC по captured_at. */
 export interface ServerMetricSample {
   captured_at: string;
   cpu_percent: number | null;
   mem_used_bytes: number;
   mem_total_bytes: number;
+  incarnation_id?: string;
 }
 
 export interface ServerStateMetrics {
   samples: ServerMetricSample[];
+  worker_id?: string;
+  latest?: ServerMetricSample;
+}
+
+export interface ServerStateWorker {
+  worker_id: string;
+  incarnation_id: string;
+  online: boolean;
+  last_heartbeat_at?: string;
+  schedule_leader?: boolean;
+  workspace_root?: string;
+  settings_applied_revision?: number;
+  state?: 'STARTING' | 'READY' | 'DRAINING' | 'UNREACHABLE';
+  shutdown_state?: 'STOPPING' | 'STOPPED';
+  queued_runs?: number;
+  running_runs?: number;
+  configured_capacity?: number;
+  recovery_problem?: {
+    code: 'WAITING_FOR_PREVIOUS_WRITERS' | 'RECOVERY_METADATA_UNAVAILABLE';
+    volume_id: string;
+    predecessors: string[];
+    confirmable_predecessors?: string[];
+  };
+  recovery_confirmations?: WorkerRecoveryConfirmation[];
+}
+
+export interface WorkerRecoveryConfirmation {
+  predecessor_incarnation_id: string;
+  volume_id: string;
+  comment: string;
+  actor_name: string;
+  confirmed_at: string;
+}
+
+export interface ServerStateWorkers {
+  selection_required: boolean;
+  execution_settings_revision?: number;
+  workers: ServerStateWorker[];
 }

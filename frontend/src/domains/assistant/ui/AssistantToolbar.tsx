@@ -12,6 +12,7 @@ interface Props {
   onModelChange: (value: string) => void;
   session: string;
   sessionOptions: ChatSessionOption[];
+  dedicatedSession: boolean;
   onSessionChange: (value: string) => void;
   selectorsReady: boolean;
   contextHint: string;
@@ -27,6 +28,7 @@ export function AssistantToolbar({
   onModelChange,
   session,
   sessionOptions,
+  dedicatedSession,
   onSessionChange,
   selectorsReady,
   contextHint,
@@ -42,11 +44,12 @@ export function AssistantToolbar({
       <div style={{ display: 'flex', gap: 8 }}>
         {isGate && (
           <Select
+            allowClear={dedicatedSession}
             showSearch
             data-testid={TESTIDS.assistant.sessionSelect}
             value={session || undefined}
             onChange={(value) => onSessionChange(value || '')}
-            placeholder={t('assistant.session_placeholder')}
+            placeholder={t(dedicatedSession ? 'assistant.gateDedicatedSession' : 'assistant.session_placeholder')}
             disabled={selectDisabled}
             optionFilterProp="label"
             notFoundContent={selectorsReady ? t('assistant.no_sessions') : <Spin size="small" />}

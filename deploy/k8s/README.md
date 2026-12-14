@@ -1,0 +1,123 @@
+# Kubernetes для разработки
+
+Штатный набор `deploy/k8s` предназначен для чистой установки. Он запускает frontend, две реплики API, две реплики worker и PostgreSQL. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Worker использует headless Service `hgsdlc-workers` и стабильный ID StatefulSet. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
+
+## Образы
+
+Из чистого checkout соберите API и worker с одной ревизией. Для frontend используйте образ с непривилегированным Nginx из того же checkout. Тег `dev` соответствует штатным манифестам для разработки.
+
+```bash
+revision=$(git rev-parse HEAD)
+bash deploy/tests/verify-backend-images.sh
+docker build --target api-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/api-runtime:dev .
+docker build --target worker-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/worker-runtime:dev .
+docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-v2/frontend:dev .
+```
+
+Для приёмки или выпуска используйте неизменяемые теги и подставьте их через `images` в overlay для `deploy/k8s-bootstrap` и `deploy/k8s`. Можно использовать ту же проверенную пару API и worker, что в [раздельном Compose](../../docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker). Frontend для Kubernetes соберите с отдельным тегом. Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. После запуска сравните `imageID` Pod с импортированным образом его роли. Пример импорта на Docker Desktop есть в [описании D4](../k8s-split/README.md#публичный-frontend).
+
+Образ API содержит `hgsdlc-api.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.20.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
+
+## PostgreSQL, workspace и Secret
+
+Для свежего стенда подготовьте файлы имени пользователя и пароля PostgreSQL вне репозитория, без завершающего перевода строки. Создайте Secret перед запуском PostgreSQL.
+
+```bash
+ctx=docker-desktop
+ns=hgsdlc
+kubectl --context "$ctx" apply -f deploy/k8s/namespace.yaml
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-postgres \
+  --from-file=username="$DB_USERNAME_FILE" --from-file=password="$DB_PASSWORD_FILE"
+kubectl --context "$ctx" apply -f deploy/k8s/stand-storage.yaml -f deploy/k8s/stand-postgres.yaml
+kubectl --context "$ctx" -n "$ns" rollout status statefulset/postgres --timeout=180s
+```
+
+PostgreSQL использует PVC `postgres-data`. Обе реплики worker монтируют общий PVC `workspace` по пути `/tmp/workspace`. На нём лежат рабочие каталоги `/tmp/workspace/runs/<runId>/` и журнал поколений `.hgsdlc-workers/`. Provisioner должен предоставить доступ на запись в workspace UID 10001.
+
+Для нового тома выделите UUID один раз. Init-контейнер сохранит его в `.hgsdlc-volume-id`. При рестартах worker сверяет этот UUID и привязку регистрации с файлом в `.hgsdlc-workers/` на томе.
+
+```bash
+: "${WORKSPACE_VOLUME_ID:?Укажите UUID тома}"
+kubectl --context "$ctx" -n "$ns" create configmap hgsdlc-worker-volume \
+  --from-literal=workspace-volume-id="$WORKSPACE_VOLUME_ID"
+```
+
+Подготовьте файлы секретов вне репозитория. Сохраните ключ шифрования вместе с базой PostgreSQL. `hgsdlc-qwen` монтируется в worker, а bootstrap-секрет — в API при первом запуске.
+
+| Secret | Ключи |
+|---|---|
+| `hgsdlc-postgres` | `username`, `password` владельца БД для PostgreSQL и API |
+| `hgsdlc-worker-postgres` | `username`, `password` отдельной роли worker |
+| `hgsdlc-runtime` | `encryption-key`, 32 байта в Base64 |
+| `hgsdlc-qwen` | `settings.json` служебного профиля |
+| `hgsdlc-initial-admin` | `username`, `password` первичного администратора |
+
+```bash
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-runtime \
+  --from-file=encryption-key="$ENCRYPTION_KEY_FILE"
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-qwen \
+  --from-file=settings.json="$QWEN_SETTINGS_FILE"
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-initial-admin \
+  --from-file=username="$INITIAL_ADMIN_USERNAME_FILE" --from-file=password="$INITIAL_ADMIN_PASSWORD_FILE"
+```
+
+Файлы имён пользователей и паролей передаются побайтно. Подготовьте их без завершающего перевода строки. Укажите доступную модель и доверенный CA в служебном Qwen-профиле.
+
+Сохраните команду агента в Runtime и нажмите «Проверить агента», чтобы получить список моделей из среды worker. Учётные данные Qwen хранятся в служебном профиле worker. При переходе на общий каталог обновите API и воркеры согласованно.
+
+## Развернуть роли
+
+На пустой БД примените `deploy/k8s-bootstrap`. Один API применит миграции Liquibase и создаст первоначального администратора. Overlay держит worker в нуле реплик. Если образы используют теги выпуска, применяйте свой overlay.
+
+```bash
+kubectl --context "$ctx" apply -k deploy/k8s-bootstrap
+kubectl --context "$ctx" -n "$ns" rollout status deployment/hgsdlc-api --timeout=180s
+```
+
+После запуска API создайте отдельную роль PostgreSQL и Secret для worker. Подготовьте новый файл пароля с текущим `umask 077`. Скрипт выдаёт runtime-права и разрешает роли worker читать подтверждения восстановления. Запись подтверждений доступна роли API. Worker запускается с `SPRING_LIQUIBASE_ENABLED=false`.
+
+```bash
+umask 077
+printf '%s' "$(openssl rand -hex 24)" > "$WORKER_DB_PASSWORD_FILE"
+bash deploy/k8s/provision-worker-postgres.sh "$ctx" "$ns" "$WORKER_DB_PASSWORD_FILE"
+kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18080:80
+```
+
+Откройте [frontend](http://127.0.0.1:18080/), войдите с bootstrap-учётной записью и в другом терминале примените обычный набор.
+
+```bash
+kubectl --context "$ctx" apply -k deploy/k8s
+kubectl --context "$ctx" -n "$ns" rollout status deployment/hgsdlc-api --timeout=180s
+kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --timeout=180s
+kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=120s
+```
+
+После удаления bootstrap-монтажа из API первоначальный Secret можно вывести из использования. Проверьте готовность двух API и двух Pod worker и две записи `READY` с разными адресами в `run_workers`. В Headlamp доступны состояния `hgsdlc-api`, `hgsdlc-worker-0`, `hgsdlc-worker-1`, PVC и события readiness. При выводе worker из работы сначала используйте операторский drain.
+
+После запуска воркеров завершите [первичную настройку](../../docs/user-guide/getting-started/first-run.md) в веб-интерфейсе.
+
+Qwen пишет сессии в `/tmp/workspace/.qwen-runtime/<pod-name>` на постоянном workspace PVC. При замене Pod с тем же именем используйте прежний том, каталог и абсолютный cwd. Для других агентов путь задаётся отдельно. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
+
+Локальный профиль задаёт `-Xmx2g` для JVM каждого worker. Лимиты ACP, Assistant и бенчмарков задаются в разделе «Лимиты на один воркер». Все Pod на одном узле Docker Desktop делят его ресурсы. Учитывайте память для процессов агентов, сборок и тестов отдельно от heap приложения.
+
+## Кэш зависимостей сборок
+
+Кэш каждой реплики находится в `/tmp/workspace/.build-cache/<pod-name>/` на PVC `workspace`. Init-контейнер `workspace-identity` создаёт каталоги на томе, а контейнер worker передаёт их пути инструментам сборки.
+
+| Инструмент | Подкаталог кэша | Переменная окружения |
+|---|---|---|
+| Maven | `maven` | `MAVEN_OPTS` с `-Dmaven.repo.local` |
+| npm | `npm` | `NPM_CONFIG_CACHE` |
+| Gradle | `gradle` | `GRADLE_USER_HOME` |
+
+Первая сборка на каждой реплике заполняет её кэш. После замены Pod с тем же именем и PVC сборки снова используют эти файлы. Новые зависимости по-прежнему скачиваются из настроенных репозиториев. Кэш занимает место на PVC вместе с рабочими каталогами запусков.
+
+## Аварийное восстановление
+
+При штатной остановке worker дожидается выхода писателей и сохраняет локальный `CLEAN`. После аварии новое поколение на исходном томе остаётся в `STARTING`, пока ждёт подтверждения для прежних поколений. Причина ожидания видна в разделе «Настройки → Воркеры».
+
+Проверьте по доступным инфраструктурным данным, что старые процессы остановились или гарантированно потеряли доступ к workspace. Для каждого ожидающего поколения укажите результат проверки в комментарии и подтвердите остановку. Если остановку нельзя установить, оставьте worker в `STARTING`. После сохранения подтверждений worker закроет билеты, запишет `CLEAN` и продолжит обычный допуск.
+
+[Запуск на хосте](../../docs/user-guide/getting-started/local-installation.md) · [Docker Compose](../../docs/user-guide/getting-started/docker-installation.md)

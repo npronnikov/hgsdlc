@@ -80,6 +80,7 @@ describe('ServerStateSection', () => {
       if (path === '/runtime/workspace-cleanup') {
         return cleanupStatus;
       }
+      if (path === '/runtime/server-state/workers') return { selection_required: false, workers: [] };
       if (path.startsWith('/runtime/server-state/metrics')) {
         return metricSamples;
       }
@@ -188,6 +189,7 @@ describe('ServerStateSection', () => {
     let metricsDown = false;
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
       if (path === '/runtime/workspace-cleanup') return cleanupStatus;
+      if (path === '/runtime/server-state/workers') return { selection_required: false, workers: [] };
       if (path.startsWith('/runtime/server-state/metrics')) {
         if (metricsDown) throw new Error('network down');
         return metricSamples;
@@ -200,6 +202,7 @@ describe('ServerStateSection', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.getByTestId(TESTIDS.serverState.chart)).toBeInTheDocument();
       expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
 

@@ -11,7 +11,7 @@
  *   - TESTIDS.project.team  → Select team в форме (корень AntD Select)
  */
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Dropdown, Form, Input, Modal, Popover, Select, Space } from 'antd';
 import type { MenuProps } from 'antd';
 import {
@@ -23,7 +23,7 @@ import {
   SettingOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
@@ -105,6 +105,8 @@ export function ProjectsPage(): JSX.Element {
   } = useProjects();
 
   const [form] = Form.useForm();
+  const [params, setParams] = useSearchParams();
+  const [preferredProvider, setPreferredProvider] = useState<string>();
   const lockedTeamId =
     (user?.team_id as string | undefined) ||
     (!canAssignTeam && teams.length === 1 ? teams[0]?.id : undefined);
@@ -142,6 +144,16 @@ export function ProjectsPage(): JSX.Element {
     });
   }, [selectedScmProvider, t, watchedRepositories]);
 
+  useEffect(() => {
+    if (loading || !canCreateProject(user) || params.get('new') !== '1') return;
+    setPreferredProvider(params.get('scmProvider') ?? undefined);
+    openCreate();
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    next.delete('scmProvider');
+    setParams(next, { replace: true });
+  }, [loading, openCreate, params, setParams, user]);
+
   // Init form values whenever modal is opened.
   useEffect(() => {
     if (!isModalOpen) return;
@@ -158,12 +170,13 @@ export function ProjectsPage(): JSX.Element {
     form.resetFields();
     form.setFieldsValue({
       repositories: [{ alias: '', repo_url: '', default_branch: '' }],
-      scm_provider_id: enabledScmProviders.length === 1 ? enabledScmProviders[0]?.id : undefined,
+      scm_provider_id: enabledScmProviders.find((provider) => provider.id === preferredProvider)?.id
+        ?? (enabledScmProviders.length === 1 ? enabledScmProviders[0]?.id : undefined),
     });
     if (!canAssignTeam && lockedTeamId) {
       form.setFieldsValue({ team_id: lockedTeamId });
     }
-  }, [canAssignTeam, editingProject, enabledScmProviders, form, isModalOpen, lockedTeamId]);
+  }, [canAssignTeam, editingProject, enabledScmProviders, form, isModalOpen, lockedTeamId, preferredProvider]);
 
   useEffect(() => {
     if (!isModalOpen || editingProject || form.getFieldValue('scm_provider_id') || enabledScmProviders.length !== 1) {
@@ -265,7 +278,10 @@ export function ProjectsPage(): JSX.Element {
               <Button
                 type="primary"
                 icon={<PlusOutlined />}
-                onClick={openCreate}
+                onClick={() => {
+                  setPreferredProvider(undefined);
+                  openCreate();
+                }}
                 data-testid={TESTIDS.project.new}
               >
                 {t('projects.newProject')}

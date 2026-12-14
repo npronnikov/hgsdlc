@@ -63,47 +63,21 @@
 - Git;
 - Java 21;
 - Node.js 22 и npm;
-- Docker и Docker Compose только для тестирования с PostgreSQL.
+- Docker и Docker Compose для локального PostgreSQL.
 
 ## Локальная разработка
 
-Самый простой вариант разработки использует in-memory базу H2 для backend и
-отдельный процесс frontend.
-
-Запустите backend:
-
-```bash
-cd backend
-./gradlew bootRun
-```
-
-В другом терминале запустите frontend:
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-После запуска доступны:
-
-- frontend: `http://localhost:5173`;
-- backend API: `http://localhost:8080`;
-- health check: `http://localhost:8080/actuator/health`.
-
-Тестовые учётные данные `admin` / `admin` предназначены только для локальной
-разработки. Не используйте их в общем или production-окружении.
-
-Данные H2 не сохраняются между перезапусками backend. Настройка PostgreSQL и
-другие варианты установки описаны в
-[`docs/onboarding/installation.md`](docs/onboarding/installation.md).
+Подготовьте PostgreSQL и запустите backend и frontend по
+[инструкции локальной установки](docs/user-guide/getting-started/local-installation.md).
+Команды сборки и проверок собраны в разделе
+[«Быстрый старт»](docs/onboarding/developer-onboarding.md#быстрый-старт).
 
 ## Структура проекта
 
 - `backend/` — Spring Boot API, доменные и прикладные сервисы, runtime,
   persistence-адаптеры и миграции Liquibase;
 - `frontend/` — приложение на React, TypeScript и Vite;
-- `e2e/` — end-to-end-тесты Playwright;
+- `testing/` — end-to-end-тесты Playwright и утилиты для проверки интеграций;
 - `deploy/` — Dockerfile, Compose-файлы и скрипты развёртывания;
 - `docs/` — архитектура, спецификации, onboarding и release notes.
 
@@ -243,7 +217,7 @@ npm run build
 Playwright:
 
 ```bash
-cd e2e
+cd testing/e2e
 npm ci
 npx playwright install --with-deps chromium
 ./scripts/run-local.sh
@@ -261,7 +235,7 @@ npx playwright install --with-deps chromium
 Если меняется схема базы данных:
 
 - добавьте новую миграцию Liquibase в
-  `backend/src/main/resources/db/changelog/`;
+  `backend/core/src/main/resources/db/changelog/`;
 - выберите номер файла, который свободен в целевой ветке;
 - зарегистрируйте миграцию в `db.changelog-master.yaml`;
 - не переписывайте миграцию, которая уже могла быть применена;

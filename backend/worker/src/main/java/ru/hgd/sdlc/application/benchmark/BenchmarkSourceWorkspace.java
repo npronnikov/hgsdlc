@@ -1,0 +1,86 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import org.springframework.beans.factory.ObjectProvider;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** Resolves Benchmark workspaces and runs local Git on the assigned worker. */
+public class BenchmarkSourceWorkspace {
+    private final BenchmarkCaseOwnership ownership;
+    private final ObjectProvider<WorkerRegistrationSession> localWorkers;
+    private final RunWorkspacePaths paths;
+    private final ProcessExecutionPort processes;
+
+    public BenchmarkSourceWorkspace(BenchmarkCaseOwnership ownership, ObjectProvider<WorkerRegistrationSession> localWorkers,
+            RunWorkspacePaths paths, ProcessExecutionPort processes) {
+        this.ownership = ownership;
+        this.localWorkers = localWorkers;
+        this.paths = paths;
+        this.processes = processes;
+    }
+
+    Path workspace(RunEntity source, Identity identity) throws IOException {
+        var local = localWorkers.getIfAvailable();
+        if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {
+            throw unavailable();
+        }
+        ownership.requireRunOwner(source.getId(), identity);
+        var registered = ownership.requireReadyRegistration(identity).registration();
+        var expected = paths.resolveRunWorkspaceRoot(registered.workspaceRoot(), source.getId());
+        if (!expected.equals(paths.resolveRunWorkspaceRoot(source))) {
+            throw new IOException("Source Run workspace does not match the registered worker");
+        }
+        requireCanonicalDirectory(expected);
+        return expected;
+    }
+
+    void requireCanonicalDirectory(Path path) throws IOException {
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) || !path.equals(path.toRealPath())) {
+            throw new IOException("Benchmark Run contains a missing or redirected directory: " + path.getFileName());
+        }
+    }
+
+    String git(UUID sourceRunId, Path repo, String... arguments) throws IOException {
+        return git(sourceRunId, repo, 30, false, arguments);
+    }
+
+    String git(UUID runId, Path repo, int timeout, boolean cancelOnRunCancellation, String... arguments)
+            throws IOException {
+        var command = new ArrayList<>(List.of("git", "-C", repo.toString()));
+        command.addAll(List.of(arguments));
+        Path scratch = Files.createTempDirectory("hgsdlc-benchmark-git-");
+        Path stdout = scratch.resolve("stdout");
+        Path stderr = scratch.resolve("stderr");
+        try {
+            var result = processes.execute(new ProcessExecutionRequest(runId, command, repo,
+                    Map.of("GIT_OPTIONAL_LOCKS", "0", "GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
+                    timeout, stdout, stderr, cancelOnRunCancellation, 64 * 1024));
+            if (result.exitCode() != 0) {
+                throw new IOException("Local Git validation failed: " + result.stderr().strip());
+            }
+            return result.stdout().strip();
+        } finally {
+            Files.deleteIfExists(stdout);
+            Files.deleteIfExists(stderr);
+            Files.deleteIfExists(scratch);
+        }
+    }
+
+    private static RunWorkerUnavailableException unavailable() {
+        return new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
+    }
+}

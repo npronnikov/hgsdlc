@@ -13,7 +13,7 @@
 import { apiRequest, idempotencyHeader } from '@shared/index';
 import { buildEnvObject } from '@shared/lib/envVariables';
 import { buildRepositoryBranchOverrides, postRun } from '@domains/runtime/lib';
-import { fileToBase64 } from '@domains/runtime/run-launch';
+import { fileToBase64, type ModelCatalogConfirmation } from '@domains/runtime/run-launch';
 import { buildDraftSaveBody, fetchFlowVersion, saveFlow as editorSaveFlow, type FlowApiResponse, type FlowVersionApiEntry, type SaveFlowBody } from '@domains/runtime/flow-editor';
 
 /** GET /runs/debug — элемент списка runs. */
@@ -44,6 +44,7 @@ export interface StartDebugRunArgs {
   confirmedModelReplacements?: Array<{ node_id: string; configured_model: string; effective_model: string }>;
   userFiles?: Array<{ name: string; originFileObj?: Blob }>;
   expectedDraftResourceVersion?: number;
+  modelCatalogConfirmation?: ModelCatalogConfirmation;
 }
 
 /**
@@ -82,6 +83,7 @@ export async function startDebugRun(args: StartDebugRunArgs): Promise<{ run_id: 
     external_gate_bindings: args.externalGateBindings,
     confirm_model_replacements: (args.confirmedModelReplacements?.length || 0) > 0,
     confirmed_model_replacements: args.confirmedModelReplacements || [],
+    ...(args.modelCatalogConfirmation && { model_catalog_confirmation: args.modelCatalogConfirmation }),
     user_files: await Promise.all((args.userFiles || []).map(async (file) => {
       if (!file.originFileObj) throw new Error(`File content unavailable: ${file.name}`);
       return { name: file.name, content_base64: await fileToBase64(file.originFileObj) };

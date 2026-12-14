@@ -1,14 +1,12 @@
 ---
-version: "0.2"
+version: "0.3"
 status: implemented
-last_updated: 2026-11-22
+last_updated: 2026-12-12
 ---
 
 # Дизайн: Редактор кода прогона (Run Code Editor)
 
-> **Статус реализации (MVP read-only):** бэкенд (`RunGitReviewCore`, `RunCodeViewService`, 4 эндпоинта,
-> захват `base_head_sha`) и вкладка «Code» реализованы и покрыты тестами. Вкладка и ревью на гейте
-> используют общий `CodeChangesWorkbench`.
+Вкладка «Code» и ревью на гейте используют общий `CodeChangesWorkbench`. В Worker Execution v2 файловые операции выполняет владелец рабочего каталога.
 
 ## Обзор
 
@@ -19,8 +17,8 @@ last_updated: 2026-11-22
 
 - diff считается относительно **Run base SHA** (состояние ветки на старте прогона), а не `HEAD`;
 - доступ не привязан к открытому гейту и проверяется правом видеть прогон;
-- добавляется ленивый обход дерева рабочего пространства;
-- всё — read-only.
+- дерево рабочего пространства загружается по одному каталогу;
+- доступный для записи текстовый файл сохраняется с проверкой хеша.
 
 На фронтенде это новый таб **«Code»** в `RunDetailView`, по UX-эталону **Bitbucket online editor**.
 
@@ -28,7 +26,13 @@ last_updated: 2026-11-22
 
 ## Backend
 
-### Новые/затронутые классы
+### Маршрутизация и сохранение
+
+В раздельном развёртывании `RunWorkspaceReadController` и `RunWorkspaceWriteController` принимают запросы в API. `WorkerRunWorkspaceClient` находит актуальное поколение владельца. Владелец выполняет `RunCodeViewService` или регистрирует операцию записи и вызывает `RunCodeEditService`. `standalone` обслуживает workspace в одной JVM. [Маршрутизация Run](../run_lifecycle/design.md#роли-backend)
+
+`PUT /api/runs/{runId}/file?path=<file>` принимает `content` и `base_hash`, возвращает новый `hash`. Воркер проверяет допустимость записи, путь и текущий SHA-256 содержимого. Сохранение пишет текст в рабочую копию.
+
+### Классы чтения и Git
 
 | Класс | Тип | Ответственность |
 |-------|-----|----------------|
@@ -36,10 +40,10 @@ last_updated: 2026-11-22
 | `RunGitReviewCore` | новый (рефакторинг) | Выделенные из `GitReviewService` чистые git-операции: `listChanges(run, base)`, `buildDiff(run, base, path)`, `readRevisionContent`, парсеры numstat/name-status |
 | `GitReviewService` | существующий | Делегирует общие git-операции в `RunGitReviewCore`; сохраняет gate-специфику (роли, focus, takeover) |
 | `RunWorkspaceTreeService` | новый | Ленивый листинг одного каталога project-root с фильтрацией служебных путей |
-| `RunWorkspaceBootstrap` | существующий | Дополняется: после подготовки рабочей ветки фиксирует `runs.base_head_sha = git rev-parse HEAD` |
-| `RuntimeController` | существующий | 4 новых GET-эндпоинта (ниже) |
-| `RuntimeRestMapper` | существующий | Мапперы новых result → response record'ов |
-| `ExecutionQueryUseCase` (port/in) | существующий | Новые методы запроса дерева/изменений/diff/содержимого |
+| `OwnedRunWorkspacePreparation` | Worker | Подготавливает рабочие копии и сохраняет базу diff каждого репозитория |
+| `RunWorkspaceReadController` | API | Запросы дерева, изменений, diff и содержимого |
+| `RunWorkspaceWriteController` | API | Сохранение файла |
+| `RunCodeEditService` | Worker | Проверка состояния workspace, хеша и запись файла |
 
 Чистые git-операции уже реализованы в `GitReviewService.listGitChanges`, `listGitRangeChanges`,
 `buildGateDiff`, `readRevisionFileContent`, `readCurrentFileContent`, парсерах numstat/name-status —
@@ -48,33 +52,9 @@ last_updated: 2026-11-22
 
 ### Run base SHA — захват и хранение
 
-**Схема БД — `runs` (миграция `065-run-base-head-sha.sql`, следующий свободный номер):**
+Воркер сохраняет исходный `HEAD` каждой рабочей ветки в `run_repositories.base_head_sha` при подготовке репозиториев. Для совместимости с историей миграция `137` сверяет старые значения и удаляет дублирующий `runs.base_head_sha`. [Перенос полей Run](../run_lifecycle/legacy-column-cleanup.md)
 
-```sql
---liquibase formatted sql
---changeset hgd:065-run-base-head-sha
-ALTER TABLE runs ADD COLUMN base_head_sha VARCHAR(64);
-```
-
-Регистрируется в `db/changelog/db.changelog-master.yaml` (текущий максимум — `064`).
-
-Поле `RunEntity.baseHeadSha` (nullable). Заполняется в `RunWorkspaceBootstrap` сразу после
-`WorkBranchService.prepareWorkBranch(...)` (рабочая ветка создана, ноды ещё не выполнялись):
-
-```
-baseHeadSha = git rev-parse HEAD   // в project-root прогона
-runStateTxService.recordBaseHeadSha(runId, baseHeadSha)
-```
-
-### Резолюция Diff base (REQ-009)
-
-```
-resolveDiffBase(run):
-  if run.baseHeadSha != null:
-      return DiffBase(mode=RUN_BASE, ref=run.baseHeadSha)
-  else:
-      return DiffBase(mode=HEAD, ref="HEAD")    // fallback для legacy/in-flight прогонов
-```
+Для каждого репозитория `RunCodeViewService` использует `run_repositories.base_head_sha` и возвращает `diff_base=run_base`. При отсутствии SHA используется `HEAD` с `diff_base=head`.
 
 - `RUN_BASE` → diff как range `base_head_sha..` рабочего дерева. Используется тот же приём,
   что и в `listGitRangeChanges` / takeover-diff: `git diff <range>` для отслеживаемых +
@@ -204,7 +184,7 @@ focus-файл, takeover-range, HEAD-база) vs run-эндпоинты (`/runs
 
 | Аспект | Human Gate | Run Code Editor |
 |--------|-----------|-----------------|
-| Назначение | Действие: approve / rework / takeover / ask | Наблюдение, только чтение |
+| Назначение | Действие: approve / rework / takeover / ask | Наблюдение и сохранение доступных текстовых файлов |
 | Доступность | Когда run остановлен на гейте | На любом статусе run, открыт по умолчанию |
 | База diff | `HEAD` + focus-файл / takeover-range | Run base SHA (весь прогон) |
 | Объём | Только изменённые под решение файлы | Полное ленивое дерево + накопленный diff |
@@ -289,9 +269,3 @@ checkpoint-коммит в скрытом ref, семантически мене
 **Обоснование:** Логика парсинга `name-status`/`numstat`, untracked, чтения содержимого ревизии и
 безопасности путей уже отлажена в ревью гейта. Дублирование в редакторе разойдётся со временем.
 **Альтернативы:** Скопировать код в новый сервис — отклонено (риск расхождения поведения diff).
-
-### Решение: MVP только на чтение
-**Выбор:** Ни один эндпоинт не пишет в рабочее пространство.
-**Обоснование:** Запись пересекается с checkpoint/гейтами/валидацией мутаций и требует аудита и
-блокировок относительно идущего агента. Сначала — ценность наблюдения, затем редактирование отдельной итерацией.
-**Альтернативы:** Сразу read-write — отклонено (риск конфликтов с работающим агентом, объём).

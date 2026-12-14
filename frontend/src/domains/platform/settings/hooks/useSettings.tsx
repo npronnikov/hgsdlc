@@ -11,11 +11,10 @@ import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useState } from 'react';
 import { Typography, type FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { message, isFormValidationError } from '@shared/index';
+import { ApiRequestError, message, isFormValidationError } from '@shared/index';
 import {
   createScmProvider,
   deleteScmProvider,
-  getAcpStatus,
   getAgentLaunchCommand,
   getRuntimeSettings,
   listProjectsForProviderUsage,
@@ -29,10 +28,11 @@ import {
   defaultAgentLaunchCommand,
   defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
+  getAgentConfiguration,
+  type AgentConfiguration,
   runtimeDataToFormValues,
 } from '../lib';
 import type {
-  AcpStatus,
   ProviderFormValues,
   ScmProviderConfig,
   ScmProviderOption,
@@ -45,9 +45,9 @@ export interface UseSettingsResult {
   loading: boolean;
   saving: boolean;
   initialValues: SettingsFormValues | null;
+  savedAgentConfiguration: AgentConfiguration | null;
   scmProviderOptions: ScmProviderOption[];
   scmProviderConfigs: ScmProviderConfig[];
-  acpStatus: AcpStatus | null;
   codingAgentValue: string;
   agentSettingsDefaults: string;
   commandAgent: string | null;
@@ -83,9 +83,9 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [initialValues, setInitialValues] = useState<SettingsFormValues | null>(null);
+  const [savedAgentConfiguration, setSavedAgentConfiguration] = useState<AgentConfiguration | null>(null);
   const [scmProviderOptions, setScmProviderOptions] = useState<ScmProviderOption[]>([]);
   const [scmProviderConfigs, setScmProviderConfigs] = useState<ScmProviderConfig[]>([]);
-  const [acpStatus, setAcpStatus] = useState<AcpStatus | null>(null);
   const [codingAgentValue, setCodingAgentValue] = useState<string>('qwen');
   const [commandAgent, setCommandAgent] = useState<string | null>(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState<string>(
@@ -105,10 +105,10 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     setLoading(true);
     try {
       const data = await getRuntimeSettings();
-      void getAcpStatus().then(setAcpStatus);
       const configuredProviders = await listScmProviderConfigs();
       const values = runtimeDataToFormValues(data);
       setInitialValues(values);
+      setSavedAgentConfiguration(getAgentConfiguration(values));
       setScmProviderOptions(Array.isArray(data?.scm_providers) ? data.scm_providers : []);
       setScmProviderConfigs(configuredProviders);
       setCommandAgent(values.coding_agent);
@@ -122,6 +122,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       message.errorFrom(err as Error, t('settingsPage.failedLoadSettings'));
       const fallback = defaultSettingsFormValues('qwen');
       setInitialValues(fallback);
+      setSavedAgentConfiguration(null);
       setScmProviderOptions([]);
       setScmProviderConfigs([]);
       setCommandAgent('qwen');
@@ -202,11 +203,12 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     try {
       const values = await formInstance.validateFields();
       const agent = values.coding_agent || 'qwen';
-      await updateRuntimeSettings({
+      const saved = await updateRuntimeSettings({
         ...values,
         coding_agent: agent,
-        agent_launch_command: values.agent_launch_command || defaultAgentLaunchCommand(agent),
+        agent_launch_command: values.agent_launch_command?.trim() || defaultAgentLaunchCommand(agent),
       });
+      setSavedAgentConfiguration(getAgentConfiguration(runtimeDataToFormValues(saved)));
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
@@ -215,6 +217,14 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       setSaving(false);
     }
   }, [formInstance, isReadOnlySettings, t]);
+
+  const reportCatalogMutationError = useCallback((error: unknown, fallback: string) => {
+    if (error instanceof ApiRequestError && error.code === 'catalog_pr_pending') {
+      message.error(t('settingsPage.catalogPrPending'));
+      return;
+    }
+    message.errorFrom(error, fallback);
+  }, [t]);
 
   const handleSaveCatalog = useCallback(async () => {
     if (isReadOnlySettings || !formInstance) return;
@@ -232,11 +242,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
-      message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
+      reportCatalogMutationError(err, t('settingsPage.failedSaveSettings'));
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings, t]);
+  }, [formInstance, isReadOnlySettings, reportCatalogMutationError, t]);
 
   const runRepair = useCallback(
     async (mode: string) => {
@@ -331,10 +341,10 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         message.success(t('settingsPage.scmProviderSaved'));
       } catch (err) {
         if (isFormValidationError(err)) return;
-        message.errorFrom(err as Error, t('settingsPage.failedSaveScmProvider'));
+        reportCatalogMutationError(err, t('settingsPage.failedSaveScmProvider'));
       }
     },
-    [editingProvider, formInstance, isReadOnlySettings, t],
+    [editingProvider, formInstance, isReadOnlySettings, reportCatalogMutationError, t],
   );
 
   const openDeleteProviderModal = useCallback(
@@ -382,11 +392,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       message.success(t('settingsPage.scmProviderDeleted'));
       cancelDeleteProvider();
     } catch (err) {
-      message.errorFrom(err as Error, t('settingsPage.failedDeleteScmProvider'));
+      reportCatalogMutationError(err, t('settingsPage.failedDeleteScmProvider'));
     } finally {
       setDeleteProviderLoading(false);
     }
-  }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings, t]);
+  }, [cancelDeleteProvider, deleteProviderTarget, formInstance, isReadOnlySettings, reportCatalogMutationError, t]);
 
   const loadAgentCommandDefaults = useCallback(() => {
     formInstance?.setFieldValue(
@@ -403,9 +413,9 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     loading,
     saving,
     initialValues,
+    savedAgentConfiguration,
     scmProviderOptions,
     scmProviderConfigs,
-    acpStatus,
     codingAgentValue,
     agentSettingsDefaults,
     commandAgent,

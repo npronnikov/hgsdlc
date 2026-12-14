@@ -1,0 +1,31 @@
+server:
+  address: 127.0.0.1
+
+spring:
+  datasource:
+    url: "jdbc:h2:file:${HGSDLC_E2E_DB_PATH};MODE=PostgreSQL"
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+auth:
+  initialization:
+    mode: seed
+  seed-users:
+    - username: admin
+      display-name: E2E Admin
+      password: admin
+      global-role: ADMIN
+
+catalog:
+  seed:
+    repo-url: ""
+    default-branch: ""
+
+hgsdlc:
+  worker:
+    execution-profile-key: e2e
+    workspace-root: ${HGSDLC_E2E_WORKSPACE_ROOT}

@@ -14,6 +14,7 @@ export interface ReworkCommentSelectionController {
   allSelected: boolean;
   toggle: (id: string, checked: boolean) => void;
   toggleAll: (checked: boolean) => void;
+  reset: () => void;
 }
 interface UseReworkCommentsArgs {
   gateId?: string | null;
@@ -59,5 +60,6 @@ export function useReworkComments({ gateId, actorId, comments, reviewerSlots }: 
       else if (roots.some((comment) => comment.replies?.some((reply) => reply.id === id))) update([id], checked);
     },
     toggleAll: (checked) => update(roots.flatMap((root) => [root.id, ...(root.replies ?? []).map((reply) => reply.id)]), checked),
+    reset: () => setSelection({ identity, choices: {} }),
   };
 }

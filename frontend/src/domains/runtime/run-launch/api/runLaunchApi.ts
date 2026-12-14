@@ -22,6 +22,7 @@ import type {
   RunLaunchParams,
   RepositoryAliasMapping,
   RunModelPreflightResponse,
+  ModelCatalogConfirmation,
   UnavailableModelNode,
   McpRefIssue,
 } from '../model/types';
@@ -130,6 +131,11 @@ export function fetchExternalGatePreflight(
   );
 }
 
+export interface RunLaunchSubmission {
+  requestKey: string;
+  body?: string;
+}
+
 export interface CreateRunArgs {
   values: RunLaunchFormValues;
   selectedFlowCanonical: string | null;
@@ -138,13 +144,17 @@ export interface CreateRunArgs {
   aliasMapping: RepositoryAliasMapping;
   confirmModelReplacements?: boolean;
   confirmedModelReplacements?: UnavailableModelNode[];
+  modelCatalogConfirmation?: ModelCatalogConfirmation;
 }
 
 /**
  * POST /runs (idempotency) — старт прогона. Порт дословный из createRun (RunLaunch.jsx:270).
  * Возвращает { run_id }.
  */
-export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }> {
+export async function createRun(args: CreateRunArgs, submission?: RunLaunchSubmission): Promise<{ run_id: string }> {
+  if (submission?.body !== undefined) {
+    return postRun(submission.body, submission.requestKey);
+  }
   const {
     values,
     selectedFlowCanonical,
@@ -153,15 +163,13 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
     aliasMapping,
     confirmModelReplacements,
     confirmedModelReplacements,
+    modelCatalogConfirmation,
   } = args;
-  return postRun({
+  const files = values.user_files || [];
+  const payload = {
     project_id: values.project_id,
     flow_canonical_name: selectedFlowCanonical,
     feature_request: values.feature_request,
-    user_files: await Promise.all((values.user_files || []).map(async (f) => ({
-      name: f.name,
-      content_base64: await fileToBase64(f.originFileObj ?? (f as unknown as File)),
-    }))),
     launch_source: 'run_console',
     ai_session_mode: values.ai_session_mode,
     gate_mode: values.gate_mode,
@@ -172,6 +180,7 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
     external_gate_bindings: values.external_gate_bindings || undefined,
     confirm_model_replacements: Boolean(confirmModelReplacements),
     confirmed_model_replacements: confirmedModelReplacements || [],
+    ...(modelCatalogConfirmation && { model_catalog_confirmation: modelCatalogConfirmation }),
     ...buildRepositoryLaunchPayload({
       flow: launchFlow,
       project: project ?? null,
@@ -180,5 +189,14 @@ export async function createRun(args: CreateRunArgs): Promise<{ run_id: string }
       flowRepositoryAlias: values.flow_repository_alias,
     }),
     ...buildRepositoryBranchOverrides(values.repository_branch_overrides, values.repository_aliases),
-  });
+  };
+  const userFiles = await Promise.all(files.map(async (file) => ({
+    name: file.name,
+    content_base64: await fileToBase64(file.originFileObj ?? (file as unknown as File)),
+  })));
+  const body = { ...payload, user_files: userFiles };
+  if (!submission) return postRun(body);
+
+  submission.body = JSON.stringify(body);
+  return postRun(submission.body, submission.requestKey);
 }

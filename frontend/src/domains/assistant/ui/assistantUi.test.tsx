@@ -237,6 +237,7 @@ function chatMock(conversations: ConversationSummary[], selectConversation: (id:
     sessionOptions: [],
     setModel: vi.fn(),
     setSession: vi.fn(),
+    dedicatedSession: false,
     selectorsReady: false,
     contextHint: '',
     conversations,

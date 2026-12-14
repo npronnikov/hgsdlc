@@ -14,19 +14,14 @@ Human Guided SDLC (HG SDLC) управляет выполнением задач
 
 Выберите текущий способ запуска:
 
-- [Локально из исходников](docs/user-guide/getting-started/local-installation.md) — backend и frontend запускаются на машине, PostgreSQL в Docker. Это основной путь для знакомства и разработки.
-- [Через пользовательский CLI](docs/user-guide/getting-started/cli-installation.md) — установка опубликованной JAR-сборки без клонирования исходников.
+- [Локально из исходников](docs/user-guide/getting-started/local-installation.md) — API и воркер в одном процессе `standalone`, Vite на хосте, PostgreSQL локально или в Docker. Это основной путь для знакомства и разработки.
 - [Production Docker Compose](docs/user-guide/getting-started/docker-installation.md) — готовый deployment на одной Linux VM с PostgreSQL, backend и frontend.
+- [Раздельный стенд](docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) с двумя API и двумя воркерами в Docker Compose или [Kubernetes](deploy/k8s/README.md).
 
 > [!IMPORTANT]
 > Текущий backend Docker image устанавливает только Qwen CLI. Claude, GigaCode, Codex и OpenCode поддерживаются runtime при локальной установке соответствующего CLI/ACP adapter, но готовых контейнерных образов для них в репозитории нет.
 
-После установки и запуска:
-
-1. [подключите coding agent](docs/user-guide/getting-started/coding-agents.md);
-2. [добавьте SCM provider и тестовый репозиторий](docs/user-guide/team-setup/scm-providers.md);
-3. [подключите ветку тестового каталога для выбранного agent](docs/user-guide/tutorials/test-catalog.md);
-4. [выполните первый Flow](docs/user-guide/tutorials/run-sample-flow.md).
+После установки войдите как администратор и пройдите [первичную настройку](docs/user-guide/getting-started/first-run.md). Затем [выполните первый Flow](docs/user-guide/tutorials/run-sample-flow.md).
 
 ## Поддерживаемые coding agents
 

@@ -28,6 +28,7 @@ const toneMap: Record<string, Tone> = {
   review_in_progress: 'warn',
   awaiting_final_assignee_decision: 'warn',
   waiting_external_gate: 'warn',
+  stopping: 'warn',
   takeover_in_progress: 'warn',
   rework_requested: 'warn',
   pending: 'warn',
@@ -64,6 +65,9 @@ const toneMap: Record<string, Tone> = {
 export function formatStatusLabel(value: string | null | undefined): string {
   if (!value) {
     return i18n.t('common.unknown');
+  }
+  if (value === 'stopping') {
+    return i18n.t('runConsole.stopping');
   }
   if (value === 'local') {
     return i18n.t('publishMode.noPublication');

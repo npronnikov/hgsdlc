@@ -80,7 +80,9 @@ export interface StartGateReviewRequest {
   initial_verdict: ReviewVerdict;
   comment?: string;
   rework?: { instruction: string; keep_changes: boolean; session_policy: string;
-    reviewed_artifact_version_ids?: string[]; review_comments_included?: boolean };
+    reviewed_artifact_version_ids?: string[]; review_comments_included?: boolean;
+    expected_discussion_version?: string; manual_instruction?: string;
+    selected_message_ids?: string[]; selected_review_slot_ids?: string[] };
   client_request_id: string;
 }
 export interface GateReviewDecisionRequest {
@@ -90,6 +92,18 @@ export interface GateReviewDecisionRequest {
   comment?: string;
   client_request_id: string;
 }
+export type GateCommandStatus = 'accepted' | 'applied' | 'conflict' | 'invalid' | 'cancelled';
+
+export interface GateCommandReceipt {
+  command_id: string;
+  resource_version?: ReviewVersion;
+}
+
+export function isGateCommandReceipt(receipt: unknown): receipt is GateCommandReceipt {
+  return typeof receipt === 'object' && receipt !== null
+    && 'command_id' in receipt && typeof receipt.command_id === 'string';
+}
+
 export interface GateActionReceipt {
   status: string;
   resource_version?: ReviewVersion;

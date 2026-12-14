@@ -1,0 +1,154 @@
+from argparse import ArgumentParser
+from io import BytesIO
+from os import environ
+from zipfile import ZipFile
+
+CLASSES = "BOOT-INF/classes/"
+LIBRARIES = "BOOT-INF/lib/"
+PACKAGE = "ru/hgd/sdlc/"
+EXPECTED_COMMIT = environ.get("HGSDLC_EXPECTED_BUILD_COMMIT")
+CHANGELOGS = {
+    "db.changelog-master.yaml",
+    "db.changelog-worker-execution-v2-runtime.yaml",
+    "db.changelog-worker-execution-v2-structure.yaml",
+    "db.changelog-worker-execution-v2-cutover.yaml",
+    "db.changelog-worker-execution-v2.yaml",
+    "143-worker-execution-v2-preserve-history.sql",
+    "144-worker-operator-shutdown.sql",
+}
+WORKER_IMPLEMENTATION = {
+    "application/execution/service/RunStepService.class",
+    "adapters/plugin/shared/DefaultWorkspaceAdapter.class",
+    "adapters/plugin/shared/WorkerRunProcesses.class",
+    "adapters/plugin/agent/acp/AcpProcessManager.class",
+    "adapters/plugin/agent/acp/AcpProcessSweeper.class",
+    "bootstrap/WorkerRuntimeLifecycle.class",
+    "bootstrap/worker/WorkerModuleConfiguration.class",
+}
+APP_RESOURCES = {
+    "application.yml", "application-local.yml", "application-prod.yml",
+    "build-info/application-build.properties", "release-notes/app-release-notes.md",
+}
+TEST_RESOURCES = {"application-e2e.yml", "application-test.yml", "worker-execution-test-fixtures"}
+TEST_CLASSES = {
+    "AcpCapacityScheduler", "E2eStubCodingAgentSeed", "StubAcpRuntimeAdapter",
+    "StubCodingAgentModelCatalogAdapter", "LegacyRunStepService", "LegacyRuntimeController",
+    "HistoricalWorkspacePreparationConfiguration", "HistoricalBenchmarkConfiguration",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def project_classes(paths):
+    return {path for path in paths if path.startswith(PACKAGE) and path.endswith(".class")}
+
+
+def verify_no_fixtures(path, files):
+    fixtures = TEST_RESOURCES & files
+    fixtures.update(name for name in project_classes(files)
+                    if name.rsplit("/", 1)[-1].removesuffix(".class").split("$", 1)[0] in TEST_CLASSES
+                    or name.startswith(PACKAGE + "adapters/plugin/executor/"))
+    require(not fixtures, f"{path}: test fixtures {sorted(fixtures)}")
+
+
+def inspect(path, launcher, title, spa=False):
+    with ZipFile(path) as archive:
+        manifest = dict(
+            line.split(": ", 1)
+            for line in archive.read("META-INF/MANIFEST.MF").decode().splitlines()
+            if ": " in line
+        )
+        version = manifest.get("Implementation-Version")
+        require(version and manifest.get("Implementation-Title") == title, f"{path}: manifest")
+        require(manifest.get("Main-Class") == "org.springframework.boot.loader.launch.JarLauncher",
+                f"{path}: Main-Class")
+        require(manifest.get("Start-Class") == f"ru.hgd.sdlc.bootstrap.{launcher}",
+                f"{path}: Start-Class")
+        require(manifest.get("Spring-Boot-Classes") == CLASSES, f"{path}: Spring-Boot-Classes")
+        paths = archive.namelist()
+        launcher_class = manifest["Main-Class"].replace(".", "/") + ".class"
+        start_class = CLASSES + manifest["Start-Class"].replace(".", "/") + ".class"
+        for class_path in (launcher_class, start_class):
+            require(paths.count(class_path) == 1, f"{path}: expected exactly one {class_path}")
+        require(not project_classes(paths), f"{path}: project classes outside BOOT-INF")
+        own = {name.removeprefix(CLASSES) for name in paths if name.startswith(CLASSES)}
+        for resource in APP_RESOURCES:
+            require(paths.count(CLASSES + resource) == 1, f"{path}: {resource}")
+        if EXPECTED_COMMIT:
+            build_info = archive.read(CLASSES + "build-info/application-build.properties").decode().splitlines()
+            require(f"build.commit={EXPECTED_COMMIT}" in build_info, f"{path}: build.commit")
+        require(("static/index.html" in own) == spa, f"{path}: SPA")
+        if not spa:
+            require(not any(name.startswith("static/") for name in own), f"{path}: static/")
+        verify_no_fixtures(path, own)
+        libraries = {}
+        core = f"core-{version}.jar"
+        for name in paths:
+            if not (name.startswith(LIBRARIES) and name.endswith(".jar")):
+                continue
+            library = name.removeprefix(LIBRARIES)
+            require(library not in libraries, f"{path}: duplicate {library}")
+            with ZipFile(BytesIO(archive.read(name))) as dependency:
+                files = set(dependency.namelist())
+                require(not any(entry.startswith("static/") for entry in files),
+                        f"{path}: static/ in {library}")
+                verify_no_fixtures(f"{path}/{library}", files)
+                require(not APP_RESOURCES & files, f"{path}: duplicate app resources in {library}")
+                if library == core:
+                    missing = {f"db/changelog/{entry}" for entry in CHANGELOGS} - files
+                    require(not missing, f"{path}: {core} is missing {sorted(missing)}")
+                libraries[library] = project_classes(files)
+        require(core in libraries, f"{path}: missing {core}")
+    return version, project_classes(own), libraries
+
+
+parser = ArgumentParser(description="Verify role isolation and standalone backend JAR contents.")
+parser.add_argument("api", metavar="API")
+parser.add_argument("worker", metavar="WORKER")
+parser.add_argument("standalone", metavar="STANDALONE_BACKEND")
+parser.add_argument("full_standalone", nargs="?", metavar="STANDALONE")
+parser.add_argument("--standalone-image", action="store_true",
+                    help="require an embedded SPA in the standalone image JAR")
+args = parser.parse_args()
+if args.standalone_image and args.full_standalone:
+    parser.error("--standalone-image requires a single standalone JAR")
+standalone_path = args.standalone
+version, standalone_classes, standalone_libraries = inspect(
+    standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
+core_name = f"core-{version}.jar"
+api_name = f"api-{version}.jar"
+worker_name = f"worker-{version}.jar"
+require({api_name, worker_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
+core_classes = standalone_libraries[core_name]
+api_classes = standalone_libraries[api_name]
+worker_classes = standalone_libraries[worker_name]
+require(PACKAGE + "domain/execution/RunEntity.class" in core_classes, "core: RunEntity")
+require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes, "api: RuntimeController")
+require({PACKAGE + name for name in WORKER_IMPLEMENTATION} <= worker_classes, "worker: implementation classes")
+
+for path, launcher, title, own_classes, foreign_classes in (
+    (args.api, "ApiApplication", "hgsdlc-api", api_classes, worker_classes),
+    (args.worker, "WorkerApplication", "hgsdlc-worker", worker_classes, api_classes),
+):
+    packaged_version, own, dependencies = inspect(path, launcher, title)
+    require(packaged_version == version, f"{path}: version differs from {standalone_path}")
+    packaged = own.union(*dependencies.values())
+    foreign = packaged & foreign_classes
+    require(not foreign, f"{path}: foreign role classes {sorted(foreign)}")
+    require(not packaged & standalone_classes, f"{path}: standalone classes")
+    require(own == own_classes, f"{path}: BOOT-INF/classes differs from its role library")
+    require(not ({api_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
+    require(dependencies[core_name] == core_classes, f"{path}: core classes differ")
+    for library, classes in dependencies.items():
+        if library != core_name:
+            require(not classes, f"{path}: unexpected application classes in {library}")
+
+if args.full_standalone:
+    full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
+    require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
+    for name in (core_name, api_name, worker_name):
+        require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
+print(f"Verified backend JAR contents for {version}")

@@ -14,21 +14,15 @@ export const BASE_EDITOR_OPTIONS = {
   lineHeight: 20,
 } as const;
 
-export interface SettingsSectionMeta {
-  key: string;
-  titleKey: string;
-  descKey: string;
-}
-
-export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
-  { key: 'Runtime Settings', titleKey: 'settingsPage.sectionRuntime', descKey: 'settingsPage.sectionRuntimeDesc' },
-  { key: 'Catalog Settings', titleKey: 'settingsPage.sectionCatalog', descKey: 'settingsPage.sectionCatalogDesc' },
-  { key: 'Git Settings', titleKey: 'settingsPage.sectionGit', descKey: 'settingsPage.sectionGitDesc' },
-  { key: 'MCP Servers', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
-  { key: 'API Keys Settings', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
-  { key: 'Server Settings', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
-  { key: 'Monitoring', titleKey: 'settingsPage.sectionMonitoring', descKey: 'settingsPage.sectionMonitoringDesc' },
-];
+export const SETTINGS_SECTIONS = [
+  { key: 'execution', titleKey: 'settingsPage.sectionRuntime', descKey: 'settingsPage.sectionRuntimeDesc' },
+  { key: 'catalog', titleKey: 'settingsPage.sectionCatalog', descKey: 'settingsPage.sectionCatalogDesc' },
+  { key: 'git', titleKey: 'settingsPage.sectionGit', descKey: 'settingsPage.sectionGitDesc' },
+  { key: 'mcp', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
+  { key: 'api-keys', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
+  { key: 'cleanup-metrics', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
+  { key: 'workers', titleKey: 'settingsPage.sectionWorkers', descKey: 'settingsPage.sectionWorkersDesc' },
+] as const;
 
 export function defaultAgentLaunchCommand(agent: string | null | undefined): string {
   const n = String(agent || '').trim().toLowerCase();
@@ -37,6 +31,31 @@ export function defaultAgentLaunchCommand(agent: string | null | undefined): str
   if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
   if (n === 'opencode') return 'opencode acp';
   return 'qwen --acp';
+}
+
+export interface AgentConfiguration {
+  codingAgent: string;
+  launchCommand: string;
+  key: string;
+}
+
+export function getAgentConfiguration(values: Partial<import('../model').SettingsFormValues>): AgentConfiguration | null {
+  const codingAgent = values.coding_agent?.trim().toLowerCase();
+  if (!codingAgent) return null;
+  const settingsEnabled = values.agent_settings_json_enabled ?? false;
+  const settingsJson = values.agent_settings_json ?? '';
+  const launchCommand = values.agent_launch_command?.trim() || defaultAgentLaunchCommand(codingAgent);
+  return {
+    codingAgent,
+    launchCommand,
+    key: JSON.stringify([
+      codingAgent,
+      launchCommand,
+      settingsEnabled,
+      settingsEnabled && settingsJson.trim() ? settingsJson : '',
+      values.agent_login_shell_enabled ?? true,
+    ]),
+  };
 }
 
 export function defaultAgentSettingsJsonTemplate(agent: string | null | undefined): string {
@@ -50,7 +69,6 @@ export function defaultAgentSettingsJsonTemplate(agent: string | null | undefine
 
 export function defaultSettingsFormValues(agent: string): import('../model').SettingsFormValues {
   return {
-    workspace_root: '/tmp/workspace',
     coding_agent: agent,
     ai_timeout_seconds: 900,
     acp_idle_timeout_seconds: 1800,
@@ -90,7 +108,6 @@ export function runtimeDataToFormValues(
     null;
   const agent = data?.coding_agent || 'qwen';
   return {
-    workspace_root: data?.workspace_root || '/tmp/workspace',
     coding_agent: agent,
     default_coding_model: data?.default_coding_model || undefined,
     ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,

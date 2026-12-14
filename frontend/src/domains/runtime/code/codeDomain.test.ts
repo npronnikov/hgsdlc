@@ -251,17 +251,20 @@ describe('createGateCodeDataSource', () => {
     expect(res).toMatchObject({ content: '', deleted: true });
   });
 
-  it('submitBuffer шлёт submit-input с base64 и expected_gate_version', async () => {
-    vi.mocked(apiRequest).mockResolvedValueOnce({});
+  it('submits the edit buffer with its version and a UUID key', async () => {
+    const receipt = { command_id: 'command-1', next_run_status: 'queued' };
+    vi.mocked(apiRequest).mockResolvedValueOnce(receipt);
     const ds = createGateCodeDataSource('gate-1');
-    await ds.submitBuffer!({
+    await expect(ds.submitBuffer!({
       expectedGateVersion: 5,
       comment: 'from workbench',
       edits: [{ artifactKey: 'spec', path: 'docs/spec.md', scope: 'run', content: 'EDITED\n' }],
-    });
+    })).resolves.toEqual(receipt);
     const [path, opts] = vi.mocked(apiRequest).mock.calls.at(-1)!;
     expect(path).toBe('/gates/gate-1/submit-input');
-    expect((opts as { method: string }).method).toBe('POST');
+    expect(opts?.method).toBe('POST');
+    expect(new Headers(opts?.headers).get('Idempotency-Key') ?? '')
+      .toMatch(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/);
     const body = JSON.parse((opts as { body: string }).body);
     expect(body.expected_gate_version).toBe(5);
     expect(body.comment).toBe('from workbench');

@@ -19,9 +19,9 @@ Monitor server load and free disk space to spot resource shortages in time. This
 
 ## How it works
 
-1. Open the Server status section in settings.
-2. Check CPU load, memory, and the state of the agent's ACP processes.
-3. Configure metric intervals, working directory retention periods, the cleanup schedule, and the minimum free space reserve.
+1. Open Settings → Workers and select a worker in the table.
+2. Check CPU load, memory, disk space, and the ACP pool in the panel below the table.
+3. Open Server Settings to configure metric intervals, working directory retention periods, the cleanup schedule, and the minimum free space reserve.
 4. Check the rules for completed and active Runs separately. When space is low, cleanup starts with the oldest directories that match these rules.
 5. Review automatic working file cleanup in the cleanup log. To permanently delete old Runs, click **Clean up now** and choose a date no later than yesterday. Eligible Runs created through that date are deleted with their related database records and entire directories, including `.hgsdlc`. The application then shows the number of deleted Runs.
 
@@ -37,7 +37,7 @@ Automatic cleanup deletes Run working files. Run records, audit data, and `.hgsd
 
 ## Where to find it
 
-- In the application: `/settings`, Server status section.
+- In the application, open `/settings` and choose Server Settings or Workers.
 
 ## Further reading
 

@@ -12,7 +12,7 @@ import * as runLaunchApi from '@domains/runtime/run-launch';
 import { useRunPolling } from '@domains/runtime/run-detail';
 import { useFlowDebugger } from './useFlowDebugger';
 import type { UseFlowDebuggerArgs } from './useFlowDebugger';
-import { message } from '@shared/index';
+import { ApiRequestError, message } from '@shared/index';
 
 // Канонический мок-харнесс flow-debug/hooks (конфликтные модули исходников объединены).
 // '../api/flowDebugApi' — union голых vi.fn: saveFlow (useDraftYaml) + loadDebugRuns/
@@ -779,11 +779,18 @@ describe('useFlowDebugger — characterization', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => { result.current.setSelectedProjectId('p1'); });
     // antd-форма без смонтированного <Form> не хранит значения — пиним api-контракт запуска
-    await act(async () => { await result.current.confirmRunDraft(); });
+    const catalog = { schema_version: 1, profile_key: 'v1:' + 'a'.repeat(64), catalog_revision: 3 } as const;
+    await act(async () => {
+      await result.current.confirmRunDraft({
+        available_models: [{ model_id: 'model-a' }], selected_model: 'model-a',
+        defaulted_node_ids: [], unavailable_model_nodes: [], catalog,
+      });
+    });
     expect(debugApi.startDebugRun).toHaveBeenCalledWith(expect.objectContaining({
       projectId: 'p1',
       flowCanonicalName: 'my-flow@1.1',
       repositoryAliases: ['main'],
+      modelCatalogConfirmation: catalog,
     }));
     const startArgs = vi.mocked(debugApi.startDebugRun).mock.calls[0]![0] as unknown as Record<string, unknown>;
     expect(startArgs).not.toHaveProperty('publishMode');
@@ -792,6 +799,24 @@ describe('useFlowDebugger — characterization', () => {
     expect(startArgs.repositoryAliasMapping).toBeUndefined();
     expect(startArgs.flowRepositoryAlias).toBe('main');
     expect(result.current.selectedRunId).toBe('run-2');
+  });
+
+  it('refreshes model preflight after the server rejects an obsolete confirmation', async () => {
+    vi.mocked(runLaunchApi.fetchProjects).mockResolvedValue([
+      { id: 'p1', name: 'Proj', status: 'active', repositories: [{ alias: 'main' }] },
+    ] as never);
+    vi.mocked(debugApi.startDebugRun).mockRejectedValueOnce(
+      new ApiRequestError('Catalog changed', 'RUN_MODEL_CONFIRMATION_STALE', [], 409),
+    );
+    const refreshModels = vi.fn();
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProjectId('p1'); });
+
+    await act(async () => { await result.current.confirmRunDraft(null, refreshModels); });
+
+    expect(refreshModels).toHaveBeenCalledOnce();
+    expect(message.errorFrom).toHaveBeenCalled();
   });
 
   it('confirmRunDraft sends default alias mapping for a multirepo draft in a multirepo project', async () => {

@@ -1,0 +1,25 @@
+package ru.hgd.sdlc.application.execution.port.in;
+
+import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.result.GateDiffResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.domain.auth.User;
+
+import java.util.List;
+import java.util.UUID;
+
+public interface RunOwnerDataQueryUseCase {
+    GateChangesResult findGateChanges(UUID gateId, User user, String authorization);
+
+    GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user, String authorization);
+
+    List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization);
+
+    ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId, User user, String authorization);
+
+    NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user,
+            String authorization);
+}

@@ -1,0 +1,108 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.InitializingBean;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.AcpModelProbeException;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Claim;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.RefreshReason;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
+import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
+    private static final Logger log = LoggerFactory.getLogger(WorkerModelDiscovery.class);
+
+    private final WorkerRegistrationSession session;
+    private final SettingsRepository settings;
+    private final RuntimeModelSelection selections;
+    private final WorkerModelCatalogStore store;
+    private final AcpModelCatalogProbe probe;
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("worker-model-discovery").factory());
+
+    WorkerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings, RuntimeModelSelection selections,
+            WorkerModelCatalogStore store, AcpModelCatalogProbe probe) {
+        this.session = session;
+        this.settings = settings;
+        this.selections = selections;
+        this.store = store;
+        this.probe = probe;
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        executor.scheduleWithFixedDelay(this::poll, 0, 1, TimeUnit.SECONDS);
+    }
+
+    private void poll() {
+        if (!session.acceptsWork()) {
+            return;
+        }
+        try {
+            Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
+            var current = selections.current();
+            store.requestCheck(current, RefreshReason.DUE, heartbeatTimeout);
+            var activeCheck = store.claim(current, session.identity(), heartbeatTimeout);
+            if (activeCheck.isPresent()) {
+                run(activeCheck.orElseThrow(), heartbeatTimeout);
+                return;
+            }
+            for (var agent : CodingAgents.SUPPORTED) {
+                if (agent.equals(current.codingAgent())) {
+                    continue;
+                }
+                var claim = store.claim(selections.forAgent(agent), session.identity(), heartbeatTimeout);
+                if (claim.isPresent()) {
+                    run(claim.orElseThrow(), heartbeatTimeout);
+                    return;
+                }
+            }
+        } catch (RuntimeException failure) {
+            log.debug("Worker model refresh deferred ({})", failure.getClass().getSimpleName());
+        }
+    }
+
+    private void run(Claim claim, Duration heartbeatTimeout) {
+        List<AcpModelInfo> models = List.of();
+        Outcome outcome;
+        String errorCode = null;
+        try {
+            models = probe.probeModels(claim.selection().codingAgent()).stream()
+                    .filter(model -> model != null && model.modelId() != null && !model.modelId().isBlank())
+                    .toList();
+            outcome = models.isEmpty() ? Outcome.FAILED : Outcome.PUBLISH;
+            if (models.isEmpty()) {
+                errorCode = AcpModelProbeException.Reason.NO_MODELS.name();
+            }
+        } catch (AcpModelProbeException failure) {
+            outcome = Outcome.FAILED;
+            errorCode = failure.reason().name();
+        } catch (AcpProcessLimitReachedException busy) {
+            outcome = Outcome.BUSY;
+        } catch (RuntimeException failure) {
+            outcome = Outcome.FAILED;
+        }
+        if (session.acceptsWork()) {
+            store.finish(claim, outcome, models, heartbeatTimeout, errorCode);
+        }
+    }
+
+    @Override
+    public void close() {
+        executor.shutdownNow();
+    }
+}
