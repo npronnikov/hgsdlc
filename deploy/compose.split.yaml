@@ -13,6 +13,9 @@ x-backend-environment: &backend-environment
   HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT: ${HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT:-15s}
   HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS: ${HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS:-3}
   HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY: ${HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY:-10s}
+  # Срок жизни снимка каталога моделей coding-агентов в общей базе. Общая переменная: каталог
+  # читает API, обновляют worker. Дефолт тот же, что в application.yml.
+  HGSDLC_MODEL_NAMES_CACHE_TTL: ${HGSDLC_MODEL_NAMES_CACHE_TTL:-24h}
 
 x-worker-environment: &worker-environment
   <<: *backend-environment
