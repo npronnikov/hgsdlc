@@ -1,6 +1,6 @@
 /**
  * AppLogsSection — живой хвост лога приложения («Журнал сервера» — нижний блок
- * раздела «Мониторинг», доступный операторам платформы (ADMIN и FLOW_CONFIGURATOR;
+ * раздела «Воркеры», доступный операторам платформы (ADMIN и FLOW_CONFIGURATOR;
  * бэкенд проверяет requireLogsView).
  * Секция state-less: транспорт и буфер — useAppLogStream (SSE, без preflight),
  * слежение за концом — общий useMonacoLogFollowing.
@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { configureMonacoThemes, useMonacoLogFollowing } from '@shared/index';
 import { useAppLogStream } from '../hooks';
+import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { formatBytes } from '../lib';
 import { SettingSection } from './SettingSection';
 
@@ -27,11 +28,18 @@ const READONLY_MONACO_VIEWER_OPTIONS = {
 
 interface AppLogsSectionProps {
   monacoTheme: string;
+  workerSelection?: WorkerSelection;
 }
 
-export function AppLogsSection({ monacoTheme }: AppLogsSectionProps): JSX.Element {
+export function AppLogsSection({ monacoTheme, workerSelection }: AppLogsSectionProps): JSX.Element {
   const { t } = useTranslation();
-  const { content, status, trimmedBytes } = useAppLogStream();
+  const worker = workerSelection?.selectedWorker;
+  const canStream = workerSelection == null || (workerSelection.workerDirectoryLoaded
+    && (!workerSelection.workerSelectionRequired || worker?.online === true));
+  const { content, status, trimmedBytes } = useAppLogStream(worker?.worker_id, canStream, worker?.incarnation_id);
+  const offline = status === 'offline' || (worker != null && !worker.online);
+  const emptyLogKey = status === 'live' ? 'logsEmpty'
+    : status === 'reconnecting' ? 'logsReconnecting' : 'logsConnecting';
   const { onMount, showJump, scrollbarWidth, jumpToLatest } = useMonacoLogFollowing(content);
 
   return (
@@ -39,20 +47,25 @@ export function AppLogsSection({ monacoTheme }: AppLogsSectionProps): JSX.Elemen
       title={t('settingsPage.serverJournal')}
       last
       >
-        {status === 'disabled' ? (
+        {offline ? (
+          <Alert type="warning" showIcon message={t('settingsPage.serverState.workerOffline')} />
+        ) : status === 'disabled' ? (
           <Alert
             type="info"
             showIcon
             message={t('settingsPage.logsDisabledTitle')}
             description={t('settingsPage.logsDisabledDesc')}
           />
+        ) : !content ? (
+          <Typography.Text type="secondary" role="status">{t(`settingsPage.${emptyLogKey}`)}</Typography.Text>
         ) : (
           <>
             <div style={{ position: 'relative' }}>
               <Editor
                 height={480}
                 language="plaintext"
-                value={content}
+                key={worker?.incarnation_id}
+                value={canStream ? content : ''}
                 onMount={onMount}
                 beforeMount={configureMonacoThemes}
                 theme={monacoTheme}

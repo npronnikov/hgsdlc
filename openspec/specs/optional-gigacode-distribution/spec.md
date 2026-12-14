@@ -1,5 +1,7 @@
 # optional-gigacode-distribution Specification
 
+> This contract applies to releases that shipped the retired installation CLI. Current installations use [initial setup](../../../docs/user-guide/getting-started/first-run.md).
+
 ## Purpose
 
 Обеспечить запуск сервера дистрибуции HGSDLC без локального дистрибутива GigaCode с понятной диагностикой для оператора и предсказуемыми ответами клиентам.

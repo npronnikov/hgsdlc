@@ -29,13 +29,33 @@ jobs:
     runs-on: java
     defaults:
       run:
+        shell: bash
         working-directory: backend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Ensure Python is available for the JAR verifier
+        run: |
+          if ! command -v python3 >/dev/null; then
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+          fi
+
       # JDK 21 уже в образе (ENV JAVA_HOME), Gradle wrapper качается один раз в том.
-      - name: Build (no tests)
-        run: ./gradlew assemble testClasses -PskipFrontend=true --no-daemon --stacktrace --build-cache
+      - name: Build and verify backend JARs
+        run: |
+          revision=$(git rev-parse HEAD)
+          ./gradlew assemble testClasses :verifyBackendModuleGraph :api:bootJar :worker:bootJar :standalone:bootJar \
+            -PskipFrontend=true "-PbuildCommit=$revision" --no-daemon --stacktrace --build-cache
+
+          shopt -s nullglob
+          standalone_jars=(standalone/build/libs/human-guided-sdlc-*.jar)
+          if (( ${#standalone_jars[@]} != 1 )); then
+            echo "Expected one standalone JAR, found ${#standalone_jars[@]}" >&2
+            exit 1
+          fi
+          HGSDLC_EXPECTED_BUILD_COMMIT="$revision" python3 ../deploy/tests/verify-backend-jars.py \
+            api/build/libs/hgsdlc-api.jar worker/build/libs/hgsdlc-worker.jar "${standalone_jars[0]}"
 
   backend-test:
     name: Backend (test)
@@ -51,6 +71,200 @@ jobs:
       # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
       - name: Test
         run: ./gradlew test --no-daemon --stacktrace --build-cache
+
+  # Метка docker предназначена для Linux self-hosted runner с Docker daemon,
+  # JDK 21 и Python 3. Облачный ubuntu-latest не предоставляет Docker daemon.
+  backend-images:
+    name: Backend (image verification)
+    runs-on: docker
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Скрипт пишет в лог джобы ревизию, версию приложения, версию Qwen и SHA-256 каждого JAR.
+      - name: Build and verify API, worker and standalone images
+        shell: bash
+        run: bash deploy/tests/verify-backend-images.sh
+
+  backend-postgres-migration:
+    name: Backend (PostgreSQL migrations and roles)
+    runs-on: docker
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Docker-backed PostgreSQL migration and role tests
+        run: |
+          docker version --format '{{.Server.Version}}'
+          ./gradlew --no-daemon --stacktrace --build-cache \
+            :standalone:postgresMigrationTest --rerun \
+            :api:test --rerun --tests '*.ApiV2ModuleContextPostgresTest' \
+            :worker:test --rerun --tests '*.WorkerV2ModuleContextPostgresTest'
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          migrations = 'standalone/build/test-results/postgresMigrationTest'
+          suites = (
+              (migrations, 'ExternalAdapterProjectMigrationPostgresTest'),
+              (migrations, 'AiClarificationMigrationPostgresTest'),
+              (migrations, 'RunExecutionColumnCleanupPostgresTest'),
+              (migrations, 'WorkerExecutionV2MigrationPostgresTest'),
+              ('api/build/test-results/test', 'ApiV2ModuleContextPostgresTest'),
+              ('worker/build/test-results/test', 'WorkerV2ModuleContextPostgresTest'),
+          )
+          executed = 0
+          for directory, name in suites:
+              results = Path(directory)
+              reports = list(results.glob(f'TEST-*.{name}.xml'))
+              if len(reports) != 1:
+                  raise SystemExit(f'Expected one report for {name} in {results}, found {len(reports)}')
+              suite = ElementTree.parse(reports[0]).getroot()
+              tests = int(suite.attrib['tests'])
+              skipped = int(suite.attrib['skipped'])
+              if tests == 0 or skipped:
+                  raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
+              executed += tests
+          print(f'PostgreSQL gate: {executed} tests, 0 skipped')
+          PY
+
+  process-supervisor-linux:
+    name: Worker supervisor (Linux)
+    runs-on: java
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Linux test dependencies
+        run: |
+          test "$(uname -s)" = Linux
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl postgresql python3 util-linux
+          if ! command -v rustup >/dev/null; then
+            installer=$(mktemp)
+            trap 'rm -f -- "$installer"' EXIT
+            curl --fail --silent --show-error --location --retry 3 https://sh.rustup.rs -o "$installer"
+            sh "$installer" -y --profile minimal --default-toolchain none --no-modify-path
+            printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Check and build the native supervisor
+        working-directory: native/process-supervisor
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release
+          target/release/hgsdlc-process-supervisor self-check
+
+      - name: Upload the native supervisor for E2E
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
+        with:
+          name: linux-process-supervisor
+          path: native/process-supervisor/target/release/hgsdlc-process-supervisor
+          if-no-files-found: error
+          retention-days: 1
+
+      # The job container runs its own PostgreSQL. OwnedRunStopPostgresTest requires
+      # Docker. OwnedLinuxWorkerFencePostgresTest uses a separate database and workspace
+      # on the acceptance stand.
+      - name: Test Java owner and Stop with the real Linux supervisor
+        working-directory: backend
+        run: |
+          export HGSDLC_TEST_SUPERVISOR_BINARY="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          test -x "$HGSDLC_TEST_SUPERVISOR_BINARY"
+
+          pg_ctl=$(find /usr/lib/postgresql -path '*/bin/pg_ctl' -type f | sort -V | tail -n 1)
+          test -x "$pg_ctl"
+          pg_bin=$(dirname "$pg_ctl")
+          pg_work=$(mktemp -d /tmp/hgsdlc-s7-pg.XXXXXXXX)
+          pg_port=55432
+          trap 'runuser -u postgres -- "$pg_ctl" -D "$pg_work/data" -m immediate -w stop >/dev/null 2>&1 || true; rm -rf -- "$pg_work"' EXIT
+          chown postgres:postgres "$pg_work"
+          install -o postgres -g postgres -m 0600 /dev/null "$pg_work/password"
+          node -p "require('node:crypto').randomBytes(24).toString('hex')" > "$pg_work/password"
+          export HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD="$(cat "$pg_work/password")"
+          runuser -u postgres -- "$pg_bin/initdb" -D "$pg_work/data" -U s7 \
+            --encoding=UTF8 --locale=C --auth-local=trust --auth-host=scram-sha-256 --pwfile="$pg_work/password"
+          rm -- "$pg_work/password"
+          runuser -u postgres -- "$pg_ctl" -D "$pg_work/data" -l "$pg_work/postgres.log" \
+            -o "-h 127.0.0.1 -p $pg_port -k $pg_work" -w -t 30 start
+          runuser -u postgres -- "$pg_bin/createdb" -h "$pg_work" -p "$pg_port" -U s7 s7
+
+          classes=(
+            AcpProcessLauncherTest
+            AcpProcessManagerTest
+            AcpCapacityAdmissionTest
+            AcpRuntimeAdapterTest
+            AcpCodingAgentModelCatalogAdapterTest
+            'AssistantAcpSessionStore*Test'
+            RecoveryCleanupIntegrationTest
+            ManagedProcessControllerTest
+            WorkerRunStartAdmissionTest
+            RunActivityRegistryQuarantineTest
+            WorkerRecycleTest
+            WorkerRuntimeFenceLifecycleTest
+            LinuxSubreaperProcessLauncherTest
+            OwnedLinuxSupervisorStopPostgresTest
+          )
+          worker_classes=(
+            AcpProcessSweeperTest
+            DefaultProcessExecutionAdapterTest
+            PreviousWriterFenceTest
+          )
+          filters=()
+          for test_class in "${classes[@]}"; do
+            filters+=(--tests "*$test_class")
+          done
+          worker_filters=()
+          for test_class in "${worker_classes[@]}"; do
+            worker_filters+=(--tests "*$test_class")
+          done
+          ./gradlew -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+            -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
+            -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7" \
+            -Dhgsdlc.test.native-postgres.username=s7 \
+            :standalone:test --rerun "${filters[@]}" :worker:test --rerun "${worker_filters[@]}"
+
+          python3 - "${classes[@]}" -- "${worker_classes[@]}" <<'PY'
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          separator = sys.argv.index('--')
+          suites = (
+              (Path('standalone/build/test-results/test'), sys.argv[1:separator]),
+              (Path('worker/build/test-results/test'), sys.argv[separator + 1:]),
+          )
+          executed = 0
+          for results, classes in suites:
+              for test_class in classes:
+                  reports = sorted(results.glob(f'TEST-*.{test_class}.xml'))
+                  if not reports:
+                      sys.exit(f'No test report for {test_class} in {results}')
+                  for report in reports:
+                      suite = ElementTree.parse(report).getroot()
+                      tests = int(suite.attrib['tests'])
+                      skipped = int(suite.attrib['skipped'])
+                      if tests == 0 or skipped:
+                          sys.exit(f'{report.name}: {tests} tests, {skipped} skipped')
+                      executed += tests
+          print(f'Linux supervisor gate: {executed} Java tests, 0 skipped')
+          PY
 
   frontend-checks:
     name: Frontend (typecheck + lint)
@@ -125,19 +339,15 @@ jobs:
         || github.event_name == 'pull_request'
         || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
       }}
-    needs: [backend-build, frontend-checks, frontend-build]
+    needs: [backend-build, frontend-checks, frontend-build, process-supervisor-linux]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
-      - name: Start backend (H2, e2e profile)
-        working-directory: backend
-        env:
-          HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: http://127.0.0.1:8080
-        run: |
-          # Одноразовый ключ только для эфемерной H2 этого тестового стенда.
-          export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
-          SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon --build-cache > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
+      - name: Download the native supervisor
+        uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
+        with:
+          name: linux-process-supervisor
+          path: native/process-supervisor/target/release
 
       - name: Download frontend dist
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
@@ -145,35 +355,26 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
-      - name: Install frontend deps (for vite preview CLI) & start preview
+      - name: Install frontend deps for vite preview
         working-directory: frontend
-        env:
-          VITE_PREVIEW_PORT: '4173'
-        run: |
-          npm ci --no-audit --no-fund
-          npx vite preview --strictPort > "$GITHUB_WORKSPACE/preview.log" 2>&1 &
-
-      - name: Wait for stand
-        run: |
-          chmod +x e2e/scripts/wait-for.sh
-          e2e/scripts/wait-for.sh http://127.0.0.1:8080/api/flows 180
-          e2e/scripts/wait-for.sh http://127.0.0.1:4173 60
+        run: npm ci --no-audit --no-fund
 
       # Браузер и системные депы уже в образе hgsdlc-ci (jdk21-pw1.61); шаг —
       # верификация версии (no-op при совпадении, скачает shell при бампе playwright).
       - name: Install e2e deps + browser
-        working-directory: e2e
+        working-directory: testing/e2e
         run: |
           npm ci --no-audit --no-fund
           npx playwright install chromium --only-shell
 
-      - name: Run Playwright
-        working-directory: e2e
-        env:
-          E2E_BASE_URL: http://127.0.0.1:4173
-        run: npx playwright test
+      - name: Run Playwright on the isolated Worker v2 stand
+        run: |
+          export HGSDLC_PROCESS_SUPERVISOR_PATH="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          chmod +x "$HGSDLC_PROCESS_SUPERVISOR_PATH"
+          export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          testing/e2e/scripts/run-local.sh --skip-build -b 8080 -f 4173
 
-      # Единственный диагностический артефакт CI: логи фоновых bootRun/preview,
+      # Единственный диагностический артефакт CI: логи миграций, backend и preview,
       # которых в логе джобы нет. Отчёты (Gradle HTML, Playwright трейсы/видео
       # ~100MB за прогон) не заливаем — дублируют вывод джобы и исчерпали
       # storage-квоту артефактов GitVerse (2026-10-24).
@@ -184,6 +385,7 @@ jobs:
         with:
           name: e2e-stand-logs
           path: |
-            backend.log
-            preview.log
+            testing/e2e/.run/inst-0/backend.log
+            testing/e2e/.run/inst-0/frontend.log
+          include-hidden-files: true
           retention-days: 3

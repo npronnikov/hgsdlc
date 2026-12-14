@@ -1,4 +1,4 @@
-import { apiRequest, apiRequestBlob, detectLanguage, isHumanForm } from '@shared/index';
+import { apiRequest, apiRequestBlob, detectLanguage, isHumanForm, withIdempotencyKey } from '@shared/index';
 import type {
   CodeChange,
   CodeChangesData,
@@ -170,6 +170,7 @@ export function createGateCodeDataSource(
     submitBuffer({ expectedGateVersion, comment, edits }: SubmitBufferParams): Promise<unknown> {
       return apiRequest(`/gates/${gateId}/submit-input`, {
         method: 'POST',
+        headers: withIdempotencyKey(),
         body: JSON.stringify(buildSubmitInputPayload({ expectedGateVersion, comment, edits })),
       });
     },

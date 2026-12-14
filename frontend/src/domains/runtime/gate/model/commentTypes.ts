@@ -26,17 +26,42 @@ export interface GateReviewComment {
   body: string;
   client_request_id: string;
 }
+type SelectionRange = NonNullable<GateReviewComment['range']>;
+
+export type GateReviewCommentSelection = {
+  range: SelectionRange;
+  selected_text: string;
+} & (
+  { artifact_context: Pick<ArtifactContext, 'workspace_path' | 'content_sha256'>;
+    repository_alias?: never; file_path?: never; diff_side?: never; base_sha?: never; head_sha?: never }
+  | { artifact_context?: never; repository_alias: string; file_path: string; diff_side: 'BASE' | 'HEAD';
+      base_sha: string; head_sha: string }
+);
+
 export type CreateGateReviewCommentRequest = {
   expected_slot_version?: ReviewVersion;
   reviewer_role?: ReviewRole;
   body: string;
   client_request_id: string;
-} & ({ artifact_context: Pick<ArtifactContext, 'workspace_path' | 'content_sha256'>; range: NonNullable<GateReviewComment['range']>; selected_text: string; repository_alias?: never; file_path?: never; diff_side?: never; base_sha?: never; head_sha?: never } | { artifact_context?: never; repository_alias: string; file_path: string; diff_side: 'BASE' | 'HEAD'; base_sha: string; head_sha: string;
-  range: NonNullable<GateReviewComment['range']>; selected_text: string } | {
+  context_signature?: string;
+} & (GateReviewCommentSelection | {
   artifact_context?: never; repository_alias?: never; file_path?: never; diff_side?: never; base_sha?: never; head_sha?: never;
   range?: never; selected_text?: never;
 });
-export interface GateReviewCommentDraft { context: FileSelectionContext; body: string }
+
+export interface GateReviewCommentDraft { context: FileSelectionContext; body: string; contextSignature?: string }
+
+export function commentSelectionRequest(context: FileSelectionContext): GateReviewCommentSelection {
+  const range = { start_line: context.range.startLineNumber, start_column: context.range.startColumn,
+    end_line: context.range.endLineNumber, end_column: context.range.endColumn };
+  const origin = context.contextType === 'RUN_ARTIFACT'
+    ? { artifact_context: { workspace_path: context.artifactContext.workspace_path,
+      content_sha256: context.artifactContext.content_sha256 } }
+    : { repository_alias: context.repositoryAlias, file_path: context.filePath, diff_side: context.diffSide,
+      base_sha: context.baseSha, head_sha: context.headSha };
+  return { ...origin, range, selected_text: context.selectedText };
+}
+
 export function commentSelection(comment: GateReviewComment): FileSelectionContext | null {
   if (comment.context_type === 'RUN_ARTIFACT' && comment.artifact_context && comment.range && comment.selected_text) return {
     contextType: 'RUN_ARTIFACT', artifactContext: comment.artifact_context, sourceKey: `gate:${comment.gate_id}`, diffSide: 'HEAD',

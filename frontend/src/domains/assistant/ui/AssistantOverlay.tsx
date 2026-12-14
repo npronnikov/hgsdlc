@@ -4,6 +4,7 @@ import { CommentOutlined, RobotOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { AssistantWindow } from './AssistantWindow';
+import { useAssistantProposalCapability } from '../hooks/useAssistantProposalEvents';
 import { prefetchChatModels, useAssistantProposalEvents } from '../hooks';
 import './assistantOverlay.css';
 
@@ -12,10 +13,8 @@ export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const [open, setOpen] = useState(false);
-  // FEAT-1: per-user SSE subscription lives here (not in the window) so proposal
-  // events keep flowing — and the Flow Editor keeps previewing — while the chat
-  // window is closed.
-  useAssistantProposalEvents();
+  const proposalsEnabled = useAssistantProposalCapability();
+  useAssistantProposalEvents(proposalsEnabled);
   // Каталог моделей чата прогревается здесь же: к моменту открытия окна селектор
   // модели уже заполнен (и работает до выбора/создания беседы).
   useEffect(() => {

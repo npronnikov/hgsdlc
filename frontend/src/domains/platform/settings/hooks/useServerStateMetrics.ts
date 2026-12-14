@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message, useRunPolling } from '@shared/index';
 import { getRuntimeSettings, getServerStateMetrics } from '../api';
-import type { ServerMetricSample } from '../model';
+import type { ServerMetricSample, ServerStateMetrics } from '../model';
 import {
   deriveLatest,
   windowBounds,
@@ -18,11 +18,13 @@ import {
   type ServerStateWindowBounds,
   type ServerStateWindowMinutes,
 } from '../model';
+import { useWorkerSelection, type WorkerSelection } from './useWorkerSelection';
 
 const DEFAULT_INTERVAL_SECONDS = 10;
 const STALE_AFTER_INTERVALS = 2;
+const NO_SAMPLES: ServerMetricSample[] = [];
 
-export interface UseServerStateMetricsResult {
+export interface UseServerStateMetricsResult extends WorkerSelection {
   windowMinutes: ServerStateWindowMinutes;
   setWindowMinutes: (minutes: ServerStateWindowMinutes) => void;
   stepsBack: number;
@@ -40,12 +42,20 @@ export interface UseServerStateMetricsResult {
   stale: boolean;
 }
 
-export function useServerStateMetrics(readOnly = false): UseServerStateMetricsResult {
+export function useServerStateMetrics(
+  readOnly = false,
+  workerSelection?: WorkerSelection,
+): UseServerStateMetricsResult {
   const { t } = useTranslation();
   const [windowMinutes, setWindowMinutesState] = useState<ServerStateWindowMinutes>(60);
-  const [stepsBack, setStepsBack] = useState(0);
   const [bounds, setBounds] = useState<ServerStateWindowBounds>(() => windowBounds(Date.now(), 60, 0));
-  const [samples, setSamples] = useState<ServerMetricSample[]>([]);
+  const ownSelection = useWorkerSelection(!readOnly && workerSelection == null);
+  const selection = workerSelection ?? ownSelection;
+  const workerId = selection.selectedWorker?.worker_id;
+  const [navigation, setNavigation] = useState<{ workerId: string | undefined; steps: number }>();
+  const stepsBack = navigation?.workerId === workerId ? navigation?.steps ?? 0 : 0;
+  const canLoad = !readOnly && selection.workerDirectoryLoaded && (!selection.workerSelectionRequired || workerId != null);
+  const [snapshot, setSnapshot] = useState<{ workerId: string | undefined; data: ServerStateMetrics }>();
   const [intervalSeconds, setIntervalSeconds] = useState(DEFAULT_INTERVAL_SECONDS);
   const [stale, setStale] = useState(false);
   const reqSeq = useRef(0);
@@ -85,16 +95,17 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
           new Date(nextBounds.from).toISOString(),
           new Date(nextBounds.to).toISOString(),
           signal,
+          workerId,
         );
         // поздно резолвившийся запрос не должен перезатирать более свежее окно
-        if (reqSeq.current === seq) {
-          setSamples(Array.isArray(data?.samples) ? data.samples : []);
+        if (!signal?.aborted && reqSeq.current === seq) {
+          setSnapshot({ workerId, data });
           setBounds(nextBounds);
           lastSuccessAt.current = Date.now();
           setStale(false);
         }
       } catch (err) {
-        if (reqSeq.current === seq) {
+        if (!signal?.aborted && reqSeq.current === seq) {
           // живой тик молчит (без тостов), но затянувшийся сбой помечаем устареванием
           const last = lastSuccessAt.current;
           if (last != null) {
@@ -106,21 +117,23 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
         }
       }
     },
-    [t],
+    [t, workerId],
   );
 
   // Разовая загрузка исторического окна: poll на нём выключен
   useEffect(() => {
-    if (readOnly || stepsBack === 0) return;
-    void loadOnce(undefined, false);
-  }, [loadOnce, readOnly, stepsBack, windowMinutes]);
+    if (!canLoad || stepsBack === 0) return;
+    const controller = new AbortController();
+    void loadOnce(controller.signal, false);
+    return () => controller.abort();
+  }, [canLoad, loadOnce, stepsBack, windowMinutes]);
 
   useRunPolling(
     (signal) => loadOnce(signal, true),
-    [windowMinutes, stepsBack],
+    [windowMinutes, stepsBack, workerId],
     {
       intervalMs: intervalSeconds * 1000,
-      enabled: !readOnly && stepsBack === 0,
+      enabled: canLoad && stepsBack === 0,
       pauseWhenHidden: true,
     },
   );
@@ -128,20 +141,44 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
   // Смена размера окна возвращает к текущему — «вперёд» дальше now невозможно по смыслу
   const setWindowMinutes = useCallback((minutes: ServerStateWindowMinutes) => {
     setWindowMinutesState(minutes);
-    setStepsBack(0);
-  }, []);
+    setNavigation({ workerId, steps: 0 });
+  }, [workerId]);
 
   const stepBack = useCallback(() => {
-    setStepsBack((prev) => prev + 1);
-  }, []);
+    setNavigation((previous) => ({
+      workerId,
+      steps: (previous?.workerId === workerId ? previous?.steps ?? 0 : 0) + 1,
+    }));
+  }, [workerId]);
 
   const stepForward = useCallback(() => {
-    setStepsBack((prev) => Math.max(0, prev - 1));
-  }, []);
+    setNavigation((previous) => ({
+      workerId,
+      steps: Math.max(0, (previous?.workerId === workerId ? previous?.steps ?? 0 : 0) - 1),
+    }));
+  }, [workerId]);
 
-  const latest = useMemo(() => deriveLatest(samples), [samples]);
+  const selectWorker = useCallback((nextWorkerId: string) => {
+    if (nextWorkerId === workerId) return;
+    reqSeq.current += 1;
+    lastSuccessAt.current = null;
+    selection.selectWorker(nextWorkerId);
+    setSnapshot(undefined);
+    setStale(false);
+    setNavigation(undefined);
+    setBounds(windowBounds(Date.now(), windowMinutesRef.current, 0));
+  }, [selection, workerId]);
+
+  const data = snapshot?.workerId === workerId ? snapshot?.data : undefined;
+  const samples = data?.samples ?? NO_SAMPLES;
+  const latest = useMemo(
+    () => deriveLatest(stepsBack === 0 && data?.latest ? [data.latest] : samples),
+    [data, samples, stepsBack],
+  );
 
   return {
+    ...selection,
+    selectWorker,
     windowMinutes,
     setWindowMinutes,
     stepsBack,

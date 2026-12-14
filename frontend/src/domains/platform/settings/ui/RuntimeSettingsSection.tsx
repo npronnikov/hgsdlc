@@ -1,25 +1,28 @@
 /**
  * RuntimeSettingsSection — блок Runtime Settings (порт из pages/Settings.jsx).
  * Form.Item'ы завязаны на родительский <Form form={form}> из SettingsPage.
- * Опции «Модели по умолчанию» подтягиваются из ACP-каталога при смене coding_agent.
  *
  * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
  */
 
-import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
+import { useState } from 'react';
+import { Button, Form, InputNumber, Select, Switch, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes } from '@shared/index';
-import { BASE_EDITOR_OPTIONS } from '../lib';
-import { useCodingAgentModels } from '../hooks';
-import type { AcpStatus } from '../model';
+import { BASE_EDITOR_OPTIONS, getAgentConfiguration, type AgentConfiguration } from '../lib';
+import { useCodingAgentCheck, useCodingAgentModels } from '../hooks';
+import type { WorkerSelection } from '../hooks/useWorkerSelection';
+import { CodingAgentCheckDialog } from './CodingAgentCheckDialog';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
 interface RuntimeSettingsSectionProps {
   readOnly: boolean;
+  saving: boolean;
+  savedAgentConfiguration: AgentConfiguration | null;
   codingAgentValue: string;
   onCodingAgentChange: (value: string) => void;
-  acpStatus: AcpStatus | null;
+  workerSelection: WorkerSelection;
   agentSettingsDefaults: string;
   monacoTheme: string;
   onLoadAgentCommandDefaults: () => void;
@@ -28,30 +31,50 @@ interface RuntimeSettingsSectionProps {
 
 export function RuntimeSettingsSection({
   readOnly,
+  saving,
+  savedAgentConfiguration,
   codingAgentValue,
   onCodingAgentChange,
-  acpStatus,
+  workerSelection,
   agentSettingsDefaults,
   monacoTheme,
   onLoadAgentCommandDefaults,
   onLoadAgentSettingsDefaults,
 }: RuntimeSettingsSectionProps): JSX.Element {
   const { t } = useTranslation();
-  // codingAgentValue/agentSettingsDefaults — используются только для документации
-  // влияния кнопок load-defaults (callback'и в SettingsPage выполняют реальный setFieldValue).
-  void codingAgentValue;
   void agentSettingsDefaults;
 
-  const { modelOptions, modelsLoading } = useCodingAgentModels();
+  const savedConfigurationKey = savedAgentConfiguration?.key ?? null;
+  const currentConfiguration = Form.useWatch(getAgentConfiguration, { preserve: true });
+  const agentConfigurationDirty = savedConfigurationKey === null || currentConfiguration?.key !== savedConfigurationKey;
+  const catalogAgent = savedAgentConfiguration?.codingAgent === codingAgentValue ? codingAgentValue : null;
+  const { modelOptions, modelsLoading, modelsUnavailable, reload } = useCodingAgentModels(catalogAgent, savedConfigurationKey);
+  const check = useCodingAgentCheck(savedConfigurationKey, reload);
+  const [checkOpen, setCheckOpen] = useState(false);
+
+  const { workers, executionSettingsRevision, workerDiscoveryFailed } = workerSelection;
+  const onlineWorkers = workers.filter((worker) => worker.online);
+  const appliedWorkers = onlineWorkers.filter((worker) => worker.settings_applied_revision === executionSettingsRevision).length;
 
   return (
     <>
-      <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
-        <SettingRow label={t('settingsPage.workspaceRoot')} hint={t('settingsPage.workspaceRootHint')}>
-          <Form.Item name="workspace_root" noStyle rules={[{ required: true }]}>
-            <Input style={{ width: 280 }} placeholder="/tmp/workspace" />
-          </Form.Item>
-        </SettingRow>
+      <SettingSection
+        title={t('settingsPage.agentTitle')}
+        extra={(
+          <Button
+            htmlType="button"
+            size="small"
+            disabled={readOnly || saving || agentConfigurationDirty}
+            aria-haspopup="dialog"
+            onClick={() => {
+              setCheckOpen(true);
+              void check.start();
+            }}
+          >
+            {t('settingsPage.checkAgent')}
+          </Button>
+        )}
+      >
         <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
           <Form.Item name="coding_agent" noStyle>
             <Select
@@ -76,6 +99,7 @@ export function RuntimeSettingsSection({
               optionFilterProp="label"
               loading={modelsLoading}
               options={modelOptions}
+              notFoundContent={modelsUnavailable ? t('settingsPage.agentCheck.catalogUnavailable') : undefined}
             />
           </Form.Item>
         </SettingRow>
@@ -92,7 +116,7 @@ export function RuntimeSettingsSection({
         </SettingRow>
       </SettingSection>
 
-      <SettingSection title={t('settingsPage.executionTitle')} desc={t('settingsPage.executionDesc')}>
+      <SettingSection title={t('settingsPage.executionTitle')}>
         <SettingRow label={t('settingsPage.aiTimeout')} hint={t('settingsPage.aiTimeoutHint')}>
           <Form.Item name="ai_timeout_seconds" noStyle>
             <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
@@ -103,27 +127,18 @@ export function RuntimeSettingsSection({
             <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
           </Form.Item>
         </SettingRow>
+        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
+          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
+            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+          </Form.Item>
+        </SettingRow>
+      </SettingSection>
+
+      <SettingSection title={t('settingsPage.workerLimitsTitle')} desc={t('settingsPage.workerLimitsDescription')}>
         <SettingRow label={t('settingsPage.acpLiveProcessLimit')} hint={t('settingsPage.acpLiveProcessLimitHint')}>
-          <Space size={10} wrap style={{ maxWidth: '55%', justifyContent: 'flex-end' }}>
-            <Form.Item name="acp_max_live_processes" noStyle>
-              <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
-            </Form.Item>
-            <Tag color={acpStatus ? 'processing' : 'default'}>
-              {acpStatus
-                ? t('settingsPage.acpLiveStatus', { live: acpStatus.live_processes, max: acpStatus.max_live_processes })
-                : t('settingsPage.acpStatusUnavailable')}
-            </Tag>
-            {acpStatus?.assistant_live_sessions != null && (
-              <Tag color="cyan" title={t('settingsPage.assistantLiveSessionsTitle')}>
-                {t('settingsPage.assistantLiveCount', { count: acpStatus.assistant_live_sessions })}
-              </Tag>
-            )}
-            {acpStatus?.benchmark_live_sessions != null && (
-              <Tag color="purple" title={t('settingsPage.benchmarkLiveSessionsTitle')}>
-                {t('settingsPage.benchmarkLiveCount', { count: acpStatus.benchmark_live_sessions })}
-              </Tag>
-            )}
-          </Space>
+          <Form.Item name="acp_max_live_processes" noStyle>
+            <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
+          </Form.Item>
         </SettingRow>
         <SettingRow label={t('settings.assistantMaxSessionsLabel')} hint={t('settings.assistantMaxSessionsHint')}>
           <Form.Item name="assistant_max_sessions" noStyle>
@@ -135,11 +150,11 @@ export function RuntimeSettingsSection({
             <InputNumber min={0} max={64} style={{ width: 100 }} placeholder="1" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
-          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
-            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
-          </Form.Item>
-        </SettingRow>
+        {!workerDiscoveryFailed && executionSettingsRevision != null && onlineWorkers.length > 0 && (
+          <Typography.Text type="secondary">
+            {t('settingsPage.workerSettingsApplied', { applied: appliedWorkers, total: onlineWorkers.length })}
+          </Typography.Text>
+        )}
       </SettingSection>
 
       <SettingSection title={t('settingsPage.assistantTitle')}>
@@ -272,6 +287,16 @@ export function RuntimeSettingsSection({
           </div>
         </div>
       </div>
+      {savedAgentConfiguration && (
+        <CodingAgentCheckDialog
+          open={checkOpen && (check.busy || check.error != null || check.status != null)}
+          busy={check.busy}
+          status={check.status}
+          error={check.error}
+          launchCommand={savedAgentConfiguration.launchCommand}
+          onClose={() => setCheckOpen(false)}
+        />
+      )}
     </>
   );
 }

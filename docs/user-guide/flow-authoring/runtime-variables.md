@@ -32,7 +32,7 @@ instruction: |
 
 ## Переменные в параметрах Jenkins
 
-Значения дополнительных параметров [Jenkins-адаптера](../team-setup/external-gates.md#дополнительные-параметры-jenkins)
+Значения дополнительных параметров [Jenkins-адаптера](../team-setup/external-gates.md#явные-параметры-jenkins-и-gitlab)
 поддерживают `${run.id}`, `${run.flow}`, `${run.target_branch}`,
 `${run.feature_request}`, `${run.created_by}` и `${env.NAME}` / `${env["KEY"]}`.
 Это существующие поля Run; `run.repositories` и `step` здесь недоступны.

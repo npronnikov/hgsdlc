@@ -49,6 +49,7 @@ import {
 } from '@domains/runtime/lib';
 import {
   CenterCardShell,
+  ExecutionTimelineEmptyState,
   readStoredInfoPanelHeight,
   useInfoPanelResize,
 } from '@domains/runtime/lib';
@@ -101,7 +102,7 @@ export interface RunDetailViewProps {
 
 export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
-  const { run, nodes, runtimeSettings, auditEventsCount, loading, reload } = useRunDetail({ runId });
+  const { run, nodes, auditEventsCount, loading, reload } = useRunDetail({ runId });
   const { projects } = useRunProjects();
   const {
     recovering,
@@ -402,7 +403,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   }
 
   const runType = resolveRunType(run);
-  const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
+  const workerName = run.worker_id === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : run.worker_id;
   const workflowConfigAgent = resolveWorkflowConfigAgent(run);
   const projectName = resolveRunProjectName(run, projectNames.get(run.project_id));
 
@@ -436,7 +437,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     { key: 'section-context', section: t('runConsole.sectionContext') },
     { key: 'workflow', label: t('runInfo.workflow'), tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
     { key: 'project', label: t('runConsole.project'), tone: 'neutral', value: <span className="mono">{projectName}</span> },
-    { key: 'workspace', label: t('runConsole.workspace'), tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
+    { key: 'worker', label: t('runConsole.workerOwner'), tone: 'neutral', value: <span title={run.worker_id ?? undefined}>{workerName || '—'}</span> },
+    { key: 'workspace', label: t('runConsole.workspace'), tone: 'neutral', value: <span className="mono">{run.workspace_root || '—'}</span> },
     { key: 'workflow-config-agent', label: t('runConsole.workflowConfigAgent'), tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
     { key: 'token-usage', label: t('runDetail.tokenUsage'), tone: 'metric', value: renderTokenUsageSummary(run.token_usage, t) },
     { key: 'audit-events', label: t('runConsole.auditEvents'), tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
@@ -465,7 +467,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       </Space>
     ),
   } : null;
-  const canStopRun = isRunActive(run.status);
+  const runIsActive = isRunActive(run.status);
+  const canStopRun = runIsActive && run.status !== 'stopping';
 
   const centerTabs = [
     { key: 'graph', label: t('runConsole.panelGraph') },
@@ -481,11 +484,13 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       icon: <ArrowUpOutlined />,
       label: t('runConsole.retryPublish'),
     }] : []),
-    ...(run.failure_snapshot_available ? [{
+    ...(run.failure_snapshot_available === true || run.failure_snapshot_available === null ? [{
       key: 'failure-snapshot',
       icon: <ArrowUpOutlined />,
-      label: t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
-      disabled: failureSnapshotBusy,
+      label: run.failure_snapshot_available === null
+        ? t('runConsole.failureSnapshotWorkerUnavailable')
+        : t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
+      disabled: failureSnapshotBusy || run.failure_snapshot_available === null,
     }] : []),
     ...(run.status === 'crashed' && !isRunCleared && !hasRunStartFailure(run) ? [{
       key: 'recover-run',
@@ -624,7 +629,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                       activeNodeId={run.current_node_id}
                       selectedNodeId={selectedNodeId}
                       focusRequest={graphFocusRequest?.runId === runId ? graphFocusRequest : null}
-                      isActive={canStopRun}
+                      isActive={runIsActive}
                       onNodeClick={handleNodeClick}
                       initialDirection="TB"
                     />
@@ -793,7 +798,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
           >
             <div className={`run-console-debug-timeline-body${nodes.length === 0 ? ' is-empty' : ''}`}>
               {nodes.length === 0 ? (
-                <Text type="secondary" style={{ fontSize: 12 }}>{t('runConsole.noExecutionsYet')}</Text>
+                <ExecutionTimelineEmptyState runStatus={run.status} />
               ) : (
                 [...nodes].reverse().map((exec) => {
                   const isActive = exec.node_execution_id === selectedNodeExecutionId;

@@ -123,8 +123,8 @@ export function fetchRunAuditCount(runId: string, signal?: AbortSignal): Promise
 /**
  * Отмена прогона. POST без тела — дословно из v1.
  */
-export function cancelRun(runId: string): Promise<unknown> {
-  return apiRequest<unknown>(`/runs/${runId}/cancel`, { method: 'POST' });
+export function cancelRun(runId: string): Promise<{ status: string } | undefined> {
+  return apiRequest<{ status: string }>(`/runs/${runId}/cancel`, { method: 'POST' });
 }
 
 // POST /runs/{id}/publish/retry и /runs/{id}/recover — делегировано в lib/runTransports

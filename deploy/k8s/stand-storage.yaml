@@ -1,0 +1,33 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: hgsdlc-local-retain
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: hgsdlc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hgsdlc-local-retain
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workspace
+  namespace: hgsdlc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hgsdlc-local-retain
+  resources:
+    requests:
+      storage: 16Gi

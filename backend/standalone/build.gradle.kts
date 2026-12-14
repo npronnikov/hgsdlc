@@ -1,0 +1,231 @@
+import org.springframework.boot.gradle.tasks.bundling.BootJar
+import org.springframework.boot.gradle.tasks.run.BootRun
+import java.io.File
+
+plugins {
+    `java-library`
+    id("org.springframework.boot")
+    id("io.spring.dependency-management")
+}
+
+configurations {
+    compileOnly {
+        extendsFrom(configurations.annotationProcessor.get())
+    }
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(project(":api"))
+    implementation(project(":worker"))
+
+    // Spring Boot
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-aop")
+    implementation("org.apache.httpcomponents.core5:httpcore5")
+    implementation("net.java.dev.jna:jna:5.13.0")
+
+    // Database
+    runtimeOnly("org.postgresql:postgresql")
+    runtimeOnly("com.h2database:h2")
+
+    // Jackson
+    implementation("com.fasterxml.jackson.core:jackson-databind")
+    implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.1")
+    implementation("com.networknt:json-schema-validator:1.0.87")
+
+    // Spring Shell for CLI
+    implementation("org.springframework.shell:spring-shell-starter:3.2.0")
+
+    // Lombok
+    compileOnly("org.projectlombok:lombok:1.18.42")
+    annotationProcessor("org.projectlombok:lombok:1.18.42")
+    testCompileOnly("org.projectlombok:lombok:1.18.42")
+    testAnnotationProcessor("org.projectlombok:lombok:1.18.42")
+
+    // Cryptography (optional, for enhanced Ed25519 support)
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.freemarker:freemarker:2.3.34")
+
+    // OIDC resource server: JWT-валидация внешнего IdP (nimbus-jose-jwt, spring-security-oauth2-jose)
+    implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
+
+    // Testing
+    testImplementation("org.apache.poi:poi:5.5.1")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
+    testImplementation("org.liquibase:liquibase-core")
+    testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:postgresql")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+dependencyManagement {
+    imports {
+        mavenBom("org.testcontainers:testcontainers-bom:1.21.4")
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    workingDir = rootProject.projectDir
+}
+
+evaluationDependsOn(":api")
+evaluationDependsOn(":worker")
+
+tasks.named<Test>("test") {
+    exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
+    exclude("**/RunExecutionColumnCleanupPostgresTest.class")
+    exclude("**/WorkerExecutionV2MigrationPostgresTest.class")
+    listOf("api", "worker").forEach { role ->
+        val roleTestClasspath = project(":$role").extensions.getByType<SourceSetContainer>()
+            .getByName("test").runtimeClasspath
+        dependsOn(":$role:testClasses")
+        inputs.files(roleTestClasspath).withPropertyName("${role}WorkspaceFixtureClasspath")
+            .withNormalizer(ClasspathNormalizer::class.java)
+        doFirst {
+            systemProperty("hgsdlc.test.workspace.$role.classpath", roleTestClasspath.asPath)
+        }
+    }
+    doFirst {
+        systemProperty("hgsdlc.test.workspace.launch-worker.classpath", classpath.asPath)
+    }
+}
+
+tasks.register<Test>("postgresMigrationTest") {
+    description = "Runs PostgreSQL migration tests"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest")
+        includeTestsMatching("*.AiClarificationMigrationPostgresTest")
+        includeTestsMatching("*.RunExecutionColumnCleanupPostgresTest")
+        includeTestsMatching("*.WorkerExecutionV2MigrationPostgresTest")
+    }
+    maxParallelForks = 1
+}
+
+val skipFrontend = providers.gradleProperty("skipFrontend").map(String::toBoolean).getOrElse(false)
+val frontendDir = rootProject.layout.projectDirectory.dir("../frontend")
+val frontendDistDir = frontendDir.dir("dist")
+val generatedFrontendResourcesDir = layout.buildDirectory.dir("generated/frontend-resources")
+val generatedFrontendStaticDir = generatedFrontendResourcesDir.map { it.dir("static") }
+val localNodeBinDir = run {
+    val nvmBin = System.getenv("NVM_BIN")?.let(::File)
+    if (nvmBin != null && nvmBin.resolve("node").isFile && nvmBin.resolve("npm").isFile) {
+        nvmBin
+    } else {
+        File(System.getProperty("user.home"), ".nvm/versions/node")
+            .listFiles()
+            ?.filter { it.resolve("bin/node").isFile && it.resolve("bin/npm").isFile }
+            ?.maxByOrNull { it.name }
+            ?.resolve("bin")
+    }
+}
+val npmCommand = if (System.getProperty("os.name").lowercase().contains("windows")) {
+    "npm.cmd"
+} else {
+    localNodeBinDir?.resolve("npm")?.absolutePath ?: "npm"
+}
+val npmPath = localNodeBinDir
+    ?.let { "${it.absolutePath}${File.pathSeparator}${System.getenv("PATH").orEmpty()}" }
+
+val npmInstall by tasks.registering(Exec::class) {
+    workingDir = frontendDir.asFile
+    inputs.file(frontendDir.file("package.json"))
+    inputs.file(frontendDir.file("package-lock.json"))
+    outputs.dir(frontendDir.dir("node_modules"))
+    npmPath?.let { environment("PATH", it) }
+    commandLine(npmCommand, "install")
+}
+
+val buildFrontend by tasks.registering(Exec::class) {
+    dependsOn(npmInstall)
+    workingDir = frontendDir.asFile
+    inputs.dir(frontendDir.dir("src"))
+    inputs.file(frontendDir.file("index.html"))
+    inputs.file(frontendDir.file("package.json"))
+    inputs.file(frontendDir.file("package-lock.json"))
+    inputs.file(frontendDir.file("tsconfig.json"))
+    inputs.file(frontendDir.file("vite.config.ts"))
+    outputs.dir(frontendDistDir)
+    npmPath?.let { environment("PATH", it) }
+    commandLine(npmCommand, "run", "build")
+}
+
+val copyFrontendDist by tasks.registering(Copy::class) {
+    dependsOn(buildFrontend)
+    from(frontendDistDir)
+    into(generatedFrontendStaticDir)
+}
+
+sourceSets {
+    named("main") {
+        resources.srcDir(rootProject.layout.projectDirectory.dir("app-resources"))
+        resources.srcDir(rootProject.tasks.named("generateBuildInfo"))
+    }
+}
+
+val e2e by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+
+configurations[e2e.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+configurations[e2e.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
+
+dependencies {
+    testImplementation(e2e.output)
+}
+
+tasks.register<BootRun>("bootRunE2e") {
+    description = "Runs the standalone application with the isolated E2E profile"
+    group = "application"
+    mainClass.set("ru.hgd.sdlc.bootstrap.HgdSdlcApplication")
+    classpath = e2e.runtimeClasspath
+}
+
+springBoot {
+    mainClass.set("ru.hgd.sdlc.bootstrap.HgdSdlcApplication")
+}
+
+tasks.named<Jar>("jar") {
+    enabled = false
+}
+
+tasks.named<BootJar>("bootJar") {
+    archiveBaseName.set(rootProject.name)
+    manifest.attributes(
+        "Implementation-Title" to rootProject.name,
+        "Implementation-Version" to project.version.toString(),
+    )
+    if (!skipFrontend) {
+        dependsOn(copyFrontendDist)
+        from(generatedFrontendStaticDir) {
+            into("BOOT-INF/classes/static")
+        }
+    }
+}
+
+tasks.withType<BootRun>().configureEach {
+    workingDir = rootProject.projectDir
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+}
+
+tasks.named<BootRun>("bootRunE2e") {
+    systemProperty("spring.profiles.active", "e2e")
+}
+
+tasks.named<BootRun>("bootRun") {
+    val activeProfiles = System.getProperty("spring.profiles.active")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("SPRING_PROFILES_ACTIVE")?.takeIf { it.isNotBlank() }
+        ?: "local,postgres"
+    systemProperty("spring.profiles.active", activeProfiles)
+}

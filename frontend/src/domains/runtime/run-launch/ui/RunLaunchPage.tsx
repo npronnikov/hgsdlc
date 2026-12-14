@@ -52,7 +52,8 @@ const PROFILE_NAME_MAX = 128;
 export function RunLaunchPage(): JSX.Element {
   const { t } = useTranslation();
   const vm = useRunLaunch();
-  const { form, launching, canLaunch, handleLaunch, handleLaunchShortcut, launchConfig } = vm;
+  const { form, launching, retryAvailable, canLaunch, handleLaunch, handleLaunchShortcut, handleNewLaunch,
+    launchConfig } = vm;
   // Late binding внешних гейтов: подсказки/выбор адаптера по префлайту выбранного флоу
   const externalGatePreflight = useExternalGatePreflight(vm.selectedProjectId, vm.selectedFlowCanonical);
   // missing-адаптер или невыбранный choice блокируют запуск, как model-preflight.ready
@@ -181,13 +182,14 @@ export function RunLaunchPage(): JSX.Element {
   }, [launchConfig, vm.selectedProjectId, vm.selectedFlowId, vm.selectedFlowCanonical]);
 
   // ───────── сохранение: имя всегда спрашиваем, дефолта нет ─────────
+  const canSendLaunch = retryAvailable || (canLaunch && externalGateReady);
   const launchFromForm = (): void => {
-    if (!canUseForm() || !canLaunch || !externalGateReady) return;
+    if (!canUseForm() || !canSendLaunch) return;
     void handleLaunch();
   };
 
   const launchShortcutFromForm = (event: Parameters<typeof handleLaunchShortcut>[0]): void => {
-    if (!canUseForm() || !canLaunch || !externalGateReady) {
+    if (!canUseForm() || !canSendLaunch) {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) event.preventDefault();
       return;
     }
@@ -250,13 +252,21 @@ export function RunLaunchPage(): JSX.Element {
         <div className="page-header page-header-controls">
           <Button
             type="primary"
-            icon={<PlayCircleOutlined />}
+            icon={<PlayCircleOutlined aria-hidden="true" />}
             onClick={launchFromForm}
             loading={launching}
-            disabled={!formActionsReady || !canLaunch || !externalGateReady}
+            disabled={!formActionsReady || !canSendLaunch}
           >
-            {t('runLaunch.launchButton')}
+            {t(retryAvailable ? 'runLaunch.retryLaunchButton' : 'runLaunch.launchButton')}
           </Button>
+          {retryAvailable && (
+            <Button
+              disabled={launching || !formActionsReady || !canLaunch || !externalGateReady}
+              onClick={() => { if (canUseForm() && canLaunch && externalGateReady) void handleNewLaunch(); }}
+            >
+              {t('runLaunch.separateLaunchButton')}
+            </Button>
+          )}
           <Button
             icon={<SaveOutlined />}
             onClick={openSaveModal}

@@ -332,7 +332,7 @@ export function FlowDebuggerPage(): JSX.Element {
         ? externalGatePreflight.error.message : null}
       onRetryExternalGatePreflight={externalGatePreflight.retry}
       preflightReady={debugLaunchReady}
-      onOk={() => { if (debugLaunchReady) void confirmRunDraft(modelPreflight.data); }}
+      onOk={() => { if (debugLaunchReady) void confirmRunDraft(modelPreflight.data, modelPreflight.retry); }}
       onCancel={() => setRunDraftModalOpen(false)}
     />
   );
@@ -375,7 +375,7 @@ export function FlowDebuggerPage(): JSX.Element {
         runCrashed={run?.status === 'crashed' && !hasRunStartFailure(run)}
         canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec) && !hasRunStartFailure(run)}
         starting={starting}
-        stopping={stopping}
+        stopping={stopping || run?.status === 'stopping'}
         recovering={recovering}
         publishing={publishing}
         hasPublicationRequest={hasPublicationRequest}
@@ -500,6 +500,7 @@ export function FlowDebuggerPage(): JSX.Element {
           className="flow-debugger-right-column run-console-debug-right-column">
             <TimelineSidePanel
               nodeExecutions={nodeExecutions}
+              runStatus={run?.status}
               selectedNodeExecutionId={selectedNodeExec?.node_execution_id
                 ? String(selectedNodeExec.node_execution_id) : null}
               onSelectExec={(exec) => {

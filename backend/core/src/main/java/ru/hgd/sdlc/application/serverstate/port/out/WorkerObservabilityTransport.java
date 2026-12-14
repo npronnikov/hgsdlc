@@ -1,0 +1,16 @@
+package ru.hgd.sdlc.application.serverstate.port.out;
+
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
+import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
+import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
+import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
+
+import java.io.InputStream;
+
+public interface WorkerObservabilityTransport {
+    WorkerObservation<AcpRuntimeStatusSnapshot> acp(Route worker, String authorization);
+
+    WorkerObservation<DiskSpaceInfo> disk(Route worker, String authorization);
+
+    InputStream logs(Route worker, String authorization);
+}

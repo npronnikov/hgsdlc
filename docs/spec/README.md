@@ -1,17 +1,17 @@
 ---
 version: "1.0"
-last_updated: 2026-11-11
+last_updated: 2026-12-12
 ---
 
 # Индекс спецификаций
 
-Этот каталог содержит технические спецификации платформы Human Guided SDLC.
+Здесь собраны технические спецификации и описание реализации платформы Human Guided SDLC. Контракты возможностей, которые ведутся через OpenSpec, опубликованы в [OpenSpec Specs](../../openspec/specs/). Для изменений также смотрите [предложения и их архив](../../openspec/changes/).
 
 ---
 
 ## Формат спецификаций
 
-Каждая возможность описана в двух файлах:
+Техническое описание возможности может включать два файла.
 
 | Файл | Содержимое |
 |------|-----------|
@@ -35,7 +35,8 @@ last_updated: YYYY-MM-DD
 
 | Возможность | spec.md | design.md | Описание |
 |------------|---------|-----------|---------|
-| [Run Lifecycle](execution/run_lifecycle/spec.md) | [spec](execution/run_lifecycle/spec.md) | [design](execution/run_lifecycle/design.md) | Машина состояний: CREATED → RUNNING → WAITING_GATE → COMPLETED / FAILED. Восстановление после перезапуска. |
+| [Run Lifecycle](execution/run_lifecycle/spec.md) | [spec](execution/run_lifecycle/spec.md) | [design](execution/run_lifecycle/design.md) | Worker Execution v2: назначение владельца, очередь, состояния Run, маршрутизация workspace, Stop и восстановление. |
+| [ACP Runtime](execution/acp_runtime.md) | [Поведение ACP](execution/acp_runtime.md) | [Роли backend](execution/run_lifecycle/design.md#роли-backend) | Пул процессов на воркер, сессии, завершение AI-нод и takeover. |
 | [Gate Decision](execution/gate_decision/spec.md) | [spec](execution/gate_decision/spec.md) | [design](execution/gate_decision/design.md) | Гейты согласования и ввода данных: открытие, одобрение, доработка, отправка. Откат рабочего пространства при отклонении. |
 | [Artifacts](execution/artifacts/spec.md) | [spec](execution/artifacts/spec.md) | [design](execution/artifacts/design.md) | Запись артефактов, их область видимости (project/run) и разрешение artifact_ref, включая glob-паттерны. |
 | [Node Validation](execution/node_validation/spec.md) | [spec](execution/node_validation/spec.md) | [design](execution/node_validation/design.md) | Валидация `produced_artifacts` и `expected_mutations`, включая различие normal / rework keep / rework discard / retry. |
@@ -45,7 +46,7 @@ last_updated: YYYY-MM-DD
 | [External Gate](execution/external_gate/spec.md) | [spec](execution/external_gate/spec.md) | [design](execution/external_gate/design.md) | Jenkins/GitLab как внешние проверки: запуск, polling/callback, rework и привязка адаптера к Run. |
 | [Параметры вызова Jenkins](execution/external_gate_request_parameters/spec.md) | [spec](execution/external_gate_request_parameters/spec.md) | [design](execution/external_gate_request_parameters/design.md) | Дополнительные body/header/query-параметры с текстом и плейсхолдерами существующих run/env. |
 | [Workspace Initialization](execution/workspace_initialization/spec.md) | [spec](execution/workspace_initialization/spec.md) | [design](execution/workspace_initialization/design.md) | Подготовка рабочего пространства проекта; материализация правил и навыков перед каждой AI-нодой. |
-| [Run Code Editor](execution/run_code_editor/spec.md) | [spec](execution/run_code_editor/spec.md) | [design](execution/run_code_editor/design.md) | Веб-редактор уровня прогона: дерево файлов, изменения и пофайловый diff относительно базы ветки прогона. MVP — только чтение. UX-эталон — Bitbucket online editor. |
+| [Run Code Editor](execution/run_code_editor/spec.md) | [spec](execution/run_code_editor/spec.md) | [design](execution/run_code_editor/design.md) | Дерево, diff и редактирование текстовых файлов на воркере-владельце с проверкой версии файла. |
 
 ### Домен интеграции (Integration)
 
@@ -95,8 +96,8 @@ API Keys                  ← аутентифицирует внешних вы
 
 ## Как добавить новую спецификацию
 
-1. Создать `docs/spec/<domain>/<capability>/spec.md` в описанном формате.
-2. Создать `docs/spec/<domain>/<capability>/design.md` с деталями реализации.
+1. Добавить ссылку на существующий контракт из `openspec/specs/`. Для возможности без такого контракта описать наблюдаемое поведение в `docs/spec/<domain>/<capability>/spec.md`.
+2. Описать детали реализации в `docs/spec/<domain>/<capability>/design.md`.
 3. Добавить строку в таблицу **Карты возможностей** в этом файле.
 4. Обновить **Граф зависимостей**, если новая возможность зависит от существующих или влияет на них.
 5. Удалить возможность из раздела **Не задокументировано**, если применимо.

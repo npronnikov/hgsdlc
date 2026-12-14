@@ -63,47 +63,21 @@ For the standard development setup you need:
 - Git;
 - Java 21;
 - Node.js 22 and npm;
-- Docker and Docker Compose only when testing with PostgreSQL.
+- Docker and Docker Compose for the local PostgreSQL stack.
 
 ## Local Development
 
-The simplest development setup runs the backend with its in-memory H2 database
-and the frontend in a separate terminal.
-
-Start the backend:
-
-```bash
-cd backend
-./gradlew bootRun
-```
-
-Start the frontend in another terminal:
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Then open:
-
-- frontend: `http://localhost:5173`;
-- backend API: `http://localhost:8080`;
-- health check: `http://localhost:8080/actuator/health`.
-
-The development-only seeded credentials are `admin` / `admin`. Never reuse
-them in a shared or production environment.
-
-H2 data is not retained between backend restarts. PostgreSQL setup and other
-installation options are described in
-[`docs/onboarding/installation.md`](docs/onboarding/installation.md).
+Follow the [local installation guide](docs/user-guide/getting-started/local-installation.md)
+to prepare PostgreSQL and start the backend and frontend. See the
+[developer quick start](docs/onboarding/developer-onboarding.md#быстрый-старт)
+for build and test commands.
 
 ## Project Structure
 
 - `backend/` — Spring Boot API, domain and application services, runtime,
   persistence adapters, and Liquibase migrations;
 - `frontend/` — React, TypeScript, and Vite application;
-- `e2e/` — Playwright end-to-end tests;
+- `testing/` — Playwright end-to-end tests and integration test tools;
 - `deploy/` — Dockerfiles, Compose files, and deployment scripts;
 - `docs/` — architecture, specifications, onboarding, and release notes.
 
@@ -241,7 +215,7 @@ npm run build
 For changes to critical user journeys, also run the Playwright suite:
 
 ```bash
-cd e2e
+cd testing/e2e
 npm ci
 npx playwright install --with-deps chromium
 ./scripts/run-local.sh
@@ -258,7 +232,7 @@ normally require new tests, but all commands and examples must be verified.
 If a change modifies the database schema:
 
 - add a new Liquibase migration under
-  `backend/src/main/resources/db/changelog/`;
+  `backend/core/src/main/resources/db/changelog/`;
 - choose a filename number that is unused in the target branch;
 - register it in `db.changelog-master.yaml`;
 - do not rewrite a migration that may already have been applied;

@@ -684,7 +684,7 @@ describe('useRunDetailActions.test', () => {
   });
 
   it('suppresses stale cancel errors and callbacks after route change or unmount', async () => {
-    const cancellation = deferred<unknown>();
+    const cancellation = deferred<Awaited<ReturnType<typeof cancelRun>>>();
     cancelRunMock.mockReturnValue(cancellation.promise);
     const onAfterMutation = vi.fn();
     const { result, rerender, unmount } = renderHook(
@@ -1072,6 +1072,18 @@ describe('useRunList.test', () => {
       expect.objectContaining({ page: 1, size: 50 }),
     ));
     expect(result.current.pageSize).toBe(50);
+  });
+
+  it('includes stopping runs in the active filter and counts', async () => {
+    fetchRunsMock.mockResolvedValue([{ run_id: 'stop-1', status: 'stopping' }]);
+    fetchRunListCountsMock.mockResolvedValue({ count: 1, by_status: { stopping: 1 } });
+
+    const { result } = await renderSettled({ initialStatusFilter: 'active' });
+
+    expect(fetchRunsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ statuses: expect.arrayContaining(['stopping']) }),
+    );
+    expect(result.current.stats.active).toBe(1);
   });
 
   it('sums active stats across all active statuses from by_status', async () => {

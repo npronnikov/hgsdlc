@@ -4,7 +4,7 @@ title: Installation and first sign-in
 group: Getting started
 order: 3.5
 status: active
-last_updated: 2026-11-01
+last_updated: 2026-12-13
 ---
 
 # Installation and first sign-in
@@ -16,7 +16,7 @@ If your team has already deployed HG SDLC, get the address and an account from y
 | Method | When to use it | Requirements |
 | --- | --- | --- |
 | From source | For exploration and development | Git, Java 21, Node.js 22 from `.nvmrc`, npm; Docker Compose for PostgreSQL |
-| [CLI](capabilities/operations/cli.md) | To run a ready-made JAR without building | Java 21+, Node.js 18+ and npm, a distribution server address from your administrator |
+| [Kubernetes](../../../deploy/k8s/README.md) | For a cluster installation | Cluster, application images, and PostgreSQL configuration |
 | [Docker Compose](../../user-guide/getting-started/docker-installation.md) | For a prepared server installation | Application images, database configuration, and agent credentials |
 
 Below, we walk through a local installation from source on Linux, macOS, or Windows with WSL. To use AI nodes, also install and authenticate your chosen agent on the backend machine.
@@ -33,7 +33,7 @@ cd hgsdlc
 From the repository root:
 
 ```bash
-docker compose -f deploy/compose.dev.yaml up -d
+docker compose -f deploy/compose.dev.yaml up -d --wait
 docker compose -f deploy/compose.dev.yaml ps
 ```
 
@@ -41,15 +41,19 @@ The local configuration uses `localhost:5432`, the database and user `hgsdlc`, a
 
 ## 3. Start the backend
 
-From the repository root:
+Prepare `~/.config/hgsdlc/standalone.dev.env` with a persistent encryption key, PostgreSQL connection settings, and a workspace path. On Linux and WSL, build the process supervisor first. [Configure standalone](../../user-guide/getting-started/local-installation.md#подготовить-окружение-backend)
+
+From the repository root, run:
 
 ```bash
+set -a
+. "$HOME/.config/hgsdlc/standalone.dev.env"
+set +a
 cd backend
-export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<saved Base64 key>'
-SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
+./gradlew :standalone:bootRun
 ```
 
-Generate the key once with `openssl rand -base64 32` and keep it for subsequent starts; see the [local installation guide](../../user-guide/getting-started/local-installation.md#настроить-external-gates). Leave the terminal open. Check that Gradle uses Java 21. Database migrations are applied when the application starts.
+Leave the terminal open. Once database migrations finish, standalone starts the API and registers its built-in worker.
 
 ## 4. Start the UI
 
@@ -68,10 +72,10 @@ Open the address shown by Vite; the default is `http://localhost:5173`.
 In a third terminal:
 
 ```bash
-curl -fsS http://localhost:8080/actuator/health
+curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Expect `status: UP` in the JSON response. Sign in to the UI as `admin` with the password `admin`. These credentials are for local development only; use personal accounts in a shared installation.
+Expect `status: UP` in the JSON response. Sign in to the UI as `admin` with the password `admin`. Under Settings → Workers, check that `Worker Solo` shows Ready. The seeded account is for local development only.
 
 Empty project and run lists are normal for a new installation. Next, [configure an agent, the catalog, and your first project](journeys/first-project.md).
 
@@ -81,7 +85,7 @@ Empty project and run lists are normal for a new installation. Next, [configure 
 | --- | --- |
 | Database connection error | Container readiness, availability of port 5432, and the `local,postgres` profile |
 | Java version error | The output of `java -version` and whether Java 21 is selected |
-| The UI opens, but requests fail | The backend log and the `/actuator/health` response on port 8080 |
+| The UI opens, but requests fail | The backend log, the `/actuator/health/readiness` response, and `VITE_API_TARGET` if you changed the backend port |
 | The UI port is in use | The actual address in the Vite output |
 | No models are available | Agent installation, authentication, and settings on the backend machine |
 
@@ -93,4 +97,4 @@ Stop the backend and UI with `Ctrl+C`. Then stop PostgreSQL from the repository 
 docker compose -f deploy/compose.dev.yaml down
 ```
 
-PostgreSQL data remains in the volume. For a quick check, you can use [H2 mode](../../user-guide/getting-started/local-installation.md#быстрый-режим-h2), but its in-memory data is not retained after stopping the backend.
+Keep the PostgreSQL volume, the environment file, and the worker workspace for the next start. [Full local installation guide](../../user-guide/getting-started/local-installation.md)

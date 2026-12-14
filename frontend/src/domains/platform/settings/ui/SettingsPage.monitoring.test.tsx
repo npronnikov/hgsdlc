@@ -1,10 +1,28 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
 
 const auth = vi.hoisted(() => ({
   user: { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } },
+}));
+
+const workerApi = vi.hoisted(() => ({
+  getServerStateWorkers: vi.fn().mockResolvedValue({
+    selection_required: true,
+    workers: [
+      { worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY', workspace_root: '/worker/a',
+        schedule_leader: true },
+      { worker_id: 'worker-b', incarnation_id: 'generation-b', online: true, state: 'READY', workspace_root: '/worker/b' },
+    ],
+  }),
+  shutdownWorker: vi.fn().mockResolvedValue(undefined),
+  confirmWorkerRecovery: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('../api', async () => ({
+  ...await vi.importActual<typeof import('../api')>('../api'),
+  ...workerApi,
 }));
 
 vi.mock('@shared/index', async () => {
@@ -39,27 +57,144 @@ vi.mock('./AppLogsSection', () => ({
   AppLogsSection: () => <div data-testid="app-log-panel">server log</div>,
 }));
 
-describe('SettingsPage monitoring tabs', () => {
-  it('shows memory and cleanup to team members and loads the selected panel', () => {
+function RouteProbe(): JSX.Element {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="settings-search">{search}</output>
+      <button type="button" onClick={() => navigate(-1)}>Back</button>
+      <button type="button" onClick={() => navigate(1)}>Forward</button>
+    </>
+  );
+}
+
+describe('SettingsPage workers', () => {
+  it('uses the URL for the settings section and keeps the selected worker and detail tab local', async () => {
+    auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
+    render(
+      <MemoryRouter initialEntries={['/settings?section=git&source=project']}>
+        <SettingsPage />
+        <RouteProbe />
+      </MemoryRouter>,
+    );
+
+    const search = screen.getByTestId('settings-search');
+    expect(screen.getByRole('heading', { name: 'Git Settings' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Catalog Settings' }));
+    expect(search.textContent).toBe('?section=catalog&source=project');
+    fireEvent.click(screen.getByRole('button', { name: 'Execution' }));
+    expect(search.textContent).toBe('?section=execution&source=project');
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    expect(search.textContent).toBe('?section=workers&source=project');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Metrics' }));
+    fireEvent.click(screen.getByRole('button', { name: 'worker-b' }));
+    expect(screen.getByRole('tab', { name: 'Metrics' })).toHaveAttribute('aria-selected', 'true');
+    expect(search.textContent).toBe('?section=workers&source=project');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows read-only worker details to team members and loads the selected panel', async () => {
     auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
-    fireEvent.click(screen.getByText('Monitoring'));
-    expect(screen.getByRole('tab', { name: 'Memory' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    const workerA = await screen.findByRole('button', { name: 'worker-a' });
+    expect(screen.getByRole('columnheader', { name: 'Schedule leader' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /worker-a/ })).toHaveTextContent('Yes');
+    expect(screen.getByRole('row', { name: /worker-b/ })).toHaveTextContent('No');
+    expect(workerA).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: 'worker-a' })).toHaveTextContent('/worker/a');
+    expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Cleanup' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Log' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring-panel')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Metrics' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('memory');
+    expect(screen.getByRole('region', { name: 'worker-a' })).not.toHaveTextContent('/worker/a');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Cleanup' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('cleanup');
   });
 
-  it('shows the server log only to platform operators', () => {
+  it('shows the server log only to platform operators', async () => {
     auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
-    fireEvent.click(screen.getByText('Monitoring'));
-    fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Log' }));
     expect(screen.getByTestId('app-log-panel')).toBeInTheDocument();
+  });
+
+  it('opens past recovery confirmations in the selected worker’s history', async () => {
+    auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
+    workerApi.getServerStateWorkers.mockResolvedValueOnce({ selection_required: true, workers: [{
+      worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY',
+      recovery_confirmations: [{
+        predecessor_incarnation_id: 'previous-instance', volume_id: 'volume-a', comment: 'Verified exit',
+        actor_name: 'operator', confirmed_at: '2026-12-13T00:07:21Z',
+      }],
+    }, { worker_id: 'worker-b', incarnation_id: 'generation-b', online: true, state: 'READY' }] });
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    const historyTab = await screen.findByRole('tab', { name: 'Recovery history' });
+    expect(screen.queryByText('Verified exit')).not.toBeInTheDocument();
+    fireEvent.click(historyTab);
+    const history = screen.getByRole('tabpanel', { name: 'Recovery history' });
+    expect(within(history).getByText('Shutdown confirmed by')).toBeInTheDocument();
+    expect(within(history).getByText('operator')).toBeInTheDocument();
+    expect(within(history).getByText('previous-instance')).toBeInTheDocument();
+    expect(within(history).getByText('Verified exit')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('row', { name: /worker-b/ }));
+    expect(historyTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Recovery history' })).toHaveTextContent('No recovery confirmations yet.');
+    expect(screen.getByRole('button', { name: 'worker-b' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('confirms the selected worker incarnation before requesting shutdown', async () => {
+    auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'worker-b' }));
+    expect(screen.getByRole('region', { name: 'worker-b' })).toHaveTextContent('/worker/b');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop worker' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('worker-b');
+    expect(workerApi.shutdownWorker).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm stop' }));
+    expect(workerApi.shutdownWorker).toHaveBeenCalledWith('worker-b', 'generation-b');
+  });
+
+  it('requires a comment for the selected predecessor while the worker is starting', async () => {
+    auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
+    workerApi.getServerStateWorkers.mockResolvedValueOnce({ selection_required: true, workers: [{
+      worker_id: 'worker-a', incarnation_id: 'generation-a', online: false, state: 'STARTING',
+      recovery_problem: {
+        code: 'WAITING_FOR_PREVIOUS_WRITERS', volume_id: 'volume-a', predecessors: ['old-a'],
+        confirmable_predecessors: ['old-a'],
+      },
+    }] });
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
+    const row = await screen.findByRole('row', { name: /worker-a/ });
+    expect(row).toHaveTextContent('Starting');
+    expect(row).toHaveTextContent('Waiting for shutdown confirmation');
+    const alert = within(screen.getByRole('region', { name: 'worker-a' })).getByRole('alert');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Confirm previous worker stopped' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByText('worker-a · volume-a')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Confirm shutdown' })).toBeDisabled();
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Comment' }), { target: { value: ' Verified exit ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirm shutdown' }));
+    expect(workerApi.confirmWorkerRecovery).toHaveBeenCalledWith('worker-a', 'generation-a', 'old-a', 'Verified exit');
   });
 });

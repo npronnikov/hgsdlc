@@ -1,5 +1,6 @@
 export { useSettings, type UseSettingsResult } from './useSettings';
 export { useApiKeys, type UseApiKeysResult } from './useApiKeys';
+export { useCodingAgentCheck } from './useCodingAgentCheck';
 export { useCodingAgentModels, type UseCodingAgentModelsResult } from './useCodingAgentModels';
 export { useWorkspaceCleanup, type UseWorkspaceCleanupResult } from './useWorkspaceCleanup';
 export { useServerStateMetrics, type UseServerStateMetricsResult } from './useServerStateMetrics';

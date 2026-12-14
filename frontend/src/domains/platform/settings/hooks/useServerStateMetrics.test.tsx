@@ -23,6 +23,20 @@ const requestMock = vi.mocked(apiRequest);
 const runtimeSettingsMock = vi.mocked(fetchRuntimeSettings);
 
 const MINUTE = 60_000;
+const WORKERS_PATH = '/runtime/server-state/workers';
+
+function mockMetricResult(result?: { samples: [] }): void {
+  requestMock.mockImplementation(async (path) => {
+    if (path === WORKERS_PATH) return { selection_required: false, workers: [] };
+    if (result == null) throw new Error('network down');
+    return result;
+  });
+}
+
+async function startPolling(): Promise<void> {
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+}
 
 function metricsCalls(): Array<{ from: number; to: number }> {
   return requestMock.mock.calls
@@ -40,7 +54,7 @@ describe('useServerStateMetrics', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     requestMock.mockReset();
-    requestMock.mockResolvedValue({ samples: [] } as never);
+    mockMetricResult({ samples: [] });
     runtimeSettingsMock.mockReset();
     runtimeSettingsMock.mockResolvedValue({ server_metric_interval_seconds: 5 } as never);
     vi.mocked(message.errorFrom).mockClear();
@@ -52,10 +66,7 @@ describe('useServerStateMetrics', () => {
 
   it('loads the live window once and re-fetches it on the sampling interval', async () => {
     const { result } = renderHook(() => useServerStateMetrics(false));
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await startPolling();
     const first = metricsCalls();
     expect(first).toHaveLength(1);
     expect(first[0]!.to - first[0]!.from).toBe(60 * MINUTE);
@@ -88,9 +99,7 @@ describe('useServerStateMetrics', () => {
 
   it('shifts the window by its size on stepBack and pauses auto-refresh', async () => {
     const { result } = renderHook(() => useServerStateMetrics(false));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await startPolling();
     expect(metricsCalls()).toHaveLength(1);
 
     act(() => result.current.stepBack());
@@ -113,9 +122,7 @@ describe('useServerStateMetrics', () => {
 
   it('returns to the live window on stepForward and resumes polling', async () => {
     const { result } = renderHook(() => useServerStateMetrics(false));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await startPolling();
     act(() => result.current.stepBack());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -138,9 +145,7 @@ describe('useServerStateMetrics', () => {
 
   it('resets stepsBack when the window size changes', async () => {
     const { result } = renderHook(() => useServerStateMetrics(false));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await startPolling();
     act(() => result.current.stepBack());
     expect(result.current.stepsBack).toBe(1);
 
@@ -151,6 +156,50 @@ describe('useServerStateMetrics', () => {
     });
     const calls = metricsCalls();
     expect(calls[calls.length - 1]!.to - calls[calls.length - 1]!.from).toBe(15 * MINUTE);
+  });
+
+  it('clears the previous worker and ignores its pending response when selection changes', async () => {
+    const makeSample = (cpu: number) => ({
+      captured_at: new Date().toISOString(),
+      cpu_percent: cpu,
+      mem_used_bytes: 10,
+      mem_total_bytes: 20,
+    });
+    let finishFirst: ((value: { samples: Array<ReturnType<typeof makeSample>> }) => void) | undefined;
+    let firstSignal: AbortSignal | undefined;
+    requestMock.mockImplementation(async (path, options) => {
+      if (path === WORKERS_PATH) {
+        return {
+          selection_required: true,
+          workers: [
+            { worker_id: 'A', incarnation_id: '1', online: true },
+            { worker_id: 'B', incarnation_id: '2', online: false },
+          ],
+        };
+      }
+      if (path.includes('worker_id=A')) {
+        firstSignal = options?.signal ?? undefined;
+        return new Promise((resolve) => { finishFirst = resolve; });
+      }
+      return { samples: [makeSample(32)], latest: makeSample(42) };
+    });
+
+    const { result } = renderHook(() => useServerStateMetrics(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.selectedWorker?.worker_id).toBe('A');
+    expect(firstSignal?.aborted).toBe(false);
+
+    act(() => result.current.selectWorker('B'));
+    expect(firstSignal?.aborted).toBe(true);
+    expect(result.current.samples).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.selectedWorker?.online).toBe(false);
+    expect(result.current.samples[0]?.cpu_percent).toBe(32);
+    expect(result.current.latest?.cpuPercent).toBe(42);
+
+    await act(async () => { finishFirst?.({ samples: [makeSample(99)] }); });
+    expect(result.current.samples[0]?.cpu_percent).toBe(32);
   });
 
   it('issues no metric or settings requests in read-only mode', async () => {
@@ -167,9 +216,7 @@ describe('useServerStateMetrics', () => {
 
   it('applies a changed sampling interval via refreshInterval without remount', async () => {
     const { result } = renderHook(() => useServerStateMetrics(false));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await startPolling();
     await vi.waitFor(() => expect(result.current.intervalSeconds).toBe(5));
     expect(runtimeSettingsMock).toHaveBeenCalledTimes(1);
 
@@ -184,13 +231,11 @@ describe('useServerStateMetrics', () => {
 
   it('flags stale data after silent poll failures and clears it on recovery', async () => {
     const { result } = renderHook(() => useServerStateMetrics(false));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    await startPolling();
     await vi.waitFor(() => expect(result.current.intervalSeconds).toBe(5));
     expect(result.current.stale).toBe(false);
 
-    requestMock.mockRejectedValue(new Error('network down') as never);
+    mockMetricResult();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(16_000);
     });
@@ -198,7 +243,7 @@ describe('useServerStateMetrics', () => {
     expect(result.current.stale).toBe(true);
     expect(message.errorFrom).not.toHaveBeenCalled();
 
-    requestMock.mockResolvedValue({ samples: [] } as never);
+    mockMetricResult({ samples: [] });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });

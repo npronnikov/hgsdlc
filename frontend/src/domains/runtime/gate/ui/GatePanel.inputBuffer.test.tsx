@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { apiRequest } from '@shared/api/request';
 import { i18n } from '@shared/index';
 import { GatePanel } from './GatePanel';
@@ -136,6 +136,68 @@ it('offers whole-file rework with a dirty input draft when comments are unavaila
   fireEvent.contextMenu(screen.getByRole('textbox', { name: 'artifact-editor' }));
   fireEvent.click(screen.getByRole('button', { name: 'Request Rework' }));
   expect(await screen.findByRole('dialog')).toHaveTextContent('Request Rework');
+});
+
+it('replays the original input rework after reopening the gate and shows the accepted command', async () => {
+  const request = vi.mocked(apiRequest).getMockImplementation()!;
+  let failRequest!: (error: Error) => void;
+  const response = new Promise((_, reject) => { failRequest = reject; });
+  const rework = vi.fn()
+    .mockReturnValueOnce(response)
+    .mockResolvedValueOnce({ command_id: 'accepted-rework', resource_version: 4, next_run_status: 'queued' });
+  vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/request-rework')) return rework(options);
+    if (path.endsWith('/review-comments')) return [];
+    if (path.endsWith('/commands/accepted-rework')) {
+      return { gate_id: 'gate-1', command_id: 'accepted-rework', status: 'accepted' };
+    }
+    if (closed && path.endsWith('/permissions')) {
+      return { ...(await request(path, options) as object), gate_version: 8 };
+    }
+    return request(path, options);
+  });
+  const onResolved = vi.fn();
+  const original = render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
+  const submit = await screen.findByRole('button', { name: 'Submit input' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Rework' }, { timeout: 1000 }));
+  const instruction = await screen.findByTestId('gate-rework-instruction');
+  const keepChanges = within(screen.getByRole('dialog')).getByRole('switch');
+  fireEvent.click(keepChanges);
+  expect(keepChanges).toHaveAttribute('aria-checked', 'false');
+  fireEvent.change(instruction, { target: { value: 'Revise the original report' } });
+  fireEvent.click(screen.getByTestId('gate-rework-confirm'));
+  expect(rework).toHaveBeenCalledTimes(1);
+  expect(instruction).toBeVisible();
+  expect(instruction).toBeEnabled();
+  expect(submit).toBeDisabled();
+  await act(async () => failRequest(new TypeError('Connection lost')));
+  expect(await screen.findByRole('button', { name: 'Retry rework request' }, { timeout: 1000 }))
+    .toBe(screen.getByTestId('gate-rework-open'));
+  await waitFor(() => expect(instruction).not.toBeVisible(), { timeout: 1000 });
+  original.unmount();
+
+  auth.user = { id: 'another-actor', roles: ['ADMIN'] };
+  const otherActor = render(<GatePanel runId="run-1" gateId="gate-1" />);
+  await screen.findByRole('button', { name: 'Rework' }, { timeout: 1000 });
+  expect(screen.queryByRole('button', { name: 'Retry rework request' })).not.toBeInTheDocument();
+  otherActor.unmount();
+
+  auth.user = { id: 'actor', roles: ['ADMIN'] };
+  closed = true;
+  render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry rework request' }, { timeout: 1000 }));
+
+  expect(await screen.findByText('Decision accepted. Waiting to apply.')).toBeInTheDocument();
+  expect(rework).toHaveBeenCalledTimes(2);
+  const [originalRequest, replay] = rework.mock.calls.map(([options]) => options);
+  expect(replay).toEqual(originalRequest);
+  expect(replay.headers).toHaveProperty('Idempotency-Key');
+  expect(JSON.parse(replay.body)).toMatchObject({
+    expected_gate_version: 3,
+    keep_changes: false,
+    instruction: expect.stringContaining('Revise the original report'),
+  });
+  expect(onResolved).not.toHaveBeenCalled();
 });
 
 it('shows saved Source after input closure without losing the recoverable draft', async () => {

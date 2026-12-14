@@ -1,18 +1,13 @@
 ---
-version: "2.0"
-last_updated: 2026-07-09
+version: "2.1"
+last_updated: 2026-12-12
 ---
 
 # Дизайн: Workspace Initialization (Инициализация рабочего пространства)
 
 ## Обзор
 
-Текущая реализация разделена на два уровня:
-
-1. `RunWorkspaceBootstrap` готовит Run workspace один раз.
-2. `AiNodeExecutionService` + `CodingAgentPort.materializeWorkspace(...)` materialize node-scoped runtime state для каждой AI-ноды.
-
-Старая модель flow-level rules больше не используется.
+Назначенный воркер подготавливает рабочий каталог Run и материализует настройки конкретной AI-ноды перед её исполнением. API сохраняет входы запуска и назначение, а Git и файловые операции выполняются на томе владельца. [Границы ролей](../run_lifecycle/design.md#роли-backend)
 
 ---
 
@@ -20,7 +15,9 @@ last_updated: 2026-07-09
 
 | Класс | Ответственность |
 |-------|----------------|
-| `RunWorkspaceBootstrap` | checkout/worktree, context manifest, `.git/info/exclude`, runtime rules bootstrap |
+| `OwnedRunWorkspacePreparation` | Восстанавливает входные файлы из БД и запускает подготовку рабочего каталога |
+| `RunWorkspaceBootstrap` | План checkout, подготовка репозиториев и файлов правил, проверка manifest |
+| `OwnedRunWorkspaceTxService` | Проверяет поколение владельца, фиксирует baseline по alias и переводит Run в `QUEUED` |
 | `AiNodeExecutionService` | orchestration AI execution, quarantine lifecycle, вызов materialization |
 | `CodingAgentPort` | materialize skills/subagents/prompt package для конкретного coding agent |
 | `AgentRulesFile` | mapping coding agent → rules filename |
@@ -31,47 +28,25 @@ last_updated: 2026-07-09
 ## Структура директорий
 
 ```text
-<workspaceRoot>/
-└── runs/
-    └── <runId>/
-        ├── AGENTS.md                   ← runtime bootstrap rules для Codex
-        ├── CLAUDE.md / QWEN.md / GIGACODE.md
-        ├── project/                    ← git checkout проекта
-        │   ├── .git/
-        │   ├── .<agent>/
-        │   │   ├── settings.json       ← optional runtime settings
-        │   │   ├── skills/
-        │   │   │   └── <canonicalName>/
-        │   │   └── agents/             ← provider-specific subagent directory
-        │   └── <project source>
-        └── .hgsdlc/
-            ├── context/
-            ├── nodes/
-            │   └── <nodeId>/attempt-<n>/
-            └── logs/
+<worker-workspace-root>/
+└── <runId>/
+    ├── AGENTS.md              # или root rules выбранного агента
+    ├── <repository-alias>/   # Git checkout
+    │   ├── .git/
+    │   └── <project source>
+    └── .hgsdlc/
+        ├── context/
+        ├── nodes/<nodeId>/attempt-<n>/
+        └── logs/
 ```
 
 ---
 
 ## Bootstrap Run workspace
 
-Алгоритм `RunWorkspaceBootstrap.ensureWorkspacePrepared(run)`:
-
-```text
-1. resolve runWorkspaceRoot / projectRoot / runScopeRoot
-2. если projectRoot/.git отсутствует:
-   - checkout work branch
-   - append audit checkout_started / checkout_finished
-   - record base HEAD SHA
-   - materialize runtime bootstrap rules
-   - обновить .git/info/exclude и .gitignore для runtime metadata
-3. создать:
-   - .hgsdlc/context
-   - .hgsdlc/nodes
-   - .hgsdlc/logs
-4. записать context-manifest.json
-5. append audit workspace_prepared
-```
+1. Владелец получает назначенный ему `CREATED` Run и регистрирует работу с его каталогом.
+2. `RunWorkspaceBootstrap` готовит план checkout по выбранным alias, подготавливает рабочие ветки и формирует manifest. `OwnedRunWorkspacePreparation` материализует сохранённые входные файлы.
+3. `OwnedRunWorkspaceTxService` сверяет manifest с Run и его владельцем, сохраняет базовый SHA каждого репозитория и manifest контекста и ставит первую ноду в очередь. При временной ошибке подготовки используется тот же Run и сохранённый план. Исчерпание попыток переводит Run в `FAILED`.
 
 ---
 

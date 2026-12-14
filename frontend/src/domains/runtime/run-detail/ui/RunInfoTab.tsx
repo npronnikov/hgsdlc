@@ -137,8 +137,8 @@ export function RunInfoTab({
         </Descriptions.Item>
       )}
       {run?.error_message && (
-        <Descriptions.Item label={t('runInfo.errorMessage')}>
-          {run.error_message}
+        <Descriptions.Item label={t(run.error_code === 'WORKER_OPERATOR_SHUTDOWN' ? 'runInfo.stopReason' : 'runInfo.errorMessage')}>
+          {run.error_code === 'WORKER_OPERATOR_SHUTDOWN' ? t('runInfo.workerOperatorShutdown') : run.error_message}
         </Descriptions.Item>
       )}
     </Descriptions>

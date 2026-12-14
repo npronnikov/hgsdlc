@@ -35,6 +35,7 @@ export function runStatusColor(status: string | undefined): BadgeProps['status']
   if (status === 'completed') return 'success';
   if (status === 'failed' || status === 'crashed') return 'error';
   if (status === 'running' || status === 'created' || status === 'queued') return 'processing';
+  if (status === 'stopping') return 'warning';
   if (status === 'waiting_gate' || status === 'human_takeover' || status === 'waiting_publish') {
     return 'warning';
   }

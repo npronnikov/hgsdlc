@@ -5,15 +5,20 @@
 | Симптом | Проверка | Действие |
 |---|---|---|
 | Несовместимая Java | `java -version` | Активировать Java 21 |
-| Порт 8080 занят | проверить процесс на порту | Остановить процесс или задать `SERVER_PORT` |
+| Порт 8080 занят | проверить процесс на порту | Остановить процесс или задать `SERVER_PORT` и `VITE_API_TARGET` |
 | PostgreSQL недоступен | `docker compose -f deploy/compose.dev.yaml ps` | Запустить контейнер, проверить порт и credentials |
+| Ошибка ключа хранилища секретов | `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` в окружении backend | Использовать сохранённый для этой БД Base64-ключ длиной 32 байта после декодирования |
+| На Linux не найден process supervisor | `HGSDLC_PROCESS_SUPERVISOR_PATH` и права запуска | Собрать supervisor и указать абсолютный путь к нему |
+| Worker требует исходный workspace или UUID не совпадает | `HGSDLC_WORKER_ID`, `.hgsdlc-volume-id`, `.hgsdlc-workers` | Подключить исходный каталог этого воркера и сохранить его UUID |
 | Liquibase завершился ошибкой | backend logs | Не удалять БД автоматически; проверить миграцию и профиль |
+
+[Окружение standalone](local-installation.md#подготовить-окружение-backend)
 
 ## Frontend не видит backend
 
 - Убедитесь, что `http://localhost:8080/actuator/health` доступен.
 - Проверьте адрес Vite и proxy `/api`.
-- Если backend запущен на другом порту, согласуйте frontend proxy.
+- Если backend запущен на другом порту, задайте `VITE_API_TARGET`, например `VITE_API_TARGET=http://127.0.0.1:8081 npm run dev`.
 
 ## Несколько вкладок подвисают, запросы ждут
 

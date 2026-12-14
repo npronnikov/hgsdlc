@@ -35,7 +35,7 @@ Flow можно опубликовать до настройки MCP в конк
 
 ## Пример подключения
 
-Для проверки интеграции используйте [демонстрационный MCP-сервер](../../../tools/mcp-server/README.md) с `validate_flow` и `get_ticket` и [Flow ticket-over-mcp](../../aidlc/flows/ticket-over-mcp/README.md). Сервер поддерживает Streamable HTTP и stdio; `get_ticket` возвращает тестовые задачи, а не данные внешнего трекера.
+Для проверки интеграции используйте [демонстрационный MCP-сервер](../../../testing/tools/mcp-server/README.md) с `validate_flow` и `get_ticket` и [Flow ticket-over-mcp](../../aidlc/flows/ticket-over-mcp/README.md). Сервер поддерживает Streamable HTTP и stdio; `get_ticket` возвращает тестовые задачи, а не данные внешнего трекера.
 
 ## Безопасность
 

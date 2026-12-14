@@ -22,8 +22,11 @@ import type {
   McpServerPreviewPayload,
   ServerStateSettings,
   WorkspaceCleanupStatus,
+  WorkspaceCleanupLogEntry,
   RunPurgeResult,
   ServerStateMetrics,
+  ServerStateWorkers,
+  WorkerRecoveryConfirmation,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -33,13 +36,35 @@ export function getRuntimeSettings(): Promise<RuntimeSettingsData> {
 
 /** GET /settings/scm-providers (configured providers list). */
 export async function listScmProviderConfigs(): Promise<ScmProviderConfig[]> {
-  const data = await apiRequest<ScmProviderConfig[]>('/settings/scm-providers').catch(() => [] as ScmProviderConfig[]);
+  return getScmProviderConfigs().catch(() => []);
+}
+
+export async function getScmProviderConfigs(signal?: AbortSignal): Promise<ScmProviderConfig[]> {
+  const data = await apiRequest<ScmProviderConfig[]>('/settings/scm-providers', { signal });
   return Array.isArray(data) ? data : [];
 }
 
+export interface FirstRunStatus {
+  scm_configured: boolean;
+  agent_configured: boolean;
+  catalog_empty: boolean;
+  compatible_flow: boolean;
+}
+
+export function getFirstRunStatus(signal?: AbortSignal): Promise<FirstRunStatus> {
+  return apiRequest('/settings/first-run', { signal });
+}
+
+export function saveFirstRunModel(checkId: string, modelId: string): Promise<FirstRunStatus> {
+  return apiRequest('/settings/first-run/model', {
+    method: 'PUT',
+    body: JSON.stringify({ check_id: checkId, model_id: modelId }),
+  });
+}
+
 /** GET /runtime/acp/processes. */
-export function getAcpStatus(): Promise<AcpStatus | null> {
-  return apiRequest<AcpStatus>('/runtime/acp/processes').catch(() => null);
+export function getAcpStatus(workerId?: string, signal?: AbortSignal): Promise<AcpStatus | null> {
+  return apiRequest<AcpStatus>(workerPath('/runtime/acp/processes', workerId), { signal }).catch(() => null);
 }
 
 /** GET /settings/runtime/agent-command?coding_agent=... */
@@ -50,37 +75,62 @@ export function getAgentLaunchCommand(codingAgent: string): Promise<RuntimeSetti
 }
 
 /** GET /settings/coding-agent/models?coding_agent=... */
-export async function getCodingAgentModels(codingAgent: string): Promise<CodingAgentModel[]> {
+export async function getCodingAgentModels(codingAgent: string, signal?: AbortSignal): Promise<CodingAgentModel[]> {
   const data = await apiRequest<{ models?: CodingAgentModel[] }>(
     `/settings/coding-agent/models?coding_agent=${encodeURIComponent(codingAgent)}`,
+    { signal },
   );
   return Array.isArray(data?.models) ? data.models : [];
 }
 
+export interface CodingAgentCheckStatus {
+  check_id: string;
+  state: 'WAITING_FOR_WORKER' | 'WAITING_FOR_SETTINGS' | 'QUEUED' | 'RUNNING'
+    | 'SUCCEEDED' | 'FAILED' | 'SUPERSEDED';
+  worker_id?: string | null;
+  model_count: number;
+  error_code?: string | null;
+}
+
+export function startCodingAgentCheck(signal: AbortSignal): Promise<CodingAgentCheckStatus> {
+  return apiRequest('/settings/coding-agent/check', { method: 'POST', signal });
+}
+
+export function getCodingAgentCheck(checkId: string, signal: AbortSignal): Promise<CodingAgentCheckStatus> {
+  return apiRequest(`/settings/coding-agent/check/${encodeURIComponent(checkId)}`, { signal });
+}
+
 /** PUT /settings/runtime. */
 export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Promise<RuntimeSettingsData> {
-  return apiRequest<RuntimeSettingsData>('/settings/runtime', {
-    method: 'PUT',
-    body: JSON.stringify({
-      workspace_root: payload.workspace_root,
-      coding_agent: payload.coding_agent,
-      // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
-      default_coding_model: payload.default_coding_model ?? '',
-      ai_timeout_seconds: payload.ai_timeout_seconds,
-      acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
-      acp_max_live_processes: payload.acp_max_live_processes,
-      assistant_max_sessions: payload.assistant_max_sessions,
-      benchmark_max_sessions: payload.benchmark_max_sessions,
-      assistant_chars_per_token: payload.assistant_chars_per_token,
-      assistant_staleness_margin_tokens: payload.assistant_staleness_margin_tokens,
-      allow_parallel_runs: payload.allow_parallel_runs ?? false,
-      prompt_language: payload.prompt_language,
-      agent_launch_command: payload.agent_launch_command,
-      agent_settings_json: payload.agent_settings_json,
-      agent_settings_json_enabled: payload.agent_settings_json_enabled ?? null,
-      agent_login_shell_enabled: payload.agent_login_shell_enabled ?? true,
-    }),
+  return writeRuntimeSettings({
+    coding_agent: payload.coding_agent,
+    // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
+    default_coding_model: payload.default_coding_model ?? '',
+    ai_timeout_seconds: payload.ai_timeout_seconds,
+    acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
+    acp_max_live_processes: payload.acp_max_live_processes,
+    assistant_max_sessions: payload.assistant_max_sessions,
+    benchmark_max_sessions: payload.benchmark_max_sessions,
+    assistant_chars_per_token: payload.assistant_chars_per_token,
+    assistant_staleness_margin_tokens: payload.assistant_staleness_margin_tokens,
+    allow_parallel_runs: payload.allow_parallel_runs ?? false,
+    prompt_language: payload.prompt_language,
+    agent_launch_command: payload.agent_launch_command,
+    agent_settings_json: payload.agent_settings_json,
+    agent_settings_json_enabled: payload.agent_settings_json_enabled ?? null,
+    agent_login_shell_enabled: payload.agent_login_shell_enabled ?? true,
   });
+}
+
+export function updateAgentRuntimeSettings(payload: Pick<Partial<SettingsFormValues>,
+  'coding_agent' | 'default_coding_model' | 'agent_launch_command' | 'agent_settings_json'>): Promise<RuntimeSettingsData> {
+  return writeRuntimeSettings(payload);
+}
+
+function writeRuntimeSettings(payload: Omit<Partial<SettingsFormValues>, 'agent_settings_json_enabled'> & {
+  agent_settings_json_enabled?: boolean | null;
+}): Promise<RuntimeSettingsData> {
+  return apiRequest('/settings/runtime', { method: 'PUT', body: JSON.stringify(payload) });
 }
 
 /** PUT /settings/catalog. */
@@ -250,8 +300,16 @@ export function deleteMcpServer(id: string, resourceVersion: number, projectId?:
 // === Workspace cleanup ===
 
 /** GET /runtime/workspace-cleanup. */
-export function getWorkspaceCleanupStatus(): Promise<WorkspaceCleanupStatus> {
-  return apiRequest<WorkspaceCleanupStatus>('/runtime/workspace-cleanup');
+export function getWorkspaceCleanupStatus(workerId?: string, signal?: AbortSignal): Promise<WorkspaceCleanupStatus> {
+  return apiRequest<WorkspaceCleanupStatus>(workerPath('/runtime/workspace-cleanup', workerId), { signal });
+}
+
+export function getWorkspaceCleanupLog(workerId?: string, signal?: AbortSignal): Promise<WorkspaceCleanupLogEntry[]> {
+  return apiRequest<WorkspaceCleanupLogEntry[]>(workerPath('/runtime/workspace-cleanup/log', workerId), { signal });
+}
+
+function workerPath(path: string, workerId?: string): string {
+  return workerId == null ? path : `${path}?${new URLSearchParams({ worker_id: workerId })}`;
 }
 
 /** POST /runs/purge. */
@@ -281,8 +339,38 @@ export function updateServerStateSettings(
 
 // === Server state ===
 
-/** GET /runtime/server-state/metrics?from=&to= (ISO8601, from<to, спан ≤7 дней). */
-export function getServerStateMetrics(from: string, to: string, signal?: AbortSignal): Promise<ServerStateMetrics> {
-  const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+export function getServerStateWorkers(signal?: AbortSignal): Promise<ServerStateWorkers> {
+  return apiRequest<ServerStateWorkers>('/runtime/server-state/workers', { signal });
+}
+
+export function shutdownWorker(workerId: string, incarnationId: string): Promise<void> {
+  return apiRequest<void>('/runtime/server-state/workers/shutdown', {
+    method: 'POST',
+    body: { worker_id: workerId, incarnation_id: incarnationId },
+  });
+}
+
+export function confirmWorkerRecovery(workerId: string, incarnationId: string,
+  predecessorId: string, comment: string): Promise<WorkerRecoveryConfirmation> {
+  return apiRequest<WorkerRecoveryConfirmation>('/runtime/server-state/workers/recovery/confirm', {
+    method: 'POST',
+    body: {
+      worker_id: workerId,
+      incarnation_id: incarnationId,
+      predecessor_incarnation_id: predecessorId,
+      comment,
+    },
+  });
+}
+
+/** GET /runtime/server-state/metrics?from=&to=&worker_id= (спан ≤7 дней). */
+export function getServerStateMetrics(
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+  workerId?: string,
+): Promise<ServerStateMetrics> {
+  const query = new URLSearchParams({ from, to });
+  if (workerId != null) query.set('worker_id', workerId);
   return apiRequest<ServerStateMetrics>(`/runtime/server-state/metrics?${query}`, { signal });
 }

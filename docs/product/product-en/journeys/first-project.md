@@ -4,36 +4,18 @@ title: First workflow
 group: Getting started
 order: 4
 status: active
-last_updated: 2026-09-29
+last_updated: 2026-12-13
 ---
 
 # First workflow: from a task to a Git branch
 
-The goal is to add a small file to a test repository, complete approval, and see the result in Git. Start with a [working installation](../getting-started.md). Initial setup is performed by `ADMIN` or `FLOW_CONFIGURATOR`; creating users and teams is available to `ADMIN`.
+The goal is to add a small file to a test repository, complete approval, and see the result in Git. Start with a [working installation](../getting-started.md).
 
-## 1. Configure an agent
+## 1. Complete initial setup
 
-Install the CLI or ACP adapter for your chosen coding agent and authenticate it as the OS user that runs the backend. In `Settings → Runtime`, select the agent, load its default settings, and save them. Check that the model list can be retrieved.
+Sign in as an administrator and follow the [initial setup wizard](../capabilities/operations/first-run-setup.md). Prepare the agent CLI and credentials on the worker using the [agent guide](../../../user-guide/getting-started/coding-agents.md). Choose a published Flow for the selected agent.
 
-Supported agents: Qwen, Claude, GigaCode, Codex, and OpenCode. Selecting an agent in the UI does not automatically install or authenticate it. Detailed connection commands are provided in the [agent guide](../../../user-guide/getting-started/coding-agents.md).
-
-## 2. Connect SCM and the catalog
-
-In Git/SCM settings, add a provider for your Git hosting service. GitVerse uses the compatible Gitea/GitVerse type. Credentials must allow reading the repository and pushing a test branch; store them in connection settings, not in the repository URL.
-
-In `Settings → Catalog`, specify the [test catalog](https://gitverse.ru/kakvsbere/hgsdlc-catalog) and the branch for your chosen agent:
-
-| Agent | Catalog branch |
-| --- | --- |
-| Qwen | `qwen` |
-| Claude | `claude` |
-| GigaCode | `gigacode` |
-| Codex | `codex` |
-| OpenCode | `opencode` |
-
-Save the settings, import/restore the catalog, and check that Flows, Skills, and Subagents appear. Select a published smoke Flow compatible with your agent. The example's name and contents depend on the catalog branch.
-
-## 3. Create a project
+## 2. Create a project
 
 1. Create or select a team, then open Projects and create a project for that team.
 2. Add a test Git repository that you have permission to push changes to.
@@ -43,7 +25,7 @@ Save the settings, import/restore the catalog, and check that Flows, Skills, and
 
 Rules are passed to the agent as instructions. Use Flow commands and contracts for mandatory checks; the rule text alone does not guarantee compliance.
 
-## 4. Launch the Flow
+## 3. Launch the Flow
 
 In the technical launch form, select the project and a published smoke Flow. This tutorial is intended for a platform operator or team member with technical launch permissions. `PRODUCT_OWNER` uses the [separate procedure for the product owner interface](../capabilities/execution/run-launch.md#launching-through-the-product-owner-interface): that form does not offer `require_all_gates` and skips approval gates whose effective assignee is not PRODUCT_OWNER and human input gates without PRODUCT_OWNER in `allowed_roles`.
 
@@ -55,7 +37,7 @@ Enter the task:
 
 Launch the workflow. If the model check suggests a replacement, review it and confirm a suitable option or correct the agent settings.
 
-## 5. Review the result and make a decision
+## 4. Review the result and make a decision
 
 Monitor the graph and step log in Run Console. At Human Input, provide the requested information. At Human Approval, open the file changes, artifacts, and validation command result. Accept the result or submit specific feedback for rework.
 

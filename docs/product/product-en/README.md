@@ -80,7 +80,6 @@ To run AI tasks, the installation needs a connected agent with model access, a p
 The [project README](../../../README.md) describes the installation methods. Choose one with the person who will operate the platform:
 
 - [Locally from source](../../user-guide/getting-started/local-installation.md) — backend and frontend run on your machine, with PostgreSQL in Docker. The main path for exploring and developing the platform.
-- [Through the user CLI](../../user-guide/getting-started/cli-installation.md) — install a published JAR build without cloning the source repository.
 - [Production Docker Compose](../../user-guide/getting-started/docker-installation.md) — deploy PostgreSQL, backend, and frontend on a single Linux VM.
 
 **The current backend Docker image installs only Qwen CLI.** The runtime supports Claude, GigaCode, Codex, and OpenCode when their CLI or ACP adapter is installed locally. The repository does not provide ready-made container images for those agents.

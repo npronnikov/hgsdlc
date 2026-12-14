@@ -70,6 +70,8 @@ export interface GateActionRailProps {
   onStartReviewRework: () => void;
   isInput: boolean;
   canSubmitInput?: boolean;
+  canRetryInput?: boolean;
+  canRetryRework?: boolean;
   canUseRework: boolean;
   isTakeoverInProgress: boolean;
   canStartTakeover: boolean;
@@ -125,6 +127,8 @@ export function GateActionRail({
   isApproval, canApprove, canRework, canStartReview, actionsDisabled, onStartReviewApprove, onStartReviewRework,
   isInput,
   canSubmitInput,
+  canRetryInput,
+  canRetryRework,
   canUseRework,
   isTakeoverInProgress,
   canStartTakeover,
@@ -299,7 +303,7 @@ export function GateActionRail({
               getPopupContainer={() => getContainer || document.body}>
               <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
             </Dropdown>}
-          </Space> : !isGateWaitingForAnotherRole && (
+          </Space> : (!isGateWaitingForAnotherRole || (isInput && (canRetryInput || canRetryRework))) && (
             <Space className="human-approval-summary-actions">
               {isApproval && canApprove && !isTakeoverInProgress && (
                 <Button
@@ -311,26 +315,29 @@ export function GateActionRail({
                   {t('common.approve')}
                 </Button>
               )}
-              {isInput && canSubmitInput === true && (
+              {isInput && (canSubmitInput === true || canRetryInput) && (
                 <Button
                   size="small"
                   data-testid={TESTIDS.gate.submitInput}
                   onClick={onSubmitInput}
                   loading={submitting === 'submit'}
+                  disabled={actionsDisabled}
                   type="primary"
                 >
-                  {t('gate.submitInput')}
+                  {canRetryInput ? t('gate.review.retry') : t('gate.submitInput')}
                 </Button>
               )}
-              {canRework && !isTakeoverInProgress && (
+              {(canRework || canRetryRework) && !isTakeoverInProgress && (
                 <Button
                   size="small"
                   type="default"
                   danger
                   data-testid={TESTIDS.gate.reworkOpen}
-                  onClick={onReworkOpen}
+                  onClick={canRetryRework ? onRequestRework : onReworkOpen}
+                  loading={submitting === 'rework'}
+                  disabled={actionsDisabled}
                 >
-                  {t('gate.rework')}
+                  {t(canRetryRework ? 'gate.retryRework' : 'gate.rework')}
                 </Button>
               )}
               {canStartTakeover && (
@@ -409,7 +416,7 @@ export function GateActionRail({
           />
         )}
         getContainer={getContainer}
-        open={visible && (activeActionPanel === 'approve' ? canApprove : activeActionPanel === 'rework' && canRework)}
+        open={visible && (activeActionPanel === 'approve' ? canApprove : activeActionPanel === 'rework' && canRework && !canRetryRework)}
         onClose={onActionPanelClose}
       >
         <div className={`human-gate-drawer-content${isApprovalRework ? ' gate-rework-drawer-content' : ''}`}>

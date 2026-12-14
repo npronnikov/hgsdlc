@@ -10,8 +10,7 @@
  *
  * Контракт `useRunLaunch()` сохранён 1:1: UI-компоненты (RunLaunchPage + секции)
  * не должны ломаться. Машиная граница ui→api: оба среза ходят только через
- * api/runLaunchApi; Idempotency-Key ставится внутри api/runLaunchApi.createRun
- * через idempotencyHeader() из @shared/api/idempotency.
+ * api/runLaunchApi. Хук отправки хранит ключ и тело запроса для сетевого повтора.
  *
  * Чистые хелперы (parseFlowSnapshot, mergeRepositoryAliasMappingForSelection, …)
  * вынесены в runLaunchHelpers, чтобы избежать циклических импортов между
@@ -58,6 +57,7 @@ export interface UseRunLaunchResult {
   branchOverridesOpen: boolean;
   repositoryMappingOpen: boolean;
   launching: boolean;
+  retryAvailable: boolean;
   selectedProjectMissingProvider: boolean;
   selectedProjectIsMultirepo: boolean;
   selectedFlowIsMultirepository: boolean;
@@ -91,6 +91,7 @@ export interface UseRunLaunchResult {
   handleRepositoryAliasesChange: (aliases: string[]) => void;
   handleFlowAliasMappingChange: (projectAlias: string, flowAlias: string) => void;
   handleLaunch: () => Promise<void>;
+  handleNewLaunch: () => Promise<void>;
   handleLaunchShortcut: (
     event: {
       key: string;
@@ -154,6 +155,7 @@ export function useRunLaunch(): UseRunLaunchResult {
     branchOverridesOpen: form.branchOverridesOpen,
     repositoryMappingOpen: form.repositoryMappingOpen,
     launching: actions.launching,
+    retryAvailable: actions.retryAvailable,
     selectedProjectMissingProvider: form.selectedProjectMissingProvider,
     selectedProjectIsMultirepo: form.selectedProjectIsMultirepo,
     selectedFlowIsMultirepository: form.selectedFlowIsMultirepository,
@@ -187,6 +189,7 @@ export function useRunLaunch(): UseRunLaunchResult {
     handleRepositoryAliasesChange: form.handleRepositoryAliasesChange,
     handleFlowAliasMappingChange: form.handleFlowAliasMappingChange,
     handleLaunch: actions.handleLaunch,
+    handleNewLaunch: actions.handleNewLaunch,
     handleLaunchShortcut: actions.handleLaunchShortcut,
   };
 }

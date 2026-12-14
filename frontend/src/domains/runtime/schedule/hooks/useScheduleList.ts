@@ -10,7 +10,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message, isFormValidationError } from '@shared/index';
+import { ApiRequestError, idempotencyHeader, message, isFormValidationError } from '@shared/index';
 import type { FormInstance } from 'antd';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
@@ -112,6 +112,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
   const permissionVisible = useRef(visible);
   permissionVisible.current = visible;
   const modal = usePermissionModal();
+  const triggerRequests = useRef(new Map<string, { key: string; sending: boolean }>());
   const {
     form,
     flowById,
@@ -335,7 +336,23 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         await resumeSchedule(row.id);
         message.success(t('schedule.scheduleResumed'));
       } else if (action === 'trigger') {
-        const result = await triggerSchedule(row.id);
+        const requests = triggerRequests.current;
+        const request = requests.get(row.id) ?? { key: idempotencyHeader(), sending: false };
+        if (request.sending) return;
+        requests.set(row.id, request);
+        request.sending = true;
+        let result: ScheduleRecord;
+        try {
+          result = await triggerSchedule(row.id, request.key);
+          requests.delete(row.id);
+        } catch (error) {
+          if (error instanceof ApiRequestError && error.status < 500 && ![408, 409, 429].includes(error.status)) {
+            requests.delete(row.id);
+          }
+          throw error;
+        } finally {
+          request.sending = false;
+        }
         if (result.last_launch_error_code || result.last_run_status === 'failed_to_create') {
           message.error(result.last_launch_error_message || result.last_launch_error_code || t('schedule.errorScheduleAction'));
         } else {
@@ -353,6 +370,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         });
         if (!confirmed || !permissionVisible.current) return;
         await deleteSchedule(row.id);
+        triggerRequests.current.delete(row.id);
         message.success(t('schedule.scheduleDeleted'));
         await loadData();
         return;

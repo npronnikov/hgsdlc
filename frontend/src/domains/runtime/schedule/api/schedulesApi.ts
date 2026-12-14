@@ -12,7 +12,7 @@
  *   - DELETE /run-schedules/:id                       — удалить
  */
 
-import { apiRequest, withIdempotencyKey } from '@shared/index';
+import { apiRequest, IDEMPOTENCY_KEY_HEADER, withIdempotencyKey } from '@shared/index';
 import { buildRepositoryBranchOverrides } from '@domains/runtime/lib';
 import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
 import { buildEnvObject } from '@shared/lib/envVariables';
@@ -130,10 +130,10 @@ export function resumeSchedule(id: string): Promise<void> {
 }
 
 /** POST /run-schedules/:id/trigger. */
-export function triggerSchedule(id: string): Promise<ScheduleRecord> {
+export function triggerSchedule(id: string, key: string): Promise<ScheduleRecord> {
   return apiRequest<ScheduleRecord>(`/run-schedules/${id}/trigger`, {
     method: 'POST',
-    headers: withIdempotencyKey(),
+    headers: { [IDEMPOTENCY_KEY_HEADER]: key },
   });
 }
 

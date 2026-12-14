@@ -62,8 +62,7 @@ Compose передаёт эти параметры в backend.
 3. Положите `qwen settings.json`:
 
 ```bash
-sudo cp /path/to/your/settings.json /opt/hgsdlc/secrets/qwen-settings.json
-sudo chmod 600 /opt/hgsdlc/secrets/qwen-settings.json
+sudo install -o 10001 -g 10001 -m 600 /path/to/your/settings.json /opt/hgsdlc/secrets/qwen-settings.json
 ```
 
 Важно: файл монтируется в backend-контейнер read-only как `/home/app/.qwen/settings.json`.
@@ -73,7 +72,7 @@ sudo chmod 600 /opt/hgsdlc/secrets/qwen-settings.json
 ```bash
 read -rsp "Initial admin password: " HGSDLC_INITIAL_ADMIN_PASSWORD
 printf '\n'
-sudo install -m 600 /dev/null /opt/hgsdlc/secrets/initial-admin-password
+sudo install -o 10001 -g 10001 -m 600 /dev/null /opt/hgsdlc/secrets/initial-admin-password
 printf '%s' "$HGSDLC_INITIAL_ADMIN_PASSWORD" | sudo tee /opt/hgsdlc/secrets/initial-admin-password >/dev/null
 unset HGSDLC_INITIAL_ADMIN_PASSWORD
 ```
@@ -102,6 +101,8 @@ Backend-образ устанавливает `qwen` фиксированной 
 безопасной инициализацией пользователей от старых образов с безусловным seed.
 
 ## 5. Первая установка (one-time bootstrap)
+
+Перед запуском bootstrap подготовьте рабочий каталог. Backend применит миграции Liquibase при запуске. [Подготовка workspace и БД](../docs/user-guide/getting-started/docker-installation.md#подготовить-workspace-и-бд)
 
 ```bash
 cd /opt/hgsdlc/compose
@@ -149,7 +150,9 @@ docker compose --env-file .env.prod -f compose.prod.yml logs --tail=200 backend
 - `FRONTEND_PREVIOUS_TAG=<текущий FRONTEND_TAG>`
 - `FRONTEND_TAG=<новый тег>`
 
-2. Выполните:
+2. При переходе на Worker Execution v2 остановите прежний backend и подтвердите завершение писателей. Новый backend обновит схему при запуске и сохранит историю исполнения. [Порядок обновления](../docs/user-guide/operations/upgrading.md#обновление)
+
+3. Выполните:
 
 ```bash
 ./deploy.sh ./.env.prod

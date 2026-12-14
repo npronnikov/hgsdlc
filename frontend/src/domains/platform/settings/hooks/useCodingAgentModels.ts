@@ -1,9 +1,5 @@
-/**
- * useCodingAgentModels — опции дропдауна «Модель по умолчанию»:
- * модели ACP-каталога текущего coding_agent, рефетч при смене агента.
- */
-import { useEffect, useState } from 'react';
-import { Form } from 'antd';
+import { useCallback, useEffect, useState } from 'react';
+import { ApiRequestError } from '@shared/index';
 import { getCodingAgentModels } from '../api';
 
 export interface CodingModelOption {
@@ -14,38 +10,64 @@ export interface CodingModelOption {
 export interface UseCodingAgentModelsResult {
   modelOptions: CodingModelOption[];
   modelsLoading: boolean;
+  modelsUnavailable: boolean;
+  reload: () => void;
 }
 
-export function useCodingAgentModels(): UseCodingAgentModelsResult {
-  const codingAgent = Form.useWatch('coding_agent') as string | undefined;
-  const [modelOptions, setModelOptions] = useState<CodingModelOption[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(false);
+type ModelQuery = Omit<UseCodingAgentModelsResult, 'reload'>;
+
+const emptyModels: ModelQuery = {
+  modelOptions: [],
+  modelsLoading: false,
+  modelsUnavailable: false,
+};
+
+export function useCodingAgentModels(
+  codingAgent: string | null,
+  configurationKey: string | null,
+): UseCodingAgentModelsResult {
+  const [query, setQuery] = useState<{ key: string; value: ModelQuery } | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
+  const reload = useCallback(() => setReloadCount((count) => count + 1), []);
 
   useEffect(() => {
-    let active = true;
-    const agent = String(codingAgent || '').trim();
-    if (!agent) return;
-    setModelsLoading(true);
-    getCodingAgentModels(agent)
+    if (codingAgent === null || configurationKey === null) return;
+    const controller = new AbortController();
+    setQuery((previous) => ({
+      key: configurationKey,
+      value: {
+        ...emptyModels,
+        modelOptions: previous?.key === configurationKey ? previous.value.modelOptions : [],
+        modelsLoading: true,
+      },
+    }));
+    getCodingAgentModels(codingAgent, controller.signal)
       .then((models) => {
-        if (active) {
-          setModelOptions(
-            models
-              .filter((model) => model?.model_id)
+        if (controller.signal.aborted) return;
+        setQuery({
+          key: configurationKey,
+          value: {
+            ...emptyModels,
+            modelOptions: models.filter((model) => model?.model_id)
               .map((model) => ({ value: model.model_id, label: model.name || model.model_id })),
-          );
-        }
+          },
+        });
       })
-      .catch(() => {
-        if (active) setModelOptions([]);
-      })
-      .finally(() => {
-        if (active) setModelsLoading(false);
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setQuery({
+          key: configurationKey,
+          value: {
+            ...emptyModels,
+            modelsUnavailable: error instanceof ApiRequestError
+              && error.code === 'CODING_AGENT_MODEL_CATALOG_UNAVAILABLE',
+          },
+        });
       });
-    return () => {
-      active = false;
-    };
-  }, [codingAgent]);
+    return () => controller.abort();
+  }, [codingAgent, configurationKey, reloadCount]);
 
-  return { modelOptions, modelsLoading };
+  if (codingAgent === null || configurationKey === null) return { ...emptyModels, reload };
+  const visible = query?.key === configurationKey ? query.value : { ...emptyModels, modelsLoading: true };
+  return { ...visible, reload };
 }

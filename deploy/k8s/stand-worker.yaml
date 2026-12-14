@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hgsdlc-worker
+spec:
+  replicas: 2
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: desktop-control-plane
+      initContainers:
+        - name: workspace-identity
+          env:
+            - name: WORKSPACE_VOLUME_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: hgsdlc-worker-volume
+                  key: workspace-volume-id
+      containers:
+        - name: worker
+          env:
+            - name: JAVA_OPTS
+              value: -Xmx2g
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod,postgres
+            - name: SPRING_LIQUIBASE_ENABLED
+              value: "false"
+            - name: HGSDLC_WORKER_OPERATOR_RECOVERY_ENABLED
+              value: "true"
+            - name: HGSDLC_WORKER_WORKSPACE_VOLUME_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: hgsdlc-worker-volume
+                  key: workspace-volume-id
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-worker-postgres
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-worker-postgres
+                  key: password
+            - name: HGSDLC_SECRET_STORE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-runtime
+                  key: encryption-key
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: workspace
+        - name: qwen-settings
+          secret:
+            secretName: hgsdlc-qwen
+            defaultMode: 0440

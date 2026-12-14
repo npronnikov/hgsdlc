@@ -1,0 +1,306 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** Persistent basket whose cases are completed production Runs verified by their owners. */
+@Service
+@RequiredArgsConstructor
+public class BenchmarkBasketService {
+    private final JdbcTemplate jdbc;
+    private final ExecutionRunRepository runs;
+    private final RunRepositoryRepository runRepositories;
+    private final ObjectMapper json;
+
+    private BenchmarkCaseOwnership ownership;
+    private BenchmarkSourceReader sourceReader;
+    private BenchmarkLocalSourceReader localSourceReader;
+    private BenchmarkSourceAccess sourceAccess;
+    private TransactionTemplate caseWrites;
+
+    @Autowired
+    void configureCaseWrites(PlatformTransactionManager transactions) {
+        caseWrites = new TransactionTemplate(transactions);
+    }
+
+    @Autowired(required = false)
+    void setCaseOwnership(BenchmarkCaseOwnership ownership) {
+        this.ownership = ownership;
+    }
+
+    @Autowired(required = false)
+    void setSourceReader(BenchmarkSourceReader sourceReader) {
+        this.sourceReader = sourceReader;
+    }
+
+    @Autowired(required = false)
+    void setLocalSourceReader(BenchmarkLocalSourceReader localSourceReader) {
+        this.localSourceReader = localSourceReader;
+    }
+
+    @Autowired
+    void configureAuthorization(BenchmarkSourceAccess sourceAccess) {
+        this.sourceAccess = sourceAccess;
+    }
+
+    public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
+                               List<String> aliases, boolean protectedRun) {}
+    public record Basket(UUID id, UUID projectId, String referenceFlow, List<String> aliases,
+                         long resourceVersion, List<BasketCase> cases) {}
+    public record BasketCase(UUID id, UUID sourceRunId, String featureRequest, String healthStatus,
+                             String healthReason, Instant checkedAt) {}
+    private record CopyCase(UUID sourceRunId, UUID sourceRunUuid, String sourceSnapshotHash,
+                            String sourceManifestJson, String featureRequest, Timestamp checkedAt,
+                            String healthStatus, String healthReason) {}
+
+    public List<SourceOption> eligibleSources(UUID projectId, String flow, List<String> aliases) {
+        List<String> normalized = normalizeAliases(aliases);
+        if (flow == null || flow.isBlank()) throw new ValidationException("reference_flow is required");
+        return runs.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
+                .filter(run -> isEligible(run, projectId, flow, normalized))
+                .map(run -> new SourceOption(run.getId(), run.getFeatureRequest(), run.getFinishedAt(),
+                        run.getFlowCanonicalName(), normalized, run.isBenchmarkProtected()))
+                .toList();
+    }
+
+    @Transactional
+    public UUID create(UUID projectId, String referenceFlow, List<String> aliases, String actor) {
+        if (projectId == null || referenceFlow == null || referenceFlow.isBlank()) {
+            throw new ValidationException("project_id and reference_flow are required");
+        }
+        List<String> normalized = normalizeAliases(aliases);
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json, created_by, created_at, updated_at, resource_version) VALUES(?,?,?,?,?,?,?,0)",
+                id, projectId, referenceFlow, encode(normalized), actor, Timestamp.from(now), Timestamp.from(now));
+        return id;
+    }
+
+    public Basket get(UUID basketId) {
+        List<Basket> rows = jdbc.query("SELECT id, project_id, reference_flow, repository_aliases_json, resource_version FROM benchmark_baskets WHERE id=?",
+                (rs, row) -> new Basket(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
+                        rs.getString("reference_flow"), decodeAliases(rs.getString("repository_aliases_json")),
+                        rs.getLong("resource_version"), List.of()), basketId);
+        if (rows.isEmpty()) throw new NotFoundException("Benchmark basket not found: " + basketId);
+        Basket basket = rows.getFirst();
+        List<BasketCase> cases = jdbc.query("SELECT id, source_run_uuid, feature_request, health_status, health_reason, checked_at FROM benchmark_basket_cases WHERE basket_id=? ORDER BY created_at, id",
+                (rs, row) -> new BasketCase(rs.getObject("id", UUID.class), rs.getObject("source_run_uuid", UUID.class),
+                        rs.getString("feature_request"), rs.getString("health_status"),
+                        rs.getString("health_reason"), rs.getTimestamp("checked_at").toInstant()), basketId);
+        return new Basket(basket.id(), basket.projectId(), basket.referenceFlow(), basket.aliases(), basket.resourceVersion(), cases);
+    }
+
+    private record PreparedSource(long basketVersion, long runVersion, Identity owner, BenchmarkSourceHealth health) {}
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Basket addCase(UUID basketId, UUID sourceRunId, User actor, String callerCredential) {
+        PreparedSource prepared = null;
+        if (ownership != null) {
+            var basket = get(basketId);
+            requireUnassigned(basketId);
+            var run = runs.findById(sourceRunId)
+                    .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
+            requireEligible(run, basket);
+            var owner = ownership.sourceOwner(sourceRunId);
+            var health = requireHealthy(checkSource(run, basket.aliases(), owner, callerCredential));
+            prepared = new PreparedSource(basket.resourceVersion(), run.getResourceVersion(), owner, health);
+        }
+        var checked = prepared;
+        return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, actor, checked));
+    }
+
+    private Basket addCaseLocked(UUID basketId, UUID sourceRunId, User actor, PreparedSource prepared) {
+        if (prepared != null) {
+            ownership.lockOwners(Set.of(prepared.owner()));
+        }
+        lockBasket(basketId);
+        requireUnassigned(basketId);
+        Basket basket = get(basketId);
+        RunEntity run = runs.findByIdForUpdate(sourceRunId)
+                .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
+        requireEligible(run, basket);
+        BenchmarkSourceHealth health;
+        if (prepared == null) {
+            health = requireHealthy(inspect(run, basket.aliases(), null));
+        } else {
+            requireCurrentProjectAccess(basket.projectId(), actor.getId());
+            ownership.requireRunOwner(sourceRunId, prepared.owner());
+            if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.getResourceVersion()) {
+                throw new ConflictException("Benchmark basket or source changed before adding the case");
+            }
+            health = prepared.health();
+        }
+        String manifest = encode(health.manifest());
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json, feature_request, checked_at, health_status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                UUID.randomUUID(), basketId, run.getId(), run.getId(), sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)),
+                manifest, run.getFeatureRequest(), Timestamp.from(now), "HEALTHY", Timestamp.from(now));
+        if (!run.isBenchmarkProtected()) {
+            run.setBenchmarkProtected(true);
+            runs.save(run);
+            runs.flush();
+        }
+        jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(now), basketId);
+        return get(basketId);
+    }
+
+    private void requireEligible(RunEntity run, Basket basket) {
+        if (!isEligible(run, basket.projectId(), basket.referenceFlow(), basket.aliases())) {
+            throw new ValidationException("Source Run is outside basket scope or is not a completed production Run");
+        }
+    }
+
+    private BenchmarkSourceHealth requireHealthy(BenchmarkSourceHealth health) {
+        if (!"HEALTHY".equals(health.status())) {
+            throw new ValidationException(health.reason());
+        }
+        return health;
+    }
+
+    @Transactional
+    public Basket removeCase(UUID basketId, UUID caseId) {
+        lockBasket(basketId);
+        requireUnassigned(basketId);
+        int removed = jdbc.update("DELETE FROM benchmark_basket_cases WHERE basket_id=? AND id=?", basketId, caseId);
+        if (removed == 0) throw new NotFoundException("Benchmark basket case not found: " + caseId);
+        jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(Instant.now()), basketId);
+        return get(basketId);
+    }
+
+    public BenchmarkSourceHealth health(UUID sourceRunId, List<String> aliases) {
+        return health(sourceRunId, aliases, null);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public BenchmarkSourceHealth health(UUID sourceRunId, List<String> aliases, String callerCredential) {
+        RunEntity run = runs.findById(sourceRunId).orElse(null);
+        if (run == null) return new BenchmarkSourceHealth(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
+        List<String> normalized = normalizeAliases(aliases);
+        return ownership == null ? inspect(run, normalized, null)
+                : checkSource(run, normalized, ownership.sourceOwner(sourceRunId), callerCredential);
+    }
+
+    BenchmarkSourceHealth checkSource(RunEntity run, List<String> aliases, Identity owner, String callerCredential) {
+        return sourceReader == null ? inspect(run, aliases, owner)
+                : sourceReader.inspectSource(run.getId(), owner, run.getResourceVersion(), aliases, callerCredential);
+    }
+
+    void requireCurrentProjectAccess(UUID projectId, UUID actorId) {
+        sourceAccess.requireCurrentProjectAccess(projectId, actorId);
+    }
+
+    public String manifestChangeReason(String savedManifestJson, BenchmarkSourceHealth health) {
+        return BenchmarkSourceAccess.manifestChangeReason(json, savedManifestJson, health);
+    }
+
+    public void lockBasket(UUID basketId) {
+        List<UUID> rows = jdbc.query("SELECT id FROM benchmark_baskets WHERE id=? FOR UPDATE",
+                (rs, row) -> rs.getObject(1, UUID.class), basketId);
+        if (rows.isEmpty()) throw new NotFoundException("Benchmark basket not found: " + basketId);
+    }
+
+    @Transactional
+    public Basket copy(UUID basketId, String actor) {
+        lockBasket(basketId);
+        Basket original = get(basketId);
+        UUID copyId = create(original.projectId(), original.referenceFlow(), original.aliases(), actor);
+        Instant now = Instant.now();
+        List<CopyCase> cases = jdbc.query("""
+                SELECT source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json,
+                       feature_request, checked_at, health_status, health_reason
+                FROM benchmark_basket_cases WHERE basket_id=? ORDER BY created_at, id
+                """, (rs, index) -> new CopyCase(rs.getObject("source_run_id", UUID.class),
+                rs.getObject("source_run_uuid", UUID.class), rs.getString("source_snapshot_hash"),
+                rs.getString("source_manifest_json"), rs.getString("feature_request"),
+                rs.getTimestamp("checked_at"), rs.getString("health_status"),
+                rs.getString("health_reason")), basketId);
+        int ordinal = 0;
+        for (CopyCase item : cases) {
+            ordinal++;
+            jdbc.update("""
+                    INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid,
+                        source_snapshot_hash, source_manifest_json, feature_request, checked_at,
+                        health_status, health_reason, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                    """, UUID.randomUUID(), copyId, item.sourceRunId(), item.sourceRunUuid(),
+                    item.sourceSnapshotHash(), item.sourceManifestJson(), item.featureRequest(),
+                    item.checkedAt(), item.healthStatus(), item.healthReason(),
+                    Timestamp.from(now.plusMillis(ordinal)));
+        }
+        return get(copyId);
+    }
+
+    private void requireUnassigned(UUID basketId) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM benchmarks WHERE basket_id=?",
+                Integer.class, basketId);
+        if (count != null && count > 0) {
+            throw new ConflictException("Saved benchmark basket cannot be changed directly");
+        }
+    }
+
+    private boolean isEligible(RunEntity run, UUID projectId, String flow, List<String> aliases) {
+        if (!run.getProjectId().equals(projectId) || !flow.equals(run.getFlowCanonicalName())
+                || run.getStatus() != RunStatus.COMPLETED
+                || !BenchmarkSourceAccess.isProductionSource(run) || run.getClearedAt() != null) return false;
+        List<String> actual = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId()).stream()
+                .map(RunRepositoryEntity::getAlias).sorted().toList();
+        return actual.equals(aliases);
+    }
+
+    BenchmarkSourceHealth inspect(RunEntity run, List<String> aliases, Identity owner) {
+        if (localSourceReader == null) {
+            throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
+        }
+        return localSourceReader.inspect(run, aliases, owner);
+    }
+
+    static List<String> normalizeAliases(List<String> aliases) {
+        return BenchmarkSourceAccess.normalizeAliases(aliases);
+    }
+
+    private String encode(Object value) {
+        try { return json.writeValueAsString(value); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private List<String> decodeAliases(String value) {
+        try { return json.readValue(value, json.getTypeFactory().constructCollectionType(List.class, String.class)); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static MessageDigest digest() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static String sha256(byte[] data) { return hex(digest().digest(data)); }
+    private static String hex(byte[] data) { return java.util.HexFormat.of().formatHex(data); }
+}

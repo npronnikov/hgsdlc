@@ -1,0 +1,750 @@
+package ru.hgd.sdlc.adapters.plugin.assistant;
+
+import jakarta.annotation.PreDestroy;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
+import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
+import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
+import ru.hgd.sdlc.application.assistant.service.AssistantLimits;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class AssistantAcpSessionStore {
+
+    static final String ASSISTANT_WORKSPACE_PREFIX = "hgsdlc-assistant-";
+
+    private static final long HANDSHAKE_TIMEOUT_SECONDS = 240;
+    private static final Duration SET_MODEL_TIMEOUT = Duration.ofSeconds(60);
+
+    // Memory bound for one conversation's dedup offsets (wf_68069663 leak #10): record() adds an
+    // entry per distinct context-block hash on EVERY turn with no expiry, so a long-lived active
+    // conversation accumulated unbounded hash->offset entries. Round power of two sized for
+    // "hundreds of distinct blocks per turn x a long conversation tail". Trade-off: evicting the
+    // oldest hash only means that if that exact block reappears later it is re-sent once (one
+    // duplicate context block) — harmless; blocks that keep reappearing are never evicted (LRU).
+    private static final int MAX_DEDUP_OFFSET_ENTRIES = 4096;
+
+    private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
+
+    private final AcpProcessLauncher processLauncher;
+    private final SkillMaterializerPort skillMaterializer;
+    private final AssistantSessionSettings settingsService;
+    private final AcpProcessManager processManager;
+    private final AppLogTailService appLogTailService;
+
+    @Autowired
+    private ObjectProvider<WorkerRegistrationSession> worker;
+    @Autowired
+    private AssistantConversationRepository conversations;
+    @Autowired
+    private ObjectProvider<RunActivityRegistry> activities;
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
+    private boolean ownedWorkspace;
+
+    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> userTurnCounters = new ConcurrentHashMap<>();
+
+    public String ask(String sessionKey, String message, String model) {
+        StringBuilder collected = new StringBuilder();
+        AcpTurnListener collector = new AcpTurnListener() {
+            @Override
+            public AcpTurnPolicy turnPolicy() {
+                return READ_ONLY_LISTENER.turnPolicy();
+            }
+
+            @Override
+            public void onMessage(String chunk) {
+                if (chunk != null) {
+                    collected.append(chunk);
+                }
+            }
+        };
+        askStreaming(sessionKey, message, model, collector);
+        return collected.toString();
+    }
+
+    public String askStreaming(String sessionKey, String message, String model, AcpTurnListener listener) {
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            return prompt(getOrCreate(sessionKey), message, model, listener);
+        }
+    }
+
+    private String prompt(Session s, String message, String model, AcpTurnListener listener) {
+        touch(s);
+        applyModel(s, model);
+        try {
+            String stopReason = s.getConnection()
+                    .prompt(s.getSessionId(), message, AcpTurnPolicy.ASK_AGENT, listener, limits().turnTimeout())
+                    .stopReason();
+            return stopReason;
+        } catch (AcpRuntimeException ex) {
+            log.warn("assistant turn failed [{}]: {}", ex.getMessage(), ex.toString());
+            throw ex;
+        } catch (Exception ex) {
+            log.error("assistant turn failed: {}", ex.getMessage(), ex);
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant turn failed: " + ex.getMessage());
+        }
+    }
+
+    public void cancel(String sessionKey) {
+        Session s = sessions.get(sessionKey);
+        if (s != null) {
+            s.getConnection().abortActiveTurn("client disconnected");
+        }
+    }
+
+    /** Models reported by the live session; empty until the session spawns on the first turn. */
+    public AssistantChatModels chatModels(String sessionKey) {
+        Session s = sessionKey == null ? null : sessions.get(sessionKey);
+        if (s == null || !s.getConnection().isAlive()) {
+            return AssistantChatModels.empty();
+        }
+        return new AssistantChatModels(
+                s.getAvailableModels().stream()
+                        .map(m -> new AssistantChatModels.Model(m.modelId(), m.name(), m.description()))
+                        .toList(),
+                s.getCurrentModelId());
+    }
+
+    /**
+     * Админ-артефакты в воркспейс живой сессии: свежий срез лога приложения и
+     * закрытые скиллы (гейт canViewAppLogs — на контроллере; поэтому же они не
+     * материализуются при создании сессии — респавн из ask-пути не знает прав
+     * пользователя). Нет сессии, соединение мертво или ошибка записи — тихий
+     * no-op: артефакты вспомогательные и не должны ронять user-turn.
+     */
+    public void refreshAdminArtifacts(String sessionKey) {
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            writeAdminArtifacts(sessionKey);
+        }
+    }
+
+    private void writeAdminArtifacts(String sessionKey) {
+        Session s = sessionKey == null ? null : sessions.get(sessionKey);
+        if (s == null || !s.getConnection().isAlive()) {
+            log.debug("assistant admin artifacts refresh skipped: no live session for {}", sessionKey);
+            return;
+        }
+        try {
+            appLogTailService.writeWorkspaceSnapshot(s.getWorkspace());
+            skillMaterializer.materializeAdminSkillsInto(skillsDir(s.getWorkspace()));
+        } catch (RuntimeException ex) {
+            log.debug("assistant admin artifacts refresh failed: {}", ex.toString());
+        }
+    }
+
+    public void replaceBenchmarkArtifacts(String sessionKey, Map<String, String> files) {
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            writeBenchmarkArtifacts(sessionKey, files);
+        }
+    }
+
+    private void writeBenchmarkArtifacts(String sessionKey, Map<String, String> files) {
+        Session session = sessions.get(sessionKey);
+        if (session == null || !session.getConnection().isAlive()) return;
+        Path root = session.getWorkspace().resolve("benchmark-context");
+        try {
+            // Files.walk does not follow symbolic links. Never write through an agent-created link.
+            if (Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                try (var paths = Files.walk(root)) {
+                    for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+                }
+            }
+            if (files.isEmpty()) return;
+            Files.createDirectory(root);
+            for (var file : files.entrySet()) {
+                if (!file.getKey().matches("[a-zA-Z0-9._-]+")) throw new IllegalArgumentException("Invalid artifact name");
+                Files.writeString(root.resolve(file.getKey()), file.getValue(),
+                        java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+            }
+        } catch (IOException ex) {
+            // Fail the turn rather than expose a stale snapshot after a failed replacement.
+            throw new IllegalStateException("Cannot refresh benchmark assistant artifacts", ex);
+        }
+    }
+
+    private Path skillsDir(Path workspace) {
+        return workspace.resolve("." + agentName()).resolve("skills");
+    }
+
+    private String agentName() {
+        String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
+        return codingAgent == null
+                ? "claude"
+                : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
+    }
+
+    // Gate-path semantics (AcpRuntimeAdapter.selectModel): apply only a KNOWN model — an
+    // empty list means the agent did not report models, so trust the request. A failed or
+    // unknown set_model never fails the turn: the agent keeps its current model.
+    private void applyModel(Session s, String model) {
+        if (model == null || model.equals(s.getCurrentModelId())) {
+            return;
+        }
+        List<AcpClientSideConnection.ModelInfo> available = s.getAvailableModels();
+        if (!available.isEmpty() && available.stream().noneMatch(m -> model.equals(m.modelId()))) {
+            log.debug("assistant model [{}] not reported by session; keeping current model", model);
+            return;
+        }
+        try {
+            s.getConnection().setModel(s.getSessionId(), model, SET_MODEL_TIMEOUT);
+            s.setCurrentModelId(model);
+        } catch (Exception ex) {
+            log.warn("assistant set_model failed; keeping current model: {}", ex.toString());
+        }
+    }
+
+    public void resetDedup(String sessionKey) {
+        // Clear in place: warm sessions cache this same state reference, so replacing the entry would desync them.
+        dedupStateFor(sessionKey).clear();
+    }
+
+    public ContextDedup dedupFor(String sessionKey) {
+        return new SessionDedup(dedupStateFor(sessionKey), limits().stalenessMarginChars(), limits().stalenessLargeBlockFloor());
+    }
+
+    // Use freshlyCreated from THIS call — deriving warmth separately opens an evict-between-probe-and-resolve TOCTOU.
+    public TurnContext acquire(String sessionKey) {
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            Entry resolved = getOrCreateEntry(sessionKey);
+            ContextDedup dedup = new SessionDedup(
+                    resolved.session().getDedup(),
+                    limits().stalenessMarginChars(),
+                    limits().stalenessLargeBlockFloor()
+            );
+            return new TurnContext(dedup, resolved.freshlyCreated());
+        }
+    }
+
+    private RunActivityRegistry.Permit enterWorkspaceWriter(String sessionKey) {
+        if (!ownedWorkspace) {
+            return null;
+        }
+        UUID conversationId = UUID.fromString(sessionKey);
+        var writer = activities.getObject().enterWriter(conversationActivityId(conversationId));
+        try {
+            if (conversations.findById(conversationId).isEmpty()) {
+                throw new NotFoundException("Assistant conversation no longer exists");
+            }
+            return writer;
+        } catch (RuntimeException | Error failure) {
+            writer.close();
+            throw failure;
+        }
+    }
+
+    public void evict(String sessionKey) {
+        if (ownedWorkspace) {
+            synchronized (this) {
+                evictSession(sessionKey);
+            }
+        } else {
+            evictSession(sessionKey);
+        }
+    }
+
+    private void evictSession(String sessionKey) {
+        Session removed;
+        synchronized (this) {
+            removed = sessions.remove(sessionKey);
+            dedupStates.remove(sessionKey);
+        }
+        if (removed != null) {
+            closeQuiet(removed);
+        }
+    }
+
+    private Session getOrCreate(String key) {
+        return getOrCreateEntry(key).session();
+    }
+
+    private Entry getOrCreateEntry(String key) {
+        // Fast path: a live session is reused lock-free (the common warm case).
+        Session existing = sessions.get(key);
+        if (existing != null && existing.getConnection().isAlive()) {
+            touch(existing);
+            return new Entry(existing, false);
+        }
+        return createOrGetSlow(key);
+    }
+
+    // Fully serialized: spawn + cap-check + eviction under one lock avoid double-spawn and over-eviction races (JMM forbids mutating the map inside its own compute).
+    private synchronized Entry createOrGetSlow(String key) {
+        Session existing = sessions.get(key);
+        if (existing != null && existing.getConnection().isAlive()) {
+            touch(existing);
+            return new Entry(existing, false);
+        }
+        if (existing != null) {
+            dedupStateFor(key).clear();
+            closeQuiet(existing);
+        }
+        int max = limits().maxSessions();
+        if (max == 0) throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "Assistant sessions are disabled");
+        if (countLiveSessionsExcluding(key) >= max) {
+            if (!evictOldestIdle(key)) {
+                // Every session is mid-turn: refuse rather than kill an in-flight stream.
+                throw new AcpRuntimeException(
+                        "ACP_ASSISTANT_BUSY",
+                        "All assistant sessions are busy",
+                        java.util.Map.of(
+                                "max_sessions", max,
+                                "retry_after_seconds", Math.max(1, limits().turnTimeout().toSeconds())
+                        )
+                );
+            }
+        }
+        UUID slot = UUID.randomUUID();
+        try {
+            processManager.acquireAssistantSlot(slot);
+        } catch (ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException ex) {
+            if (!evictOldestIdle(key)) throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "ACP live process capacity reached");
+            try {
+                processManager.acquireAssistantSlot(slot);
+            } catch (ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException retry) {
+                throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "ACP live process capacity reached");
+            }
+        }
+        Session created;
+        try {
+            created = wrap(createSession(key), key);
+            created.setCapacityOwner(slot);
+        } catch (Exception ex) {
+            if (ex instanceof PendingAssistantCleanup pending) {
+                processLauncher.deferCleanup(pending.started, () -> finishCleanup(slot, pending.workspace));
+            } else {
+                processManager.releaseAssistantSlot(slot);
+            }
+            throw ex instanceof AcpRuntimeException acp
+                    ? acp
+                    : new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
+        }
+        sessions.put(key, created);
+        log.info("assistant_session_spawned conversation={} workspace={}", key, created.getWorkspace());
+        return new Entry(created, true);
+    }
+
+    private SessionDedupState dedupStateFor(String key) {
+        return dedupStates.computeIfAbsent(key, k -> new SessionDedupState());
+    }
+
+    private Session wrap(RawSession raw, String key) {
+        AcpClientSideConnection.SessionModelState models = raw.models();
+        return new Session(
+                raw.connection(),
+                raw.sessionId(),
+                raw.workspace(),
+                raw.process(),
+                System.currentTimeMillis(),
+                dedupStateFor(key),
+                models == null || models.availableModels() == null ? List.of() : models.availableModels(),
+                models == null ? null : models.currentModelId()
+        );
+    }
+
+    // Spawn seam: tests override this instead of spawning a real agent process.
+    RawSession createSession(String key) throws Exception {
+        AcpProcessLauncher.StartedAcpProcess started = null;
+        Process process = null;
+        AcpClientSideConnection connection = null;
+        Path workspace = null;
+        try {
+            String agent = agentName();
+            workspace = createWorkspace(key);
+            try {
+                // закрытые скиллы сюда не входят: они приезжают per-turn через
+                // refreshAdminArtifacts под гейтом canViewAppLogs
+                skillMaterializer.materializeInto(skillsDir(workspace));
+            } catch (RuntimeException ex) {
+                log.debug("assistant page-skill materialize failed: {}", ex.toString());
+            }
+            // A mute-but-alive agent (npx stuck downloading, waiting on login) must fail into the
+            // cleanup path instead of blocking the store monitor forever. Capped below turnTimeout:
+            // a second full turn budget would push spawn+prompt past the async request-timeout.
+            Duration handshakeTimeout = Duration.ofSeconds(
+                    Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
+            UUID contextId = ownedWorkspace ? conversationActivityId(UUID.fromString(key)) : UUID.randomUUID();
+            started = processLauncher.start(
+                    agent, workspace, contextId, List.of(), Map.of(), handshakeTimeout);
+            process = started.process();
+            connection = started.connection();
+            AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
+            return new RawSession(connection, created.sessionId(), created.models(), workspace, process);
+        } catch (Exception ex) {
+            if (ex instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                throw new PendingAssistantCleanup(pending, workspace);
+            }
+            if (started != null && processLauncher.hasManagedGroup(process)) {
+                try {
+                    processLauncher.stop(started);
+                } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                    throw new PendingAssistantCleanup(pending, workspace);
+                }
+            } else {
+                closeUnmanaged(process, connection);
+            }
+            if (workspace != null) {
+                deleteQuiet(workspace);
+            }
+            log.error("assistant session create failed: {}", ex.getMessage(), ex);
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
+        }
+    }
+
+    /** Distinguishes an assistant writer from a Run even if their resource IDs coincide. */
+    public static UUID conversationActivityId(UUID conversation) {
+        return UUID.nameUUIDFromBytes(("hgsdlc/assistant/" + conversation).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private Path createWorkspace(String key) throws IOException {
+        if (!ownedWorkspace) {
+            return Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
+        }
+        var registration = worker.getIfAvailable();
+        if (registration == null || !registration.acceptsWork()) {
+            throw new IOException("An active worker workspace is required for the assistant");
+        }
+        Path root = Path.of(registration.workspaceRoot()).toRealPath();
+        Path conversations = checkedDirectory(root.resolve("assistant"));
+        Path conversation = checkedDirectory(conversations.resolve(UUID.fromString(key).toString()));
+        return Files.createTempDirectory(conversation, "session-");
+    }
+
+    private static Path checkedDirectory(Path path) throws IOException {
+        Files.createDirectories(path);
+        if (!path.equals(path.toRealPath())) {
+            throw new IOException("Assistant workspace path resolves outside its expected location");
+        }
+        return path;
+    }
+
+    private int countLiveSessionsExcluding(String key) {
+        int count = 0;
+        for (var entry : sessions.entrySet()) {
+            if (entry.getKey().equals(key)) {
+                continue;
+            }
+            if (entry.getValue().getConnection().isAlive()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // Turn-aware LRU: evicts oldest idle session; returns false (-> ACP_ASSISTANT_BUSY) when all are mid-turn. Caller holds the monitor.
+    private boolean evictOldestIdle(String keyToExclude) {
+        Session oldest = null;
+        String oldestKey = null;
+        for (var entry : sessions.entrySet()) {
+            if (entry.getKey().equals(keyToExclude)) {
+                continue;
+            }
+            Session s = entry.getValue();
+            if (!s.getConnection().isAlive() || s.getConnection().hasActiveTurn()) {
+                continue;
+            }
+            if (oldest == null || s.getLastUsedMillis() < oldest.getLastUsedMillis()) {
+                oldest = s;
+                oldestKey = entry.getKey();
+            }
+        }
+        if (oldestKey == null) {
+            return false;
+        }
+        dedupStates.remove(oldestKey);
+        sessions.remove(oldestKey);
+        closeQuiet(oldest);
+        return true;
+    }
+
+    private void touch(Session s) {
+        s.setLastUsedMillis(System.currentTimeMillis());
+    }
+
+    // package-visible test support: pin a session's lastUsedMillis so eviction
+    // order is deterministic in regression tests (no real-time sleeps).
+    void pinLastUsedMillisForTest(String key, long millis) {
+        Session s = sessions.get(key);
+        if (s != null) {
+            s.setLastUsedMillis(millis);
+        }
+    }
+
+    boolean hasSessionForTest(String key) {
+        return sessions.containsKey(key);
+    }
+
+    // Caller MUST pair a true result with releaseUserTurn.
+    public boolean tryAcquireUserTurn(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return true;
+        }
+        int max = limits().maxConcurrentTurnsPerUser();
+        AtomicInteger counter = userTurnCounters.computeIfAbsent(userId, k -> new AtomicInteger());
+        while (true) {
+            int current = counter.get();
+            if (current >= max) {
+                return false;
+            }
+            if (counter.compareAndSet(current, current + 1)) {
+                return true;
+            }
+        }
+    }
+
+    public void releaseUserTurn(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        // computeIfPresent drops the entry at 0; a concurrent acquire after removal gets a fresh counter, so no permit is lost.
+        userTurnCounters.computeIfPresent(userId, (k, counter) -> {
+            int next = Math.max(0, counter.get() - 1);
+            counter.set(next);
+            return next == 0 ? null : counter;
+        });
+    }
+
+    public void cleanupOrphanWorkspaces() {
+        Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
+        if (!Files.isDirectory(tmp)) {
+            return;
+        }
+        try (var dirs = Files.newDirectoryStream(tmp, ASSISTANT_WORKSPACE_PREFIX + "*")) {
+            for (Path dir : dirs) {
+                if (Files.isDirectory(dir)) {
+                    deleteQuiet(dir);
+                }
+            }
+        } catch (IOException ex) {
+            log.debug("assistant orphan workspace cleanup failed: {}", ex.getMessage());
+        }
+    }
+
+    // Turn-aware LRU: evicts idle sessions older than turnTimeout and dead connections; never mid-turn (a later turn cold-starts and re-feeds history).
+    @Scheduled(fixedDelay = 60_000L)
+    void sweepIdleAssistantSessions() {
+        long cutoff = System.currentTimeMillis() - limits().turnTimeout().toMillis();
+        for (var entry : sessions.entrySet()) {
+            Session s = entry.getValue();
+            AcpClientSideConnection conn = s.getConnection();
+            if (!conn.isAlive() 
+                || (!conn.hasActiveTurn() && s.getLastUsedMillis() < cutoff)) {
+                evict(entry.getKey());
+            }
+        }
+    }
+
+    @PreDestroy
+    public synchronized void shutdown() {
+        for (Session s : sessions.values()) {
+            closeQuiet(s);
+        }
+        sessions.clear();
+        dedupStates.clear();
+        userTurnCounters.clear();
+    }
+
+    private void closeQuiet(Session session) {
+        UUID slot = session.getCapacityOwner();
+        Path workspace = session.getWorkspace();
+        Process process = session.getProcess();
+        AcpClientSideConnection connection = session.getConnection();
+        if (processLauncher.hasManagedGroup(process)) {
+            var started = new AcpProcessLauncher.StartedAcpProcess("", process, connection);
+            try {
+                processLauncher.stop(started);
+            } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                processLauncher.deferCleanup(pending.started(), () -> finishCleanup(slot, workspace));
+                return;
+            }
+        } else {
+            closeUnmanaged(process, connection);
+        }
+        finishCleanup(slot, workspace);
+    }
+
+    private void closeUnmanaged(Process process, AcpClientSideConnection connection) {
+        if (process != null) {
+            try {
+                processManager.destroyProcessTree(process);
+            } catch (Exception ex) {
+                log.debug("assistant process tree destroy failed: {}", ex.getMessage());
+            }
+        }
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void finishCleanup(UUID slot, Path workspace) {
+        processManager.releaseAssistantSlot(slot);
+        if (workspace != null) {
+            deleteQuiet(workspace);
+        }
+    }
+
+    private static final class PendingAssistantCleanup extends AcpRuntimeException {
+        private final AcpProcessLauncher.StartedAcpProcess started;
+        private final Path workspace;
+
+        private PendingAssistantCleanup(AcpProcessLauncher.ManagedStopUnconfirmed failure, Path workspace) {
+            super("ACP_ASSISTANT_FAILED", "Assistant process stop could not be confirmed");
+            initCause(failure);
+            this.started = failure.started();
+            this.workspace = workspace;
+        }
+    }
+
+    private static void deleteQuiet(Path dir) {
+        try (var paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private AssistantLimits limits() {
+        return AssistantLimits.from(settingsService);
+    }
+
+    @Getter
+    @AllArgsConstructor
+    static class Session {
+        private final java.util.concurrent.atomic.AtomicReference<UUID> capacitySlot = new java.util.concurrent.atomic.AtomicReference<>();
+        UUID getCapacityOwner() { return capacitySlot.getAndSet(null); }
+        void setCapacityOwner(UUID owner) { capacitySlot.set(owner); }
+        private final AcpClientSideConnection connection;
+        private final String sessionId;
+        private final Path workspace;
+        private final Process process;
+        @Setter
+        private volatile long lastUsedMillis;
+        private final SessionDedupState dedup;
+        private final List<AcpClientSideConnection.ModelInfo> availableModels;
+        // Updated after a successful set_model so chatModels() reflects the choice.
+        @Setter
+        private volatile String currentModelId;
+    }
+
+    private record Entry(Session session, boolean freshlyCreated) {
+    }
+
+    record RawSession(
+            AcpClientSideConnection connection,
+            String sessionId,
+            AcpClientSideConnection.SessionModelState models,
+            Path workspace,
+            Process process
+    ) {
+    }
+
+    static final class SessionDedupState {
+        // LRU-capped offsets (wf_68069663 leak #10): access-ordered LinkedHashMap so record()'s
+        // put and shouldSkip()'s get keep frequently reappearing blocks pinned at the tail, and
+        // only blocks not touched for MAX_DEDUP_OFFSET_ENTRIES newer entries are evicted (O(1)
+        // via removeEldestEntry). synchronizedMap instead of CHM because access-order maintenance
+        // mutates links on get()/put(): every read/write must hold the same mutex. Turns are
+        // serialized per user, but the same conversation's state can be reached from different
+        // request/async-stream threads (and a GATE conversation by several users), so cross-thread
+        // access is real. Nothing iterates this map (only get/put/containsKey/clear), so
+        // synchronizedMap's "synchronize manually to iterate" caveat never applies.
+        final Map<String, Long> offsets = Collections.synchronizedMap(
+                new LinkedHashMap<>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                        return size() > MAX_DEDUP_OFFSET_ENTRIES;
+                    }
+                });
+        final AtomicLong cumulative = new AtomicLong();
+
+        void clear() {
+            offsets.clear();
+            cumulative.set(0L);
+        }
+    }
+
+    @RequiredArgsConstructor
+    private static final class SessionDedup implements ContextDedup {
+        private final SessionDedupState state;
+        private final long marginChars;
+        private final int largeBlockFloor;
+
+        @Override
+        public boolean seen(String hash) {
+            return hash != null && state.offsets.containsKey(hash);
+        }
+
+        @Override
+        public void record(String hash, int bodyChars) {
+            if (hash == null) {
+                return;
+            }
+            long at = state.cumulative.addAndGet(bodyChars);
+            state.offsets.put(hash, at);
+        }
+
+        @Override
+        public boolean shouldSkip(String hash, int bodyChars) {
+            if (hash == null) {
+                return false;
+            }
+            Long at = state.offsets.get(hash);
+            if (at == null) {
+                return false;
+            }
+            if (bodyChars <= largeBlockFloor) {
+                return true;
+            }
+            return (state.cumulative.get() - at) < marginChars;
+        }
+    }
+}

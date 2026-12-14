@@ -24,7 +24,7 @@ import { resolveNodeCollisions } from './nodeCollisions';
 import { formatDuration, formatNodeExecutionDuration, formatRunIdLabel, formatTokenCount, isSamePollPayload, nodeTimelineColor, normalizeSearch, resolveRunProjectName, resolveRunType, resolveWorkflowConfigAgent } from './runConsoleFormat';
 import { formatRunConsoleUserRequest } from './runConsoleUserRequest';
 import { buildRepositoryBranchOverrides } from './repositoryBranchOverrides';
-import { apiRequest, withIdempotencyKey } from '@shared/index';
+import { apiRequest, idempotencyHeader } from '@shared/index';
 import {
   postRun, recoverRun, retryPublish, createFailureSnapshot,
 } from './runTransports';
@@ -39,6 +39,7 @@ import type {
 } from 'react';
 
 const labelRoutingCalls = vi.hoisted(() => vi.fn());
+const generatedRequestKey = vi.hoisted(() => '31a1a1bd-ba41-4b54-ae93-b2303c5769e7');
 
 vi.mock('./workflow-layout/labelRouting', async () => {
   const actual = await vi.importActual<typeof import('./workflow-layout/labelRouting')>(
@@ -57,7 +58,7 @@ vi.mock('@shared/index', async () => {
   return {
     ...actual,
     apiRequest: vi.fn(),
-    withIdempotencyKey: vi.fn(() => ({ 'Idempotency-Key': 'test-key' })),
+    idempotencyHeader: vi.fn(() => generatedRequestKey),
   };
 });
 
@@ -3292,7 +3293,7 @@ describe('runTransports.test', () => {
  *   - retryPublish/recoverRun — точные пути/метод, без idempotency-ключа.
  */
 const requestMock = vi.mocked(apiRequest);
-const idempotencyMock = vi.mocked(withIdempotencyKey);
+const idempotencyMock = vi.mocked(idempotencyHeader);
 
 beforeEach(() => {
   requestMock.mockReset();
@@ -3300,7 +3301,7 @@ beforeEach(() => {
 });
 
 describe('postRun', () => {
-  it('POST /runs with idempotency key and body passed through as is', async () => {
+  it('serializes a new Run body and generates its idempotency key', async () => {
     requestMock.mockResolvedValue({ run_id: 'run-1' });
     const body = { project_id: 'p1', publish_mode: 'pr' };
 
@@ -3309,10 +3310,23 @@ describe('postRun', () => {
     expect(requestMock).toHaveBeenCalledTimes(1);
     expect(requestMock).toHaveBeenCalledWith('/runs', {
       method: 'POST',
-      headers: { 'Idempotency-Key': 'test-key' },
+      headers: { 'Idempotency-Key': generatedRequestKey },
       body: JSON.stringify(body),
     });
     expect(idempotencyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays the supplied request key and serialized body after a lost response', async () => {
+    const requestKey = '65c6e271-5537-4a43-89ed-8a1b7966d09e';
+    const body = JSON.stringify({ project_id: 'p1', publish_mode: 'pr' }, null, 2);
+    requestMock.mockRejectedValueOnce(new TypeError('Fetch failed')).mockResolvedValueOnce({ run_id: 'run-1' });
+
+    await expect(postRun(body, requestKey)).rejects.toThrow('Fetch failed');
+    await expect(postRun(body, requestKey)).resolves.toEqual({ run_id: 'run-1' });
+
+    const request = { method: 'POST', headers: { 'Idempotency-Key': requestKey }, body };
+    expect(requestMock.mock.calls).toEqual([['/runs', request], ['/runs', request]]);
+    expect(idempotencyMock).not.toHaveBeenCalled();
   });
 });
 

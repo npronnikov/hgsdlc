@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { RunDebugTab } from './RunDebugTab';
 import { ExecutionTimeline } from './ExecutionTimeline';
+import { TimelineSidePanel } from './TimelineSidePanel';
 
 vi.mock('@domains/runtime/flow-graph', () => ({
   LiveGraph: (props: { selectedNodeId?: string; focusRequest?: { nodeId: string } | null }) => (
@@ -38,4 +39,14 @@ it('marks the selected timeline attempt and invokes its selection handler', () =
   expect(attempt).toHaveClass('run-console-debug-exec-item', 'is-active');
   fireEvent.click(attempt);
   expect(onSelectExec).toHaveBeenCalledWith(expect.objectContaining({ node_execution_id: 'attempt-2' }));
+});
+
+it('shows preparation in the debugger timeline and clears it when a run is cancelled', () => {
+  const props = { nodeExecutions: [], onSelectExec: vi.fn(), onHide: vi.fn() };
+  const { rerender } = render(<TimelineSidePanel {...props} runStatus="created" />);
+  expect(screen.getByRole('status')).toHaveTextContent('Preparing workspace and checking out repositories');
+
+  rerender(<TimelineSidePanel {...props} runStatus="cancelled" />);
+  expect(screen.queryByText('Preparing workspace and checking out repositories')).not.toBeInTheDocument();
+  expect(screen.getByText('No executions yet')).toBeVisible();
 });
