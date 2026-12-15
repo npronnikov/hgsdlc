@@ -8,6 +8,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -154,6 +155,15 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     @Override
+    public Schedule readSchedule() {
+        var values = repository.findAllById(List.of(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY,
+                        SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)).stream()
+                .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue));
+        return new Schedule(
+                normalizer.resolveServerMetricIntervalSeconds(values.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY)),
+                normalizer.resolveServerMetricRetentionDays(values.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)));
+    }
+
     public int getServerMetricIntervalSeconds() {
         return normalizer.resolveServerMetricIntervalSeconds(
                 repository.findById(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY)
@@ -162,7 +172,6 @@ public class SystemSettingStore implements ServerMetricSettings {
         );
     }
 
-    @Override
     public int getServerMetricRetentionDays() {
         return normalizer.resolveServerMetricRetentionDays(
                 repository.findById(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)

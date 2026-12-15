@@ -17,6 +17,10 @@ public class SettingsRepositoryImpl implements SettingsRepository {
         return repository.findById(key);
     }
     @Override
+    public List<SystemSetting> findAllById(List<String> keys) {
+        return repository.findAllById(keys);
+    }
+    @Override
     public Optional<SystemSetting> lockById(String key) {
         return repository.lockById(key);
     }

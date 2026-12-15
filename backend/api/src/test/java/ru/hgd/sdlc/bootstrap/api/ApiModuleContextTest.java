@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -108,6 +109,9 @@ class ApiModuleContextTest {
                 "--auth.seed-users[2].password=role-test-password",
                 "--auth.seed-users[2].team-role=PRODUCT_OWNER");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name())
+                    .containsExactlyInAnyOrder("api-key-cleanup", "assistant-chat-expiry", "worker-route-refresh");
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
             assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();

@@ -23,9 +23,11 @@ import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
+        SystemJobConfiguration.class,
         CorePersistenceConfiguration.class,
         BenchmarkOwnerReadQueriesConfiguration.class,
         ScmReadConfiguration.class,

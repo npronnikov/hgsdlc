@@ -7,7 +7,6 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -56,10 +55,6 @@ public class RunScheduleDispatchJob {
         }
     }
 
-    @Scheduled(
-            fixedDelayString = "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:15000}}",
-            initialDelayString = "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}"
-    )
     public synchronized void dispatchDueSchedules() {
         if (startupAdmission != null && !startupAdmission.isReady()) return;
         if (ownedCalendar != null && (leadership == null || !leadership.elect())) {

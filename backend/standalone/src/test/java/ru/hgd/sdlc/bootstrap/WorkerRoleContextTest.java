@@ -8,7 +8,6 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
-import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
@@ -18,6 +17,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
@@ -63,8 +63,11 @@ class WorkerRoleContextTest {
     void workerStartsRuntimeWithoutPublicRoutesOrDataSeeders() {
         assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).hasSize(1);
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
-        assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
-                .anySatisfy(holder -> assertThat(holder.getScheduledTasks()).isNotEmpty());
+        assertThat(context.getBean(JobRegistry.class).registrations())
+                .extracting(registration -> registration.job().name())
+                .containsExactlyInAnyOrder("api-key-cleanup", "assistant-chat-expiry", "run-pr-state", "publication-pr-poll",
+                        "external-adapter-secret-cleanup", "acp-deferred-cleanup", "acp-process-sweep",
+                        "assistant-acp-session-sweep", "server-metric-sample", "worker-metric-prune");
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(ExternalGateDispatchWorker.class)).isEmpty();

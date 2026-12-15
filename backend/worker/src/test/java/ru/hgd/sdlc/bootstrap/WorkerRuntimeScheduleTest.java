@@ -7,7 +7,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 import java.time.Duration;
 import java.util.Optional;
@@ -21,14 +21,13 @@ class WorkerRuntimeScheduleTest {
     @Test
     void firstTimerScheduleWaitsForSingletonInitialization() throws InterruptedException {
         var cadenceLookup = new CountDownLatch(1);
-        var schedule = new WorkerRuntimeSchedule(key -> {
-            if (key.equals("runtime.worker.heartbeat-interval")) {
-                cadenceLookup.countDown();
-            }
-            return Optional.empty();
-        }, mock(WorkerRegistryRepository.class), mock(WorkerRouteDirectory.class));
-
         try (var context = new AnnotationConfigApplicationContext()) {
+            var schedule = new WorkerRuntimeSchedule(key -> {
+                if (key.equals("runtime.worker.heartbeat-interval")) {
+                    cadenceLookup.countDown();
+                }
+                return Optional.empty();
+            }, mock(WorkerRegistryRepository.class), mock(WorkerRouteDirectory.class), new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> schedule.createTasks(
                     mock(WorkerRegistrationSession.class), mock(OwnedRunDispatcher.class), () -> {}, () -> {},
                     Duration.ofSeconds(5)));

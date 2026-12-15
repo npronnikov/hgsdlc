@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.auth;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 
@@ -20,7 +19,6 @@ public class ApiKeyCleanupJob {
     }
 
     // Delete keys that have been revoked AND expired for more than 30 days
-    @Scheduled(cron = "0 0 3 * * *")
     public void cleanupExpiredRevokedKeys() {
         Instant threshold = Instant.now().minus(30, ChronoUnit.DAYS);
         try {

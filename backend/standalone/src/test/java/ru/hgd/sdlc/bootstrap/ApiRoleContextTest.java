@@ -17,6 +17,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
@@ -77,6 +78,8 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(SystemMetricsPort.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricQueryService.class)).hasSize(1);
         assertThat(context.getBeansOfType(RuntimeExecutorSizing.class)).isEmpty();
+        assertThat(context.getBean(JobRegistry.class).registrations())
+                .extracting(registration -> registration.job().name()).containsExactly("worker-route-refresh");
         assertThat(context.getBeansOfType(ScheduledTaskHolder.class)).allSatisfy((name, holder) -> {
             if ("workerOwnerRouteRefresh".equals(name)) {
                 assertThat(holder.getScheduledTasks()).hasSize(1);

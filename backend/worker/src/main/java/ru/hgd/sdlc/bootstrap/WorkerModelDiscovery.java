@@ -16,6 +16,8 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Refres
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 import java.time.Duration;
 import java.util.List;
@@ -32,7 +34,7 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
     private final WorkerModelCatalogStore store;
     private final AcpModelCatalogProbe probe;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("worker-model-discovery").factory());
+            Thread.ofPlatform().daemon().name(SystemJobs.WORKER_MODEL_DISCOVERY.executor()).factory());
 
     WorkerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings, RuntimeModelSelection selections,
             WorkerModelCatalogStore store, AcpModelCatalogProbe probe) {
@@ -45,7 +47,8 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
 
     @Override
     public void afterPropertiesSet() {
-        executor.scheduleWithFixedDelay(this::poll, 0, 1, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(JobRegistry.monitor(SystemJobs.WORKER_MODEL_DISCOVERY, this::poll),
+                0, SystemJobs.MODEL_DISCOVERY_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private void poll() {

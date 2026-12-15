@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.core.NestedExceptionUtils;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.Claim;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.PendingCase;
@@ -62,8 +61,6 @@ public class OwnedBenchmarkDispatcher {
     private record FrozenConfig(List<String> aliases, Map<String, Object> env,
                                 Map<String, String> gateBindings, String runModel) {}
 
-    @Scheduled(fixedDelayString = "${benchmark.dispatch-interval-ms:5000}",
-            initialDelayString = "${benchmark.dispatch-initial-delay-ms:15000}")
     public void tick() {
         var local = registration.getIfAvailable();
         if (local == null || !local.acceptsWork()) {

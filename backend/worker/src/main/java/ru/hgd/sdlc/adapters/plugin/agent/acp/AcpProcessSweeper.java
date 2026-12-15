@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 
 import java.time.Instant;
 import java.util.function.IntSupplier;
@@ -18,8 +17,7 @@ public class AcpProcessSweeper {
         this.gateIdleTimeoutSeconds = gateIdleTimeoutSeconds;
     }
 
-    @Scheduled(fixedDelay = 60_000L)
-    void sweepStaleProcesses() {
+    public void sweepStaleProcesses() {
         Instant cutoff = Instant.now().minusSeconds(gateIdleTimeoutSeconds.getAsInt());
         // Include dead entries so they can be released while their Runs wait at a Gate.
         for (AcpRunProcess process : processManager.trackedProcesses()) {

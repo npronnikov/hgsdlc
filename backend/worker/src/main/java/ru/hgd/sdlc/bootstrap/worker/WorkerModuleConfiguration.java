@@ -135,6 +135,7 @@ import java.util.stream.Collectors;
 @Import({
         CoreRuntimeSupportConfiguration.class,
         WorkerAssistantRuntimeConfiguration.class,
+        WorkerSystemJobs.class,
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
         WorkerScheduleDispatchConfiguration.class,

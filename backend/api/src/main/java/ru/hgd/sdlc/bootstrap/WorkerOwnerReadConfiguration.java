@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.config.ContextLifecycleScheduledTaskRegistrar;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
@@ -16,8 +17,12 @@ import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
+@Import(SystemJobConfiguration.class)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 class WorkerOwnerReadConfiguration {
     @Bean
@@ -38,9 +43,12 @@ class WorkerOwnerReadConfiguration {
     }
 
     @Bean
-    ScheduledTaskRegistrar workerOwnerRouteRefresh(SettingsRepository settings, WorkerRouteDirectory routes) {
+    ScheduledTaskRegistrar workerOwnerRouteRefresh(SettingsRepository settings, WorkerRouteDirectory routes, JobRegistry jobs) {
         var tasks = new ContextLifecycleScheduledTaskRegistrar();
-        new WorkerScheduleTimers(settings::findById).registerRouteRefresh(tasks, routes);
+        var interval = SystemJobs.ROUTE_INTERVAL;
+        jobs.completionDelay(tasks, SystemJobs.WORKER_ROUTE_REFRESH.onExecutor("workerOwnerRouteRefresh"),
+                () -> WorkerScheduleTimers.interval(settings::findById, interval.key(), interval.fallback()),
+                () -> WorkerScheduleTimers.refreshRoutes(routes));
         return tasks;
     }
 }

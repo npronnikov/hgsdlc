@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -27,19 +28,25 @@ import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.bootstrap.CalendarWorkerFixture;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.net.URI;
+import java.nio.file.Files;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
@@ -156,6 +163,61 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk());
         assertThat(trigger(token, scheduleId, "second-manual")).isEqualTo(manual);
         verify(wakeup, times(1)).wake(manualRun);
+    }
+
+    @AfterEach
+    void drainTestWorkers() {
+        jdbcTemplate.update("UPDATE run_workers SET state = 'DRAINING', schedule_leader = false WHERE worker_id LIKE 'calendar-%'");
+    }
+
+    @Test
+    void registeredTimerContinuesThePendingWindowOnTheSuccessor() throws Exception {
+        var repo = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("timer-api-workspace"), repo);
+        var project = createProject(repo);
+        var flow = createPublishedFlow("calendar-timer", publicationGateFlowYaml("calendar-timer"), "review");
+        var token = loginFresh("admin", "admin");
+        var scheduleId = createSchedule(token, project.getId(), flow.getCanonicalName());
+        var firstRoot = Files.createDirectory(tempDir.resolve("timer-first"));
+        var secondRoot = Files.createDirectory(tempDir.resolve("timer-successor"));
+        try (var first = CalendarWorkerFixture.start(POSTGRES, firstRoot, "calendar-timer-a", 18091);
+             var second = CalendarWorkerFixture.start(POSTGRES, secondRoot, "calendar-timer-b", 18092)) {
+            var firstWorker = first.getBean(WorkerRegistrationSession.class);
+            var successor = second.getBean(WorkerRegistrationSession.class);
+            assertThat(firstWorker.acceptsWork()).isTrue();
+            assertThat(successor.acceptsWork()).isTrue();
+            for (var worker : List.of(first, second)) {
+                assertThat(worker.getBean(JobRegistry.class).registrations())
+                        .extracting(registration -> registration.job().name()).doesNotContain("workspace-cleanup-queue");
+                assertThat(worker.getBean(JobRegistry.class).registrations())
+                        .filteredOn(registration -> registration.job().name().equals("run-schedule-dispatch"))
+                        .singleElement().satisfies(registration ->
+                                assertThat(registration.effectiveSchedule().get()).isEqualTo("PT0.05S / initial delay PT0S"));
+            }
+            var firstLeader = first.getBean(WorkerScheduleLeadership.class);
+            var successorLeader = second.getBean(WorkerScheduleLeadership.class);
+            await().atMost(Duration.ofSeconds(10)).until(firstLeader::isCurrentLeader);
+            assertThat(successorLeader.isCurrentLeader()).isFalse();
+
+            var blockingRun = UUID.fromString(trigger(token, scheduleId, "timer-blocker").path("last_run_id").asText());
+            var firstFire = calendar.now().truncatedTo(ChronoUnit.SECONDS).minusSeconds(10);
+            setNextFire(scheduleId, firstFire);
+            await().atMost(Duration.ofSeconds(10)).until(() -> firstFire.equals(calendar.pendingFire(scheduleId)));
+
+            assertThat(registry.beginDrain(firstWorker.identity())).isTrue();
+            await().atMost(Duration.ofSeconds(10)).until(successorLeader::isCurrentLeader);
+            finish(blockingRun);
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                assertThat(calendar.pendingFire(scheduleId)).isNull();
+                assertThat(jdbcTemplate.queryForList("""
+                        SELECT scheduled_for FROM runs WHERE schedule_id = ? AND id <> ?
+                        """, LocalDateTime.class, scheduleId, blockingRun))
+                        .containsExactly(LocalDateTime.ofInstant(firstFire, ZoneOffset.UTC));
+            });
+            await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id = ?", Integer.class,
+                            scheduleId)).isEqualTo(2));
+        }
     }
 
     private WorkerRegistrationSession register(String workerId) {

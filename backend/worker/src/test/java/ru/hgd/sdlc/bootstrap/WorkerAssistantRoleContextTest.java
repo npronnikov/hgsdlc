@@ -5,7 +5,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationController;
@@ -28,7 +27,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.publication.PublicationPrPollService;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 import java.nio.file.Path;
 import java.util.Base64;
@@ -77,15 +76,12 @@ class WorkerAssistantRoleContextTest {
                     handler.getBeanType().equals(WorkerCatalogPublicationController.class));
             assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
                     handler.getBeanType().equals(WorkerCatalogRepairController.class));
-            assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
-                    .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
-                    .anyMatch(task -> task.toString().startsWith(PublicationPrPollService.class.getName() + "."));
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name())
+                    .contains("publication-pr-poll", "acp-process-sweep", "assistant-chat-expiry")
+                    .doesNotContain("api-key-cleanup");
             assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
             assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
-            assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
-                    .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
-                    .filteredOn(task -> task.toString().equals(AcpProcessSweeper.class.getName() + ".sweepStaleProcesses"))
-                    .hasSize(1);
             assertThat(context.getBean(WorkerTakeoverController.class)).isNotNull();
             assertThat(context.getBean(HumanTakeoverTxService.class)).isNotNull();
 

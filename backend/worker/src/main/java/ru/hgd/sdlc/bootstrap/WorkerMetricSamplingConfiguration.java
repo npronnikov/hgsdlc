@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -12,6 +13,8 @@ import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
@@ -30,7 +33,10 @@ public class WorkerMetricSamplingConfiguration {
 
     @Bean
     ServerMetricSamplerJob serverMetricSamplerJob(ServerMetricSamplerService sampler, ServerMetricSettings settings,
-            TaskScheduler scheduler) {
-        return new ServerMetricSamplerJob(sampler, settings, scheduler);
+            TaskScheduler scheduler, ObjectProvider<WorkerSettingsPolling> polling, JobRegistry jobRegistry) {
+        var job = new ServerMetricSamplerJob(sampler, settings, scheduler, () -> polling.getIfAvailable() != null);
+        jobRegistry.track(SystemJobs.SERVER_METRIC_SAMPLE, job::effectiveSchedule, job::stop);
+        jobRegistry.fixedDelay(SystemJobs.WORKER_METRIC_PRUNE, job::pruneWorkerSamples);
+        return job;
     }
 }

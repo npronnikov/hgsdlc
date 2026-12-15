@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
@@ -70,6 +71,9 @@ class ApiV2ModuleContextPostgresTest {
                 "--auth.seed-users[0].password=postgres-role-password",
                 "--auth.seed-users[0].global-role=ADMIN");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name())
+                    .containsExactlyInAnyOrder("api-key-cleanup", "assistant-chat-expiry", "worker-route-refresh");
             var http = new TestRestTemplate();
             var mapper = context.getBean(ObjectMapper.class);
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();

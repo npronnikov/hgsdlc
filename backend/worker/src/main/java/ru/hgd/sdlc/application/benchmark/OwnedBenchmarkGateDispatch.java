@@ -6,7 +6,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Import;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -25,8 +24,6 @@ public class OwnedBenchmarkGateDispatch {
     private final BenchmarkGateOwnership cases;
     private final OwnedBenchmarkGateApproval approvals;
 
-    @Scheduled(fixedDelayString = "${benchmark.dispatch-interval-ms:5000}",
-            initialDelayString = "${benchmark.dispatch-initial-delay-ms:15000}")
     public void tick() {
         var local = registration.getIfAvailable();
         if (local == null || !local.acceptsWork()) {

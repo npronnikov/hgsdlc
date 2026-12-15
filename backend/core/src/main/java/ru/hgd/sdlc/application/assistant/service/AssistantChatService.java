@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.assistant.service;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
@@ -186,7 +185,6 @@ public class AssistantChatService implements AssistantTurnHistory {
     }
 
     // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
-    @Scheduled(cron = "0 11 * * * *")
     @Transactional
     public void sweepExpiredConversations() {
         Instant now = Instant.now();

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +32,7 @@ import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
@@ -262,7 +264,8 @@ class WorkerRuntimeCompositionTest {
         var lifecycle = mock(WorkerRuntimeLifecycle.class);
         var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
                 mock(WorkerRegistryRepository.class), mock(WorkerRegistrationSession.class), dispatcher,
-                mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class), lifecycle);
+                mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class), lifecycle,
+                new JobRegistry(new GenericApplicationContext()));
         try {
             assertThat(timers.getFixedDelayTaskList()).extracting(task -> task.getIntervalDuration())
                     .containsExactlyInAnyOrder(Duration.ofSeconds(1), Duration.ofSeconds(5));

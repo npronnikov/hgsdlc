@@ -9,7 +9,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
-import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -30,6 +29,7 @@ import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -97,10 +97,9 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                         "/api/benchmark/runs/{id}/cases/{caseId}/judge/retry",
                         "/api/benchmark/runs/{id}/recommendations/{recommendationId}/decisions");
         assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).hasSize(1);
-        assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
-                .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
-                .filteredOn(task -> task.toString().equals(WorkerBenchmarkReportTimer.class.getName() + ".publish"))
-                .hasSize(1);
+        assertThat(context.getBean(JobRegistry.class).registrations())
+                .extracting(registration -> registration.job().name())
+                .contains("benchmark-report");
     }
 
     @Test
@@ -110,10 +109,10 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
-        assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
-                .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
-                .filteredOn(task -> task.toString().equals(AcpProcessSweeper.class.getName() + ".sweepStaleProcesses"))
-                .hasSize(1);
+        assertThat(context.getBean(JobRegistry.class).registrations())
+                .extracting(registration -> registration.job().name())
+                .contains("api-key-cleanup", "assistant-chat-expiry", "acp-process-sweep", "run-schedule-dispatch",
+                        "server-metric-sample", "run-workspace-retention", "worker-heartbeat").hasSize(27);
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class))
                 .containsOnlyKeys("ownedRunWorkspaceCleanupJob");

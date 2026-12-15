@@ -10,59 +10,74 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
+import ru.hgd.sdlc.application.shared.scheduling.ReplaceableJobSchedule;
 
-import java.util.concurrent.ScheduledFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 public class RunWorkspaceCleanupJob {
     private static final Logger log = LoggerFactory.getLogger(RunWorkspaceCleanupJob.class);
-    static final String FALLBACK_CRON = "0 0 * * * *";
-
     private final Supplier<CleanupWorkspaceResult> cleanup;
     private final Supplier<String> cleanupCron;
     private final TaskScheduler taskScheduler;
-    private ScheduledFuture<?> scheduled;
-    private String activeCron;
+    private final BooleanSupplier settingsPollingEnabled;
+    private final ReplaceableJobSchedule<String, Void> schedule =
+            new ReplaceableJobSchedule<>(unused -> cleanupWorkspaces(), false);
 
     public RunWorkspaceCleanupJob(
             Supplier<CleanupWorkspaceResult> cleanup,
             Supplier<String> cleanupCron,
             TaskScheduler taskScheduler
     ) {
+        this(cleanup, cleanupCron, taskScheduler, () -> false);
+    }
+
+    public RunWorkspaceCleanupJob(
+            Supplier<CleanupWorkspaceResult> cleanup,
+            Supplier<String> cleanupCron,
+            TaskScheduler taskScheduler,
+            BooleanSupplier settingsPollingEnabled
+    ) {
         this.cleanup = cleanup;
         this.cleanupCron = cleanupCron;
         this.taskScheduler = taskScheduler;
+        this.settingsPollingEnabled = settingsPollingEnabled;
     }
 
     @PostConstruct
     public synchronized void reschedule() {
-        String cron = FALLBACK_CRON;
+        CronTrigger trigger;
         try {
-            cron = cleanupCron.get();
-        } catch (RuntimeException ex) {
-            log.warn("workspace_cleanup_invalid_cron_fallback cron={}", FALLBACK_CRON, ex);
-        }
-        if (cron.equals(activeCron)) {
+            trigger = new CronTrigger(cleanupCron.get());
+        } catch (RuntimeException failure) {
+            log.warn("workspace_cleanup_schedule_deferred phase=settings active_cron={} reason={}",
+                    effectiveSchedule(), failure.getClass().getSimpleName());
             return;
         }
-        if (scheduled != null) {
-            scheduled.cancel(false);
+        try {
+            if (schedule.replace(trigger.getExpression(), null, task -> taskScheduler.schedule(task, trigger))) {
+                log.info("workspace_cleanup_scheduled cron={}", trigger.getExpression());
+            }
+        } catch (RuntimeException failure) {
+            log.warn("workspace_cleanup_schedule_deferred phase=registration active_cron={} reason={}",
+                    effectiveSchedule(), failure.getClass().getSimpleName());
         }
-        activeCron = cron;
-        scheduled = taskScheduler.schedule(this::cleanupWorkspaces, new CronTrigger(cron));
-        log.info("workspace_cleanup_scheduled cron={}", cron);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onRuntimeSettingsUpdated(RuntimeSettingsUpdatedEvent event) {
-        reschedule();
+        if (!settingsPollingEnabled.getAsBoolean()) {
+            reschedule();
+        }
+    }
+
+    public String effectiveSchedule() {
+        return schedule.activeKey();
     }
 
     @PreDestroy
-    synchronized void stop() {
-        if (scheduled != null) {
-            scheduled.cancel(false);
-        }
+    public void stop() {
+        schedule.close();
     }
 
     void cleanupWorkspaces() {

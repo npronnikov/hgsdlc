@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -46,10 +45,6 @@ public class PublicationPrPollService {
     private final PublicationTxService publicationTxService;
     private final CatalogMirrorAccess mirrorAccess;
 
-    @Scheduled(
-            fixedDelayString = "${publication.pr-poll-interval-ms:60000}",
-            initialDelayString = "${publication.pr-poll-initial-delay-ms:15000}"
-    )
     public void pollPrMergeStatus() {
         Optional<CatalogMirrorAccess.Lease> lease;
         try {

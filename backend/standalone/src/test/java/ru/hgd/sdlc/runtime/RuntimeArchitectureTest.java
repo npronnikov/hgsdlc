@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -11,6 +12,8 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.annotation.Schedules;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
@@ -31,6 +34,13 @@ class RuntimeArchitectureTest {
             .importPackages(
                     "ru.hgd.sdlc.application.assistant",
                     "ru.hgd.sdlc.application.execution");
+
+    @Test
+    void systemJobsUseProgrammaticRegistrations() {
+        assertFalse(RUNTIME_CLASSES.stream()
+                .flatMap(type -> type.getMethods().stream())
+                .anyMatch(method -> method.isAnnotatedWith(Scheduled.class) || method.isAnnotatedWith(Schedules.class)));
+    }
 
     @Test
     void architectureScanIncludesAllBackendModules() {

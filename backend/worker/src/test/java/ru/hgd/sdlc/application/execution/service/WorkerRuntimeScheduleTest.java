@@ -1,8 +1,11 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.scheduling.support.SimpleTriggerContext;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.bootstrap.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.time.Duration;
@@ -25,7 +28,8 @@ class WorkerRuntimeScheduleTest {
         var worker = mock(WorkerRegistrationSession.class);
         var dispatcher = mock(OwnedRunDispatcher.class);
         var snapshots = mock(Runnable.class);
-        var schedule = new WorkerRuntimeSchedule(key -> Optional.ofNullable(settings.get(key)), registry, routes);
+        var schedule = new WorkerRuntimeSchedule(key -> Optional.ofNullable(settings.get(key)), registry, routes,
+                new JobRegistry(new GenericApplicationContext()));
         var tasks = schedule.createTasks(worker, dispatcher, () -> {}, snapshots, Duration.ofSeconds(5));
         try {
             var registered = tasks.getTriggerTaskList();

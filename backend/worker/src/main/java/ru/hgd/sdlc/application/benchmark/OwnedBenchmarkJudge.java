@@ -7,7 +7,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Attempt;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Claim;
@@ -53,8 +52,6 @@ public class OwnedBenchmarkJudge {
     private final RunWorkspacePaths paths;
     private final ObjectMapper json;
 
-    @Scheduled(fixedDelayString = "${benchmark.judge-interval-ms:10000}",
-            initialDelayString = "${benchmark.judge-initial-delay-ms:22000}")
     public void tick() {
         var local = registration.getIfAvailable();
         if (local == null || !local.acceptsWork()) {

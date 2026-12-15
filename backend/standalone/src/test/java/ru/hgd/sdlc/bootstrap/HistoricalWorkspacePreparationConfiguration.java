@@ -24,6 +24,8 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.PreviousSchema.class, RuntimeRole.class})
@@ -46,9 +48,11 @@ class HistoricalWorkspacePreparationConfiguration {
     @Bean
     @Conditional(LegacyStandalone.class)
     RunWorkspaceCleanupJob runWorkspaceCleanupJob(RunWorkspaceCleanupService cleanup,
-            SystemSettingStore settings, TaskScheduler taskScheduler) {
-        return new RunWorkspaceCleanupJob(() -> cleanup.cleanupWorkspaces(new CleanupWorkspacesCommand("system")),
+            SystemSettingStore settings, TaskScheduler taskScheduler, JobRegistry jobRegistry) {
+        var job = new RunWorkspaceCleanupJob(() -> cleanup.cleanupWorkspaces(new CleanupWorkspacesCommand("system")),
                 settings::getWorkspaceCleanupCron, taskScheduler);
+        jobRegistry.track(SystemJobs.RUN_WORKSPACE_RETENTION, job::effectiveSchedule, job::stop);
+        return job;
     }
 
     static final class LegacyStandalone implements Condition {

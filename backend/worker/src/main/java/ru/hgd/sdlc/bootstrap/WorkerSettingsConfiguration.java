@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
@@ -12,12 +13,18 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunRecovery;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
+
+import java.util.Map;
 
 @Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
 public class WorkerSettingsConfiguration {
@@ -44,7 +51,12 @@ public class WorkerSettingsConfiguration {
 
     @Bean
     WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle, SettingsRepository settings,
-            @Value("${hgsdlc.worker.settings-poll-interval:60s}") String pollInterval) {
-        return new WorkerSettingsPolling(lifecycle::refreshSettings, settings, pollInterval);
+            @Value(SystemJobs.WORKER_SETTINGS_DEFAULT) String pollInterval, JobRegistry jobRegistry,
+            ObjectProvider<RunWorkspaceCleanupJob> workspaceCleanup, ObjectProvider<ServerMetricSamplerJob> metrics) {
+        var polling = new WorkerSettingsPolling(lifecycle::refreshSettings, settings, pollInterval, Map.of(
+                SystemJobs.RUN_WORKSPACE_RETENTION.name(), () -> workspaceCleanup.ifAvailable(RunWorkspaceCleanupJob::reschedule),
+                SystemJobs.SERVER_METRIC_SAMPLE.name(), () -> metrics.ifAvailable(ServerMetricSamplerJob::reschedule)));
+        jobRegistry.track(SystemJobs.WORKER_SETTINGS_POLL, polling::effectiveSchedule);
+        return polling;
     }
 }

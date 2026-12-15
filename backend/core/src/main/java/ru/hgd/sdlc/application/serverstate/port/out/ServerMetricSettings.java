@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.serverstate.port.out;
 
 public interface ServerMetricSettings {
-    int getServerMetricIntervalSeconds();
+    Schedule readSchedule();
 
-    int getServerMetricRetentionDays();
+    record Schedule(int intervalSeconds, int retentionDays) { }
 }

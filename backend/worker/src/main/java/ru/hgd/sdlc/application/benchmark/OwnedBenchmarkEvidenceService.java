@@ -8,7 +8,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -79,8 +78,6 @@ public class OwnedBenchmarkEvidenceService {
 
     private record FrozenEvidence(Path root, String manifest, String hash, String metrics) {}
 
-    @Scheduled(fixedDelayString = "${benchmark.evidence-interval-ms:10000}",
-            initialDelayString = "${benchmark.evidence-initial-delay-ms:18000}")
     public void collectPending() {
         var local = registration.getIfAvailable();
         if (local == null || !local.acceptsWork()) {

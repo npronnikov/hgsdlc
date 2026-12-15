@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -30,6 +31,8 @@ import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
@@ -62,8 +65,11 @@ public class WorkerWorkspacePreparationConfiguration {
 
     @Bean
     RunWorkspaceCleanupJob ownedRunWorkspaceCleanupJob(OwnedRunWorkspaceRetention retention,
-            WorkspaceRetentionSettings settings, TaskScheduler taskScheduler) {
-        return new RunWorkspaceCleanupJob(() -> retention.cleanup("system", false), settings::getWorkspaceCleanupCron,
-                taskScheduler);
+            WorkspaceRetentionSettings settings, TaskScheduler taskScheduler,
+            ObjectProvider<WorkerSettingsPolling> polling, JobRegistry jobRegistry) {
+        var job = new RunWorkspaceCleanupJob(() -> retention.cleanup("system", false), settings::getWorkspaceCleanupCron,
+                taskScheduler, () -> polling.getIfAvailable() != null);
+        jobRegistry.track(SystemJobs.RUN_WORKSPACE_RETENTION, job::effectiveSchedule, job::stop);
+        return job;
     }
 }

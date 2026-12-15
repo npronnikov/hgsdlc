@@ -11,8 +11,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
-import org.springframework.scheduling.config.FixedDelayTask;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -27,12 +25,13 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.worker.WorkerSystemJobs;
 
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -50,6 +49,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -99,14 +99,14 @@ class WorkerWorkspaceCleanupExecutorTest {
     void schedulesPollingWithTheDefaultDelayInSpring() {
         when(session.canAccessOwnedWorkspace()).thenReturn(false);
         try (var context = new AnnotationConfigApplicationContext()) {
-            context.register(Scheduling.class);
+            context.register(Scheduling.class, JobRegistry.class, WorkerSystemJobs.class);
             context.registerBean(WorkerWorkspaceCleanupExecutor.class, () -> executor);
             context.refresh();
-            var scheduled = context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks();
-            assertThat(scheduled).singleElement().satisfies(task -> {
-                assertThat(task.getTask()).isInstanceOfSatisfying(FixedDelayTask.class,
-                        delay -> assertThat(delay.getIntervalDuration()).isEqualTo(Duration.ofSeconds(30)));
+            assertThat(context.getBean(JobRegistry.class).registrations()).singleElement().satisfies(registration -> {
+                assertThat(registration.job().name()).isEqualTo("workspace-cleanup-queue");
+                assertThat(registration.effectiveSchedule().get()).isEqualTo("PT30S / initial delay PT0S");
             });
+            verify(session, timeout(3000)).canAccessOwnedWorkspace();
         }
     }
 

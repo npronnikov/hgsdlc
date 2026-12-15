@@ -5,7 +5,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -67,10 +66,6 @@ public class RunPrStateService implements LocalRunPrStateReader {
         this.standalone = "standalone".equalsIgnoreCase(role.trim());
     }
 
-    @Scheduled(
-            fixedDelayString = "${runtime.pr-state-poll-interval-ms:30000}",
-            initialDelayString = "${runtime.pr-state-poll-initial-delay-ms:20000}"
-    )
     public void pollAwaitingMergeRuns() {
         if (registration != null) {
             if (registration.canAccessOwnedWorkspace()) {

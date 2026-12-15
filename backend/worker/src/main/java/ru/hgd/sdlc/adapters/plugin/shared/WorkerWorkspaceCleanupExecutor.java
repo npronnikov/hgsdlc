@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.plugin.shared;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -54,7 +53,6 @@ public final class WorkerWorkspaceCleanupExecutor {
         this.transaction = new TransactionTemplate(transactions);
     }
 
-    @Scheduled(fixedDelayString = "${hgsdlc.worker.cleanup-poll-interval:PT30S}")
     public synchronized void poll() {
         if (!session.canAccessOwnedWorkspace() || !processes.previousWritersGone()) {
             return;

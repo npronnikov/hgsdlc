@@ -5,7 +5,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
@@ -285,8 +284,7 @@ public class AcpProcessLauncher {
         deferredCleanups.add(new DeferredCleanup(started, afterStop));
     }
 
-    @Scheduled(initialDelay = 60_000L, fixedDelay = 60_000L)
-    void retryDeferredCleanup() {
+    public void retryDeferredCleanup() {
         for (int remaining = deferredCleanups.size(); remaining > 0; remaining--) {
             DeferredCleanup pending = deferredCleanups.poll();
             if (pending == null) {

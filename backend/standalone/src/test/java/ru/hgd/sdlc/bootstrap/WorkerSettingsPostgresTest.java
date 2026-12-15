@@ -5,15 +5,22 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
+import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.event.TransactionalEventListenerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -21,36 +28,57 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("test")
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
 class WorkerSettingsPostgresTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -81,6 +109,15 @@ class WorkerSettingsPostgresTest {
 
     @Autowired
     ExecutionSettingsRevisions revisions;
+
+    @Autowired
+    SystemSettingStore systemSettings;
+
+    @Autowired
+    MockMvc http;
+
+    @Autowired
+    ObjectMapper json;
 
     @Test
     void settingsValuesAndRevisionRollBackTogether() {
@@ -200,7 +237,6 @@ class WorkerSettingsPostgresTest {
     @Test
     void committedRefreshBurstCannotStarveHeartbeatTimer() throws Exception {
         var wiring = new WorkerRuntimeTimersConfiguration();
-        var settingsWiring = new WorkerSettingsConfiguration();
         var store = mock(SettingsRepository.class);
         when(store.findById("runtime.worker.heartbeat-interval"))
                 .thenReturn(Optional.of(SystemSetting.builder().settingValue("10ms").build()));
@@ -223,11 +259,13 @@ class WorkerSettingsPostgresTest {
         }).when(lifecycle).refreshSettings();
 
         try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(TransactionalEventListenerFactory.class);
+            context.registerBean(JobRegistry.class, () -> new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store, registry,
                     session, mock(OwnedRunDispatcher.class), new WorkerRouteDirectory(registry),
-                    mock(FailureSnapshotOwnerRecovery.class), lifecycle));
-            context.registerBean(WorkerSettingsPolling.class,
-                    () -> settingsWiring.workerSettingsPolling(lifecycle, mock(SettingsRepository.class), "60s"));
+                    mock(FailureSnapshotOwnerRecovery.class), lifecycle, context.getBean(JobRegistry.class)));
+            context.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsPolling(
+                    lifecycle::refreshSettings, mock(SettingsRepository.class), "60s"));
             context.refresh();
             try {
                 assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -240,6 +278,154 @@ class WorkerSettingsPostgresTest {
             } finally {
                 release.countDown();
             }
+        }
+    }
+
+    @Test
+    void rolledBackSettingsSignalDoesNotRequestAnImmediatePoll() throws Exception {
+        var firstPoll = new CountDownLatch(1);
+        var committedPoll = new CountDownLatch(1);
+        var refreshCount = new AtomicInteger();
+        var polling = spy(new WorkerSettingsPolling(() -> {
+            if (refreshCount.incrementAndGet() == 1) {
+                firstPoll.countDown();
+            } else {
+                committedPoll.countDown();
+            }
+        }, mock(SettingsRepository.class), "60s"));
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(TransactionalEventListenerFactory.class);
+            context.registerBean(WorkerSettingsPolling.class, () -> polling);
+            context.refresh();
+
+            assertThat(firstPoll.await(5, TimeUnit.SECONDS)).isTrue();
+            var tx = new TransactionTemplate(transactions);
+            tx.executeWithoutResult(transaction -> {
+                context.publishEvent(new ExecutionSettingsChangedEvent());
+                transaction.setRollbackOnly();
+            });
+            verify(polling).requestRefresh();
+
+            tx.executeWithoutResult(transaction -> context.publishEvent(new ExecutionSettingsChangedEvent()));
+            verify(polling, times(2)).requestRefresh();
+            assertThat(committedPoll.await(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void splitWorkerAcknowledgesCommittedSettingsWhileItsTimersRetryTheSameRevision() throws Exception {
+        var old = settings.getRuntimeSettings();
+        var newCron = "0 33 4 * * *";
+        int newIntervalSeconds = 30;
+        var newInterval = Duration.ofSeconds(newIntervalSeconds);
+        var writerToken = adminToken();
+        var scheduler = mock(TaskScheduler.class);
+        var originalCleanup = mock(ScheduledFuture.class);
+        var originalSampling = mock(ScheduledFuture.class);
+        var replacementCleanup = mock(ScheduledFuture.class);
+        var replacementSampling = mock(ScheduledFuture.class);
+        var failCronRead = new AtomicBoolean(true);
+        var rejectSampling = new AtomicBoolean(true);
+        var cronSettings = mock(WorkspaceRetentionSettings.class);
+        when(cronSettings.getWorkspaceCleanupCron()).thenAnswer(call -> {
+            var cron = systemSettings.getWorkspaceCleanupCron();
+            if (newCron.equals(cron) && failCronRead.getAndSet(false)) {
+                throw new IllegalStateException("workspace settings read unavailable");
+            }
+            return cron;
+        });
+        when(scheduler.schedule(any(Runnable.class), any(Trigger.class))).thenAnswer(call ->
+                newCron.equals(call.getArgument(1, CronTrigger.class).getExpression()) ? replacementCleanup : originalCleanup);
+        when(scheduler.scheduleAtFixedRate(any(Runnable.class), any(Duration.class))).thenAnswer(call -> {
+            if (!newInterval.equals(call.getArgument(1, Duration.class))) {
+                return originalSampling;
+            }
+            if (rejectSampling.getAndSet(false)) {
+                throw new RejectedExecutionException("metrics scheduler temporarily unavailable");
+            }
+            return replacementSampling;
+        });
+        var initialPoll = new CountDownLatch(1);
+        var finishInitialPoll = new CountDownLatch(1);
+        var rejectedPoll = new CountDownLatch(1);
+        var allowRetry = new CountDownLatch(1);
+        var pollCount = new AtomicInteger();
+        var pollingStore = mock(SettingsRepository.class);
+        when(pollingStore.findById(SystemJobs.WORKER_SETTINGS_INTERVAL_KEY)).thenAnswer(call -> {
+            switch (pollCount.incrementAndGet()) {
+                case 1 -> {
+                    initialPoll.countDown();
+                    assertThat(finishInitialPoll.await(10, TimeUnit.SECONDS)).isTrue();
+                }
+                case 2 -> {
+                    rejectedPoll.countDown();
+                    assertThat(allowRetry.await(10, TimeUnit.SECONDS)).isTrue();
+                }
+                default -> { }
+            }
+            return Optional.empty();
+        });
+        var session = registerWorker("retry-system-timers", "/retry-system-timers");
+        try (var worker = new AnnotationConfigApplicationContext()) {
+            var applier = new WorkerSettingsApplier(revisions, session, registry, worker);
+            var lifecycle = mock(WorkerRuntimeLifecycle.class);
+            doAnswer(call -> {
+                applier.refresh();
+                return null;
+            }).when(lifecycle).refreshSettings();
+            worker.registerBean(TransactionalEventListenerFactory.class);
+            worker.registerBean(JobRegistry.class, () -> new JobRegistry(worker));
+            worker.registerBean(RunWorkspaceCleanupJob.class, () -> new WorkerWorkspacePreparationConfiguration()
+                    .ownedRunWorkspaceCleanupJob(mock(OwnedRunWorkspaceRetention.class), cronSettings, scheduler,
+                            worker.getBeanProvider(WorkerSettingsPolling.class), worker.getBean(JobRegistry.class)));
+            worker.registerBean(ServerMetricSamplerJob.class, () -> new WorkerMetricSamplingConfiguration()
+                    .serverMetricSamplerJob(mock(ServerMetricSamplerService.class), systemSettings, scheduler,
+                            worker.getBeanProvider(WorkerSettingsPolling.class), worker.getBean(JobRegistry.class)));
+            worker.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsConfiguration()
+                    .workerSettingsPolling(lifecycle, pollingStore, "25ms", worker.getBean(JobRegistry.class),
+                            worker.getBeanProvider(RunWorkspaceCleanupJob.class), worker.getBeanProvider(ServerMetricSamplerJob.class)));
+            worker.refresh();
+
+            var cleanup = worker.getBean(RunWorkspaceCleanupJob.class);
+            var sampling = worker.getBean(ServerMetricSamplerJob.class);
+            var oldInterval = Duration.ofSeconds(old.serverMetricIntervalSeconds()).toString();
+            try {
+                assertThat(initialPoll.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(session.publishReady(revision(), ignored -> true)).isTrue();
+                assertThat(cleanup.effectiveSchedule()).isEqualTo(old.workspaceCleanupCron());
+                assertThat(sampling.effectiveSchedule()).isEqualTo(oldInterval);
+
+                writeTimerSettings(writerToken, newCron, newIntervalSeconds);
+                long desired = revision();
+                finishInitialPoll.countDown();
+                assertThat(rejectedPoll.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(failCronRead).isFalse();
+                assertThat(rejectSampling).isFalse();
+                assertThat(cleanup.effectiveSchedule()).isEqualTo(old.workspaceCleanupCron());
+                assertThat(sampling.effectiveSchedule()).isEqualTo(oldInterval);
+                verify(originalCleanup, never()).cancel(false);
+                verify(originalSampling, never()).cancel(false);
+                assertThat(registry.findByWorkerId(session.identity().workerId()).orElseThrow().settingsAppliedRevision())
+                        .isEqualTo(desired);
+                new TransactionTemplate(transactions).executeWithoutResult(transaction ->
+                        assertThat(registry.lockAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
+                                .contains(session.identity()));
+
+                allowRetry.countDown();
+                await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+                    assertThat(cleanup.effectiveSchedule()).isEqualTo(newCron);
+                    assertThat(sampling.effectiveSchedule()).isEqualTo(newInterval.toString());
+                    verify(originalCleanup).cancel(false);
+                    verify(originalSampling).cancel(false);
+                });
+                assertThat(revision()).isEqualTo(desired);
+            } finally {
+                finishInitialPoll.countDown();
+                allowRetry.countDown();
+            }
+        } finally {
+            writeTimerSettings(writerToken, old.workspaceCleanupCron(), old.serverMetricIntervalSeconds());
         }
     }
 
@@ -323,6 +509,21 @@ class WorkerSettingsPostgresTest {
 
     private void updateTimeout(int timeout) {
         settings.updateRuntimeSettings(null, null, null, timeout, null, null, null, null, null, "test");
+    }
+
+    private String adminToken() throws Exception {
+        var response = http.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"admin\",\"password\":\"admin\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return json.readTree(response).path("data").path("token").asText();
+    }
+
+    private void writeTimerSettings(String token, String cron, int interval) throws Exception {
+        http.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("workspace_cleanup_cron", cron,
+                                "server_metric_interval_seconds", interval))))
+                .andExpect(status().isOk());
     }
 
     private long revision() {

@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -114,6 +115,14 @@ class WorkerV2ModuleContextPostgresTest {
             assertThat(owner.registration().identity()).isEqualTo(session.identity());
             assertThat(owner.settingsAppliedRevision()).isNotNull();
             assertThat(context.getBean(RunScheduleDispatchJob.class)).isNotNull();
+            assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
+                    .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
+                            "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-gate-dispatch",
+                            "benchmark-judge", "benchmark-report", "external-adapter-secret-cleanup", "publication-pr-poll",
+                            "run-pr-state", "run-schedule-dispatch", "run-workspace-retention", "server-metric-sample",
+                            "worker-external-gate-queue", "worker-failure-snapshot-recovery", "worker-heartbeat",
+                            "worker-metric-prune", "worker-model-discovery", "worker-operator-shutdown", "worker-route-refresh",
+                            "worker-run-queue", "worker-settings-poll", "worker-stale-heartbeat-sweep", "workspace-cleanup-queue");
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();

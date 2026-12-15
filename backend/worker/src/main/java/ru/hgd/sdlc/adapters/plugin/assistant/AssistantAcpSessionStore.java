@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
@@ -563,8 +562,7 @@ public class AssistantAcpSessionStore {
     }
 
     // Turn-aware LRU: evicts idle sessions older than turnTimeout and dead connections; never mid-turn (a later turn cold-starts and re-feeds history).
-    @Scheduled(fixedDelay = 60_000L)
-    void sweepIdleAssistantSessions() {
+    public void sweepIdleAssistantSessions() {
         long cutoff = System.currentTimeMillis() - limits().turnTimeout().toMillis();
         for (var entry : sessions.entrySet()) {
             Session s = entry.getValue();

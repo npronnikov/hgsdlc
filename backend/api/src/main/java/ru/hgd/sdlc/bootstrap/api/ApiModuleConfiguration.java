@@ -105,7 +105,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
-        WebMvcConfig.class, StrayAsyncDispatchInterceptor.class, ApiKeyCleanupJob.class,
+        WebMvcConfig.class, StrayAsyncDispatchInterceptor.class, ApiKeyCleanupJob.class, ApiSystemJobs.class,
         CatalogSeedProperties.class, CatalogSettingsSeedInitializer.class,
         ApiAuthConfiguration.class, HealthController.class, ApiDashboardConfiguration.class, ExternalRuntimeController.class,
         ApiAssistantConfiguration.class, AssistantModelCatalog.class,
