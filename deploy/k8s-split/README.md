@@ -4,6 +4,8 @@
 
 Каждая реплика worker хранит кэш Maven, npm и Gradle на `split-workspace`. [Кэш зависимостей сборок](../k8s/README.md#кэш-зависимостей-сборок)
 
+`worker-id-prefix` в [workloads/kustomization.yaml](workloads/kustomization.yaml) вместе с порядковым номером StatefulSet задаёт `HGSDLC_WORKER_ID`. Штатная реплика сохраняет ID `docker-desktop/hgsdlc-worker-v2-split-check/hgsdlc-worker-0`. Для существующего стенда с изменённой конфигурацией подберите префикс по прежним ID. [Конфигурация ID воркера](../k8s/README.md)
+
 ## Образы и входные данные
 
 Из чистого checkout собрать `api-runtime` и `worker-runtime` с одной ревизией. Worker включает Qwen Code 0.20.1. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.

@@ -1,6 +1,10 @@
 # Kubernetes для разработки
 
-Штатный набор `deploy/k8s` запускает frontend, две реплики API, две реплики worker и PostgreSQL 16. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Worker использует headless Service `hgsdlc-workers` и стабильный ID StatefulSet. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
+Штатный набор `deploy/k8s` запускает frontend, две реплики API, две реплики worker и PostgreSQL 16. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Адрес воркера формируется из имени Pod, headless Service `hgsdlc-workers`, namespace и `cluster-domain`. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
+
+StatefulSet задаёт `HGSDLC_WORKER_ID` из `worker-id-prefix` в ConfigMap `split-runtime` и порядкового номера реплики. Номер берётся из метки `apps.kubernetes.io/pod-index`, стабильной с Kubernetes 1.32. Префикс по умолчанию сохраняет ID `docker-desktop/hgsdlc/hgsdlc-worker-0` и `docker-desktop/hgsdlc/hgsdlc-worker-1`.
+
+При обновлении с пользовательским overlay или переносе существующей базы задайте префикс, который даёт прежние ID для тех же порядковых номеров. Для манифестов со старой формулой он равен `<прежний cluster-id>/<прежний namespace>/<прежнее имя StatefulSet>-`. Сохраните этот префикс при смене namespace, имени StatefulSet или DNS-домена. [Восстановление PostgreSQL и workspace](../../docs/user-guide/operations/backup-and-restore.md#восстановление)
 
 ## Образы
 

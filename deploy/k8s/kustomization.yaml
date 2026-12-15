@@ -14,7 +14,7 @@ configMapGenerator:
   - name: split-runtime
     literals:
       - db-url=jdbc:postgresql://postgres:5432/hgsdlc
-      - cluster-id=docker-desktop
+      - worker-id-prefix=docker-desktop/hgsdlc/hgsdlc-worker-
       - cluster-domain=cluster.local
       - execution-profile-key=default
 images:
