@@ -5,10 +5,7 @@ import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
-import liquibase.resource.CompositeResourceAccessor;
-import liquibase.resource.DirectoryResourceAccessor;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -16,8 +13,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,16 +24,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers(disabledWithoutDocker = true)
 class RunExecutionColumnCleanupPostgresTest {
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
-    private static final String BEFORE = "before-run-execution-cleanup.yaml";
+    private static final String BEFORE = "db/changelog/db.changelog-before-cluster.yaml";
     private static final String CLEANUP = "db/changelog/137-run-execution-column-cleanup.sql";
-    private static final String LAST_LEGACY_INCLUDE = "      file: db/changelog/136-run-artifact-review-comments.sql\n";
     private static final String AUDIT = "db/maintenance/audit-run-execution-column-cleanup.sql";
 
     @Container
     private final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    @TempDir
-    private Path tempDir;
 
     @Test
     void auditIdentifiesLegacyGateConflictAndCheckoutGapsWithoutPrintingData() throws Exception {
@@ -215,10 +206,6 @@ class RunExecutionColumnCleanupPostgresTest {
     }
 
     private JdbcTemplate legacyDatabase() throws Exception {
-        String master = resource(MASTER);
-        int boundary = master.indexOf(LAST_LEGACY_INCLUDE);
-        assertThat(boundary).isNotNegative();
-        Files.writeString(tempDir.resolve(BEFORE), master.substring(0, boundary + LAST_LEGACY_INCLUDE.length()));
         migrate(dataSource(), BEFORE);
         return new JdbcTemplate(dataSource());
     }
@@ -228,7 +215,7 @@ class RunExecutionColumnCleanupPostgresTest {
     }
 
     private void migrate(DataSource dataSource, String changelog) throws Exception {
-        try (var resources = new CompositeResourceAccessor(new DirectoryResourceAccessor(tempDir), new ClassLoaderResourceAccessor());
+        try (var resources = new ClassLoaderResourceAccessor();
              var connection = dataSource.getConnection()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase(changelog, resources, database).update(new Contexts());

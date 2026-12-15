@@ -24,15 +24,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class WorkerSchemaBootstrapTest {
     @ParameterizedTest
-    @ValueSource(strings = {"--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=worker-v2-schema"})
-    void applicationEntryPointRejectsRetiredMigrationFlags(String argument) {
+    @ValueSource(strings = {
+            "--hgsdlc.schema-migrate-only=true",
+            "--hgsdlc.schema-target=worker-v2-schema",
+            "--spring.liquibase.contexts=worker-v2-cutover"
+    })
+    void applicationEntryPointRejectsRetiredMigrationOptions(String argument) {
         assertThatThrownBy(() -> {
             try (var context = SpringApplication.from(HgdSdlcApplication::main).run(
                     "--spring.profiles.active=test,test-v2", "--server.port=0", "--hgsdlc.application.role=api",
                     "--spring.datasource.url=" + newDatabase(), argument).getApplicationContext()) {
-                // Both retired flags must fail before migrating.
+                // A stale configuration must fail before applying any changes.
             }
-        }).hasStackTraceContaining("Use standalone Liquibase for Worker execution v2 maintenance");
+        }).hasStackTraceContaining("Use the normal application startup to migrate the cluster schema");
     }
 
     @ParameterizedTest
@@ -60,29 +64,14 @@ class WorkerSchemaBootstrapTest {
             assertThat(WorkerSchemaMarkers.schemaComplete(context.getBean(DataSource.class))).isTrue();
             var jdbc = context.getBean(JdbcTemplate.class);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers", Integer.class)).isZero();
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM databasechangelog WHERE id LIKE '140-%'",
-                    Integer.class)).isZero();
+            assertThat(jdbc.queryForList("""
+                    SELECT id FROM databasechangelog WHERE id LIKE '140-%' OR id LIKE '143-%'
+                    """, String.class)).containsExactly("140-worker-execution-v2-cutover-h2");
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "--spring.liquibase.change-log=classpath:db/changelog/db.changelog-worker-execution-v2-cutover.yaml",
-            "--spring.liquibase.change-log=classpath:db/changelog/db.changelog-worker-execution-v2.yaml",
-            "--spring.liquibase.contexts=worker-v2-cutover"
-    })
-    void applicationStartupRejectsMaintenanceLiquibaseSettings(String argument) {
-        assertThatThrownBy(() -> {
-            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
-                    .run("--server.port=0", "--hgsdlc.application.role=api",
-                            "--spring.datasource.url=" + newDatabase(), argument)) {
-                // A runtime start must never run the maintenance changelogs.
-            }
-        }).hasStackTraceContaining("Use standalone Liquibase for Worker execution v2 maintenance");
-    }
-
     @Test
-    void legacyRuntimeRefusesDatabaseBetweenCutoverAndSchema() throws Exception {
+    void legacyRuntimeRefusesDatabaseWithIncompleteClusterMigration() throws Exception {
         String url = newDatabase() + ";DB_CLOSE_DELAY=-1";
         var dataSource = new DriverManagerDataSource(url, "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
@@ -101,7 +90,7 @@ class WorkerSchemaBootstrapTest {
                                 "--spring.datasource.url=" + url, "--spring.liquibase.drop-first=true")) {
                     // Starting legacy on cleared history would allow it to write incompatible rows.
                 }
-            }).hasStackTraceContaining("Worker execution v2 migration has started");
+            }).hasStackTraceContaining("Cluster schema migration has started");
             assertThat(jdbc.queryForObject("""
                     SELECT setting_value FROM system_settings WHERE setting_key = '_internal.worker_execution_v2_cutover'
                     """, String.class)).isEqualTo("1");

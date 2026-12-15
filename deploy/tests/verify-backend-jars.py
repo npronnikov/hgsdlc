@@ -9,10 +9,10 @@ PACKAGE = "ru/hgd/sdlc/"
 EXPECTED_COMMIT = environ.get("HGSDLC_EXPECTED_BUILD_COMMIT")
 CHANGELOGS = {
     "db.changelog-master.yaml",
+    "db.changelog-before-cluster.yaml",
     "db.changelog-worker-execution-v2-runtime.yaml",
     "db.changelog-worker-execution-v2-structure.yaml",
-    "db.changelog-worker-execution-v2-cutover.yaml",
-    "db.changelog-worker-execution-v2.yaml",
+    "140-worker-execution-v2-cutover.sql",
     "143-worker-execution-v2-preserve-history.sql",
     "144-worker-operator-shutdown.sql",
 }

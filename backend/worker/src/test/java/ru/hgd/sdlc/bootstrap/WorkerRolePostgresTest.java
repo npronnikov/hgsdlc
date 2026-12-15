@@ -72,7 +72,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 @Testcontainers(disabledWithoutDocker = true)
-class WorkerV2ModuleContextPostgresTest {
+class WorkerRolePostgresTest {
     @Container
     static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
 

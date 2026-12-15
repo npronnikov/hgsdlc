@@ -81,7 +81,7 @@ evaluationDependsOn(":worker")
 tasks.named<Test>("test") {
     exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
     exclude("**/RunExecutionColumnCleanupPostgresTest.class")
-    exclude("**/WorkerExecutionV2MigrationPostgresTest.class")
+    exclude("**/ClusterConfigurationMigrationPostgresTest.class")
     listOf("api", "worker").forEach { role ->
         val roleTestClasspath = project(":$role").extensions.getByType<SourceSetContainer>()
             .getByName("test").runtimeClasspath
@@ -107,7 +107,7 @@ tasks.register<Test>("postgresMigrationTest") {
         includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest")
         includeTestsMatching("*.AiClarificationMigrationPostgresTest")
         includeTestsMatching("*.RunExecutionColumnCleanupPostgresTest")
-        includeTestsMatching("*.WorkerExecutionV2MigrationPostgresTest")
+        includeTestsMatching("*.ClusterConfigurationMigrationPostgresTest")
     }
     maxParallelForks = 1
 }

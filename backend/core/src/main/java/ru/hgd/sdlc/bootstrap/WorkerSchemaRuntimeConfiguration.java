@@ -23,14 +23,11 @@ class WorkerSchemaRuntimeConfiguration {
     @Bean
     static BeanFactoryPostProcessor workerSchemaOptions(Environment environment) {
         return factory -> {
-            String changeLog = environment.getProperty("spring.liquibase.change-log", "");
             String contexts = environment.getProperty("spring.liquibase.contexts", "").toLowerCase(Locale.ROOT);
             if (environment.containsProperty("hgsdlc.schema-migrate-only")
                     || environment.containsProperty("hgsdlc.schema-target")
-                    || changeLog.endsWith("db.changelog-worker-execution-v2-cutover.yaml")
-                    || changeLog.endsWith("db.changelog-worker-execution-v2.yaml")
                     || contexts.contains("worker-v2-cutover")) {
-                throw new IllegalStateException("Use standalone Liquibase for Worker execution v2 maintenance");
+                throw new IllegalStateException("Use the normal application startup to migrate the cluster schema");
             }
             if (WorkerExecutionMode.from(environment).schemaV2()
                     && environment.getProperty("spring.liquibase.drop-first", Boolean.class, false)) {
@@ -46,8 +43,7 @@ class WorkerSchemaRuntimeConfiguration {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) {
                 if (bean instanceof DataSource dataSource && WorkerSchemaMarkers.migrationStarted(dataSource)) {
-                    throw new IllegalStateException("Worker execution v2 migration has started. Complete both migration "
-                            + "targets before starting the application");
+                    throw new IllegalStateException("Cluster schema migration has started. Start the current release to complete it.");
                 }
                 return bean;
             }

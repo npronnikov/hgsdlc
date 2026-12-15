@@ -100,6 +100,8 @@ spec:
           env:
             - name: HGSDLC_APPLICATION_ROLE
               value: worker
+            - name: SPRING_LIQUIBASE_ENABLED
+              value: "false"
             - name: HGSDLC_WORKER_EXECUTION_PROFILE_KEY
               valueFrom:
                 configMapKeyRef:

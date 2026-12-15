@@ -45,11 +45,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
-class WorkerExecutionV2MigrationPostgresTest {
+class ClusterConfigurationMigrationPostgresTest {
+    private static final String BEFORE_CLUSTER = "db/changelog/db.changelog-before-cluster.yaml";
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
-    private static final String CUTOVER = "db/changelog/db.changelog-worker-execution-v2-cutover.yaml";
-    private static final String V2 = "db/changelog/db.changelog-worker-execution-v2.yaml";
-    private static final String CUTOVER_CONTEXT = "worker-v2-cutover";
+    private static final String RUNTIME = "db/changelog/db.changelog-worker-execution-v2-runtime.yaml";
+    private static final String PREVIEW_SCHEMA = "db/changelog/test-worker-preserved-history-schema.yaml";
     private static final String SCHEMA_CONTEXT = "worker-v2-schema";
     private static final String CUTOVER_SETTING = "_internal.worker_execution_v2_cutover";
     private static final String SCHEMA_SETTING = "_internal.worker_execution_v2_schema";
@@ -87,58 +87,76 @@ class WorkerExecutionV2MigrationPostgresTest {
     Path previousVolume;
 
     @Test
-    void normalBootUpgradesPopulatedDatabaseAndPreservesHistoryOnRestart() throws Exception {
+    void normalBootClearsMasterHistoryAndPreservesNewRunsOnRestart() throws Exception {
         var ds = database("runtime_upgrade");
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        String secretRef = seed(ds, jdbc);
+        jdbc.update("UPDATE runs SET status='COMPLETED' WHERE status='SUCCEEDED'");
+        jdbc.update("UPDATE runs SET skip_gates = TRUE WHERE status='QUEUED' AND gate_mode='REQUIRE_ALL_GATES'");
+        var oldHistory = snapshot(jdbc, CHANGELOG).get("databasechangelog");
+        var definitions = keptDefinitions(jdbc);
+        var preserved = new LinkedHashMap<String, List<String>>();
+        for (String table : List.of("projects", "project_repositories", "run_schedules", "scm_providers",
+                "mcp_server_settings", "mcp_server_secrets", "external_adapter_config", "external_gate_secrets")) {
+            preserved.put(table, definitions.get(table));
+        }
+
+        bootApi(ds);
+
+        assertClusterSchema(jdbc, "0");
+        assertEmpty(jdbc, CLEARED.stream()
+                .map(table -> "server_metric_samples".equals(table) ? "worker_metric_samples" : table).toList());
+        assertThat(keptDefinitions(jdbc)).containsAllEntriesOf(preserved);
+        assertThat(setting(jdbc, "fixture.setting")).containsExactly("retained");
+        assertThat(secretStore(jdbc).resolve(secretRef)).isEqualTo(TEST_SECRET);
+        assertRuntimeReferencesReset(jdbc);
+        assertThat(jdbc.queryForList("""
+                SELECT id FROM databasechangelog
+                WHERE id LIKE '136-%' OR id LIKE '140-%' OR id LIKE '137-%' OR id LIKE '143-%'
+                ORDER BY orderexecuted
+                """, String.class)).containsExactly("136-ai-clarification", "136-run-artifact-review-comments",
+                CUTOVER_CHANGESET, "137-verify-and-transfer-run-base", "137-drop-run-execution-columns");
+        assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).containsAll(oldHistory);
+
+        insertWorker(jdbc, "active-owner", true, true);
+        UUID runId = UUID.randomUUID();
+        insertRun(jdbc, runId, "active-owner");
+        jdbc.update("""
+                INSERT INTO audit_events (id, run_id, event_type, event_time, actor_type)
+                VALUES (?, ?, 'run_created', now(), 'SYSTEM')
+                """, UUID.randomUUID(), runId);
+        var migrated = snapshot(jdbc, List.of("runs", "audit_events", "run_workers", "run_schedules", "worker_metric_samples"));
+        var migratedHistory = snapshot(jdbc, CHANGELOG).get("databasechangelog");
+        bootApi(ds, "active-owner");
+        assertThat(snapshot(jdbc, List.copyOf(migrated.keySet()))).isEqualTo(migrated);
+        assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).isEqualTo(migratedHistory);
+    }
+
+    @Test
+    void normalBootKeepsExistingRunsOnPreviewSchemaThatPreservedHistory() throws Exception {
+        var ds = database("preview_history");
         migrate(ds, MASTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
         seed(ds, jdbc);
         jdbc.update("UPDATE runs SET status='COMPLETED' WHERE status='SUCCEEDED'");
-        jdbc.update("UPDATE idempotency_keys SET scope='runs.create'");
-        var before = snapshot(jdbc, CLEARED);
-        var projectLinks = jdbc.queryForList("SELECT last_run_id FROM projects WHERE last_run_id IS NOT NULL", UUID.class);
-
-        bootApi(ds);
-
-        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
-        assertThat(setting(jdbc, SCHEMA_SETTING)).containsExactly("1");
-        assertThat(setting(jdbc, COMPATIBILITY_SETTING)).containsExactly("1");
-        assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class)).isEmpty();
-        for (String table : CLEARED) {
-            if (List.of("audit_events", "server_metric_samples").contains(table)) continue;
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class))
-                    .as(table).isEqualTo(before.get(table).size());
-        }
-        assertThat(jdbc.queryForList("SELECT status FROM runs ORDER BY status", String.class))
-                .containsExactly("CANCELLED", "CANCELLED", "CANCELLED", "COMPLETED");
+        migrate(ds, PREVIEW_SCHEMA, new Contexts(SCHEMA_CONTEXT));
         assertThat(jdbc.queryForList("SELECT DISTINCT worker_id FROM runs", String.class))
                 .containsExactly(WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
-        assertThat(jdbc.queryForList("SELECT payload_json::jsonb->>'from_status' FROM audit_events WHERE event_type='run_cancelled'",
-                String.class)).containsExactlyInAnyOrder("queued", "running", "waiting_gate");
-        assertThat(snapshot(jdbc, List.of("assistant_chat_messages", "artifact_versions", "benchmark_case_evidence",
-                "external_gate_exchange"))).allSatisfy((table, rows) -> assertThat(rows).as(table).isEqualTo(before.get(table)));
-        assertThat(jdbc.queryForList("SELECT last_run_id FROM projects WHERE last_run_id IS NOT NULL", UUID.class))
-                .containsExactlyElementsOf(projectLinks);
-        assertThat(jdbc.queryForMap("SELECT status, last_run_id, last_run_status, queue_one_pending FROM run_schedules"))
-                .containsEntry("status", "PAUSED").containsEntry("last_run_id", projectLinks.getFirst())
-                .containsEntry("last_run_status", "cancelled").containsEntry("queue_one_pending", false);
-        assertThat(jdbc.queryForObject("SELECT status FROM gate_instances", String.class)).isEqualTo("CANCELLED");
-        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class)).isEqualTo("CANCELLED");
-        assertThat(jdbc.queryForObject("SELECT response_status FROM idempotency_keys", Integer.class)).isEqualTo(201);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class))
-                .isEqualTo(before.get("server_metric_samples").size());
+        assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class)).isEmpty();
+        insertWorker(jdbc, "active-owner", true, true);
+        insertRun(jdbc, UUID.randomUUID(), "active-owner");
+        var before = snapshot(jdbc, List.of("runs", "audit_events", "run_workers", "run_schedules"));
 
-        var migrated = snapshot(jdbc, List.of("runs", "audit_events", "run_workers", "run_schedules", "worker_metric_samples"));
-        bootApi(ds);
-        assertThat(snapshot(jdbc, List.copyOf(migrated.keySet()))).isEqualTo(migrated);
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        assertThat(snapshot(jdbc, List.copyOf(migrated.keySet()))).isEqualTo(migrated);
+        bootApi(ds, "active-owner");
+
+        assertThat(snapshot(jdbc, List.copyOf(before.keySet()))).isEqualTo(before);
     }
 
     @Test
-    void normalBootAcceptsOriginalSchemaReceiptsAndRetainsV2Work() throws Exception {
-        var ds = database("runtime_previous_v2");
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+    void normalBootAcceptsOriginalSchemaReceiptsAndRetainsExistingRuns() throws Exception {
+        var ds = database("runtime_previous_schema");
+        migrateRuntime(ds);
         var jdbc = new JdbcTemplate(ds);
         jdbc.update("UPDATE databasechangelog SET md5sum=? WHERE id='138-add-run-worker'",
                 "9:787f1f5a3f366b4d7df08e233faa332c");
@@ -188,8 +206,12 @@ class WorkerExecutionV2MigrationPostgresTest {
     @Test
     void populatedUpgradeRollsBackOnMarkerFailureThenPreservesDefinitionsSecretsAndFiles() throws Exception {
         var ds = database("populated");
-        migrate(ds, MASTER, new Contexts());
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
+        jdbc.update("""
+                INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+                VALUES (?, '41', CURRENT_TIMESTAMP, 'fixture')
+                """, REVISION_SETTING);
         String secretRef = seed(ds, jdbc);
         List<String> oldTables = oldTableInventory();
         var before = snapshot(jdbc, oldTables);
@@ -201,7 +223,7 @@ class WorkerExecutionV2MigrationPostgresTest {
         assertThat(setting(jdbc, REVISION_SETTING)).containsExactly("41");
 
         installMarkerFault(jdbc);
-        assertThatThrownBy(() -> migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT)))
+        assertThatThrownBy(() -> migrateRuntime(ds))
                 .isInstanceOf(LiquibaseException.class)
                 .hasMessageContaining(MARKER_FAILURE);
 
@@ -213,36 +235,29 @@ class WorkerExecutionV2MigrationPostgresTest {
 
         jdbc.execute("DROP TRIGGER fail_before_cutover_marker ON system_settings");
         jdbc.execute("DROP FUNCTION fail_before_cutover_marker()");
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
-        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
-        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTables);
-        assertThat(foreignKeys(jdbc)).isEqualTo(beforeForeignKeys);
-        assertEmpty(jdbc, CLEARED);
-        assertThat(keptDefinitions(jdbc)).isEqualTo(expectedPreserved);
-        assertRuntimeReferencesReset(jdbc);
+        migrateRuntime(ds);
 
-        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
-        assertV2Schema(jdbc, "41");
+        assertClusterSchema(jdbc, "41");
+        assertEmpty(jdbc, CLEARED.stream()
+                .map(table -> "server_metric_samples".equals(table) ? "worker_metric_samples" : table).toList());
         assertThat(keptDefinitions(jdbc)).isEqualTo(expectedPreserved);
         assertRuntimeReferencesReset(jdbc);
         assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).containsAll(oldHistory.get("databasechangelog"));
         assertUnlocked(jdbc);
         assertThat(secretStore(jdbc).resolve(secretRef)).isEqualTo(TEST_SECRET);
         assertThat(fileHashes()).isEqualTo(oldFileHashes);
-        assertEmpty(jdbc, List.of("workspace_cleanup_jobs", "worker_metric_samples"));
+        assertEmpty(jdbc, List.of("workspace_cleanup_jobs"));
     }
 
     @Test
-    void freshDatabaseUsesSameStagedChainAndProtectsRunCreatedAfterCutover() throws Exception {
+    void normalBootPreparesFreshDatabaseAndProtectsRunsCreatedAfterCutover() throws Exception {
         var ds = database("fresh");
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        bootApi(ds);
         var jdbc = new JdbcTemplate(ds);
-        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
-        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
-        assertEmpty(jdbc, CLEARED);
-        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
-        assertV2Schema(jdbc, "0");
+        assertEmpty(jdbc, List.of("runs", "audit_events", "run_workers"));
+        assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class))
+                .containsExactly(CUTOVER_CHANGESET);
+        assertClusterSchema(jdbc, "0");
 
         UUID runId = UUID.randomUUID();
         assertThatThrownBy(() -> insertRun(jdbc, runId, null))
@@ -261,14 +276,13 @@ class WorkerExecutionV2MigrationPostgresTest {
 
         var freshRun = snapshot(jdbc, List.of("runs", "run_workers"));
         var completedChangelog = snapshot(jdbc, CHANGELOG);
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        migrateRuntime(ds);
         assertThat(snapshot(jdbc, CHANGELOG)).isEqualTo(completedChangelog);
         assertThat(snapshot(jdbc, List.of("runs", "run_workers"))).isEqualTo(freshRun);
 
         // A missing Liquibase receipt must not defeat the committed data marker.
         assertThat(jdbc.update("DELETE FROM databasechangelog WHERE author='hgd' AND id=?", CUTOVER_CHANGESET)).isOne();
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        migrateRuntime(ds);
         assertThat(snapshot(jdbc, List.of("runs", "run_workers"))).isEqualTo(freshRun);
         assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
         assertUnlocked(jdbc);
@@ -277,7 +291,7 @@ class WorkerExecutionV2MigrationPostgresTest {
     @Test
     void cutoverRejectsAnUnexpectedForeignKeyFromPreservedData() throws Exception {
         var ds = database("unexpected_fk");
-        migrate(ds, MASTER, new Contexts());
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
         seed(ds, jdbc);
         jdbc.execute("ALTER TABLE projects ADD CONSTRAINT fixture_projects_last_run_fk "
@@ -285,7 +299,7 @@ class WorkerExecutionV2MigrationPostgresTest {
         var before = snapshot(jdbc, oldTableInventory());
         var constraints = foreignKeys(jdbc);
 
-        assertThatThrownBy(() -> migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT)))
+        assertThatThrownBy(() -> migrateRuntime(ds))
                 .isInstanceOf(LiquibaseException.class)
                 .hasMessageContaining("cannot truncate a table referenced in a foreign key constraint");
 
@@ -296,27 +310,9 @@ class WorkerExecutionV2MigrationPostgresTest {
     }
 
     @Test
-    void schemaStageRejectsAConnectionWithoutCommittedCutover() throws Exception {
-        var ds = database("wrong_order");
-        migrate(ds, MASTER, new Contexts());
-        var jdbc = new JdbcTemplate(ds);
-        seed(ds, jdbc);
-        var before = snapshot(jdbc, oldTableInventory());
-
-        assertThatThrownBy(() -> migrate(ds, V2, new Contexts(SCHEMA_CONTEXT)))
-                .isInstanceOf(LiquibaseException.class).hasMessageContaining(CUTOVER_SETTING);
-
-        assertThat(snapshot(jdbc, oldTableInventory())).isEqualTo(before);
-        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
-        assertThat(setting(jdbc, CUTOVER_SETTING)).isEmpty();
-        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
-        assertUnlocked(jdbc);
-    }
-
-    @Test
     void runtimeFailsOnExistingCleanupTableWithMissingReceipt() throws Exception {
         var ds = database("lost_schema_receipt");
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
         String cleanupReceipt = "SELECT id FROM databasechangelog WHERE id='138-create-workspace-cleanup-jobs'";
         jdbc.execute("""
@@ -351,7 +347,7 @@ class WorkerExecutionV2MigrationPostgresTest {
     @Test
     void runtimeRetriesRecoveryColumnsAfterLiquibaseReceiptFails() throws Exception {
         var ds = database("lost_recovery_receipt");
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
         jdbc.execute("""
                 CREATE FUNCTION reject_recovery_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -375,6 +371,10 @@ class WorkerExecutionV2MigrationPostgresTest {
         assertThat(jdbc.queryForList(recoveryColumns, String.class))
                 .containsExactlyInAnyOrder("recovery_problem_json", "recovery_confirmations_json");
         assertThat(jdbc.queryForList(recoveryReceipt, String.class)).isEmpty();
+        var cutoverReceipt = jdbc.queryForList("""
+                SELECT dateexecuted FROM databasechangelog WHERE id=?
+                """, Timestamp.class, CUTOVER_CHANGESET);
+        assertThat(cutoverReceipt).hasSize(1);
         assertUnlocked(jdbc);
         jdbc.execute("DROP TRIGGER reject_recovery_receipt ON databasechangelog");
 
@@ -383,14 +383,17 @@ class WorkerExecutionV2MigrationPostgresTest {
         assertThat(jdbc.queryForList(recoveryColumns, String.class))
                 .containsExactlyInAnyOrder("recovery_problem_json", "recovery_confirmations_json");
         assertThat(jdbc.queryForList(recoveryReceipt, String.class)).containsExactly("EXECUTED");
-        assertV2Schema(jdbc, "0");
+        assertThat(jdbc.queryForList("""
+                SELECT dateexecuted FROM databasechangelog WHERE id=?
+                """, Timestamp.class, CUTOVER_CHANGESET)).isEqualTo(cutoverReceipt);
+        assertClusterSchema(jdbc, "0");
         assertUnlocked(jdbc);
     }
 
     @Test
     void schemaRestoresOnlyMissingChecksumsForLegacyPublishedFlows() throws Exception {
         var ds = database("legacy_flow_checksum");
-        migrate(ds, MASTER, new Contexts());
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
         seed(ds, jdbc);
         String yaml = "id: legacy-fixture\ntitle: Архивный Flow ✅";
@@ -401,8 +404,7 @@ class WorkerExecutionV2MigrationPostgresTest {
                     'migration-test',now(),'codex','PUBLISHED','team')
                 """, UUID.randomUUID(), yaml);
 
-        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
-        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        migrateRuntime(ds);
 
         String checksum = jdbc.queryForObject("SELECT checksum FROM flows WHERE canonical_name='legacy-fixture@1.0'",
                 String.class);
@@ -425,6 +427,10 @@ class WorkerExecutionV2MigrationPostgresTest {
         new JdbcTemplate(admin).execute("CREATE DATABASE " + name);
         String url = "jdbc:postgresql://%s:%d/%s".formatted(POSTGRES.getHost(), POSTGRES.getMappedPort(5432), name);
         return new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+
+    private void migrateRuntime(DriverManagerDataSource ds) throws Exception {
+        migrate(ds, RUNTIME, new Contexts(SCHEMA_CONTEXT));
     }
 
     private void migrate(DriverManagerDataSource ds, String changelog, Contexts contexts) throws Exception {
@@ -585,7 +591,7 @@ class WorkerExecutionV2MigrationPostgresTest {
         return hashes;
     }
 
-    private void assertV2Schema(JdbcTemplate jdbc, String settingsRevision) {
+    private void assertClusterSchema(JdbcTemplate jdbc, String settingsRevision) {
         assertThat(setting(jdbc, COMPATIBILITY_SETTING)).containsExactly("1");
         var expectedTables = new ArrayList<>(oldTableInventory());
         expectedTables.remove("server_metric_samples");

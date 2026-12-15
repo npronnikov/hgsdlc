@@ -71,7 +71,7 @@
 
 - Создать `backend/core/src/main/java/ru/hgd/sdlc/bootstrap/scheduling/SystemJobs.java`, `backend/core/src/main/java/ru/hgd/sdlc/bootstrap/scheduling/JobRegistry.java` и `backend/core/src/test/java/ru/hgd/sdlc/bootstrap/scheduling/JobRegistryTest.java`.
 - Подключить `JobRegistry` как Spring-бин через `backend/core/src/main/java/ru/hgd/sdlc/bootstrap/CoreModuleConfiguration.java`.
-- Расширить `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/api/ApiModuleContextTest.java`, `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/api/ApiV2ModuleContextPostgresTest.java` и `backend/worker/src/test/java/ru/hgd/sdlc/bootstrap/WorkerV2ModuleContextPostgresTest.java`.
+- Расширить `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/api/ApiModuleContextTest.java`, `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/api/ApiRolePostgresTest.java` и `backend/worker/src/test/java/ru/hgd/sdlc/bootstrap/WorkerRolePostgresTest.java`.
 - Расширить `backend/standalone/src/test/java/ru/hgd/sdlc/bootstrap/ApiRoleContextTest.java`, `backend/standalone/src/test/java/ru/hgd/sdlc/bootstrap/WorkerRoleContextTest.java` и `backend/standalone/src/test/java/ru/hgd/sdlc/bootstrap/OwnedStandaloneRuntimePostgresTest.java`.
 
 **Порядок работы**
@@ -85,8 +85,8 @@
 
 ```sh
 ./gradlew :core:test --tests '*JobRegistryTest'
-./gradlew :api:test --tests '*ApiModuleContextTest' --tests '*ApiV2ModuleContextPostgresTest'
-./gradlew :worker:test --tests '*WorkerV2ModuleContextPostgresTest'
+./gradlew :api:test --tests '*ApiModuleContextTest' --tests '*ApiRolePostgresTest'
+./gradlew :worker:test --tests '*WorkerRolePostgresTest'
 ./gradlew :standalone:test --tests '*ApiRoleContextTest' --tests '*WorkerRoleContextTest' --tests '*OwnedStandaloneRuntimePostgresTest'
 ```
 
@@ -136,15 +136,15 @@
 
 **Файлы** — `backend/core/src/main/java/ru/hgd/sdlc/bootstrap/scheduling/JobRegistry.java`, `backend/standalone/src/test/java/ru/hgd/sdlc/runtime/RuntimeArchitectureTest.java`, `backend/standalone/src/test/java/ru/hgd/sdlc/runtime/RunScheduleLeadershipPostgresTest.java` и контекстные тесты из шага 3.
 
-- [ ] Добавить PostgreSQL-сценарий с двумя независимо запущенными `WorkerApplication` на одной БД, с разными ID, workspace и endpoint. Использовать конфигурацию запуска и process fixture из `WorkerV2ModuleContextPostgresTest` как образец. Задать короткий интервал диспетчера поверх тестового профиля, явно дождаться готовности обоих worker и определить лидера. Создать due-окно `QUEUE_ONE` при блокирующем Run и дождаться его сохранения в `pending_fire_at` по фоновому тику. Перевести лидера в drain, дождаться вступления второго worker, завершить блокирующий Run и дождаться одного Run с исходным `scheduled_for`. Проверить, что `pending_fire_at` очищен, а следующие тики не создают дубль. Тест управляет состоянием и ожидает результат работы таймера. Сохранить существующий транзакционный тест с прямыми вызовами как отдельную проверку бизнес-логики.
+- [ ] Добавить PostgreSQL-сценарий с двумя независимо запущенными `WorkerApplication` на одной БД, с разными ID, workspace и endpoint. Использовать конфигурацию запуска и process fixture из `WorkerRolePostgresTest` как образец. Задать короткий интервал диспетчера поверх тестового профиля, явно дождаться готовности обоих worker и определить лидера. Создать due-окно `QUEUE_ONE` при блокирующем Run и дождаться его сохранения в `pending_fire_at` по фоновому тику. Перевести лидера в drain, дождаться вступления второго worker, завершить блокирующий Run и дождаться одного Run с исходным `scheduled_for`. Проверить, что `pending_fire_at` очищен, а следующие тики не создают дубль. Тест управляет состоянием и ожидает результат работы таймера. Сохранить существующий транзакционный тест с прямыми вызовами как отдельную проверку бизнес-логики.
 - [ ] В `RuntimeArchitectureTest` проверить отсутствие производственных `@Scheduled` на перенесённых методах и зависимости `SystemJobs` и `JobRegistry` в пределах `core`. Исторические аннотации из тестовых исходников остаются доступны их контекстам. Во всех точках входа сверить ожидаемые имена, число регистраций, исполнитель и настройки.
 - [ ] В журнале регистрации и замены указывать имя, роль, исполнитель и эффективный триггер. Для триггера с перечитыванием БД указывать ключ и фактически использованное значение при его изменении, включая переход на default. Лог завершения вызова показывает его длительность, а лог исключения — сбой, дошедший до планировщика. Частые успешные тики писать на низком уровне. Бизнес-результат, в том числе пропуск из-за владения или готовности, определяет обработчик.
 
 **Проверка из `backend/`** — целевые тесты и полный backend-прогон.
 
 ```sh
-./gradlew :api:test --tests '*ApiModuleContextTest' --tests '*ApiV2ModuleContextPostgresTest'
-./gradlew :worker:test --tests '*WorkerV2ModuleContextPostgresTest' --tests '*WorkerRuntimeScheduleTest' \
+./gradlew :api:test --tests '*ApiModuleContextTest' --tests '*ApiRolePostgresTest'
+./gradlew :worker:test --tests '*WorkerRolePostgresTest' --tests '*WorkerRuntimeScheduleTest' \
   --tests '*WorkerSettingsPollingTest' --tests '*ServerMetricSamplerJobTest'
 ./gradlew :standalone:test --tests '*ApplicationRoleContextTest' --tests '*ApiRoleContextTest' \
   --tests '*WorkerRoleContextTest' --tests '*OwnedStandaloneRuntimePostgresTest' \

@@ -18,6 +18,7 @@ x-worker-environment: &worker-environment
   <<: *backend-environment
   JAVA_OPTS: ${HGSDLC_WORKER_JAVA_OPTS:--Xmx2g}
   HGSDLC_APPLICATION_ROLE: worker
+  SPRING_LIQUIBASE_ENABLED: "false"
   HGSDLC_WORKER_WORKSPACE_ROOT: /tmp/workspace
   HGSDLC_WORKER_WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:?Set a persistent workspace UUID}
   HGSDLC_WORKER_LOCAL_CONTROL_ENABLED: "true"

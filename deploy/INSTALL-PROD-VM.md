@@ -150,7 +150,7 @@ docker compose --env-file .env.prod -f compose.prod.yml logs --tail=200 backend
 - `FRONTEND_PREVIOUS_TAG=<текущий FRONTEND_TAG>`
 - `FRONTEND_TAG=<новый тег>`
 
-2. При переходе на Worker Execution v2 остановите прежний backend и подтвердите завершение писателей. Новый backend обновит схему при запуске и сохранит историю исполнения. [Порядок обновления](../docs/user-guide/operations/upgrading.md#обновление)
+2. При переходе на кластерную конфигурацию остановите прежний backend и подтвердите завершение писателей. При первом запуске новый backend обновит схему и удалит прежние Run и историю исполнения из БД. [Порядок обновления](../docs/user-guide/operations/upgrading.md#обновление)
 
 3. Выполните:
 

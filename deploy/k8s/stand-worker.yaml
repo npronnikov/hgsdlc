@@ -23,8 +23,6 @@ spec:
               value: -Xmx2g
             - name: SPRING_PROFILES_ACTIVE
               value: prod,postgres
-            - name: SPRING_LIQUIBASE_ENABLED
-              value: "false"
             - name: HGSDLC_WORKER_OPERATOR_RECOVERY_ENABLED
               value: "true"
             - name: HGSDLC_WORKER_WORKSPACE_VOLUME_ID

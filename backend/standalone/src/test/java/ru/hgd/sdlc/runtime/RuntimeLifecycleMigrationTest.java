@@ -179,7 +179,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     @Test
     void reviewMigrationUpgradesExistingSchemaAndPreservesOldGate() throws Exception {
         String master;
-        try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-master.yaml")) {
+        try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-before-cluster.yaml")) {
             master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         String prior = master.replace("  - include:\n      file: db/changelog/103-gate-role-review.sql\n", "")
@@ -234,7 +234,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     @Test
     void generalDiscussionMigrationPreservesCodeRootsAndRepliesAndEnforcesCompleteContext() throws Exception {
         String master;
-        try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-master.yaml")) {
+        try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-before-cluster.yaml")) {
             master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         java.nio.file.Files.writeString(tempDir.resolve("before-general.yaml"),

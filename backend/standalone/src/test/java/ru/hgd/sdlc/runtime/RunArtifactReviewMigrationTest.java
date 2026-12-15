@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class RunArtifactReviewMigrationTest {
     @TempDir Path tempDir;
-    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
+    private static final String BEFORE_CLUSTER = "db/changelog/db.changelog-before-cluster.yaml";
 
     @Test void h2UpgradePreservesHistoryAndEnforcesThreeDisjointContexts() throws Exception {
         try (var connection = DriverManager.getConnection("jdbc:h2:mem:artifact_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
@@ -42,10 +42,12 @@ class RunArtifactReviewMigrationTest {
 
     private void upgrade(Connection connection) throws Exception {
         String master;
-        try (var resource = getClass().getClassLoader().getResourceAsStream(MASTER)) {
+        try (var resource = getClass().getClassLoader().getResourceAsStream(BEFORE_CLUSTER)) {
             master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
-        Files.writeString(tempDir.resolve("before136.yaml"), master.replace("  - include:\n      file: db/changelog/136-run-artifact-review-comments.sql\n", ""));
+        String artifactReview = "  - include:\n      file: db/changelog/136-run-artifact-review-comments.sql\n";
+        assertTrue(master.contains(artifactReview));
+        Files.writeString(tempDir.resolve("before136.yaml"), master.replace(artifactReview, ""));
         var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
         try (var resources = new CompositeResourceAccessor(new DirectoryResourceAccessor(tempDir), new ClassLoaderResourceAccessor())) {
             new Liquibase("before136.yaml", resources, database).update(new Contexts());
@@ -59,7 +61,7 @@ class RunArtifactReviewMigrationTest {
                 statement.executeUpdate(prefix + ",repository_alias,file_path,diff_side,base_sha,head_sha,start_line,start_column,end_line,end_column,selected_text) VALUES ('" + code + common.get() + "','main','code.txt','HEAD','" + "a".repeat(40) + "','" + "b".repeat(40) + "',1,1,1,5,'code')");
                 statement.executeUpdate(prefix + ") VALUES ('" + general + common.get() + "')");
                 statement.executeUpdate("INSERT INTO gate_review_replies(id,gate_id,root_comment_id,author_user_id,author_username,author_role,body,created_at,client_request_id) VALUES ('" + UUID.randomUUID() + "','" + gate + "','" + code + "','" + UUID.randomUUID() + "','reply-author','SA','saved reply',CURRENT_TIMESTAMP,'" + UUID.randomUUID() + "')");
-                new Liquibase(MASTER, resources, database).update(new Contexts());
+                new Liquibase(BEFORE_CLUSTER, resources, database).update(new Contexts());
                 connection.setAutoCommit(true);
                 try (var rows = statement.executeQuery("SELECT context_type,selected_text FROM gate_review_comments WHERE id='" + code + "'")) {
                     assertTrue(rows.next()); assertEquals("CODE", rows.getString(1)); assertEquals("code", rows.getString(2));

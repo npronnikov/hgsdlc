@@ -15,8 +15,7 @@ public final class WorkerSchemaTestDatabase {
 
     public static void migrate(DataSource dataSource) {
         try {
-            apply(dataSource, "db.changelog-worker-execution-v2-cutover.yaml", "worker-v2-cutover");
-            apply(dataSource, "db.changelog-worker-execution-v2.yaml", "worker-v2-schema");
+            apply(dataSource, "db.changelog-worker-execution-v2-runtime.yaml", "worker-v2-schema");
         } catch (LiquibaseException ex) {
             throw new IllegalStateException("Could not migrate Worker execution v2 test database", ex);
         }

@@ -1,6 +1,6 @@
 --liquibase formatted sql
 
---changeset hgd:140-worker-execution-v2-cutover-postgresql dbms:postgresql context:@worker-v2-cutover runInTransaction:true splitStatements:false
+--changeset hgd:140-worker-execution-v2-cutover-postgresql dbms:postgresql runInTransaction:true splitStatements:false
 DO $cutover$
 BEGIN
     LOCK TABLE "system_settings" IN SHARE ROW EXCLUSIVE MODE;
@@ -64,7 +64,7 @@ BEGIN
 END;
 $cutover$;
 
---changeset hgd:140-worker-execution-v2-cutover-h2 dbms:h2 context:@worker-v2-cutover runInTransaction:true
+--changeset hgd:140-worker-execution-v2-cutover-h2 dbms:h2 runInTransaction:true
 --preconditions onFail:MARK_RAN onError:HALT
 --precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM "SYSTEM_SETTINGS" WHERE setting_key = '_internal.worker_execution_v2_cutover'
 UPDATE "RUN_SCHEDULES"

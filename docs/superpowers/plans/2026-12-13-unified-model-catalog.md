@@ -488,13 +488,13 @@ expect(check).toHaveBeenCalledOnce();
 - Modify: `backend/core/src/main/resources/db/changelog/145-unified-agent-model-catalog.sql`
 - Modify: `backend/standalone/src/e2e/java/ru/hgd/sdlc/adapters/plugin/agent/acp/StubCodingAgentModelCatalogAdapter.java`
 - Modify: `backend/standalone/src/e2e/java/ru/hgd/sdlc/bootstrap/E2eStubCodingAgentSeed.java`
-- Test: `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/api/ApiV2ModuleContextPostgresTest.java`
+- Test: `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/api/ApiRolePostgresTest.java`
 - Test: `backend/api/src/test/java/ru/hgd/sdlc/bootstrap/ApiWorkerModelCatalogConfigurationTest.java`
 - Test: `backend/core/src/test/java/ru/hgd/sdlc/application/settings/ExecutionSettingsRevisionsTest.java`
 - Test: `backend/standalone/src/test/java/ru/hgd/sdlc/bootstrap/WorkerModelCatalogPostgresTest.java`
-- Test: `backend/standalone/src/test/java/ru/hgd/sdlc/runtime/WorkerExecutionV2MigrationPostgresTest.java`
+- Test: `backend/standalone/src/test/java/ru/hgd/sdlc/runtime/ClusterConfigurationMigrationPostgresTest.java`
 
-- [ ] **Step 1: Убрать переменные из тестового запуска ролей.** Из `ApiV2ModuleContextPostgresTest` и сценария PostgreSQL для standalone убрать `hgsdlc.worker.model-catalog.enabled` и `hgsdlc.worker.model-catalog.profiles-json`. После boot проверить идентичный ключ каталога на обоих ролях при разных execution profile и чистой БД.
+- [ ] **Step 1: Убрать переменные из тестового запуска ролей.** Из `ApiRolePostgresTest` и сценария PostgreSQL для standalone убрать `hgsdlc.worker.model-catalog.enabled` и `hgsdlc.worker.model-catalog.profiles-json`. После boot проверить идентичный ключ каталога на обоих ролях при разных execution profile и чистой БД.
 
 ```java
 assertThat(context.getBean(RuntimeModelSelection.class).current().catalogKey()).isEqualTo("agent:qwen");
@@ -503,7 +503,7 @@ assertThat(context.getBean(CodingAgentModelCatalogPort.class)).isInstanceOf(Shar
 
 Для теста upgrade заполнить профильный список и незавершённое задание до переключения. После миграции проверить удаление этих записей и сохранность Runtime-настроек и истории Run.
 
-- [ ] **Step 2: Увидеть падение.** Выполнить `(cd backend && ./gradlew :api:test --tests '*ApiV2ModuleContextPostgresTest' :standalone:test --tests '*WorkerModelCatalogPostgresTest')`. Ожидается, что роль без флага пока получает старый адаптер или недоступный каталог.
+- [ ] **Step 2: Увидеть падение.** Выполнить `(cd backend && ./gradlew :api:test --tests '*ApiRolePostgresTest' :standalone:test --tests '*WorkerModelCatalogPostgresTest')`. Ожидается, что роль без флага пока получает старый адаптер или недоступный каталог.
 
 - [ ] **Step 3: Удалить зависимость от манифеста.** Для управляемого runtime убрать условие `@ConditionalOnProperty` с общего каталога и discovery. Результат чтения настроек воркером содержит ревизию и лимиты. Удалить чтение прежнего манифеста и его проверку в `WorkerSettingsApplier`. Сохранить `_internal.execution_profiles` среди закрытых ключей для старых БД до отдельной очистки внутренних настроек.
 

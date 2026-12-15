@@ -102,7 +102,7 @@ WHERE benchmark_run_id = :benchmarkRunId AND status = 'PENDING'
 
 ```bash
 (cd backend && ./gradlew test --tests '*OwnedRunStopPostgresTest' --tests '*WorkerRegistryPostgresTest' --tests '*WorkerObservabilityPostgresTest' --tests '*WorkerBenchmarkPostgresTest' --tests '*WorkerRuntimeFenceLifecycleTest')
-(cd backend && ./gradlew postgresMigrationTest --tests '*WorkerExecutionV2MigrationPostgresTest')
+(cd backend && ./gradlew postgresMigrationTest --tests '*ClusterConfigurationMigrationPostgresTest')
 (cd frontend && npm test -- src/domains/platform/settings/ui/SettingsPage.monitoring.test.tsx)
 testing/e2e/scripts/run-local.sh -- tests/settings-worker-monitoring.spec.ts
 ```

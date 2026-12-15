@@ -1,0 +1,7 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/db.changelog-master.yaml
+  - include:
+      file: db/changelog/db.changelog-worker-execution-v2-structure.yaml
+  - include:
+      file: db/changelog/143-worker-execution-v2-preserve-history.sql

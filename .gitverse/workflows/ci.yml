@@ -106,8 +106,8 @@ jobs:
           docker version --format '{{.Server.Version}}'
           ./gradlew --no-daemon --stacktrace --build-cache \
             :standalone:postgresMigrationTest --rerun \
-            :api:test --rerun --tests '*.ApiV2ModuleContextPostgresTest' \
-            :worker:test --rerun --tests '*.WorkerV2ModuleContextPostgresTest'
+            :api:test --rerun --tests '*.ApiRolePostgresTest' \
+            :worker:test --rerun --tests '*.WorkerRolePostgresTest'
 
           python3 - <<'PY'
           from pathlib import Path
@@ -118,9 +118,9 @@ jobs:
               (migrations, 'ExternalAdapterProjectMigrationPostgresTest'),
               (migrations, 'AiClarificationMigrationPostgresTest'),
               (migrations, 'RunExecutionColumnCleanupPostgresTest'),
-              (migrations, 'WorkerExecutionV2MigrationPostgresTest'),
-              ('api/build/test-results/test', 'ApiV2ModuleContextPostgresTest'),
-              ('worker/build/test-results/test', 'WorkerV2ModuleContextPostgresTest'),
+              (migrations, 'ClusterConfigurationMigrationPostgresTest'),
+              ('api/build/test-results/test', 'ApiRolePostgresTest'),
+              ('worker/build/test-results/test', 'WorkerRolePostgresTest'),
           )
           executed = 0
           for directory, name in suites:

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
 class AiClarificationMigrationPostgresTest {
-    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
+    private static final String BEFORE_CLUSTER = "db/changelog/db.changelog-before-cluster.yaml";
     private static final String CLARIFICATION_INCLUDE = "  - include:\n      file: db/changelog/136-ai-clarification.sql\n";
 
     @Container
@@ -38,7 +38,7 @@ class AiClarificationMigrationPostgresTest {
     @Test
     void upgradePreservesExistingRuntimeRowsAndMakesTurnsUniquePerAttempt() throws Exception {
         String before = "before-ai-clarification.yaml";
-        try (var input = getClass().getClassLoader().getResourceAsStream(MASTER)) {
+        try (var input = getClass().getClassLoader().getResourceAsStream(BEFORE_CLUSTER)) {
             assertThat(input).isNotNull();
             String master = new String(input.readAllBytes(), StandardCharsets.UTF_8);
             assertThat(master).contains(CLARIFICATION_INCLUDE);
@@ -69,7 +69,7 @@ class AiClarificationMigrationPostgresTest {
                         """, UUID.randomUUID(), runId, gateExecution);
             }
 
-            new Liquibase(MASTER, resources, db).update(new Contexts());
+            new Liquibase(BEFORE_CLUSTER, resources, db).update(new Contexts());
         }
 
         assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=? AND queued_gate_id IS NULL",

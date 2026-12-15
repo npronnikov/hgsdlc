@@ -30,7 +30,7 @@ class ExternalAdapterProjectMigrationPostgresTest {
     @Test
     void perAttemptUpgradePreservesPopulatedLegacyRowsOnPostgres() throws Exception {
         String master;
-        try (var input = getClass().getClassLoader().getResourceAsStream(MASTER)) {
+        try (var input = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-before-cluster.yaml")) {
             assertThat(input).isNotNull();
             master = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }

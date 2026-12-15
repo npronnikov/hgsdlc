@@ -44,7 +44,7 @@ include(":core", ":api", ":worker", ":standalone")
 
 **Зависимости** — шаг 1. Gate и benchmark можно готовить параллельно. Изменения общих импортов `HgdSdlcApplication` сводит один исполнитель.
 
-**Проверка** — переиспользовать `WorkerGateContextControllerTest` и существующий сценарий `WorkerOwnerReadRoutingTest` при замене контроллера. Для benchmark использовать уже существующие проверки команд в `ApiV2ModuleContextPostgresTest`. Сверить регистрацию затронутых маршрутов в совмещённом контексте.
+**Проверка** — переиспользовать `WorkerGateContextControllerTest` и существующий сценарий `WorkerOwnerReadRoutingTest` при замене контроллера. Для benchmark использовать уже существующие проверки команд в `ApiRolePostgresTest`. Сверить регистрацию затронутых маршрутов в совмещённом контексте.
 
 ### Шаг 3 — Унифицировать очистку ACP-процессов (средняя сложность)
 
