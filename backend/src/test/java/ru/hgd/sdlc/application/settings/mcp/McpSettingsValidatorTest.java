@@ -86,4 +86,35 @@ class McpSettingsValidatorTest {
 
         Assertions.assertTrue(ex.getMessage().contains("configured"));
     }
+
+    @Test
+    void acceptsStreamableHttpConnection() throws Exception {
+        JsonNode config = objectMapper.readTree("""
+                {
+                  "connection": {
+                    "type": "STREAMABLE_HTTP",
+                    "url": "https://mcp.example.com/mcp",
+                    "auth": { "type": "NONE" }
+                  }
+                }
+                """);
+
+        Assertions.assertDoesNotThrow(() -> validator.validate("docs", config));
+        Assertions.assertEquals(ru.hgd.sdlc.domain.settings.mcp.McpTransport.STREAMABLE_HTTP,
+                validator.resolveTransport(config));
+    }
+
+    @Test
+    void rejectsStreamableHttpWithoutUrl() throws Exception {
+        JsonNode config = objectMapper.readTree("""
+                { "connection": { "type": "STREAMABLE_HTTP", "auth": { "type": "NONE" } } }
+                """);
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> validator.validate("docs", config)
+        );
+
+        Assertions.assertTrue(ex.getMessage().contains("url"));
+    }
 }

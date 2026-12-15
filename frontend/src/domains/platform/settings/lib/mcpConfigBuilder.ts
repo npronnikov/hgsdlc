@@ -56,7 +56,7 @@ export interface McpConfig {
 export function buildMcpConfigFromForm(values: Partial<McpServerFormValues> = {}): McpConfig {
   const connectionType = values.connection_type || 'LOCAL_COMMAND';
   const config: McpConfig = { connection: { type: connectionType } };
-  if (connectionType === 'REMOTE_ENDPOINT') {
+  if (connectionType === 'REMOTE_ENDPOINT' || connectionType === 'STREAMABLE_HTTP') {
     config.connection.url = values.url || '';
     config.connection.auth = buildMcpAuth(values);
     const headers = buildMcpNamedValues(values.headers || []);
@@ -80,7 +80,8 @@ export function mcpConfigToFormValues(server: Pick<McpServer, 'canonical_name' |
   const config = asRecord(server?.config);
   const connection = asRecord(config?.connection);
   const connectionType = normalizeConnectionType(
-    textValue(connection?.type) || ((server as McpServer | null)?.transport === 'HTTP' ? 'REMOTE_ENDPOINT' : 'LOCAL_COMMAND'),
+    textValue(connection?.type) || ((server as McpServer | null)?.transport === 'HTTP' ? 'REMOTE_ENDPOINT'
+      : (server as McpServer | null)?.transport === 'STREAMABLE_HTTP' ? 'STREAMABLE_HTTP' : 'LOCAL_COMMAND'),
   );
   const auth = asRecord(connection.auth);
   const token = asRecord(auth.token);
@@ -162,7 +163,9 @@ function connectionCustomFieldsToForm(connection: Record<string, unknown>): McpC
 }
 
 function normalizeConnectionType(value: string): McpConnectionType {
-  return value.trim().toUpperCase() === 'REMOTE_ENDPOINT' ? 'REMOTE_ENDPOINT' : 'LOCAL_COMMAND';
+  const normalized = value.trim().toUpperCase();
+  if (normalized === 'STREAMABLE_HTTP') return 'STREAMABLE_HTTP';
+  return normalized === 'REMOTE_ENDPOINT' ? 'REMOTE_ENDPOINT' : 'LOCAL_COMMAND';
 }
 
 function normalizeAuthType(value: string): McpAuthType {

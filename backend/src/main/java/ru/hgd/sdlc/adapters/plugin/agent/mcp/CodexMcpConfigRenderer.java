@@ -35,7 +35,7 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
                 continue;
             }
             toml.append("\n[mcp_servers.").append(ref).append("]\n");
-            if (setting.transport() == McpTransport.HTTP) {
+            if (setting.transport() == McpTransport.HTTP || setting.transport() == McpTransport.STREAMABLE_HTTP) {
                 appendHttpServer(toml, ref, setting);
                 continue;
             }

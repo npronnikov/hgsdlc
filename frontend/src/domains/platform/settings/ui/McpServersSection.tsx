@@ -6,7 +6,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
@@ -17,13 +17,14 @@ import {
   buildMcpConfigFromForm,
   mcpConfigToFormValues,
 } from '../lib';
-import type { McpNamedValueFormEntry, McpServer, McpServerFormValues, McpServerPreviewMode } from '../model';
+import type { McpNamedValueFormEntry, McpServer, McpServerFormValues, McpServerPreviewMode, McpConnectionTestResult } from '../model';
 import { SettingSection } from './SettingSection';
 
 const { Text } = Typography;
 const MCP_CONNECTION_TYPE_OPTIONS = [
   { value: 'LOCAL_COMMAND', label: 'STDIO' },
   { value: 'REMOTE_ENDPOINT', label: 'HTTP' },
+  { value: 'STREAMABLE_HTTP', label: 'Streamable HTTP' },
 ];
 
 interface McpServersSectionProps {
@@ -34,7 +35,7 @@ interface McpServersSectionProps {
 export function McpServersSection({ readOnly, projectId }: McpServersSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
-  const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers(projectId);
+  const { servers, loading, saving, submit, renderPreview, testConnection, toggleEnabled, remove } = useMcpServers(projectId);
   const inherited = (server: McpServer): boolean => Boolean(projectId && server.scope === 'GLOBAL');
   const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
     { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
@@ -52,6 +53,9 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
   const [agentPreview, setAgentPreview] = useState({ path: '', content: '', format: '' });
   const [agentPreviewLoading, setAgentPreviewLoading] = useState(false);
   const [agentPreviewError, setAgentPreviewError] = useState<string | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionTest, setConnectionTest] = useState<McpConnectionTestResult | null>(null);
+  const [connectionTestError, setConnectionTestError] = useState<string | null>(null);
   const applyingJsonPreviewRef = useRef(false);
   const connectionType = Form.useWatch('connection_type', form) || 'LOCAL_COMMAND';
   const authType = Form.useWatch('auth_type', form) || 'NONE';
@@ -66,6 +70,8 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
     setPreviewMode('DEFAULT');
     setAgentPreview({ path: '', content: '', format: '' });
     setAgentPreviewError(null);
+    setConnectionTest(null);
+    setConnectionTestError(null);
     setModalOpen(true);
   };
 
@@ -77,6 +83,8 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
     setAgentPreview({ path: '', content: '', format: '' });
     setAgentPreviewError(null);
     setAgentPreviewLoading(false);
+    setConnectionTest(null);
+    setConnectionTestError(null);
     form.resetFields();
   };
 
@@ -92,6 +100,32 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
       if (isFormValidationError(err)) return;
       // Toast для ошибки сохранения уже показан в submit(); проглатываем,
       // чтобы не получить unhandled promise rejection.
+    }
+  };
+
+  const handleTestConnection = async (): Promise<void> => {
+    setConnectionTest(null);
+    setConnectionTestError(null);
+    let parsedConfig: unknown;
+    try {
+      parsedConfig = JSON.parse(jsonPreview);
+    } catch {
+      setConnectionTestError(t('settingsPage.defaultConfigMustBeValidJson'));
+      return;
+    }
+    const canonicalName = serverName.trim();
+    if (!canonicalName) {
+      setConnectionTestError(t('settingsPage.enterServerNameForPreview'));
+      return;
+    }
+    setTestingConnection(true);
+    try {
+      const result = await testConnection({ canonical_name: canonicalName, config: parsedConfig });
+      setConnectionTest(result);
+    } catch (err) {
+      setConnectionTestError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTestingConnection(false);
     }
   };
 
@@ -326,7 +360,7 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
                   <McpCustomFieldsEditor />
                 </>
               )}
-              {connectionType === 'REMOTE_ENDPOINT' && (
+              {(connectionType === 'REMOTE_ENDPOINT' || connectionType === 'STREAMABLE_HTTP') && (
                 <>
                   <Form.Item label={t('settingsPage.endpointUrl')} name="url" rules={[{ required: true, message: t('settingsPage.enterEndpointUrl') }]}>
                     <Input placeholder="https://mcp.example.com/mcp" />
@@ -346,6 +380,27 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
                   )}
                   <McpNamedValuesEditor title={t('settingsPage.headers')} name="headers" addLabel={t('settingsPage.addHeader')} testId="mcp-headers-section" />
                   <McpCustomFieldsEditor />
+                  <Form.Item>
+                    <Space direction="vertical" style={{ width: '100%' }}>
+                      <Button
+                        onClick={() => void handleTestConnection()}
+                        loading={testingConnection}
+                        data-testid="mcp-test-connection"
+                      >
+                        {t('settingsPage.testConnection')}
+                      </Button>
+                      {connectionTest ? (
+                        <Alert
+                          type={connectionTest.status === 'OK' ? 'success' : 'error'}
+                          showIcon
+                          message={connectionTest.status === 'OK'
+                            ? t('settingsPage.connectionTestOk', { mode: connectionTest.mode, version: connectionTest.protocol_version })
+                            : t('settingsPage.connectionTestFailed', { code: connectionTest.error_code, message: connectionTest.message })}
+                        />
+                      ) : null}
+                      {connectionTestError ? <Alert type="error" showIcon message={connectionTestError} /> : null}
+                    </Space>
+                  </Form.Item>
                 </>
               )}
             </div>
@@ -397,9 +452,9 @@ function formatCommandOrEndpoint(server: McpServer): string {
 function isRemoteConnection(server: McpServer): boolean {
   const type = textValue(connectionOf(server).type).toUpperCase();
   if (type) {
-    return type === 'REMOTE_ENDPOINT';
+    return type === 'REMOTE_ENDPOINT' || type === 'STREAMABLE_HTTP';
   }
-  return server.transport === 'HTTP';
+  return server.transport === 'HTTP' || server.transport === 'STREAMABLE_HTTP';
 }
 
 function connectionOf(server: McpServer): Record<string, unknown> {

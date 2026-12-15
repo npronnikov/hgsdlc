@@ -16,10 +16,11 @@ import {
   listMcpServers,
   renderMcpServerPreview,
   setMcpServerEnabled,
+  testMcpConnection,
   updateMcpServer,
 } from '../api';
 import { buildMcpConfigFromForm } from '../lib';
-import type { McpServer, McpServerFormValues, McpServerPayload, McpServerPreview, McpServerPreviewPayload } from '../model';
+import type { McpServer, McpServerFormValues, McpServerPayload, McpServerPreview, McpServerPreviewPayload, McpConnectionTestPayload, McpConnectionTestResult } from '../model';
 
 export interface UseMcpServersResult {
   servers: McpServer[];
@@ -28,6 +29,7 @@ export interface UseMcpServersResult {
   load: () => Promise<void>;
   submit: (values: McpServerFormValues, editing: McpServer | null) => Promise<void>;
   renderPreview: (payload: McpServerPreviewPayload) => Promise<McpServerPreview>;
+  testConnection: (payload: McpConnectionTestPayload) => Promise<McpConnectionTestResult>;
   toggleEnabled: (server: McpServer, enabled: boolean) => Promise<void>;
   remove: (server: McpServer) => Promise<void>;
 }
@@ -97,6 +99,10 @@ export function useMcpServers(projectId?: string): UseMcpServersResult {
     renderMcpServerPreview(payload, projectId)
   ), [projectId]);
 
+  const testConnection = useCallback((payload: McpConnectionTestPayload) => (
+    testMcpConnection(payload, projectId)
+  ), [projectId]);
+
   const toggleEnabled = useCallback(async (server: McpServer, enabled: boolean) => {
     try {
       const saved = await setMcpServerEnabled(server.id, enabled, server.resource_version, projectId);
@@ -116,5 +122,5 @@ export function useMcpServers(projectId?: string): UseMcpServersResult {
     }
   }, [projectId, t]);
 
-  return { servers, loading, saving, load, submit, renderPreview, toggleEnabled, remove };
+  return { servers, loading, saving, load, submit, renderPreview, testConnection, toggleEnabled, remove };
 }

@@ -2,5 +2,6 @@ package ru.hgd.sdlc.domain.settings.mcp;
 
 public enum McpTransport {
     STDIO,
-    HTTP
+    HTTP,
+    STREAMABLE_HTTP
 }

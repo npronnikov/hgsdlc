@@ -145,8 +145,8 @@ export interface ProviderFormValues {
   api_token: string;
 }
 
-export type McpTransport = 'STDIO' | 'HTTP';
-export type McpConnectionType = 'LOCAL_COMMAND' | 'REMOTE_ENDPOINT';
+export type McpTransport = 'STDIO' | 'HTTP' | 'STREAMABLE_HTTP';
+export type McpConnectionType = 'LOCAL_COMMAND' | 'REMOTE_ENDPOINT' | 'STREAMABLE_HTTP';
 export type McpValueKind = 'PLAIN' | 'SECRET';
 export type McpAuthType = 'NONE' | 'BEARER';
 
@@ -182,6 +182,21 @@ export interface McpServerPreviewPayload {
   coding_agent: Exclude<McpServerPreviewMode, 'DEFAULT'>;
   canonical_name: string;
   config: unknown;
+}
+
+/** POST /settings/mcp-servers/test-connection payload. */
+export interface McpConnectionTestPayload {
+  canonical_name: string;
+  config: unknown;
+}
+
+/** Результат health-check удалённого MCP-сервера. */
+export interface McpConnectionTestResult {
+  status: 'OK' | 'FAILED';
+  mode: 'MODERN' | 'LEGACY' | null;
+  protocol_version: string | null;
+  error_code: 'NONE' | 'AUTH' | 'NETWORK' | 'NOT_MCP' | 'HANDSHAKE_FAILED' | null;
+  message: string | null;
 }
 
 export interface McpServerPreview {

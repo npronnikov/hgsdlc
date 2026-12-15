@@ -19,6 +19,8 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
+import ru.hgd.sdlc.application.settings.mcp.McpConnectionCheckResult;
+import ru.hgd.sdlc.application.settings.mcp.McpConnectionTestService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewResult;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingRecord;
 import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
@@ -61,6 +63,7 @@ public class SettingsController {
     private final ScmProviderConfigService scmProviderConfigService;
     private final McpSettingsService mcpSettingsService;
     private final McpServerPreviewService mcpServerPreviewService;
+    private final McpConnectionTestService mcpConnectionTestService;
     private final RunModelResolutionService runModelResolutionService;
 
     @GetMapping("/runtime")
@@ -192,6 +195,19 @@ public class SettingsController {
                 request.canonicalName(),
                 request.config()
         )));
+    }
+
+    @PostMapping("/mcp-servers/test-connection")
+    public McpConnectionTestResponse testMcpConnection(
+            @RequestBody McpConnectionTestRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireMcpSettingsEdit(user);
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        McpConnectionCheckResult result = mcpConnectionTestService.test(request.canonicalName(), request.config());
+        return McpConnectionTestResponse.from(result);
     }
 
     @PutMapping("/mcp-servers/{id}")
@@ -606,6 +622,29 @@ public class SettingsController {
                     result.path(),
                     result.content(),
                     result.additionalCliArgs()
+            );
+        }
+    }
+
+    public record McpConnectionTestRequest(
+            @JsonProperty("canonical_name") String canonicalName,
+            @JsonProperty("config") JsonNode config
+    ) {}
+
+    public record McpConnectionTestResponse(
+            @JsonProperty("status") String status,
+            @JsonProperty("mode") String mode,
+            @JsonProperty("protocol_version") String protocolVersion,
+            @JsonProperty("error_code") String errorCode,
+            @JsonProperty("message") String message
+    ) {
+        static McpConnectionTestResponse from(McpConnectionCheckResult result) {
+            return new McpConnectionTestResponse(
+                    result.status().name(),
+                    result.mode() == null ? null : result.mode().name(),
+                    result.protocolVersion(),
+                    result.errorCode() == null ? null : result.errorCode().name(),
+                    result.message()
             );
         }
     }

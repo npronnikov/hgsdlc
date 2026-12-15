@@ -58,6 +58,35 @@ class GigacodeMcpConfigRendererTest {
         Assertions.assertEquals("30", root.path("mcpServers").path("github").path("timeout").asText());
     }
 
+    @Test
+    void gigacodeSettingsRenderStreamableHttpAsHttpUrl() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "gigacode",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/run"),
+                Map.of("docs", new McpRunSnapshot.Setting(
+                        McpTransport.STREAMABLE_HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "server_name": "docs",
+                                  "connection": {
+                                    "type": "STREAMABLE_HTTP",
+                                    "url": "https://mcp.example.com/mcp",
+                                    "auth": { "type": "NONE" }
+                                  }
+                                }
+                                """),
+                        List.of()
+                )),
+                List.of("docs")
+        ));
+
+        JsonNode root = objectMapper.readTree(rendered.filesToWrite().get(Path.of(".gigacode/settings.json")));
+        Assertions.assertEquals("https://mcp.example.com/mcp",
+                root.path("mcpServers").path("docs").path("httpUrl").asText());
+        Assertions.assertTrue(root.path("mcp").path("allowed").toString().contains("docs"));
+    }
+
     private McpRunSnapshot.Setting setting() throws Exception {
         return new McpRunSnapshot.Setting(
                 McpTransport.STDIO,

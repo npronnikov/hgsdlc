@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.application.execution.result.McpRefIssue;
+import ru.hgd.sdlc.application.settings.mcp.McpConnectionCheckResult;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +24,7 @@ public class McpRunSnapshotService {
     private final McpSettingsResolver resolver;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private McpPreflightHealthChecker healthChecker;
 
     @Autowired
     public McpRunSnapshotService(McpSettingsResolver resolver, ObjectMapper objectMapper) {
@@ -33,6 +35,11 @@ public class McpRunSnapshotService {
         this.resolver = resolver;
         this.objectMapper = objectMapper;
         this.clock = clock;
+    }
+
+    @Autowired(required = false)
+    void setHealthChecker(McpPreflightHealthChecker healthChecker) {
+        this.healthChecker = healthChecker;
     }
 
     public McpRunSnapshot createSnapshot(FlowModel flowModel, String codingAgent, Map<String, String> launchEnvironment) {
@@ -57,10 +64,30 @@ public class McpRunSnapshotService {
                 McpRefIssue issue = availabilityIssue(registry, node.getId(), ref);
                 if (issue != null) {
                     issues.add(issue);
+                    continue;
+                }
+                McpRefIssue healthIssue = healthIssue(registry, node.getId(), ref);
+                if (healthIssue != null) {
+                    issues.add(healthIssue);
                 }
             }
         }
         return issues;
+    }
+
+    private McpRefIssue healthIssue(McpSettingsResolver.EffectiveRegistry registry, String nodeId, String ref) {
+        if (healthChecker == null) {
+            return null;
+        }
+        McpSettingsResolver.ResolvedSetting setting = registry.enabled(ref).orElse(null);
+        McpConnectionCheckResult health = healthChecker.check(setting);
+        if (health == null || health.status() == McpConnectionCheckResult.Status.OK) {
+            return null;
+        }
+        if (health.isNetworkError()) {
+            return new McpRefIssue(nodeId, ref, "MCP_ENDPOINT_UNREACHABLE", "WARNING");
+        }
+        return new McpRefIssue(nodeId, ref, "MCP_HANDSHAKE_FAILED", "BLOCKING");
     }
 
     private McpRunSnapshot createSnapshot(UUID projectId, FlowModel flowModel, String codingAgent,

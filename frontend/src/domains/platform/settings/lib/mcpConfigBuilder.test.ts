@@ -74,6 +74,40 @@ describe('buildMcpConfigFromForm', () => {
       headers: [{ name: 'X-Trace', value: { kind: 'PLAIN', value: 'enabled' } }],
     });
   });
+
+  it('builds streamable http config with url and auth like remote endpoint', () => {
+    const config = buildMcpConfigFromForm({
+      ...DEFAULT_MCP_FORM_VALUES,
+      connection_type: 'STREAMABLE_HTTP',
+      url: 'https://mcp.example.com/mcp',
+      auth_type: 'NONE',
+      headers: [{ name: 'X-Trace', kind: 'PLAIN', value: 'enabled' }],
+    });
+
+    expect(config).toEqual({
+      connection: {
+        type: 'STREAMABLE_HTTP',
+        url: 'https://mcp.example.com/mcp',
+        auth: { type: 'NONE' },
+      },
+      headers: [{ name: 'X-Trace', value: { kind: 'PLAIN', value: 'enabled' } }],
+    });
+  });
+
+  it('round-trips streamable http config back to form values', () => {
+    const values = mcpConfigToFormValues({
+      config: {
+        connection: {
+          type: 'STREAMABLE_HTTP',
+          url: 'https://mcp.example.com/mcp',
+          auth: { type: 'NONE' },
+        },
+      },
+    });
+
+    expect(values.connection_type).toBe('STREAMABLE_HTTP');
+    expect(values.url).toBe('https://mcp.example.com/mcp');
+  });
 });
 
 describe('mcpConfigToFormValues', () => {

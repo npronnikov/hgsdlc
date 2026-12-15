@@ -19,8 +19,11 @@ final class AgentMcpJson {
 
     static ObjectNode toClaudeServer(ObjectMapper objectMapper, McpRunSnapshot.Setting setting) {
         ObjectNode server = objectMapper.createObjectNode();
-        if (setting.transport() == McpTransport.HTTP) {
+        if (setting.transport() == McpTransport.HTTP || setting.transport() == McpTransport.STREAMABLE_HTTP) {
             JsonNode connection = setting.config().path("connection");
+            if (setting.transport() == McpTransport.STREAMABLE_HTTP) {
+                server.put("type", "http");
+            }
             server.put("url", connection.path("url").asText());
             appendCustomConnectionFields(server, connection);
             ObjectNode headers = httpHeaders(objectMapper, setting.config());
@@ -57,7 +60,7 @@ final class AgentMcpJson {
     }
 
     static ObjectNode toQwenServer(ObjectMapper objectMapper, McpRunSnapshot.Setting setting) {
-        if (setting.transport() != McpTransport.HTTP) {
+        if (setting.transport() != McpTransport.HTTP && setting.transport() != McpTransport.STREAMABLE_HTTP) {
             return toClaudeServer(objectMapper, setting);
         }
         ObjectNode server = objectMapper.createObjectNode();

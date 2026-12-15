@@ -33,12 +33,12 @@ public class McpSettingsValidator {
             requireText(connection, "command");
             validateStringArray(connection, "args");
             validateCwd(connection.get("cwd"));
-        } else if ("REMOTE_ENDPOINT".equals(type)) {
+        } else if ("REMOTE_ENDPOINT".equals(type) || "STREAMABLE_HTTP".equals(type)) {
             requireText(connection, "url");
             validateAuth(connection.get("auth"));
             validateHeaders(config.get("headers"));
         } else {
-            throw new ValidationException("connection.type must be LOCAL_COMMAND or REMOTE_ENDPOINT");
+            throw new ValidationException("connection.type must be LOCAL_COMMAND, REMOTE_ENDPOINT or STREAMABLE_HTTP");
         }
         validateEnvironment(config.get("environment"));
     }
@@ -51,7 +51,10 @@ public class McpSettingsValidator {
         if ("REMOTE_ENDPOINT".equals(type)) {
             return McpTransport.HTTP;
         }
-        throw new ValidationException("connection.type must be LOCAL_COMMAND or REMOTE_ENDPOINT");
+        if ("STREAMABLE_HTTP".equals(type)) {
+            return McpTransport.STREAMABLE_HTTP;
+        }
+        throw new ValidationException("connection.type must be LOCAL_COMMAND, REMOTE_ENDPOINT or STREAMABLE_HTTP");
     }
 
     private void validateAuth(JsonNode auth) {

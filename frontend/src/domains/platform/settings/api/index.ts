@@ -19,6 +19,7 @@ export {
   listMcpServers,
   createMcpServer,
   renderMcpServerPreview,
+  testMcpConnection,
   updateMcpServer,
   setMcpServerEnabled,
   deleteMcpServer,

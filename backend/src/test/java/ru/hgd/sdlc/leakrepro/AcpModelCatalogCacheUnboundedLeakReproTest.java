@@ -275,6 +275,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
                 Mockito.mock(ScmProviderConfigService.class),
                 Mockito.mock(McpSettingsService.class),
                 Mockito.mock(McpServerPreviewService.class),
+                Mockito.mock(ru.hgd.sdlc.application.settings.mcp.McpConnectionTestService.class),
                 runModelResolutionService
         );
     }

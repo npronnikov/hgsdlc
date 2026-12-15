@@ -20,6 +20,8 @@ import type {
   McpServerPayload,
   McpServerPreview,
   McpServerPreviewPayload,
+  McpConnectionTestPayload,
+  McpConnectionTestResult,
   ServerStateSettings,
   WorkspaceCleanupStatus,
   RunPurgeResult,
@@ -214,6 +216,14 @@ export function createMcpServer(payload: McpServerPayload, projectId?: string): 
 /** POST /settings/mcp-servers/render-preview. */
 export function renderMcpServerPreview(payload: McpServerPreviewPayload, projectId?: string): Promise<McpServerPreview> {
   return apiRequest<McpServerPreview>(`${mcpPath(projectId)}/render-preview`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** POST /settings/mcp-servers/test-connection. */
+export function testMcpConnection(payload: McpConnectionTestPayload, projectId?: string): Promise<McpConnectionTestResult> {
+  return apiRequest<McpConnectionTestResult>(`${mcpPath(projectId)}/test-connection`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });

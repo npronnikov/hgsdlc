@@ -155,6 +155,35 @@ class CodexMcpConfigRendererTest {
         Assertions.assertFalse(toml.contains("command = \"\""));
     }
 
+    @Test
+    void codexTomlRendersStreamableHttpIdenticallyToLegacyHttp() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "codex",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/run"),
+                Map.of("docs", new McpRunSnapshot.Setting(
+                        McpTransport.STREAMABLE_HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "server_name": "docs",
+                                  "connection": {
+                                    "type": "STREAMABLE_HTTP",
+                                    "url": "https://mcp.example.com/mcp",
+                                    "auth": { "type": "NONE" }
+                                  }
+                                }
+                                """),
+                        List.of()
+                )),
+                List.of("docs")
+        ));
+
+        String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
+        Assertions.assertTrue(toml.contains("[mcp_servers.docs]"));
+        Assertions.assertTrue(toml.contains("url = \"https://mcp.example.com/mcp\""));
+        Assertions.assertFalse(toml.contains("command"));
+    }
+
     private McpRunSnapshot.Setting setting(String command) throws Exception {
         return setting(command, null);
     }

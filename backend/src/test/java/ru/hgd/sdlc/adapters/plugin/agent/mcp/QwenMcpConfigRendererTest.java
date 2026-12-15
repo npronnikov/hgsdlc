@@ -60,4 +60,32 @@ class QwenMcpConfigRendererTest {
         ));
         Assertions.assertFalse(json.contains("\"command\":\"\""));
     }
+
+    @Test
+    void qwenSettingsRenderStreamableHttpAsHttpUrl() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "qwen",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/run"),
+                Map.of("docs", new McpRunSnapshot.Setting(
+                        McpTransport.STREAMABLE_HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "server_name": "docs",
+                                  "connection": {
+                                    "type": "STREAMABLE_HTTP",
+                                    "url": "https://mcp.example.com/mcp",
+                                    "auth": { "type": "NONE" }
+                                  }
+                                }
+                                """),
+                        List.of()
+                )),
+                List.of("docs")
+        ));
+
+        String json = rendered.filesToWrite().get(Path.of(".qwen/settings.json"));
+        Assertions.assertTrue(json.contains("\"httpUrl\":\"https://mcp.example.com/mcp\""));
+        Assertions.assertFalse(json.contains("\"command\""));
+    }
 }

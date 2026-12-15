@@ -10,7 +10,7 @@
 cd tools/mcp-server && ./mcp-http.sh
 ```
 
-По умолчанию он слушает `127.0.0.1:3333`, MCP endpoint — `http://127.0.0.1:3333/mcp`. Сервер запускается отдельно от Qwen и может обслуживать несколько клиентов. В **Project Settings → MCP servers** создайте включённый сервер с именем `demo-ticket`, выберите `HTTP` (`REMOTE_ENDPOINT`) и вставьте [`project-config.json`](project-config.json) в поле Configuration JSON. Имя должно совпадать с `mcp_refs` в Flow.
+По умолчанию он слушает `127.0.0.1:3333`, MCP endpoint — `http://127.0.0.1:3333/mcp`. Сервер запускается отдельно от Qwen и может обслуживать несколько клиентов. В **Project Settings → MCP servers** создайте включённый сервер с именем `demo-ticket`, выберите `Streamable HTTP` (`REMOTE_ENDPOINT` для legacy-совместимости) и вставьте [`project-config.json`](project-config.json) в поле Configuration JSON. Имя должно совпадать с `mcp_refs` в Flow. Кнопка **Test connection** проверит handshake до запуска рана.
 
 Для доступа с другой машины запустите сервер с адресом нужного сетевого интерфейса и токеном, например:
 

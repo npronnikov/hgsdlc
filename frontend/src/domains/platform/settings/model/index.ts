@@ -18,6 +18,8 @@ export type {
   McpServerPreviewMode,
   McpServerPreviewPayload,
   McpServerPreview,
+  McpConnectionTestPayload,
+  McpConnectionTestResult,
   McpArgumentFormEntry,
   McpNamedValueFormEntry,
   McpCustomFieldFormEntry,
