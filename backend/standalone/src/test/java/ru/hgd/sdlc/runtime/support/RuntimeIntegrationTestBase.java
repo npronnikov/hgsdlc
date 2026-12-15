@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime.support;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -199,6 +201,18 @@ public abstract class RuntimeIntegrationTestBase {
                 "runtime-test@example.com",
                 "test"
         );
+    }
+
+    protected void awaitWorkerSettingsApplied(String workerId) {
+        Long revision = jdbcTemplate.queryForObject("""
+                SELECT CAST(setting_value AS BIGINT) FROM system_settings
+                WHERE setting_key = '_internal.settings_revision'
+                """, Long.class);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbcTemplate.queryForList("""
+                        SELECT settings_applied_revision FROM run_workers
+                        WHERE worker_id = ? AND state = 'READY'
+                        """, Long.class, workerId)).containsExactly(revision));
     }
 
     protected String loginAsTestUser() throws Exception {

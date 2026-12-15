@@ -1577,9 +1577,16 @@ cd frontend && npm ci && npm run dev
 | `./gradlew :standalone:bootJar` | Standalone JAR со SPA для хоста и CLI |
 | `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
 
+На Linux для тестов штатного standalone нужен нативный `hgsdlc-process-supervisor`. Если он установлен в `/usr/local/bin`, достаточно `./gradlew test`. Следующие команды собирают супервизор из репозитория и запускают тесты из каталога `backend`.
+
+```bash
+cargo build --manifest-path ../native/process-supervisor/Cargo.toml --locked --release
+./gradlew test -Dhgsdlc.process-supervisor.path="$PWD/../native/process-supervisor/target/release/hgsdlc-process-supervisor"
+```
+
 Playwright запускается из корня репозитория командой `testing/e2e/scripts/run-local.sh`. Установка зависимостей, изолированный стенд и параметры выборочного прогона описаны в [руководстве E2E](../../testing/e2e/README.md).
 
-Для проверок образов и PostgreSQL в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. PostgreSQL-проверка требует выполненные тесты миграций и обеих ролей. В тесте worker процессный адаптер заменён фикстурой, а настоящий Linux supervisor проверяется отдельной задачей. [CI](../../.gitverse/workflows/ci.yml)
+Для проверок образов и PostgreSQL в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. PostgreSQL-проверка требует выполненные тесты миграций, обеих ролей и split HTTP с нативным супервизором. [CI](../../.gitverse/workflows/ci.yml)
 
 ### Ключевые файлы для изучения
 

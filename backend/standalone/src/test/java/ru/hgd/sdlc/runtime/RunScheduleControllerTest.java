@@ -5,20 +5,23 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -32,11 +35,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Import(RuntimeIntegrationTestConfig.class)
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunScheduleJpaRepository runScheduleRepository;
+
+    @Value("${hgsdlc.worker.workspace-root}")
+    private Path workerWorkspace;
 
     private String token;
     private Project project;
@@ -44,13 +51,14 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
 
     @BeforeEach
     void setUp() throws Exception {
-        resetRuntimeData();
         var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
-        configureRuntime(tempDir.resolve("workspace"), repoUrl);
-        token = loginAsTestUser();
+        configureRuntime(workerWorkspace, repoUrl);
+        awaitWorkerSettingsApplied("worker_solo");
+        token = loginFresh("test", "test");
         project = createProject(repoUrl);
-        flow = createPublishedFlow("schedule-flow", terminalOnlyFlowYaml("schedule-flow"), "complete");
+        String flowId = "schedule-flow-" + UUID.randomUUID();
+        flow = createPublishedFlow(flowId, terminalOnlyFlowYaml(flowId), "complete");
     }
 
     @Test
@@ -217,6 +225,8 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
 
         JsonNode payload = objectMapper.readTree(triggerResult.getResponse().getContentAsString()).path("data");
         UUID runId = UUID.fromString(payload.path("last_run_id").asText());
+        Assertions.assertEquals("worker_solo", jdbcTemplate.queryForObject(
+                "SELECT worker_id FROM runs WHERE id = ?", String.class, runId));
         RunEntity terminalRun = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED, RunStatus.FAILED);
 
         var schedule = runScheduleRepository.findById(scheduleId).orElseThrow();

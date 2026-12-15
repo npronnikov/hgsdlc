@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,11 +71,12 @@ import static org.mockito.Mockito.mockingDetails;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@EnabledOnOs(OS.MAC)
+@EnabledOnOs({OS.LINUX, OS.MAC})
+@EnabledIf("hasProcessSupervisor")
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
-@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api",
                 "hgsdlc.worker.execution-profile-key=split-http"})
 class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
@@ -82,6 +84,15 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    static boolean hasProcessSupervisor() {
+        return OS.MAC.isCurrentOs() || Files.isExecutable(supervisorPath());
+    }
+
+    private static Path supervisorPath() {
+        return Path.of(System.getProperty("hgsdlc.process-supervisor.path",
+                "/usr/local/bin/hgsdlc-process-supervisor")).toAbsolutePath();
+    }
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -508,7 +519,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+        return new SpringApplicationBuilder(ApiApplication.class).profiles("test")
                 .run("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
@@ -585,16 +596,18 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
 
     private WorkspaceProcess startWorkspaceProcess(String fixture, String workerId, Path workspace,
             UUID volumeId) throws Exception {
-        String classpath = System.getProperty("hgsdlc.test.workspace." + fixture + ".classpath");
+        boolean launchWorker = "launch-worker".equals(fixture);
+        String role = launchWorker ? "worker" : fixture;
+        // The shipping worker uses Linux process supervision. macOS supports the embedded standalone owner.
+        boolean packagedRole = OS.LINUX.isCurrentOs();
+        String classpath = System.getProperty("hgsdlc.test.workspace." + (packagedRole ? role : fixture) + ".classpath");
         assertThat(classpath).as("%s test classpath", fixture).isNotBlank();
-        String mainClass = switch (fixture) {
+        String mainClass = packagedRole ? ("api".equals(role) ? "ApiApplication" : "WorkerApplication") : switch (fixture) {
             case "api" -> "WorkspaceApiProcess";
             case "worker" -> "WorkspaceWorkerProcess";
             case "launch-worker" -> "WorkspaceLaunchWorkerProcess";
             default -> throw new IllegalArgumentException("Unknown workspace fixture: " + fixture);
         };
-        boolean launchWorker = "launch-worker".equals(fixture);
-        String role = launchWorker ? "worker" : fixture;
         Path readyFile = tempDir.resolve(fixture + "-workspace-ready");
         Path log = tempDir.resolve(fixture + "-workspace.log");
         int port;
@@ -605,14 +618,25 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 launchWorker ? "-Xmx512m" : "-Xmx384m", "-cp", classpath, "ru.hgd.sdlc.bootstrap." + mainClass,
                 "--server.address=127.0.0.1", "--server.port=" + port,
                 "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                "--spring.profiles.active=" + (launchWorker ? "test" : "workspace-fixture"),
+                "--spring.profiles.active=" + (launchWorker && !packagedRole ? "test" : "workspace-fixture"),
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-fixture.ready-file=" + readyFile));
         if ("worker".equals(role)) {
             command.addAll(List.of("--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.workspace-root=" + workspace,
                     "--hgsdlc.worker.workspace-volume-id=" + volumeId, "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port));
         }
-        if (launchWorker) {
+        if (packagedRole) {
+            command.addAll(List.of("--spring.config.import=classpath:scm-defaults.properties",
+                    "--auth.initialization.mode=none",
+                    "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                    "--management.endpoint.health.probes.enabled=true",
+                    "--management.endpoint.health.group.readiness.include=readinessState,db,workerWriterFence",
+                    "--server.forward-headers-strategy=none", "--hgsdlc.worker.execution-profile-key=split-http"));
+            if ("worker".equals(role)) {
+                command.add("--hgsdlc.process-supervisor.path=" + supervisorPath());
+                command.add("--hgsdlc.worker.local-wake-enabled=true");
+            }
+        } else if (launchWorker) {
             command.addAll(List.of("--hgsdlc.test.worker-fixture=v2", "--hgsdlc.worker.local-wake-enabled=true",
                     "--server.forward-headers-strategy=none", "--hgsdlc.worker.execution-profile-key=split-http"));
         } else {
@@ -624,8 +648,10 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         builder.environment().put("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
         var process = new WorkspaceProcess(builder.start(), port);
         try {
-            await().atMost(Duration.ofSeconds(30)).until(() -> Files.exists(readyFile) || !process.process().isAlive());
-            assertThat(readyFile).as("%s fixture startup", fixture).exists();
+            await().atMost(Duration.ofSeconds(40)).until(() -> !process.process().isAlive()
+                    || (packagedRole ? isReady(port) : Files.exists(readyFile)));
+            assertThat(packagedRole ? isReady(port) : Files.exists(readyFile))
+                    .as("%s fixture startup", fixture).isTrue();
             return process;
         } catch (Exception | Error failure) {
             try {
@@ -643,12 +669,22 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
+    private boolean isReady(int port) throws InterruptedException {
+        var probe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/health/readiness"))
+                .timeout(Duration.ofSeconds(2)).GET().build();
+        try {
+            return http.send(probe, HttpResponse.BodyHandlers.discarding()).statusCode() == 200;
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
     private record WorkspaceProcess(Process process, int port) implements AutoCloseable {
         @Override
         public void close() throws InterruptedException {
             if (process.isAlive()) {
                 process.destroy();
-                if (!process.waitFor(10, TimeUnit.SECONDS)) {
+                if (!process.waitFor(20, TimeUnit.SECONDS)) {
                     process.destroyForcibly();
                     if (!process.waitFor(5, TimeUnit.SECONDS)) {
                         throw new IllegalStateException("Workspace fixture process did not stop");
@@ -670,37 +706,42 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private WorkerNode startLocalOwner(String name, Path root, UUID volumeId, boolean localWake, String role) throws Exception {
-        var identity = new Identity(name, UUID.randomUUID());
-        var lease = WorkerWorkspaceLease.acquire(root, volumeId, name);
+        boolean worker = "worker".equals(role);
+        boolean macWorker = worker && OS.MAC.isCurrentOs();
+        var application = new SpringApplicationBuilder(worker ? WorkerApplication.class : HgdSdlcApplication.class)
+                .profiles("test");
         ConfigurableApplicationContext context = null;
+        WorkerWorkspaceLease lease = null;
         try {
-            var previous = registry.findByWorkerId(name);
-            lease.bindWorkspace(previous.map(entry -> entry.registration().workspaceBindingId()).orElse(null), previous.isPresent());
-            var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, name, new ObjectMapper());
-            var processes = new WorkerRunProcesses(lease, volumeId, identity,
-                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
-            var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
+            if (macWorker) {
+                var resources = openMacWorkspace(name, root, volumeId);
+                lease = resources.lease();
+                application.initializers(candidate -> candidate.addBeanFactoryPostProcessor(beans -> {
+                    ((BeanDefinitionRegistry) beans).removeBeanDefinition("workerProcessResources");
+                    beans.registerSingleton("workerProcessResources", resources);
+                }));
+            }
             int port;
             try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = reservation.getLocalPort();
             }
-            context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                    .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
-                        ((BeanDefinitionRegistry) beans).removeBeanDefinition("workerProcessResources");
-                        beans.registerSingleton("workerProcessResources", resources);
-                    }))
-                    .run("--server.address=127.0.0.1", "--server.port=" + port,
+            context = application.run("--server.address=127.0.0.1", "--server.port=" + port,
                             "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                             "--hgsdlc.application.role=" + role, "--hgsdlc.test.worker-fixture=v2",
+                            "--hgsdlc.worker.id=" + name, "--hgsdlc.worker.workspace-root=" + root,
+                            "--hgsdlc.worker.workspace-volume-id=" + volumeId,
                             "--hgsdlc.worker.local-wake-enabled=" + localWake,
+                            "--hgsdlc.process-supervisor.path=" + supervisorPath(),
                             "--server.forward-headers-strategy=none",
                             "--hgsdlc.worker.execution-profile-key=split-http",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
+            var resources = context.getBean(WorkerProcessConfiguration.WorkerProcessResources.class);
+            lease = resources.lease();
             var registration = context.getBean(WorkerRegistrationSession.class);
-            assertThat(context.getBean(RunActivityRegistry.class)).isSameAs(processes.activities());
+            assertThat(context.getBean(RunActivityRegistry.class)).isSameAs(resources.processes().activities());
             assertThat(registration.acceptsWork()).isTrue();
             var registered = registry.findByWorkerId(name).orElseThrow();
             assertThat(registered.state()).isEqualTo(State.READY);
@@ -709,13 +750,39 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     WHERE setting_key = '_internal.settings_revision'
                     """, Long.class));
             assertThat(registered.settingsApplyJson()).contains("applied_at");
-            return new WorkerNode(context, identity, root, lease);
+            return new WorkerNode(context, registration.identity(), root, lease);
         } catch (Exception | Error failure) {
             if (context != null) {
                 context.close();
             }
-            lease.close();
+            if (lease != null) {
+                lease.close();
+            }
             throw failure;
+        }
+    }
+
+    private WorkerProcessConfiguration.WorkerProcessResources openMacWorkspace(String name, Path root, UUID volumeId) {
+        try {
+            var lease = WorkerWorkspaceLease.acquire(root, volumeId, name);
+            try {
+                var previous = registry.findByWorkerId(name);
+                lease.bindWorkspace(previous.map(entry -> entry.registration().workspaceBindingId()).orElse(null),
+                        previous.isPresent());
+                var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, name, new ObjectMapper());
+                var processes = new WorkerRunProcesses(lease, volumeId, new Identity(name, UUID.randomUUID()),
+                        new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+                return new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
+            } catch (IOException | RuntimeException | Error failure) {
+                try {
+                    lease.close();
+                } catch (IOException closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                throw failure;
+            }
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot prepare the macOS worker workspace", failure);
         }
     }
 

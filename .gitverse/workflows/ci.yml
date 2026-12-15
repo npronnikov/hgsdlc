@@ -60,17 +60,27 @@ jobs:
   backend-test:
     name: Backend (test)
     runs-on: java
-    needs: [backend-build]
+    needs: [backend-build, process-supervisor-linux]
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Download the native supervisor
+        uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
+        with:
+          name: linux-process-supervisor
+          path: native/process-supervisor/target/release
+
       # Отчёт Gradle не заливаем артефактом: фейлы с трейсами и так печатаются
       # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
       - name: Test
-        run: ./gradlew test --no-daemon --stacktrace --build-cache
+        shell: bash
+        run: |
+          supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          chmod +x "$supervisor"
+          ./gradlew test --no-daemon --stacktrace --build-cache -Dhgsdlc.process-supervisor.path="$supervisor"
 
   # Метка docker предназначена для Linux self-hosted runner с Docker daemon,
   # JDK 21 и Python 3. Облачный ubuntu-latest не предоставляет Docker daemon.
@@ -89,8 +99,9 @@ jobs:
         run: bash deploy/tests/verify-backend-images.sh
 
   backend-postgres-migration:
-    name: Backend (PostgreSQL migrations and roles)
+    name: Backend (PostgreSQL migrations, roles and split HTTP)
     runs-on: docker
+    needs: [process-supervisor-linux]
     timeout-minutes: 30
     defaults:
       run:
@@ -101,11 +112,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Docker-backed PostgreSQL migration and role tests
+      - name: Download the native supervisor
+        uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
+        with:
+          name: linux-process-supervisor
+          path: native/process-supervisor/target/release
+
+      - name: Run PostgreSQL migrations, roles and split HTTP tests
         run: |
           docker version --format '{{.Server.Version}}'
+          supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          chmod +x "$supervisor"
           ./gradlew --no-daemon --stacktrace --build-cache \
+            -Dhgsdlc.process-supervisor.path="$supervisor" \
             :standalone:postgresMigrationTest --rerun \
+            :standalone:test --rerun --tests '*.WorkerSplitOwnerHttpPostgresTest' \
             :api:test --rerun --tests '*.ApiRolePostgresTest' \
             :worker:test --rerun --tests '*.WorkerRolePostgresTest'
 
@@ -119,6 +140,7 @@ jobs:
               (migrations, 'AiClarificationMigrationPostgresTest'),
               (migrations, 'RunExecutionColumnCleanupPostgresTest'),
               (migrations, 'ClusterConfigurationMigrationPostgresTest'),
+              ('standalone/build/test-results/test', 'WorkerSplitOwnerHttpPostgresTest'),
               ('api/build/test-results/test', 'ApiRolePostgresTest'),
               ('worker/build/test-results/test', 'WorkerRolePostgresTest'),
           )
@@ -367,7 +389,7 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install chromium --only-shell
 
-      - name: Run Playwright on the isolated Worker v2 stand
+      - name: Run Playwright on isolated standalone
         run: |
           export HGSDLC_PROCESS_SUPERVISOR_PATH="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$HGSDLC_PROCESS_SUPERVISOR_PATH"

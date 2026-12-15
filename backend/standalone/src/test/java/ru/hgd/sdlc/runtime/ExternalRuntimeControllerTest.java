@@ -1,13 +1,17 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
@@ -15,32 +19,53 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
+@SpringBootTest(classes = {HgdSdlcApplication.class, ExternalRuntimeControllerTest.AgentStubs.class})
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Import(RuntimeIntegrationTestConfig.class)
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
+    @Value("${hgsdlc.worker.workspace-root}")
+    private Path workerWorkspace;
+
+    @Autowired
+    private CodingAgentModelCatalogPort modelCatalog;
+
     private String token;
     private Project project;
 
     @BeforeEach
     void setUp() throws Exception {
-        resetRuntimeData();
         var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
-        configureRuntime(tempDir.resolve("workspace"), repoUrl);
-        token = loginAsAdmin();
+        configureRuntime(workerWorkspace, repoUrl);
+        awaitWorkerSettingsApplied("worker_solo");
+        await().atMost(Duration.ofSeconds(10)).ignoreException(RunModelException.class).untilAsserted(() ->
+                assertThat(modelCatalog.loadModels("codex")).extracting(AcpModelInfo::modelId).contains("test-model"));
+        token = loginFresh("admin", "admin");
         project = createProject(repoUrl);
     }
 
@@ -71,6 +96,8 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
         var run = runRepository.findById(runId).orElseThrow();
         Assertions.assertTrue(run.getEnvironmentJson() != null && run.getEnvironmentJson().contains("ticket"));
         Assertions.assertEquals("external_api", run.getLaunchSource().apiValue());
+        Assertions.assertEquals("worker_solo", jdbcTemplate.queryForObject(
+                "SELECT worker_id FROM runs WHERE id = ?", String.class, runId));
     }
 
     @Test
@@ -326,6 +353,20 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class AgentStubs {
+        @Bean
+        AcpModelCatalogProbe modelProbe() {
+            return codingAgent -> List.of(new AcpModelInfo("test-model", "Test Model", null));
+        }
+
+        @Bean
+        @Primary
+        AcpRuntimePort acpRuntime() {
+            return new StubAcpRuntimeAdapter();
+        }
     }
 
     private String externalGateFlowYaml() {
