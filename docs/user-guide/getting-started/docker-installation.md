@@ -1,6 +1,6 @@
 # Установка через Docker Compose
 
-На одной Linux VM можно запустить standalone с PostgreSQL и frontend или раздельный набор с двумя API и двумя worker.
+На одной Linux VM можно запустить standalone с frontend или раздельный набор с двумя API и двумя worker. Поставка использует PostgreSQL 16.
 
 Образы `runtime` и `worker-runtime` включают Qwen Code 0.20.1, JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm, npx и Git. Агенты могут собирать и тестировать проекты в своих рабочих каталогах. В проектах с `./mvnw` или `./gradlew` используйте версию сборщика из wrapper. Для Qwen подготовьте служебный `settings.json`. Образ `api-runtime` обслуживает HTTP и работает без Qwen и workspace.
 
@@ -104,7 +104,7 @@ Qwen credentials на host
 
 Рабочие каталоги запусков на хосте находятся в `WORKSPACE_HOST_PATH/runs/<runId>/`. В контейнере путь начинается с корня смонтированного workspace.
 
-Backend применяет миграции Liquibase при запуске. Для новой базы переход выполняется в ходе `bootstrap.sh`, для установленной системы — при запуске новой версии через `deploy.sh`. [Порядок обновления](../operations/upgrading.md#обновление)
+Backend применяет миграции Liquibase при запуске. На чистой установке он создаёт схему в ходе `bootstrap.sh`. При переходе существующей установки он обновляет схему в ходе обычного запуска через `deploy.sh`. [Порядок перехода](../operations/upgrading.md#переход-на-кластерную-конфигурацию)
 
 ## Первый запуск
 
@@ -122,7 +122,7 @@ unset HGSDLC_INITIAL_ADMIN_PASSWORD
 
 ```bash
 cd /opt/hgsdlc/compose
-./bootstrap.sh ./.env.prod
+bash ./bootstrap.sh ./.env.prod
 ```
 
 Bootstrap создаёт первого `ADMIN`, только если база новая и пользователей нет, затем пересоздаёт backend без bootstrap-secret. После успешного входа удалите secret:
@@ -131,13 +131,13 @@ Bootstrap создаёт первого `ADMIN`, только если база 
 sudo rm /opt/hgsdlc/secrets/initial-admin-password
 ```
 
-Для последующих обновлений используйте `./deploy.sh ./.env.prod`, а не повторный bootstrap.
+Для последующих обновлений используйте `./deploy.sh ./.env.prod`. При переходе на кластерную конфигурацию остановите прежний frontend и backend, подтвердите выход писателей и сохраните согласованный снимок перед запуском. [Порядок перехода](../operations/upgrading.md#переход-на-кластерную-конфигурацию)
 
 ## Проверка
 
 ```bash
 docker compose --env-file .env.prod -f compose.prod.yml ps
-curl -fsS http://127.0.0.1:8080/actuator/health
+curl -fsS http://127.0.0.1:8080/actuator/health/readiness
 curl -fsS http://127.0.0.1/healthz
 docker compose --env-file .env.prod -f compose.prod.yml logs --tail=200 backend
 ```
@@ -175,7 +175,7 @@ docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml -f de
   up -d --wait --no-build --scale backend=1 postgres backend frontend
 ```
 
-Войдите через frontend на порту `FRONTEND_PORT` (по умолчанию `8080`). Затем примените штатный набор. Он снимает bootstrap-монтаж и запускает обе реплики API и оба worker. На инициализированной БД начните с этой команды.
+Войдите через frontend на порту `FRONTEND_PORT` (по умолчанию `8080`). Затем примените штатный набор. Он снимает bootstrap-монтаж и запускает обе реплики API и оба worker.
 
 ```bash
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml up -d --wait --no-build
@@ -188,6 +188,19 @@ docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml ps --
 
 Перед переносом пары в Kubernetes запишите SHA-256 JAR из запущенных контейнеров и OCI revision обоих образов. В Kubernetes используйте эти же теги API и worker.
 
-При обновлении со старого backend дождитесь выхода его писателей до запуска новой пары. При откате остановите новые роли и верните прежние согласованные API и worker либо прежний совместимый standalone. Для уже переведённой БД используйте версию с поддержкой схемы v2. Сохраните PostgreSQL, workspace, идентификаторы тома и worker. [Порядок обновления](../operations/upgrading.md#обновление)
+### Обновление раздельной установки
+
+Сначала используйте Compose-файл и env-файл текущей установки. Для раздельной поставки остановите worker, затем API и frontend. Для прежней standalone-поставки остановите её backend и frontend. Подтвердите выход писателей и сохраните PostgreSQL, workspace, идентификаторы томов и воркеров и исходный ключ шифрования. [Порядок перехода](../operations/upgrading.md#переход-на-кластерную-конфигурацию)
+
+Подготовьте целевой Compose-проект с существующей PostgreSQL и нужным workspace. Если меняете топологию, проверьте фактические тома и подключение к БД. Compose может создать отдельный том при смене имени проекта. Укажите новые теги согласованного комплекта и запустите PostgreSQL и одну реплику API без bootstrap-монтажа.
+
+```bash
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml \
+  up -d --wait --no-build --scale backend=1 postgres backend
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml \
+  up -d --wait --no-build
+```
+
+Первая команда дожидается готовности API после миграций PostgreSQL. Вторая запускает полный набор. Проверьте готовность воркеров, пустую историю Run при первом переходе, проекты и приостановленные расписания. [Проверка результата и граница отката](../operations/upgrading.md)
 
 [Назад: локальная установка](local-installation.md) · [Далее: первичная настройка](first-run.md)

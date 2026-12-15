@@ -87,12 +87,14 @@ unset HGSDLC_INITIAL_ADMIN_PASSWORD
 
 ```bash
 cd /path/to/repo
+revision=$(git rev-parse HEAD)
 
-docker build -f deploy/backend.Dockerfile -t ghcr.io/your-org/hgsdlc-backend:1.0.0 .
-docker build -f deploy/frontend.Dockerfile -t ghcr.io/your-org/hgsdlc-frontend:1.0.0 .
+docker build --target runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t "ghcr.io/your-org/hgsdlc-backend:$revision" .
+docker build -f deploy/frontend.Dockerfile -t "ghcr.io/your-org/hgsdlc-frontend:$revision" .
 
-docker push ghcr.io/your-org/hgsdlc-backend:1.0.0
-docker push ghcr.io/your-org/hgsdlc-frontend:1.0.0
+docker push "ghcr.io/your-org/hgsdlc-backend:$revision"
+docker push "ghcr.io/your-org/hgsdlc-frontend:$revision"
 ```
 
 Backend-образ устанавливает `qwen` фиксированной версии через `QWEN_CLI_VERSION` в
@@ -106,7 +108,7 @@ Backend-образ устанавливает `qwen` фиксированной 
 
 ```bash
 cd /opt/hgsdlc/compose
-./bootstrap.sh ./.env.prod
+bash ./bootstrap.sh ./.env.prod
 ```
 
 Скрипт:
@@ -132,7 +134,7 @@ Bootstrap одноразовый. При рестарте приложение �
 
 ```bash
 docker compose --env-file .env.prod -f compose.prod.yml ps
-curl -fsS http://127.0.0.1:${BACKEND_PORT:-8080}/actuator/health
+curl -fsS http://127.0.0.1:${BACKEND_PORT:-8080}/actuator/health/readiness
 curl -fsS http://127.0.0.1:${FRONTEND_PORT:-80}/healthz
 ```
 
@@ -144,25 +146,23 @@ docker compose --env-file .env.prod -f compose.prod.yml logs --tail=200 backend
 
 ## 7. Обновление версии
 
-1. Поменяйте теги в `.env.prod`:
-- `BACKEND_PREVIOUS_TAG=<текущий BACKEND_TAG>`
-- `BACKEND_TAG=<новый тег>`
-- `FRONTEND_PREVIOUS_TAG=<текущий FRONTEND_TAG>`
-- `FRONTEND_TAG=<новый тег>`
+Поставка запускает PostgreSQL 16 по умолчанию. При первом переходе на кластерную конфигурацию остановите прежнее приложение и дождитесь завершения писателей.
 
-2. При переходе на кластерную конфигурацию остановите прежний backend и подтвердите завершение писателей. При первом запуске новый backend обновит схему и удалит прежние Run и историю исполнения из БД. [Порядок обновления](../docs/user-guide/operations/upgrading.md#обновление)
+```bash
+docker compose --env-file .env.prod -f compose.prod.yml stop frontend backend
+```
 
-3. Выполните:
+Сохраните согласованные копии PostgreSQL и workspace и текущие теги комплекта. Задайте целевые теги `BACKEND_TAG` и `FRONTEND_TAG` в `.env.prod` и запустите обновление.
 
 ```bash
 ./deploy.sh ./.env.prod
 ```
 
-Используйте для обновлений только `deploy.sh`. Существующая установка при первом обновлении
-на эту версию помечается как `ADOPTED_EXISTING`; новый администратор не создаётся и bootstrap
-credentials не требуются.
+Liquibase применит схему при обычном старте. При первом переходе списки Run и история будут пустыми. Проекты и настройки сохранятся, расписания будут приостановлены. Проверьте готовность и пробный запуск перед открытием доступа. [Переход и проверка результата](../docs/user-guide/operations/upgrading.md#переход-на-кластерную-конфигурацию)
 
 ## 8. Откат
+
+Для кластерной установки выберите совместимый комплект, начиная с первого выпуска после перехода. Укажите его теги в `BACKEND_PREVIOUS_TAG` и `FRONTEND_PREVIOUS_TAG`. При откате меняются образы приложения, а PostgreSQL остаётся на текущей схеме. [Граница отката](../docs/user-guide/operations/upgrading.md#граница-отката)
 
 `rollback.sh` сначала загружает предыдущий backend-образ и проверяет label
 `org.hgsdlc.auth-initialization=explicit-v1`. Если label отсутствует, откат блокируется до
@@ -203,28 +203,9 @@ image ID. Исходные теги остаются в `.env.prod`.
 
 Рекомендуется запускать по cron/systemd timer (ежедневно).
 
-## 10. Restore PostgreSQL
+## 10. Восстановление установки
 
-1. Остановите приложение (минимум backend, лучше backend+frontend):
-
-```bash
-docker compose --env-file .env.prod -f compose.prod.yml stop backend frontend
-```
-
-2. Восстановите дамп:
-
-```bash
-gunzip -c /opt/hgsdlc/backups/postgres/postgres-sdlc-YYYYMMDDTHHMMSSZ.sql.gz \
-  | docker compose --env-file .env.prod -f compose.prod.yml exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-```
-
-Если переменные не экспортированы в shell, подставьте значения вручную (`-U sdlc -d sdlc`).
-
-3. Поднимите приложение:
-
-```bash
-docker compose --env-file .env.prod -f compose.prod.yml up -d backend frontend
-```
+Используйте согласованный снимок PostgreSQL и workspace после перехода на кластерную конфигурацию. Вместе с ним восстановите идентификаторы томов и воркеров, настройки развёртывания и исходный ключ шифрования. [Команды восстановления и проверки](../docs/user-guide/operations/backup-and-restore.md#восстановление)
 
 ## 11. Hardening (minimum)
 

@@ -1,6 +1,6 @@
 # Kubernetes для разработки
 
-Штатный набор `deploy/k8s` предназначен для чистой установки. Он запускает frontend, две реплики API, две реплики worker и PostgreSQL. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Worker использует headless Service `hgsdlc-workers` и стабильный ID StatefulSet. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
+Штатный набор `deploy/k8s` запускает frontend, две реплики API, две реплики worker и PostgreSQL 16. Пример рассчитан на контекст `docker-desktop`, namespace `hgsdlc` и узел `desktop-control-plane`. `backend:8080` сохраняет адрес API для frontend. Worker использует headless Service `hgsdlc-workers` и стабильный ID StatefulSet. При переносе на другой узел адаптируйте `nodeSelector`, параметры кластера и provisioning томов в своём Kustomize overlay.
 
 ## Образы
 
@@ -16,7 +16,7 @@ docker build --target worker-runtime -f deploy/backend.Dockerfile \
 docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-v2/frontend:dev .
 ```
 
-Для приёмки или выпуска используйте неизменяемые теги и подставьте их через `images` в overlay для `deploy/k8s-bootstrap` и `deploy/k8s`. Можно использовать ту же проверенную пару API и worker, что в [раздельном Compose](../../docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker). Frontend для Kubernetes соберите с отдельным тегом. Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. После запуска сравните `imageID` Pod с импортированным образом его роли. Пример импорта на Docker Desktop есть в [описании D4](../k8s-split/README.md#публичный-frontend).
+Для приёмки или выпуска используйте неизменяемые теги и подставьте их через `images` в overlay для `deploy/k8s-bootstrap` и `deploy/k8s`. Можно использовать ту же проверенную пару API и worker, что в [раздельном Compose](../../docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker). Frontend для Kubernetes соберите с отдельным тегом. Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. После запуска сравните `imageID` Pod с импортированным образом его роли. Пример импорта на Docker Desktop приведён в [описании раздельного стенда](../k8s-split/README.md#публичный-frontend).
 
 Образ API содержит `hgsdlc-api.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.20.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
 
@@ -101,6 +101,29 @@ kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=1
 Qwen пишет сессии в `/tmp/workspace/.qwen-runtime/<pod-name>` на постоянном workspace PVC. При замене Pod с тем же именем используйте прежний том, каталог и абсолютный cwd. Для других агентов путь задаётся отдельно. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
 
 Локальный профиль задаёт `-Xmx2g` для JVM каждого worker. Лимиты ACP, Assistant и бенчмарков задаются в разделе «Лимиты на один воркер». Все Pod на одном узле Docker Desktop делят его ресурсы. Учитывайте память для процессов агентов, сборок и тестов отдельно от heap приложения.
+
+## Обновление существующей установки
+
+Закройте приём новых запусков, выведите прежних воркеров из назначения и подтвердите выход писателей. Остановите прежний backend согласно его топологии. Сохраните PostgreSQL, workspace, идентификаторы воркеров и томов и ключ шифрования. [Порядок перехода](../../docs/user-guide/operations/upgrading.md#переход-на-кластерную-конфигурацию)
+
+Подготовьте два варианта обычного overlay с новыми образами и теми же Secret, PVC и namespace. В `api_only_overlay` установите `replicas` для `hgsdlc-worker` в `0`, в `target_overlay` оставьте требуемое число воркеров. Используйте конфигурацию без bootstrap-монтажа. Убедитесь, что настройка `SPRING_LIQUIBASE_ENABLED=false` применена к воркерам, а API использует роль владельца БД.
+
+```yaml
+replicas:
+  - name: hgsdlc-worker
+    count: 0
+```
+
+Примените первый вариант и дождитесь готовности API после миграций. Если в этой установке роль PostgreSQL для worker заводится впервые, подготовьте её штатным [скриптом выдачи прав](#развернуть-роли) перед применением второго варианта.
+
+```bash
+kubectl --context "$ctx" apply -k "$api_only_overlay"
+kubectl --context "$ctx" -n "$ns" rollout status deployment/hgsdlc-api --timeout=240s
+kubectl --context "$ctx" apply -k "$target_overlay"
+kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --timeout=240s
+```
+
+Проверьте `READY` у воркеров. При первом переходе также проверьте пустую историю Run, доступность проектов и паузу в расписаниях до пробного запуска. [Проверка результата](../../docs/user-guide/operations/upgrading.md#проверка-перед-открытием-доступа)
 
 ## Кэш зависимостей сборок
 

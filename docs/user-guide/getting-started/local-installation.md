@@ -1,6 +1,6 @@
 # Локальная установка из исходников
 
-При запуске из исходников роль `standalone` объединяет API и воркер Worker Execution v2 в одной JVM. Backend, Vite и coding agent работают на хосте. PostgreSQL можно подключить по `DB_URL` или запустить в Docker. [Системные требования](prerequisites.md) · [Раздельный запуск в Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) · [Kubernetes для разработки](../../../deploy/k8s/README.md)
+При запуске из исходников роль `standalone` объединяет API и воркер в одной JVM. Backend, Vite и coding agent работают на хосте. PostgreSQL 16 или новее можно подключить по `DB_URL` или запустить в Docker. [Системные требования](prerequisites.md) · [Раздельный запуск в Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) · [Kubernetes для разработки](../../../deploy/k8s/README.md)
 
 ## Оглавление
 
@@ -77,7 +77,7 @@ printf '%s\n' "$PWD/native/process-supervisor/target/release/hgsdlc-process-supe
 
 ## Запустить backend
 
-Если подключаете существующую БД от предыдущей версии, остановите прежний backend и дождитесь завершения процессов исполнения перед применением миграций. [Переход существующей базы](../operations/upgrading.md#обновление)
+При подключении БД до перехода на кластерную конфигурацию остановите прежний backend и дождитесь завершения процессов исполнения. Обычный запуск нового backend обновит PostgreSQL, очистит прежнюю историю Run и приостановит сохранённые расписания. [Переход существующей базы](../operations/upgrading.md#переход-на-кластерную-конфигурацию)
 
 Из корня репозитория загрузите окружение и запустите Gradle с Java 21.
 

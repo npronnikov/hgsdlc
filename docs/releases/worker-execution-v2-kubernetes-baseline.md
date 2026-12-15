@@ -1,6 +1,10 @@
-# Worker Execution v2 в Kubernetes
+# Кластерная конфигурация в Kubernetes
 
-Проверка от 9 декабря 2026 года. Контекст `docker-desktop`, один узел `desktop-control-plane`, Linux ARM64, containerd 2.3.4.
+## Манифесты текущей поставки
+
+`kubectl kustomize` проверен для `deploy/k8s-bootstrap`, `deploy/k8s`, `deploy/k8s-split/smoke`, `deploy/k8s-split/workloads` и обоих вариантов обновления с `hgsdlc-worker: 0`. В обоих bootstrap-вариантах API получает Secret первоначального администратора. В вариантах обновления bootstrap-монтажа нет. В полном наборе две реплики worker, в раздельном стенде одна. У воркеров Liquibase выключен. [Руководство Kubernetes](../../deploy/k8s/README.md) · [Обновление существующей установки](../../deploy/k8s/README.md#обновление-существующей-установки) · [Текущая приёмка](backend-module-release-acceptance.md)
+
+Дальше приведены исторические результаты работы на стенде от 9 декабря 2026 года. Контекст `docker-desktop`, один узел `desktop-control-plane`, Linux ARM64, containerd 2.3.4. Имена образов, namespace и этапов соответствуют стенду проверки.
 
 ## Исходный стенд D2
 
