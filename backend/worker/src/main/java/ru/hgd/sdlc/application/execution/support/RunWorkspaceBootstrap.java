@@ -464,17 +464,12 @@ public class RunWorkspaceBootstrap {
         }
         try {
             String content = workspacePort.readString(excludePath, StandardCharsets.UTF_8);
-            List<String> managedPatterns = new ArrayList<>(List.of(
+            List<String> managedPatterns = List.of(
                     ".hgsdlc", ".hgsdlc/", ".hgsdlc/*",
                     "!.hgsdlc/nodes/", "!.hgsdlc/nodes/**",
                     ".hgsdlc/nodes/**/*.log", ".hgsdlc/nodes/**/prompt.md",
-                    ".hgsdlc/nodes/**/step-summary.json",
-                    ".qwen/", ".gigacode/", ".claude/", ".codex/", ".opencode/", ".cursor/"
-            ));
-            String runtimeAgent = TextUtil.normalize(TextUtil.trimToNull(agentSettings.getRuntimeCodingAgent()));
-            if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {
-                managedPatterns.add("." + runtimeAgent + "/");
-            }
+                    ".hgsdlc/nodes/**/step-summary.json"
+            );
 
             List<String> preservedLines = content.lines()
                     .filter(line -> !managedPatterns.contains(line.trim()))
@@ -487,9 +482,6 @@ public class RunWorkspaceBootstrap {
             desiredManagedPatterns.add(".hgsdlc/nodes/**/*.log");
             desiredManagedPatterns.add(".hgsdlc/nodes/**/prompt.md");
             desiredManagedPatterns.add(".hgsdlc/nodes/**/step-summary.json");
-            if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {
-                desiredManagedPatterns.add("." + runtimeAgent + "/");
-            }
 
             StringBuilder updated = new StringBuilder();
             for (String line : preservedLines) {
