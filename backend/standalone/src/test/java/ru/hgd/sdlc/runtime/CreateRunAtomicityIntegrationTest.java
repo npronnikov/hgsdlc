@@ -34,6 +34,9 @@ import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -127,13 +130,14 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
 
     @Test
     void concurrentCreateAndDeleteNeverLeavePartiallyBoundRun() throws Exception {
-        String adapterId = "jenkins@" + UUID.randomUUID().toString().replace("-", "");
-        Instant now = Instant.now();
-        jdbcTemplate.update("INSERT INTO external_adapter_config "
-                + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
-                + "secret_ref, status, created_at, updated_at, resource_version) "
-                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'missing-secret', 'ACTIVE', ?, ?, 0)",
-                adapterId, projectId, now, now);
+        String adapterId = adapterConfigService.create(new ExternalAdapterConfigService.CreateCommand(
+                projectId, "jenkins", "CI", """
+                connection:
+                  baseUrl: https://jenkins.example.test
+                  username: ci
+                job:
+                  path: check
+                """, "test-token", true, ExternalGateCompletionMode.POLLING, null, null)).getId();
         FlowModel flow = FlowModel.builder().nodes(List.of(NodeModel.builder()
                 .id("gate").nodeKind("external_gate").adapter(Map.of("type", "jenkins")).build())).build();
         UUID runId = UUID.randomUUID();
@@ -141,13 +145,21 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
         try (var pool = Executors.newFixedThreadPool(2)) {
             var create = pool.submit(() -> {
                 start.await();
-                try { createRun(runId, flow, Map.of("gate", adapterId)); return true; }
-                catch (RuntimeException ex) { return false; }
+                try {
+                    createRun(runId, flow, Map.of("gate", adapterId));
+                    return true;
+                } catch (ValidationException | ConflictException unavailableAdapter) {
+                    return false;
+                }
             });
             var delete = pool.submit(() -> {
                 start.await();
-                try { adapterConfigService.delete(projectId, adapterId); return true; }
-                catch (RuntimeException ex) { return false; }
+                try {
+                    adapterConfigService.delete(projectId, adapterId);
+                    return true;
+                } catch (ConflictException adapterInUse) {
+                    return false;
+                }
             });
             start.countDown();
             boolean created = create.get(15, TimeUnit.SECONDS);
