@@ -16,9 +16,9 @@ public final class SystemJobs {
     // Закрывает чаты с завершённой сессией входа или истёкшим сроком хранения. Каждый час в HH:11 по зоне планировщика.
     public static final Cron ASSISTANT_CHAT_EXPIRY = new Cron("assistant-chat-expiry", "0 11 * * * *");
 
-    // Лидер проверяет календарь и создаёт Run для наступивших окон. По умолчанию раз в 15 с, первый вызов через 10 с.
+    // Лидер проверяет календарь и создаёт Run для наступивших окон. По умолчанию раз в 30 с, первый вызов через 10 с.
     public static final FixedDelay RUN_SCHEDULE_DISPATCH = springDelay("run-schedule-dispatch",
-            "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:15000}}",
+            "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:30000}}",
             "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}");
 
     // Сверяет PR для ожидающих Run и публикаций каталога. По умолчанию раз в 30 с, первый вызов через 20 с.
@@ -30,9 +30,9 @@ public final class SystemJobs {
     public static final FixedDelay BENCHMARK_DISPATCH = springDelay("benchmark-dispatch",
             "${benchmark.dispatch-interval-ms:60000}", "${benchmark.dispatch-initial-delay-ms:15000}");
 
-    // Собирает материалы для сравнения исходного Run и кандидата. По умолчанию раз в 10 с, впервые через 18 с.
+    // Собирает материалы для сравнения исходного Run и кандидата. По умолчанию раз в 30 с, впервые через 18 с.
     public static final FixedDelay BENCHMARK_EVIDENCE = springDelay("benchmark-evidence",
-            "${benchmark.evidence-interval-ms:10000}", "${benchmark.evidence-initial-delay-ms:18000}");
+            "${benchmark.evidence-interval-ms:30000}", "${benchmark.evidence-initial-delay-ms:18000}");
 
     // Передаёт кейсы benchmark на оценку и публикует готовые отчёты. Раз в 30 с, впервые через 22 с по умолчанию.
     public static final FixedDelay BENCHMARK_JUDGE = springDelay("benchmark-judge",
@@ -51,8 +51,8 @@ public final class SystemJobs {
     public static final Cron WORKSPACE_CLEANUP_QUEUE = new Cron("workspace-cleanup-queue",
             WorkspaceRetentionSettings.DAILY_CLEANUP_CRON);
 
-    // Лидер удаляет замеры worker старше настроенного срока хранения. Раз в минуту, первый вызов через минуту.
-    public static final FixedDelay WORKER_METRIC_PRUNE = springDelay("worker-metric-prune", "60000", "60000");
+    // Лидер удаляет замеры worker старше настроенного срока хранения. Каждый день в 04:00 по зоне планировщика.
+    public static final Cron WORKER_METRIC_PRUNE = new Cron("worker-metric-prune", "0 0 4 * * *");
 
     // Записывает загрузку CPU и память. Первый замер сразу, затем по умолчанию каждые 10 с по fixed rate из БД.
     public static final Job SERVER_METRIC_SAMPLE = new Job("server-metric-sample", SPRING,

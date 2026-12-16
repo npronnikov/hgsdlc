@@ -129,6 +129,14 @@ class WorkerRolePostgresTest {
                     .filteredOn(registration -> registration.job().name().equals("benchmark-dispatch"))
                     .singleElement().satisfies(registration ->
                             assertThat(registration.effectiveSchedule().get()).isEqualTo("PT1M / initial delay PT15S"));
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .filteredOn(registration -> registration.job().name().equals("run-schedule-dispatch"))
+                    .singleElement().satisfies(registration ->
+                            assertThat(registration.effectiveSchedule().get()).isEqualTo("PT30S / initial delay PT10S"));
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .filteredOn(registration -> registration.job().name().equals("worker-metric-prune"))
+                    .singleElement().satisfies(registration ->
+                            assertThat(registration.effectiveSchedule().get()).startsWith("0 0 4 * * *"));
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();

@@ -36,7 +36,7 @@ public class WorkerMetricSamplingConfiguration {
             TaskScheduler scheduler, ObjectProvider<WorkerSettingsPolling> polling, JobRegistry jobRegistry) {
         var job = new ServerMetricSamplerJob(sampler, settings, scheduler, () -> polling.getIfAvailable() != null);
         jobRegistry.track(SystemJobs.SERVER_METRIC_SAMPLE, job::effectiveSchedule, job::stop);
-        jobRegistry.fixedDelay(SystemJobs.WORKER_METRIC_PRUNE, job::pruneWorkerSamples);
+        jobRegistry.cron(SystemJobs.WORKER_METRIC_PRUNE, ServerMetricSamplerJob.class, metrics -> metrics::pruneWorkerSamples);
         return job;
     }
 }
