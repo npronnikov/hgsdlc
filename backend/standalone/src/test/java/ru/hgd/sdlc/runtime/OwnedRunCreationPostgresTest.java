@@ -526,7 +526,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID run;
         try (var pool = Executors.newSingleThreadExecutor()) {
             var trigger = new TransactionTemplate(transactions).execute(status -> {
-                assertTrue(registry.lockCurrentIncarnation(worker));
+                assertEquals(worker.workerId(), jdbcTemplate.queryForObject(
+                        "SELECT worker_id FROM run_workers WHERE worker_id = ? FOR UPDATE", String.class, worker.workerId()));
                 var pending = pool.submit(() -> mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
                                 .header("Authorization", "Bearer " + token))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());

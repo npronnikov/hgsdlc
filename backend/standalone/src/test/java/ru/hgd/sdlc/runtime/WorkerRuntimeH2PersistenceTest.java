@@ -73,7 +73,9 @@ class WorkerRuntimeH2PersistenceTest {
         assertThat(registry.heartbeat(worker, 1)).isTrue();
 
         TRANSACTION.executeWithoutResult(status -> {
-            assertThat(registry.lockAssignableWorkers("default", 0, FRESHNESS)).contains(worker);
+            assertThat(registry.findAssignableWorkers("default", 0, FRESHNESS)).contains(worker);
+            assertThat(registry.lockAssignableWorker(worker, "default", 1, FRESHNESS)).isFalse();
+            assertThat(registry.lockAssignableWorker(worker, "default", 0, FRESHNESS)).isTrue();
             assertThat(registry.lockReadyIncarnations(Set.of(worker))).isTrue();
             registry.claimCatalogOwner(worker);
         });

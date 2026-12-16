@@ -226,7 +226,7 @@ class WorkerObservabilityPostgresTest {
         assertThat(registry.recordSettingsApplied(owner, 0, 1)).isTrue();
         assertThat(registry.recordSettingsApplied(neighbor, 0, 1)).isTrue();
         assertThat(transaction.<Boolean>execute(status -> registry.electScheduleLeader(owner, TIMEOUT))).isTrue();
-        assertThat(transaction.<List<Identity>>execute(status -> registry.lockAssignableWorkers("test", 0, TIMEOUT)))
+        assertThat(registry.findAssignableWorkers("test", 0, TIMEOUT))
                 .containsExactlyInAnyOrder(owner, neighbor);
 
         try (var api = startApi(); var client = HttpClient.newHttpClient()) {
@@ -248,7 +248,7 @@ class WorkerObservabilityPostgresTest {
         assertThat(drained.scheduleLeader()).isFalse();
         assertThat(registry.heartbeat(owner, 1)).isTrue();
         assertThat(registry.findByWorkerId(owner.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
-        assertThat(transaction.<List<Identity>>execute(status -> registry.lockAssignableWorkers("test", 0, TIMEOUT)))
+        assertThat(registry.findAssignableWorkers("test", 0, TIMEOUT))
                 .containsExactly(neighbor);
     }
 
@@ -279,7 +279,7 @@ class WorkerObservabilityPostgresTest {
             assertThat(stopped.path("state").asText()).isEqualTo("DRAINING");
             assertThat(stopped.path("shutdown_state").asText()).isEqualTo("STOPPING");
             assertThat(workers.path(0).path("state").asText()).isEqualTo("READY");
-            assertThat(transaction.<List<Identity>>execute(status -> registry.lockAssignableWorkers("test", 0, TIMEOUT)))
+            assertThat(registry.findAssignableWorkers("test", 0, TIMEOUT))
                     .containsExactly(neighbor);
         }
     }

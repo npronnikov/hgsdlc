@@ -7,7 +7,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 
 import java.time.Duration;
 import java.util.Comparator;
-import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -20,19 +19,14 @@ public class WorkerPlacementService {
         this.queue = queue;
     }
 
-    /** Called after locking the project, in the same READ COMMITTED transaction that will insert the Run. */
+    /** Uses current queue counts to rank candidates and locks the selected owner until the caller commits. */
     public Optional<Identity> select(String profileKey, long settingsRevision, Duration heartbeatTimeout) {
-        return selectLocked(lockCandidates(profileKey, settingsRevision, heartbeatTimeout));
-    }
-
-    List<Identity> lockCandidates(String profileKey, long settingsRevision, Duration heartbeatTimeout) {
-        return registry.lockAssignableWorkers(profileKey, settingsRevision, heartbeatTimeout);
-    }
-
-    Optional<Identity> selectLocked(List<Identity> eligible) {
-        var counts = queue.countReadyByWorker(eligible.stream().map(Identity::workerId).toList());
-        return eligible.stream().min(Comparator
+        var candidates = registry.findAssignableWorkers(profileKey, settingsRevision, heartbeatTimeout);
+        var counts = queue.countReadyByWorker(candidates.stream().map(Identity::workerId).toList());
+        return candidates.stream().sorted(Comparator
                 .comparingLong((Identity identity) -> counts.getOrDefault(identity.workerId(), 0L))
-                .thenComparing(Identity::workerId));
+                .thenComparing(Identity::workerId))
+                .filter(candidate -> registry.lockAssignableWorker(candidate, profileKey, settingsRevision, heartbeatTimeout))
+                .findFirst();
     }
 }

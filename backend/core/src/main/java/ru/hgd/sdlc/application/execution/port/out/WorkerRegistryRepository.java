@@ -153,11 +153,14 @@ public interface WorkerRegistryRepository {
     /** Takes a shared lock on the current incarnation before the caller locks or changes its Run. */
     boolean lockCurrentIncarnation(Identity identity);
 
-    /** Locks the requested ready incarnations in the same order used for placement. */
+    /** Locks the requested ready incarnations in worker ID order. */
     boolean lockReadyIncarnations(Set<Identity> identities);
 
-    /** Locks the registry for placement in the caller's PostgreSQL READ COMMITTED transaction. */
-    List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout);
+    /** Reads placement candidates without locking them. */
+    List<Identity> findAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout);
+
+    /** Locks one candidate in the caller's transaction and confirms its eligibility after acquiring the lock. */
+    boolean lockAssignableWorker(Identity candidate, String executionProfileKey, long settingsRevision, Duration timeout);
 
     /** Elects a fresh READY worker under the transaction's schedule leadership lock. */
     boolean electScheduleLeader(Identity identity, Duration timeout);

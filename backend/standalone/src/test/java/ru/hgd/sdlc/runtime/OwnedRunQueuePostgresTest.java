@@ -378,11 +378,10 @@ class OwnedRunQueuePostgresTest {
     }
 
     @Test
-    void competingCreatorsSeeTheFirstCommittedRunInPlacement() throws Exception {
+    void competingCreatorsCanChooseTheSameOwnerWithoutBlockingOtherWorkers() throws Exception {
         var earlier = ready("worker-a", 3);
         var later = ready("worker-b", 3);
         var reserved = new CompletableFuture<Identity>();
-        var nextPid = new CompletableFuture<Integer>();
         var release = new CountDownLatch(1);
         try (var workers = Executors.newFixedThreadPool(2)) {
             var first = workers.submit(() -> transaction.executeWithoutResult(status -> {
@@ -402,15 +401,56 @@ class OwnedRunQueuePostgresTest {
             try {
                 assertThat(reserved.get(10, TimeUnit.SECONDS)).isEqualTo(earlier);
                 var second = workers.submit(() -> transaction.execute(status -> {
-                    nextPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                    return placement.select("qwen", 7, FRESHNESS);
+                    var selected = placement.select("qwen", 7, FRESHNESS).orElseThrow();
+                    insertRun(selected.workerId(), "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false);
+                    return selected;
                 }));
-                int pid = nextPid.get(10, TimeUnit.SECONDS);
-                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(jdbc.queryForObject(
-                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, pid)).isEqualTo("Lock"));
+                assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(earlier);
+                assertThat(workers.submit(() -> registry.heartbeat(later, 3)).get(10, TimeUnit.SECONDS)).isTrue();
                 release.countDown();
                 first.get(10, TimeUnit.SECONDS);
-                assertThat(second.get(10, TimeUnit.SECONDS)).contains(later);
+                assertThat(queue.countReadyByWorker(List.of(earlier.workerId(), later.workerId())))
+                        .containsExactlyEntriesOf(Map.of(earlier.workerId(), 2L));
+                var next = transaction.execute(status -> placement.select("qwen", 7, FRESHNESS));
+                assertThat(next).contains(later);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void placementChoosesAnotherWorkerWhenItsPreferredCandidateStartsDraining() throws Exception {
+        var earlier = ready("worker-a", 3);
+        var later = ready("worker-b", 3);
+        var placementPid = new CompletableFuture<Integer>();
+        var selected = new CompletableFuture<Identity>();
+        var release = new CountDownLatch(1);
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            try {
+                var placing = transaction.execute(status -> {
+                    assertThat(registry.beginDrain(earlier)).isTrue();
+                    var pending = workers.submit(() -> transaction.executeWithoutResult(placementStatus -> {
+                        placementPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        selected.complete(placement.select("qwen", 7, FRESHNESS).orElseThrow());
+                        try {
+                            assertTrue(release.await(15, TimeUnit.SECONDS));
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(interrupted);
+                        }
+                    }));
+                    await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(jdbc.queryForObject(
+                            "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class,
+                            placementPid.get(10, TimeUnit.SECONDS))).isEqualTo("Lock"));
+                    return pending;
+                });
+                assertThat(selected.get(10, TimeUnit.SECONDS)).isEqualTo(later);
+                assertThat(jdbc.queryForObject(
+                        "SELECT worker_id FROM run_workers WHERE worker_id = ? FOR UPDATE NOWAIT", String.class,
+                        earlier.workerId())).isEqualTo(earlier.workerId());
+                release.countDown();
+                placing.get(10, TimeUnit.SECONDS);
             } finally {
                 release.countDown();
             }

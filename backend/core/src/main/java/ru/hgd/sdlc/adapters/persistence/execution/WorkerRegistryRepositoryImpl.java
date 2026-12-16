@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -30,6 +31,11 @@ import java.util.function.Supplier;
 public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
+    private static final String ASSIGNABLE = """
+            state = 'READY' AND capacity > 0
+                AND execution_profile_key = :profile AND settings_applied_revision = :revision
+                AND last_heartbeat_at > %s
+            """;
     private final NamedParameterJdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;
     private final Supplier<Duration> heartbeatTimeout;
@@ -375,27 +381,38 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     @Override
-    public List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
+    public List<Identity> findAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id FROM run_workers
+                WHERE %s
+                ORDER BY worker_id
+                """.formatted(ASSIGNABLE.formatted(heartbeatCutoff("clock_timestamp()"))),
+                Map.of("profile", executionProfileKey, "revision", settingsRevision,
+                        "timeoutMillis", timeoutMillis(timeout)),
+                (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
+    }
+
+    @Override
+    public boolean lockAssignableWorker(Identity candidate, String executionProfileKey, long settingsRevision,
+            Duration timeout) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Worker placement requires a transaction");
         }
-        long timeoutMillis = timeoutMillis(timeout);
-        var lockedIds = lockWorkersInOrder();
-        if (lockedIds.isEmpty()) {
-            return List.of();
-        }
-
-        // READ COMMITTED takes a fresh snapshot after the locks. Restrict it to the rows we locked.
-        return jdbc.query("""
-                SELECT worker_id, incarnation_id FROM run_workers
-                WHERE worker_id IN (:lockedIds) AND state = 'READY' AND capacity > 0
-                    AND execution_profile_key = :profile AND settings_applied_revision = :revision
-                    AND last_heartbeat_at > %s
-                ORDER BY worker_id
-                """.formatted(heartbeatCutoff("clock_timestamp()")),
-                Map.of("lockedIds", lockedIds, "profile", executionProfileKey,
-                        "revision", settingsRevision, "timeoutMillis", timeoutMillis),
-                (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
+        var parameters = parameters(candidate).addValue("profile", executionProfileKey)
+                .addValue("revision", settingsRevision).addValue("timeoutMillis", timeoutMillis(timeout));
+        return Boolean.TRUE.equals(jdbc.getJdbcTemplate().execute((ConnectionCallback<Boolean>) connection -> {
+            var beforeLock = connection.setSavepoint();
+            boolean eligible = lockCurrentIncarnation(candidate) && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM run_workers
+                        WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND %s)
+                    """.formatted(ASSIGNABLE.formatted(heartbeatCutoff("clock_timestamp()"))), parameters, Boolean.class));
+            if (!eligible) {
+                // Release a rejected row before trying another candidate in queue order.
+                connection.rollback(beforeLock);
+            }
+            connection.releaseSavepoint(beforeLock);
+            return eligible;
+        }));
     }
 
     @Override

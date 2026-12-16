@@ -204,9 +204,8 @@ class WorkerSettingsPostgresTest {
         var failed = registry.findByWorkerId(identity.workerId()).orElseThrow();
         assertThat(failed.settingsAppliedRevision()).isEqualTo(previous);
         assertThat(failed.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED").doesNotContain("credential-like value");
-        new TransactionTemplate(transactions).executeWithoutResult(transaction ->
-                assertThat(registry.lockAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
-                        .doesNotContain(identity));
+        assertThat(registry.findAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
+                .doesNotContain(identity);
 
         new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
         assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().settingsAppliedRevision())
@@ -373,9 +372,8 @@ class WorkerSettingsPostgresTest {
                 verify(originalSampling, never()).cancel(false);
                 assertThat(registry.findByWorkerId(session.identity().workerId()).orElseThrow().settingsAppliedRevision())
                         .isEqualTo(desired);
-                new TransactionTemplate(transactions).executeWithoutResult(transaction ->
-                        assertThat(registry.lockAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
-                                .contains(session.identity()));
+                assertThat(registry.findAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
+                        .contains(session.identity());
 
                 allowRetry.countDown();
                 await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {

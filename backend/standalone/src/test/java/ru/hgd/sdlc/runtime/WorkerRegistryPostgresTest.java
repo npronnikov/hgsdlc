@@ -550,7 +550,7 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void placementLocksAndFiltersCompatibleFreshWorkers() {
+    void placementFindsOnlyCompatibleFreshWorkers() {
         var first = readyWorker("worker-0", 2, "qwen", 7);
         var second = readyWorker("worker-1", 4, "qwen", 7);
         readyWorker("worker-2", 0, "qwen", 7);
@@ -563,11 +563,9 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.insertStarting(registration("worker-7", 2))).isTrue();
         Duration timeout = Duration.ofSeconds(120);
 
-        assertThatThrownBy(() -> registry.lockAssignableWorkers("qwen", 7, timeout))
+        assertThatThrownBy(() -> registry.lockAssignableWorker(first, "qwen", 7, timeout))
                 .isInstanceOf(IllegalStateException.class);
-        var eligible = placementTransaction(dataSource).execute(
-                status -> registry.lockAssignableWorkers("qwen", 7, timeout));
-        assertThat(eligible).containsExactly(first, second);
+        assertThat(registry.findAssignableWorkers("qwen", 7, timeout)).containsExactly(first, second);
     }
 
     @Test
@@ -640,31 +638,21 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void placementRereadsAfterTheLockAndExcludesRowsItDidNotLock() throws Exception {
+    void placementSnapshotReadsCommittedHeartbeatsWithoutWaitingForRenewal() throws Exception {
         var holder = readyWorker("worker-0", 2, "qwen", 7);
         ageHeartbeat(holder);
         try (var renewalConnection = dataSource.getConnection();
-             var placementConnection = dataSource.getConnection();
              var executor = Executors.newSingleThreadExecutor()) {
             renewalConnection.setAutoCommit(false);
             var renewalSource = new SingleConnectionDataSource(renewalConnection, true);
-            var placementSource = new SingleConnectionDataSource(placementConnection, true);
             var renewal = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(renewalSource));
-            var placement = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(placementSource));
-            int placementPid = new JdbcTemplate(placementSource).queryForObject("SELECT pg_backend_pid()", Integer.class);
+            Duration timeout = Duration.ofSeconds(120);
             try {
                 assertThat(renewal.heartbeat(holder, 2)).isTrue();
-                var candidates = executor.submit(() -> placementTransaction(placementSource).execute(
-                        status -> placement.lockAssignableWorkers("qwen", 7, Duration.ofSeconds(120))));
-                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(jdbc.queryForObject(
-                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, placementPid))
-                        .isEqualTo("Lock"));
-                var newWorker = readyWorker("worker-1", 2, "qwen", 7);
+                var candidates = executor.submit(() -> registry.findAssignableWorkers("qwen", 7, timeout));
+                assertThat(candidates.get(10, TimeUnit.SECONDS)).isEmpty();
                 renewalConnection.commit();
-                assertThat(candidates.get(10, TimeUnit.SECONDS)).containsExactly(holder);
-                var next = placementTransaction(dataSource).execute(
-                        status -> registry.lockAssignableWorkers("qwen", 7, Duration.ofSeconds(120)));
-                assertThat(next).containsExactly(holder, newWorker);
+                assertThat(registry.findAssignableWorkers("qwen", 7, timeout)).containsExactly(holder);
             } finally {
                 renewalConnection.rollback();
             }

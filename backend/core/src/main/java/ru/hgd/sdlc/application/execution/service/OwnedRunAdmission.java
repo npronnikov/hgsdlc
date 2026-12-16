@@ -26,14 +26,19 @@ public class OwnedRunAdmission {
         return requirements.current();
     }
 
-    /** Acquire the owner locks after the project lock, then insert the Run and attachments in that transaction. */
+    /** Acquire the owner lock after the project lock, then insert the Run and attachments in that transaction. */
     public Supplier<Consumer<RunEntity>> prepareInsert(Requirements preflight,
             List<PreparedUserFile> files) {
         var preparedFiles = List.copyOf(files);
         return () -> {
-            var candidates = placement.lockCandidates(preflight.profileKey(), preflight.settingsRevision(),
+            var selected = placement.select(preflight.profileKey(), preflight.settingsRevision(),
                     preflight.heartbeatTimeout());
-            return run -> insert(run, preflight, candidates, preparedFiles);
+            return run -> {
+                requireCurrentSettings(preflight);
+                var owner = selected.orElseThrow(() -> new RunWorkerUnavailableException("No compatible ready worker"));
+                var registration = registry.findByWorkerId(owner.workerId()).orElseThrow().registration();
+                insertOnOwner(run, registration, preparedFiles);
+            };
         };
     }
 
@@ -54,15 +59,6 @@ public class OwnedRunAdmission {
                 insertOnOwner(run, registration, List.of());
             };
         };
-    }
-
-    private void insert(RunEntity run, Requirements preflight, List<WorkerRegistryRepository.Identity> candidates,
-            List<PreparedUserFile> files) {
-        requireCurrentSettings(preflight);
-        var owner = placement.selectLocked(candidates)
-                .orElseThrow(() -> new RunWorkerUnavailableException("No compatible ready worker"));
-        var registration = registry.findByWorkerId(owner.workerId()).orElseThrow().registration();
-        insertOnOwner(run, registration, files);
     }
 
     private void requireCurrentSettings(Requirements preflight) {
