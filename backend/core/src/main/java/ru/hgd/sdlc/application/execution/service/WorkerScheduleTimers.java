@@ -11,6 +11,8 @@ import java.util.Optional;
 import java.util.function.Function;
 
 public final class WorkerScheduleTimers {
+    public static final Duration DEFAULT_HEARTBEAT_STALE_AFTER = Duration.ofSeconds(120);
+    static final Duration DEFAULT_ROUTE_TTL = Duration.ofSeconds(60);
     // Retain the runtime scheduler's logging category across both roles.
     private static final Logger log =
             LoggerFactory.getLogger("ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule");
@@ -19,16 +21,11 @@ public final class WorkerScheduleTimers {
     }
 
     public static Duration heartbeatStaleAfter(Function<String, Optional<SystemSetting>> settings) {
-        return interval(settings, "runtime.worker.heartbeat-stale-after", Duration.ofSeconds(120));
+        return interval(settings, "runtime.worker.heartbeat-stale-after", DEFAULT_HEARTBEAT_STALE_AFTER);
     }
 
-    public static void refreshRoutes(WorkerRouteDirectory routes) {
-        try {
-            routes.refresh();
-        } catch (DataAccessException failure) {
-            log.warn("Worker route refresh deferred because the registry could not be read ({})",
-                    failure.getClass().getSimpleName());
-        }
+    static Duration routeTtl(Function<String, Optional<SystemSetting>> settings) {
+        return interval(settings, "runtime.worker.registry-refresh-interval", DEFAULT_ROUTE_TTL);
     }
 
     public static Duration interval(Function<String, Optional<SystemSetting>> settings, String key, Duration fallback) {

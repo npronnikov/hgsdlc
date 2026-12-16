@@ -55,8 +55,6 @@ public interface WorkerRegistryRepository {
 
     record Route(Identity identity, URI endpoint, State state) {}
 
-    record Heartbeat(Identity identity, Instant observedAt) {}
-
     record OperatorShutdown(String requestedBy, Instant requestedAt, Instant completedAt) {
         public boolean completed() {
             return completedAt != null;
@@ -151,10 +149,6 @@ public interface WorkerRegistryRepository {
     boolean lockOperatorShutdown(Identity identity);
 
     boolean completeOperatorShutdown(Identity identity);
-
-    List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit);
-
-    boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout);
 
     /** Takes a shared lock on the current incarnation before the caller locks or changes its Run. */
     boolean lockCurrentIncarnation(Identity identity);

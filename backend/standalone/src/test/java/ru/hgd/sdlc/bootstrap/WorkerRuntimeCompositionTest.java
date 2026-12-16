@@ -31,7 +31,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
@@ -263,8 +262,7 @@ class WorkerRuntimeCompositionTest {
         var dispatcher = mock(OwnedRunDispatcher.class);
         var lifecycle = mock(WorkerRuntimeLifecycle.class);
         var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
-                mock(WorkerRegistryRepository.class), mock(WorkerRegistrationSession.class), dispatcher,
-                mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class), lifecycle,
+                mock(WorkerRegistrationSession.class), dispatcher, mock(FailureSnapshotOwnerRecovery.class), lifecycle,
                 new JobRegistry(new GenericApplicationContext()));
         try {
             assertThat(timers.getFixedDelayTaskList()).extracting(task -> task.getIntervalDuration())

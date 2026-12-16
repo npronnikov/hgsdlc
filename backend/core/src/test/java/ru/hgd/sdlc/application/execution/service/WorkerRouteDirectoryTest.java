@@ -27,24 +27,30 @@ import static org.mockito.Mockito.when;
 
 class WorkerRouteDirectoryTest {
     @Test
-    void intervalChangesApplyToAnAlreadyLoadedDirectory() {
+    void lookupRefreshesAtTtlAndUsesTheCurrentIntervalForTheNextSnapshot() {
         var clock = mock(Clock.class);
         var registry = mock(WorkerRegistryRepository.class);
         var original = route("http://worker-0.old.svc:8080");
         var replacement = route("http://worker-0.new.svc:8080");
+        var third = route("http://worker-0.third.svc:8080");
+        var ttl = new AtomicReference<>(Duration.ofSeconds(60));
         var started = Instant.parse("2026-01-01T00:00:00Z");
         when(clock.instant()).thenReturn(started);
-        when(registry.findRoutes()).thenReturn(List.of(original), List.of(replacement));
-        var directory = new WorkerRouteDirectory(registry, clock);
+        when(registry.findRoutes()).thenReturn(List.of(original), List.of(replacement), List.of(third));
+        var directory = new WorkerRouteDirectory(registry, clock, ttl::get);
 
-        directory.refreshIfDue(Duration.ofSeconds(60));
-        when(clock.instant()).thenReturn(started.plusSeconds(40));
-        directory.refreshIfDue(Duration.ofSeconds(60));
+        assertEquals(original, directory.lookup("worker-0").orElseThrow());
+        when(clock.instant()).thenReturn(started.plusSeconds(59));
         assertEquals(original, directory.lookup("worker-0").orElseThrow());
 
-        directory.refreshIfDue(Duration.ofSeconds(30));
+        ttl.set(Duration.ofSeconds(30));
+        when(clock.instant()).thenReturn(started.plusSeconds(60));
         assertEquals(replacement, directory.lookup("worker-0").orElseThrow());
-        verify(registry, times(2)).findRoutes();
+        when(clock.instant()).thenReturn(started.plusSeconds(89));
+        assertEquals(replacement, directory.lookup("worker-0").orElseThrow());
+        when(clock.instant()).thenReturn(started.plusSeconds(90));
+        assertEquals(third, directory.lookup("worker-0").orElseThrow());
+        verify(registry, times(3)).findRoutes();
     }
 
     @Test

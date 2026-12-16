@@ -5,14 +5,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
@@ -21,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Repository("runWorkerQueueRepositoryImpl")
@@ -67,17 +72,33 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkerRegistryRepository registry;
     private final boolean schemaV2Enabled;
+    private final String readyOrDraining;
+    private final Supplier<Duration> heartbeatTimeout;
 
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry) {
         this(jdbc, registry, false);
     }
 
+    public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
+            boolean schemaV2Enabled) {
+        this(jdbc, registry, schemaV2Enabled, () -> WorkerScheduleTimers.DEFAULT_HEARTBEAT_STALE_AFTER);
+    }
+
     @Autowired
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
-            @Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2Enabled) {
+            @Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2Enabled, SettingsRepository settings) {
+        this(jdbc, registry, schemaV2Enabled, () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findById));
+    }
+
+    private RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
+            boolean schemaV2Enabled, Supplier<Duration> heartbeatTimeout) {
         this.jdbc = jdbc;
         this.registry = registry;
         this.schemaV2Enabled = schemaV2Enabled;
+        this.heartbeatTimeout = heartbeatTimeout;
+        var dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
+        readyOrDraining = "(w.state = 'DRAINING' OR (w.state = 'READY' AND w.last_heartbeat_at > "
+                + WorkerRegistryRepositoryImpl.heartbeatCutoff(dialect, "clock_timestamp()") + "))";
     }
 
     @Override
@@ -104,12 +125,13 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.id = :runId AND r.worker_id = :workerId AND w.incarnation_id = :incarnationId
-                    AND w.state IN ('READY', 'DRAINING')
+                    AND %s
                     AND (NOT :dispatchOnly OR r.status = 'STOPPING'
                         OR (w.operator_shutdown_requested_at IS NULL AND (%s)))
-                """.formatted(CURRENT_ATTEMPT, dispatchReady()),
+                """.formatted(CURRENT_ATTEMPT, readyOrDraining, dispatchReady()),
                 Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId(),
-                        "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", schemaV2Enabled),
+                        "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", schemaV2Enabled,
+                        "timeoutMillis", heartbeatTimeout.get().toMillis()),
                 (row, index) -> new OwnedRun(
                         new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
@@ -217,17 +239,18 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
         var parameters = new MapSqlParameterSource("workerId", owner.workerId())
                 .addValue("incarnationId", owner.incarnationId())
                 .addValue("afterRunId", afterRunId, java.sql.Types.OTHER)
+                .addValue("timeoutMillis", heartbeatTimeout.get().toMillis())
                 .addValue("limit", limit);
         return jdbc.query("""
                 SELECT r.id, r.resource_version, r.current_node_id, %s AS attempt_id
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId
-                  AND w.state IN ('READY', 'DRAINING') AND r.status = 'AWAITING_MERGE'
+                  AND %s AND r.status = 'AWAITING_MERGE'
                   AND (CAST(:afterRunId AS uuid) IS NULL OR r.id > :afterRunId)
                 ORDER BY r.id
                 LIMIT :limit
-                """.formatted(CURRENT_ATTEMPT), parameters, (row, index) -> new RunWork(
+                """.formatted(CURRENT_ATTEMPT, readyOrDraining), parameters, (row, index) -> new RunWork(
                 row.getObject("id", UUID.class), owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)));
     }

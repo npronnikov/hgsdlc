@@ -3,10 +3,8 @@ package ru.hgd.sdlc.bootstrap;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 import java.time.Duration;
@@ -27,7 +25,7 @@ class WorkerRuntimeScheduleTest {
                     cadenceLookup.countDown();
                 }
                 return Optional.empty();
-            }, mock(WorkerRegistryRepository.class), mock(WorkerRouteDirectory.class), new JobRegistry(context));
+            }, new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> schedule.createTasks(
                     mock(WorkerRegistrationSession.class), mock(OwnedRunDispatcher.class), () -> {}, () -> {},
                     Duration.ofSeconds(5)));

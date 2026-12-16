@@ -41,9 +41,4 @@ public class ApiKeyRepositoryImpl implements ApiKeyRepository {
     public void touchLastUsed(UUID id, Instant now) {
         jpa.touchLastUsed(id, now);
     }
-
-    @Override
-    public void deleteExpiredRevokedBefore(Instant threshold) {
-        jpa.deleteByExpiresAtBeforeAndRevokedAtIsNotNull(threshold);
-    }
 }

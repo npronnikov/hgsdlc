@@ -111,7 +111,7 @@ class ApiModuleContextTest {
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
-                    .containsExactlyInAnyOrder("api-key-cleanup", "assistant-chat-expiry", "worker-route-refresh");
+                    .containsExactly("assistant-chat-expiry");
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
             assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();

@@ -62,7 +62,6 @@ import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateCommandController;
 import ru.hgd.sdlc.bootstrap.api.ApiFlowAuthoringConfiguration;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
-import ru.hgd.sdlc.bootstrap.api.ApiSystemJobs;
 import ru.hgd.sdlc.bootstrap.api.ApiTakeoverConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
@@ -121,7 +120,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ExternalGateCallbackConfiguration.class
                 })
 })
-@Import({CoreModuleConfiguration.class, ApiSystemJobs.class, WorkerSystemJobs.class,
+@Import({CoreModuleConfiguration.class, WorkerSystemJobs.class,
         OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class, ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class,

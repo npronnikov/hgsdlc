@@ -121,8 +121,8 @@ class WorkerRolePostgresTest {
                             "benchmark-judge", "benchmark-report", "external-adapter-secret-cleanup", "publication-pr-poll",
                             "run-pr-state", "run-schedule-dispatch", "run-workspace-retention", "server-metric-sample",
                             "worker-external-gate-queue", "worker-failure-snapshot-recovery", "worker-heartbeat",
-                            "worker-metric-prune", "worker-model-discovery", "worker-operator-shutdown", "worker-route-refresh",
-                            "worker-run-queue", "worker-settings-poll", "worker-stale-heartbeat-sweep", "workspace-cleanup-queue");
+                            "worker-metric-prune", "worker-model-discovery", "worker-operator-shutdown",
+                            "worker-run-queue", "worker-settings-poll", "workspace-cleanup-queue");
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();

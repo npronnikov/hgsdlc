@@ -95,8 +95,6 @@ import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
 
 import ru.hgd.sdlc.bootstrap.WebMvcConfig;
 
-import ru.hgd.sdlc.application.auth.ApiKeyCleanupJob;
-
 import ru.hgd.sdlc.application.settings.initialize.CatalogSeedProperties;
 
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
@@ -105,7 +103,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
-        WebMvcConfig.class, StrayAsyncDispatchInterceptor.class, ApiKeyCleanupJob.class, ApiSystemJobs.class,
+        WebMvcConfig.class, StrayAsyncDispatchInterceptor.class,
         CatalogSeedProperties.class, CatalogSettingsSeedInitializer.class,
         ApiAuthConfiguration.class, HealthController.class, ApiDashboardConfiguration.class, ExternalRuntimeController.class,
         ApiAssistantConfiguration.class, AssistantModelCatalog.class,

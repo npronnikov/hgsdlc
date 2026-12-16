@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DueRu
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.OperatorShutdown;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
@@ -153,11 +154,22 @@ class WorkerRuntimeH2PersistenceTest {
 
     @Test
     void workerQueueDispatchesDuePollingGateForItsOwner() {
-        var queue = new RunWorkerQueueRepositoryImpl(NAMED, new WorkerRegistryRepositoryImpl(NAMED), true);
+        var registry = new WorkerRegistryRepositoryImpl(NAMED);
+        var queue = new RunWorkerQueueRepositoryImpl(NAMED, registry, true);
         var gateOwner = new Identity("worker-gate", UUID.randomUUID());
         var run = insertPollingGate(gateOwner);
         assertThat(queue.findDueOwnedExternalGates(gateOwner.workerId(), null, 10))
                 .extracting(DueRun::runId).containsExactly(run);
+        assertThat(queue.findDispatchable(gateOwner, run)).isPresent();
+
+        JDBC.update("""
+                UPDATE run_workers SET last_heartbeat_at = DATEADD('MINUTE', -3, clock_timestamp())
+                WHERE worker_id = ?
+                """, gateOwner.workerId());
+        assertThat(registry.findByWorkerId(gateOwner.workerId())).get()
+                .extracting(entry -> entry.state()).isEqualTo(State.UNREACHABLE);
+        assertThat(queue.findDispatchable(gateOwner, run)).isEmpty();
+        assertThat(registry.heartbeat(gateOwner, 1)).isTrue();
         assertThat(queue.findDispatchable(gateOwner, run)).isPresent();
     }
 

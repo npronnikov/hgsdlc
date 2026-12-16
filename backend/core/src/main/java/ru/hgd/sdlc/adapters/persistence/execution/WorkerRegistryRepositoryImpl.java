@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -9,12 +10,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Repository("workerRegistryRepositoryImpl")
 public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
@@ -29,17 +32,30 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
     private final NamedParameterJdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;
+    private final Supplier<Duration> heartbeatTimeout;
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
+        this(jdbc, () -> WorkerScheduleTimers.DEFAULT_HEARTBEAT_STALE_AFTER);
+    }
+
+    @Autowired
+    public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc, SettingsRepository settings) {
+        this(jdbc, () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findById));
+    }
+
+    private WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc, Supplier<Duration> heartbeatTimeout) {
         this.jdbc = jdbc;
         dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
+        this.heartbeatTimeout = heartbeatTimeout;
     }
 
     @Override
     public List<Route> findRoutes() {
         return jdbc.query("""
-                SELECT worker_id, incarnation_id, endpoint_uri, state FROM run_workers WHERE worker_id <> :archive
-                """, Map.of("archive", LEGACY_HISTORY_OWNER),
+                SELECT worker_id, incarnation_id, endpoint_uri, %s AS state
+                FROM run_workers WHERE worker_id <> :archive
+                """.formatted(effectiveState()), Map.of("archive", LEGACY_HISTORY_OWNER,
+                        "timeoutMillis", timeoutMillis(heartbeatTimeout.get())),
                 (row, index) -> new Route(
                         new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
                         URI.create(row.getString("endpoint_uri")), State.valueOf(row.getString("state"))));
@@ -159,7 +175,14 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     @Override
     public boolean beginOperatorDrain(Identity identity) {
-        return drain(identity, List.of(State.READY.name(), State.DRAINING.name()));
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'DRAINING', schedule_leader = false
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND %s IN ('READY', 'DRAINING')
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                    AND operator_shutdown_completed_at IS NULL
+                """.formatted(effectiveState()),
+                parameters(identity).addValue("timeoutMillis", timeoutMillis(heartbeatTimeout.get()))) == 1;
     }
 
     @Override
@@ -315,53 +338,6 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 """, parameters(identity)) == 1;
     }
 
-    private boolean drain(Identity identity, List<String> eligibleStates) {
-        return jdbc.update("""
-                UPDATE run_workers SET state = 'DRAINING', schedule_leader = false
-                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
-                    AND state IN (:eligibleStates)
-                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                    AND operator_shutdown_completed_at IS NULL
-                """, parameters(identity).addValue("eligibleStates", eligibleStates)) == 1;
-    }
-
-    @Override
-    public List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit) {
-        if (limit < 1) {
-            throw new IllegalArgumentException("Worker heartbeat page size must be positive");
-        }
-        var parameters = new MapSqlParameterSource("timeoutMillis", timeoutMillis(timeout)).addValue("limit", limit);
-        String cursor = "";
-        if (afterWorkerId != null) {
-            cursor = "AND worker_id > :afterWorkerId";
-            parameters.addValue("afterWorkerId", afterWorkerId);
-        }
-        return jdbc.query("""
-                SELECT worker_id, incarnation_id, last_heartbeat_at
-                FROM run_workers
-                WHERE state = 'READY'
-                    AND last_heartbeat_at <= %s
-                    %s
-                ORDER BY worker_id
-                LIMIT :limit
-                """.formatted(heartbeatCutoff("statement_timestamp()"), cursor), parameters, (row, index) -> new Heartbeat(
-                new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
-                row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant()));
-    }
-
-    @Override
-    public boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout) {
-        long timeoutMillis = timeoutMillis(timeout);
-        return jdbc.update("""
-                UPDATE run_workers SET state = 'UNREACHABLE', schedule_leader = false
-                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
-                    AND last_heartbeat_at = :observedHeartbeat
-                    AND last_heartbeat_at <= %s
-                """.formatted(heartbeatCutoff("clock_timestamp()")), parameters(identity)
-                .addValue("observedHeartbeat", observedHeartbeat.atOffset(ZoneOffset.UTC))
-                .addValue("timeoutMillis", timeoutMillis)) == 1;
-    }
-
     @Override
     public boolean lockCurrentIncarnation(Identity identity) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -389,8 +365,11 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT worker_id, incarnation_id FROM run_workers
                 WHERE worker_id IN (:workers) AND state = 'READY'
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                    AND last_heartbeat_at > %s
                 ORDER BY worker_id %s
-                """.formatted(dialect.shareLock()), Map.of("workers", workers, "quarantineMarker", QUARANTINE_MARKER),
+                """.formatted(heartbeatCutoff("clock_timestamp()"), dialect.shareLock()),
+                Map.of("workers", workers, "quarantineMarker", QUARANTINE_MARKER,
+                        "timeoutMillis", timeoutMillis(heartbeatTimeout.get())),
                 (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
         return Set.copyOf(locked).equals(identities);
     }
@@ -531,26 +510,37 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     private String heartbeatCutoff(String postgresClock) {
+        return heartbeatCutoff(dialect, postgresClock);
+    }
+
+    static String heartbeatCutoff(RuntimePersistenceDialect dialect, String postgresClock) {
         return dialect == RuntimePersistenceDialect.H2
                 ? "DATEADD('MILLISECOND', -CAST(:timeoutMillis AS bigint), clock_timestamp())"
                 : postgresClock + " - (:timeoutMillis * interval '1 millisecond')";
+    }
+
+    private String effectiveState() {
+        return "CASE WHEN state = 'READY' AND last_heartbeat_at <= "
+                + heartbeatCutoff("clock_timestamp()") + " THEN 'UNREACHABLE' ELSE state END";
     }
 
     @Override
     public Optional<Entry> findByWorkerId(String workerId) {
         return jdbc.query("""
                 SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key,
-                    capacity, state, last_heartbeat_at, settings_applied_revision, schedule_leader,
+                    capacity, %s AS state, last_heartbeat_at, settings_applied_revision, schedule_leader,
                     catalog_owner, settings_apply_json, workspace_binding_id
                 FROM run_workers WHERE worker_id = :workerId
-                """, Map.of("workerId", workerId), (row, index) -> {
+                """.formatted(effectiveState()), Map.of("workerId", workerId, "timeoutMillis", timeoutMillis(heartbeatTimeout.get())),
+                (row, index) -> {
             var identity = new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class));
             var registration = new Registration(identity, URI.create(row.getString("endpoint_uri")),
                     row.getString("workspace_root"), row.getString("execution_profile_key"), row.getInt("capacity"),
                     row.getObject("workspace_binding_id", UUID.class));
-            return new Entry(registration, State.valueOf(row.getString("state")),
+            var state = State.valueOf(row.getString("state"));
+            return new Entry(registration, state,
                     row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
-                    row.getLong("settings_applied_revision"), row.getBoolean("schedule_leader"),
+                    row.getLong("settings_applied_revision"), state == State.READY && row.getBoolean("schedule_leader"),
                     row.getBoolean("catalog_owner"), row.getString("settings_apply_json"));
         }).stream().findFirst();
     }

@@ -41,8 +41,8 @@ public class WorkerRuntimeTimersConfiguration {
 
     @Bean
     @Conditional(WorkerExecutionMode.Managed.class)
-    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry) {
-        return new WorkerRouteDirectory(registry);
+    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry, SettingsRepository settings) {
+        return new WorkerRouteDirectory(registry, settings);
     }
 
     @Bean
@@ -56,12 +56,12 @@ public class WorkerRuntimeTimersConfiguration {
 
     @Bean
     @Conditional(WorkerExecutionMode.Managed.class)
-    ScheduledTaskRegistrar ownedWorkerTimers(SettingsRepository settings, WorkerRegistryRepository registry,
-            WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRouteDirectory routes,
+    ScheduledTaskRegistrar ownedWorkerTimers(SettingsRepository settings,
+            WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
             FailureSnapshotOwnerRecovery snapshots, WorkerRuntimeLifecycle lifecycle, JobRegistry jobs) {
         Duration dispatchDelay = SystemJobs.parseDuration(externalGateDispatchInterval);
         Duration pollDelay = SystemJobs.parseDuration(externalGatePollInterval);
-        return new WorkerRuntimeSchedule(settings::findById, registry, routes, jobs).createTasks(session, dispatcher,
+        return new WorkerRuntimeSchedule(settings::findById, jobs).createTasks(session, dispatcher,
                 lifecycle::pollOperatorShutdown, snapshots::recover, dispatchDelay.compareTo(pollDelay) <= 0
                         ? dispatchDelay : pollDelay);
     }

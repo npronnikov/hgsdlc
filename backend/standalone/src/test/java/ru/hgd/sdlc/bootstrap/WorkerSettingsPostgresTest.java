@@ -31,7 +31,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
@@ -261,8 +260,8 @@ class WorkerSettingsPostgresTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(TransactionalEventListenerFactory.class);
             context.registerBean(JobRegistry.class, () -> new JobRegistry(context));
-            context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store, registry,
-                    session, mock(OwnedRunDispatcher.class), new WorkerRouteDirectory(registry),
+            context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store,
+                    session, mock(OwnedRunDispatcher.class),
                     mock(FailureSnapshotOwnerRecovery.class), lifecycle, context.getBean(JobRegistry.class)));
             context.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsPolling(
                     lifecycle::refreshSettings, mock(SettingsRepository.class), "60s"));

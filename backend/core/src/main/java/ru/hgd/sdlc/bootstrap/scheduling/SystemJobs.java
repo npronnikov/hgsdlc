@@ -14,9 +14,6 @@ public final class SystemJobs {
     public static final String WORKER_TIMERS = "owned-worker-timer";
     public static final String EXTERNAL_GATE_DEFAULT_MS = "5000";
 
-    // Удаляет отозванные API-ключи, срок которых истёк более 30 дней назад. Ежедневно в 03:00 по зоне планировщика.
-    public static final Cron API_KEY_CLEANUP = new Cron("api-key-cleanup", "0 0 3 * * *");
-
     // Закрывает чаты с завершённой сессией входа или истёкшим сроком хранения. Каждый час в HH:11 по зоне планировщика.
     public static final Cron ASSISTANT_CHAT_EXPIRY = new Cron("assistant-chat-expiry", "0 11 * * * *");
 
@@ -86,13 +83,9 @@ public final class SystemJobs {
 
     public static final RuntimeInterval HEARTBEAT_INTERVAL = runtimeInterval("heartbeat-interval", 60);
     public static final RuntimeInterval QUEUE_INTERVAL = runtimeInterval("queue-poll-interval", 30);
-    public static final RuntimeInterval ROUTE_INTERVAL = runtimeInterval("registry-refresh-interval", 60);
 
     // Обновляет отметку активности worker в реестре. Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
     public static final Job WORKER_HEARTBEAT = runtimeJob("worker-heartbeat", HEARTBEAT_INTERVAL);
-
-    // Помечает worker с просроченным heartbeat. Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
-    public static final Job WORKER_STALE_HEARTBEAT_SWEEP = runtimeJob("worker-stale-heartbeat-sweep", HEARTBEAT_INTERVAL);
 
     // Подбирает готовые к выполнению Run своего worker. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
     public static final Job WORKER_RUN_QUEUE = runtimeJob("worker-run-queue", QUEUE_INTERVAL);
@@ -100,8 +93,6 @@ public final class SystemJobs {
     // Возобновляет подготовку прерванных снимков сбоя. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
     public static final Job WORKER_FAILURE_SNAPSHOT_RECOVERY = runtimeJob("worker-failure-snapshot-recovery", QUEUE_INTERVAL);
 
-    // Обновляет локальный список адресов worker. Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
-    public static final Job WORKER_ROUTE_REFRESH = runtimeJob("worker-route-refresh", ROUTE_INTERVAL);
     public static final Duration OPERATOR_SHUTDOWN_INTERVAL = Duration.ofSeconds(1);
 
     // Проверяет запрос оператора на остановку worker и продвигает остановку. Первый вызов сразу, затем раз в секунду.

@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -14,6 +15,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public class WorkerRouteDirectory {
@@ -21,38 +23,41 @@ public class WorkerRouteDirectory {
 
     private final WorkerRegistryRepository registry;
     private final Clock clock;
-    private volatile Snapshot current = new Snapshot(Map.of(), null);
+    private final Supplier<Duration> ttl;
+    private volatile Snapshot current = new Snapshot(Map.of(), Instant.MIN);
 
     public WorkerRouteDirectory(WorkerRegistryRepository registry) {
-        this(registry, Clock.systemUTC());
+        this(registry, Clock.systemUTC(), () -> WorkerScheduleTimers.DEFAULT_ROUTE_TTL);
     }
 
-    WorkerRouteDirectory(WorkerRegistryRepository registry, Clock clock) {
+    public WorkerRouteDirectory(WorkerRegistryRepository registry, SettingsRepository settings) {
+        this(registry, Clock.systemUTC(), () -> WorkerScheduleTimers.routeTtl(settings::findById));
+    }
+
+    WorkerRouteDirectory(WorkerRegistryRepository registry, Clock clock, Supplier<Duration> ttl) {
         this.registry = registry;
         this.clock = clock;
+        this.ttl = ttl;
     }
 
     public Optional<Route> lookup(String workerId) {
         Snapshot observed = current;
         Route route = observed.routes().get(workerId);
-        if (route == null) {
-            route = refresh(observed).routes().get(workerId);
+        if (route == null || !observed.refreshAfter().isAfter(clock.instant())) {
+            try {
+                route = refresh(observed).routes().get(workerId);
+            } catch (DataAccessException failure) {
+                if (route == null) {
+                    throw failure;
+                }
+                log.debug("Worker route refresh deferred for {} ({})", workerId, failure.getClass().getSimpleName());
+            }
         }
         return Optional.ofNullable(route);
     }
 
     public void refresh() {
         refresh(current);
-    }
-
-    public void refreshIfDue(Duration interval) {
-        if (interval.isNegative() || interval.isZero()) {
-            throw new IllegalArgumentException("Worker registry refresh interval must be positive");
-        }
-        Snapshot observed = current;
-        if (observed.refreshedAt() == null || !observed.refreshedAt().plus(interval).isAfter(clock.instant())) {
-            refresh(observed);
-        }
     }
 
     /** Refreshes after the destination rejected the cached incarnation, without repeating the request. */
@@ -93,10 +98,10 @@ public class WorkerRouteDirectory {
         if (current == observed) {
             Map<String, Route> routes = registry.findRoutes().stream()
                     .collect(Collectors.toUnmodifiableMap(route -> route.identity().workerId(), route -> route));
-            current = new Snapshot(routes, clock.instant());
+            current = new Snapshot(routes, clock.instant().plus(ttl.get()));
         }
         return current;
     }
 
-    private record Snapshot(Map<String, Route> routes, Instant refreshedAt) {}
+    private record Snapshot(Map<String, Route> routes, Instant refreshAfter) {}
 }

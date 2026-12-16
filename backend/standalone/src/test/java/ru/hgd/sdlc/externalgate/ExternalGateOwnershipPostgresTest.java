@@ -29,6 +29,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.execution.ActorType;
 
 import javax.sql.DataSource;
@@ -247,6 +248,7 @@ class ExternalGateOwnershipPostgresTest {
         }
 
         @Bean AuditTxService audit() { return mock(AuditTxService.class); }
+        @Bean SettingsRepository settings() { return mock(SettingsRepository.class); }
         @Bean OwnedRunRecoveryState state() { return mock(OwnedRunRecoveryState.class); }
         @Bean PublishPipelineTxService publish() { return mock(PublishPipelineTxService.class); }
         @Bean OwnedRunStopFinalizer stops() { return mock(OwnedRunStopFinalizer.class); }

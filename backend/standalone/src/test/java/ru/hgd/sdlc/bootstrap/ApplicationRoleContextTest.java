@@ -21,16 +21,11 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.net.URI;
-import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,22 +73,14 @@ class ApplicationRoleContextTest {
     }
 
     @Test
-    void apiRefreshesWorkerRoutesWithoutTrafficAndRecoversAfterRegistryFailure() {
+    void apiLoadsWorkerRoutesOnDemandAndRecoversAfterRegistryFailure() {
         var registry = mock(WorkerRegistryRepository.class);
         var settings = mock(SettingsRepository.class);
         var replacement = new Route(new Identity("worker-0", UUID.randomUUID()),
                 URI.create("http://worker-0.replaced:8080"), State.DRAINING);
-        var attempts = new AtomicInteger();
-        var refreshed = new CountDownLatch(1);
-        when(settings.findById("runtime.worker.registry-refresh-interval"))
-                .thenReturn(Optional.of(SystemSetting.builder().settingValue("100ms").build()));
-        when(registry.findRoutes()).thenAnswer(invocation -> {
-            if (attempts.incrementAndGet() == 1) {
-                throw new TransientDataAccessResourceException("Registry temporarily unavailable");
-            }
-            refreshed.countDown();
-            return List.of(replacement);
-        });
+        when(registry.findRoutes())
+                .thenThrow(new TransientDataAccessResourceException("Registry temporarily unavailable"))
+                .thenReturn(List.of(replacement));
         new ApplicationContextRunner().withUserConfiguration(WorkerOwnerReadConfiguration.class)
                 .withPropertyValues("hgsdlc.application.role=api")
                 .withBean(WorkerRegistryRepository.class, () -> registry)
@@ -101,8 +88,11 @@ class ApplicationRoleContextTest {
                 .withBean(SettingsRepository.class, () -> settings)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .run(context -> {
-                    assertThat(refreshed.await(Duration.ofSeconds(3).toMillis(), TimeUnit.MILLISECONDS)).isTrue();
-                    assertThat(context.getBean(WorkerRouteDirectory.class).lookup("worker-0")).contains(replacement);
+                    verifyNoInteractions(registry);
+                    var routes = context.getBean(WorkerRouteDirectory.class);
+                    assertThatThrownBy(() -> routes.lookup("worker-0"))
+                            .isInstanceOf(TransientDataAccessResourceException.class);
+                    assertThat(routes.lookup("worker-0")).contains(replacement);
                 });
     }
 

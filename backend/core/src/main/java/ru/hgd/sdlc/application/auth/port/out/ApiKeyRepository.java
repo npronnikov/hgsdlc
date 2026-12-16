@@ -15,6 +15,4 @@ public interface ApiKeyRepository {
 
     /** Bulk last_used_at touch: telemetry only, must not version-bump or load the entity. */
     void touchLastUsed(UUID id, Instant now);
-
-    void deleteExpiredRevokedBefore(Instant threshold);
 }

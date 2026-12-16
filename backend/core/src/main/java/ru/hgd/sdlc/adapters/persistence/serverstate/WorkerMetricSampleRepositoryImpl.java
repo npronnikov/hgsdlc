@@ -44,12 +44,15 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
                 state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
             FROM run_workers
             """;
-    private static final RowMapper<Worker> WORKER = (row, index) -> new Worker(row.getString("worker_id"),
-            row.getObject("incarnation_id", UUID.class), row.getBoolean("online"),
-            row.getString("state"), row.getString("shutdown_state"), row.getString("workspace_root"),
-            row.getLong("settings_applied_revision"),
-            row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
-            row.getBoolean("schedule_leader") && row.getBoolean("online") && "READY".equals(row.getString("state")));
+    private static final RowMapper<Worker> WORKER = (row, index) -> {
+        var state = row.getString("state");
+        boolean ready = "READY".equals(state);
+        boolean online = row.getBoolean("online");
+        return new Worker(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class), online,
+                ready && !online ? "UNREACHABLE" : state, row.getString("shutdown_state"), row.getString("workspace_root"),
+                row.getLong("settings_applied_revision"), row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
+                ready && online && row.getBoolean("schedule_leader"));
+    };
 
     private final JdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;

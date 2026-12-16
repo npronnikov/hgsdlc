@@ -179,7 +179,6 @@ class WorkerRegistryPostgresTest {
     void routeSnapshotsDoNotWaitForRegistryWritersAndCanRefreshWithoutAnEvent() throws Exception {
         var original = readyWorker("worker-0", 3, "qwen", 7);
         var directory = new WorkerRouteDirectory(registry);
-        directory.refreshIfDue(Duration.ofSeconds(60));
         var oldRoute = directory.lookup(original.workerId()).orElseThrow();
         assertThat(oldRoute.identity()).isEqualTo(original);
         assertThat(oldRoute.state()).isEqualTo(State.READY);
@@ -249,11 +248,10 @@ class WorkerRegistryPostgresTest {
         assertThat(owners).hasSize(1);
         var owner = owners.getFirst().registration().identity();
         var heartbeat = entry(owner).lastHeartbeatAt();
-        jdbc.update("UPDATE run_workers SET last_heartbeat_at = ? WHERE worker_id = ?",
-                OffsetDateTime.now().minusMinutes(2), owner.workerId());
+        ageHeartbeat(owner);
         var stale = entry(owner).lastHeartbeatAt();
         assertThat(stale).isBefore(heartbeat);
-        assertThat(registry.markStale(owner, stale, Duration.ofMinutes(1))).isTrue();
+        assertThat(entry(owner).state()).isEqualTo(State.UNREACHABLE);
         assertThat(entry(owner).catalogOwner()).isTrue();
         var third = readyWorker("catalog-third", 1, "qwen", 7);
         registry.claimCatalogOwner(third);
@@ -303,7 +301,6 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.heartbeat(first.identity(), 9)).isFalse();
         assertThat(registry.beginDrain(first.identity())).isFalse();
         assertThat(registry.markReady(first.identity(), 7)).isFalse();
-        assertThat(registry.markStale(first.identity(), started.lastHeartbeatAt(), Duration.ofSeconds(1))).isFalse();
         assertThat(entry(replacement.identity())).isEqualTo(transferred);
     }
 
@@ -449,8 +446,7 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.insertStarting(worker)).isTrue();
         assertThat(registry.heartbeat(worker.identity(), 0)).isTrue();
         assertThat(entry(worker.identity()).registration().capacity()).isZero();
-        Instant old = ageHeartbeat(worker.identity());
-        assertThat(registry.markStale(worker.identity(), old, Duration.ofSeconds(120))).isFalse();
+        ageHeartbeat(worker.identity());
         assertThat(entry(worker.identity()).state()).isEqualTo(State.STARTING);
         applySettings(worker.identity(), 5);
         assertThat(registry.markReady(worker.identity(), 4)).isFalse();
@@ -458,26 +454,27 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.beginDrain(worker.identity())).isTrue();
         assertThat(registry.markReady(worker.identity(), 5)).isFalse();
         assertThat(registry.heartbeat(worker.identity(), 2)).isTrue();
-        Instant last = ageHeartbeat(worker.identity());
-        assertThat(registry.markStale(worker.identity(), last, Duration.ofSeconds(120))).isFalse();
+        ageHeartbeat(worker.identity());
         assertThat(entry(worker.identity()).state()).isEqualTo(State.DRAINING);
     }
 
     @Test
-    void staleDetectionRechecksHeartbeatAndOnlyTheSameJvmRecovers() {
+    void staleHeartbeatProjectsAnUnreachableWorkerUntilTheSameJvmRenews() {
         var current = registration("worker-0", 4);
         assertThat(registry.insertStarting(current)).isTrue();
         applySettings(current.identity(), 5);
         assertThat(registry.markReady(current.identity(), 5)).isTrue();
-        Duration timeout = Duration.ofSeconds(120);
-        Instant earlierHeartbeat = ageHeartbeat(current.identity());
-        assertThat(registry.heartbeat(current.identity(), 4)).isTrue();
-        assertThat(registry.markStale(current.identity(), earlierHeartbeat, timeout)).isFalse();
-        assertThat(registry.markStale(current.identity(), entry(current.identity()).lastHeartbeatAt(), timeout)).isFalse();
-
-        Instant staleHeartbeat = ageHeartbeat(current.identity());
-        assertThat(registry.markStale(current.identity(), staleHeartbeat, timeout)).isTrue();
+        jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = ?", current.identity().workerId());
+        ageHeartbeat(current.identity());
         assertThat(entry(current.identity()).state()).isEqualTo(State.UNREACHABLE);
+        assertThat(entry(current.identity()).scheduleLeader()).isFalse();
+        assertThat(registry.findRoutes()).extracting(WorkerRegistryRepository.Route::state)
+                .containsExactly(State.UNREACHABLE);
+        assertThat(jdbc.queryForObject("SELECT state FROM run_workers WHERE worker_id = ?", String.class,
+                current.identity().workerId())).isEqualTo("READY");
+        boolean admits = placementTransaction(dataSource).execute(status ->
+                registry.lockReadyIncarnations(Set.of(current.identity())));
+        assertThat(admits).isFalse();
         assertThat(registry.heartbeat(new Identity(current.identity().workerId(), UUID.randomUUID()), 7)).isFalse();
         assertThat(registry.heartbeat(current.identity(), 4)).isTrue();
         assertThat(entry(current.identity()).state()).isEqualTo(State.READY);
@@ -528,29 +525,22 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void staleUpdateWaitingOnHeartbeatLockRechecksTheCommittedRow() throws Exception {
+    void staleProjectionReadsTheCommittedHeartbeatWithoutWaitingForARenewal() throws Exception {
         var worker = registration("worker-0", 4);
         assertThat(registry.insertStarting(worker)).isTrue();
         applySettings(worker.identity(), 5);
         assertThat(registry.markReady(worker.identity(), 5)).isTrue();
-        Instant observed = ageHeartbeat(worker.identity());
+        ageHeartbeat(worker.identity());
         try (var renewalConnection = dataSource.getConnection();
-             var sweepConnection = dataSource.getConnection();
              var executor = Executors.newSingleThreadExecutor()) {
             renewalConnection.setAutoCommit(false);
             var renewalSource = new SingleConnectionDataSource(renewalConnection, true);
-            var sweepSource = new SingleConnectionDataSource(sweepConnection, true);
             var renewal = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(renewalSource));
-            var sweeper = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(sweepSource));
-            int sweepPid = new JdbcTemplate(sweepSource).queryForObject("SELECT pg_backend_pid()", Integer.class);
             try {
                 assertThat(renewal.heartbeat(worker.identity(), 2)).isTrue();
-                var stale = executor.submit(() -> sweeper.markStale(worker.identity(), observed, Duration.ofSeconds(120)));
-                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(jdbc.queryForObject(
-                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, sweepPid))
-                        .isEqualTo("Lock"));
+                var stale = executor.submit(() -> entry(worker.identity()).state());
+                assertThat(stale.get(5, TimeUnit.SECONDS)).isEqualTo(State.UNREACHABLE);
                 renewalConnection.commit();
-                assertThat(stale.get(10, TimeUnit.SECONDS)).isFalse();
             } finally {
                 renewalConnection.rollback();
             }
@@ -595,25 +585,24 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void staleHeartbeatScanUsesDatabaseTimeAndPagesOnlyReadyRegistrations() {
+    void staleHeartbeatProjectsOnlyReadyRegistrationsAsUnreachable() {
         var first = readyWorker("worker-a", 3, "qwen", 7);
         var last = readyWorker("worker-z", 3, "qwen", 7);
         var draining = readyWorker("worker-d", 3, "qwen", 7);
-        readyWorker("worker-fresh", 3, "qwen", 7);
+        var fresh = readyWorker("worker-fresh", 3, "qwen", 7);
         var starting = registration("worker-starting", 3);
         assertThat(registry.insertStarting(starting)).isTrue();
         assertThat(registry.beginDrain(draining)).isTrue();
-        var firstObserved = ageHeartbeat(first);
-        var lastObserved = ageHeartbeat(last);
+        ageHeartbeat(first);
+        ageHeartbeat(last);
         ageHeartbeat(draining);
         ageHeartbeat(starting.identity());
 
-        var timeout = Duration.ofSeconds(120);
-        var page = registry.findStaleHeartbeats(timeout, null, 1);
-        assertThat(page).containsExactly(new WorkerRegistryRepository.Heartbeat(first, firstObserved));
-        assertThat(registry.findStaleHeartbeats(timeout, first.workerId(), 1))
-                .containsExactly(new WorkerRegistryRepository.Heartbeat(last, lastObserved));
-        assertThat(registry.findStaleHeartbeats(timeout, last.workerId(), 1)).isEmpty();
+        assertThat(entry(first).state()).isEqualTo(State.UNREACHABLE);
+        assertThat(entry(last).state()).isEqualTo(State.UNREACHABLE);
+        assertThat(entry(fresh).state()).isEqualTo(State.READY);
+        assertThat(entry(draining).state()).isEqualTo(State.DRAINING);
+        assertThat(entry(starting.identity()).state()).isEqualTo(State.STARTING);
     }
 
     @Test
