@@ -335,11 +335,11 @@ class WorkerSettingsPostgresTest {
             var applier = new WorkerSettingsApplier(revisions, session, registry, worker);
             var lifecycle = mock(WorkerRuntimeLifecycle.class);
             doAnswer(call -> {
+                applier.refresh();
                 if (rejectedPoll.getCount() == 0) {
                     retryPoll.countDown();
                     assertThat(allowRetry.await(10, TimeUnit.SECONDS)).isTrue();
                 }
-                applier.refresh();
                 initialPoll.countDown();
                 return null;
             }).when(lifecycle).refreshSettings();
