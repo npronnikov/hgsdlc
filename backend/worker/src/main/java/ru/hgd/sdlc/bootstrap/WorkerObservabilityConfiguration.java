@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository
 import ru.hgd.sdlc.application.serverstate.service.WorkerObservabilityProbe;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
@@ -23,7 +24,7 @@ public class WorkerObservabilityConfiguration {
     LocalWorkerObservability localWorkerObservability(WorkerRegistrationSession registration,
             WorkerRegistryRepository registry, ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
             @Qualifier("applicationTaskExecutor") ObjectProvider<ThreadPoolTaskExecutor> executor,
-            DiskSpacePort disks, ClockPort clock) {
-        return new WorkerObservabilityProbe(registration, registry, samples, acp, executor, disks, clock);
+            DiskSpacePort disks, ClockPort clock, JobRegistry jobs) {
+        return new WorkerObservabilityProbe(registration, registry, samples, acp, executor, disks, clock, jobs::schedules);
     }
 }

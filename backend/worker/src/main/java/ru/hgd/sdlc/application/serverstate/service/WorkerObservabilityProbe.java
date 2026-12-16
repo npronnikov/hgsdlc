@@ -13,9 +13,11 @@ import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
 import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Supplier;
 
 public final class WorkerObservabilityProbe implements LocalWorkerObservability {
@@ -26,10 +28,12 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     private final ObjectProvider<ThreadPoolTaskExecutor> executor;
     private final DiskSpacePort disks;
     private final ClockPort clock;
+    private final Supplier<List<SystemJobSchedule>> jobs;
 
     public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
             ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
-            ObjectProvider<ThreadPoolTaskExecutor> executor, DiskSpacePort disks, ClockPort clock) {
+            ObjectProvider<ThreadPoolTaskExecutor> executor, DiskSpacePort disks, ClockPort clock,
+            Supplier<List<SystemJobSchedule>> jobs) {
         this.registration = registration;
         this.registry = registry;
         this.samples = samples;
@@ -37,6 +41,7 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
         this.executor = executor;
         this.disks = disks;
         this.clock = clock;
+        this.jobs = jobs;
     }
 
     @Override
@@ -69,6 +74,11 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
             var space = disks.of(Path.of(current.registration().workspaceRoot()));
             return new DiskSpaceInfo(space.usableBytes(), space.totalBytes());
         });
+    }
+
+    @Override
+    public WorkerObservation<List<SystemJobSchedule>> jobs(Identity identity) {
+        return observe(identity, jobs);
     }
 
     private <T> WorkerObservation<T> observe(Identity identity, Supplier<T> read) {

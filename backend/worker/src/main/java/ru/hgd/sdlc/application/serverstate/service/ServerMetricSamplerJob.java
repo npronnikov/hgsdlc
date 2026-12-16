@@ -73,8 +73,12 @@ public class ServerMetricSamplerJob {
     }
 
     public String effectiveSchedule() {
-        var interval = schedule.activeKey();
+        var interval = activeInterval();
         return interval == null ? null : interval.toString();
+    }
+
+    public Duration activeInterval() {
+        return schedule.activeKey();
     }
 
     @PreDestroy

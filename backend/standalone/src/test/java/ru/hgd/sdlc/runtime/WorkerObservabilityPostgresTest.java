@@ -371,6 +371,14 @@ class WorkerObservabilityPostgresTest {
             assertThat(get(client, apiA, "/api/app-logs/stream?worker_id=live-a", member).statusCode()).isEqualTo(403);
             assertThat(get(client, apiA, "/api/runtime/workspace-cleanup?worker_id=live-a", member).statusCode())
                     .isEqualTo(200);
+            var schedules = get(client, apiB, "/api/settings/jobs?worker_id=live-a", member);
+            assertThat(schedules.statusCode()).isEqualTo(200);
+            var jobs = mapper.readTree(schedules.body()).path("data");
+            assertThat(jobs.path("local").findValuesAsText("name")).doesNotContain("worker-heartbeat");
+            assertThat(jobs.path("worker").path("incarnationId").asText())
+                    .isEqualTo(workerA.identity().incarnationId().toString());
+            assertThat(jobs.path("worker").path("value").findValuesAsText("name"))
+                    .contains("worker-heartbeat", "run-schedule-dispatch", "server-metric-sample");
             var memberDirectory = get(client, apiB, "/api/runtime/server-state/workers", member);
             assertThat(mapper.readTree(memberDirectory.body()).path("data").path("workers").path(0).has("queued_runs"))
                     .isFalse();

@@ -111,6 +111,20 @@ class ApiRoleHttpTest {
     }
 
     @Test
+    void settingsJobSchedulesRequireAuthenticationAndAllowAnUnavailableWorker() throws Exception {
+        String path = "/api/settings/jobs?worker_id=offline";
+        assertThat(http.getForEntity(path, String.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(login());
+        var response = http.exchange(path, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var data = json.readTree(response.getBody()).path("data");
+        assertThat(data.path("local").isArray()).isTrue();
+        assertThat(data.path("worker").isNull()).isTrue();
+    }
+
+    @Test
     void authenticatedNdjsonStreamUsesMvcAsyncInApiRole() throws Exception {
         var streamThread = new AtomicReference<String>();
         doAnswer(call -> {

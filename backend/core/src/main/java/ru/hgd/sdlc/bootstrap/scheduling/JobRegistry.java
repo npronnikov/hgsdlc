@@ -11,6 +11,8 @@ import org.springframework.scheduling.config.TaskManagementConfigUtils;
 import org.springframework.scheduling.config.TaskSchedulerRouter;
 import org.springframework.scheduling.support.CronTrigger;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs.Job;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 import java.time.Duration;
 import java.time.ZoneId;
@@ -46,13 +48,11 @@ public final class JobRegistry implements AutoCloseable {
         defer(job, target, handler, invocation -> {
             var trigger = new CronTrigger(definition.expression());
             var zone = new AtomicReference<ZoneId>();
-            return () -> activate(job, () -> {
-                var actualZone = zone.get();
-                return actualZone == null ? trigger.getExpression() : trigger.getExpression() + " / " + actualZone;
-            }, scheduler.schedule(invocation, triggerContext -> {
-                zone.set(triggerContext.getClock().getZone());
-                return trigger.nextExecution(triggerContext);
-            }));
+            return () -> activate(job, () -> Timing.cron(trigger.getExpression(), zone.get()),
+                    scheduler.schedule(invocation, triggerContext -> {
+                        zone.set(triggerContext.getClock().getZone());
+                        return trigger.nextExecution(triggerContext);
+                    }));
         });
     }
 
@@ -113,18 +113,18 @@ public final class JobRegistry implements AutoCloseable {
         var environment = context.getEnvironment();
         var interval = definition.resolveInterval(environment);
         var initialDelay = definition.resolveInitialDelay(environment);
-        return () -> activate(definition.job(), () -> interval + " / initial delay " + initialDelay,
+        return () -> activate(definition.job(), () -> Timing.fixedDelay(interval, initialDelay),
                 scheduler.scheduleWithFixedDelay(invocation, scheduler.getClock().instant().plus(initialDelay), interval));
     }
 
     public void fixedDelay(ScheduledTaskRegistrar registrar, Job job, Duration delay, Runnable handler) {
-        track(job, delay::toString);
+        track(job, () -> Timing.fixedDelay(delay, null));
         registrar.addFixedDelayTask(monitor(job, handler), delay);
     }
 
     public void completionDelay(ScheduledTaskRegistrar registrar, Job job, Supplier<Duration> interval, Runnable handler) {
         var effective = new AtomicReference<Duration>();
-        track(job, () -> effective.get() == null ? "first tick immediately" : effective.get().toString());
+        track(job, () -> Timing.fixedDelay(effective.get(), null));
         registrar.addTriggerTask(monitor(job, handler), trigger -> {
             var completed = trigger.lastCompletion();
             if (completed == null) {
@@ -139,29 +139,38 @@ public final class JobRegistry implements AutoCloseable {
         });
     }
 
-    public synchronized void track(Job job, Supplier<String> effectiveSchedule) {
+    public synchronized void track(Job job, Supplier<Timing> timing) {
         requireAvailable(job);
-        registrations.put(job.name(), new Registration(job, effectiveSchedule));
+        var registration = new Registration(job, timing);
+        registrations.put(job.name(), registration);
         log.info("system_job_registered name={} role={} executor={} source={} schedule={}", job.name(), role(),
-                job.executor(), job.scheduleSource(), effectiveSchedule.get());
+                job.executor(), job.scheduleSource(), registration.effectiveSchedule().get());
     }
 
-    public synchronized void track(Job job, Supplier<String> effectiveSchedule, Runnable stopOnClose) {
-        track(job, effectiveSchedule);
+    public synchronized void track(Job job, Supplier<Timing> timing, Runnable stopOnClose) {
+        track(job, timing);
         dynamicStops.add(stopOnClose);
     }
 
-    private void activate(Job job, Supplier<String> schedule, ScheduledFuture<?> future) {
+    private void activate(Job job, Supplier<Timing> timing, ScheduledFuture<?> future) {
         if (future == null) {
             throw new IllegalStateException("No next execution for system job " + job.name());
         }
         scheduled.add(future);
-        registrations.put(job.name(), new Registration(job, schedule));
-        log.info("system_job_registered name={} role={} executor={} schedule={}", job.name(), role(), job.executor(), schedule.get());
+        var registration = new Registration(job, timing);
+        registrations.put(job.name(), registration);
+        log.info("system_job_registered name={} role={} executor={} schedule={}",
+                job.name(), role(), job.executor(), registration.effectiveSchedule().get());
     }
 
     public synchronized List<Registration> registrations() {
         return List.copyOf(registrations.values());
+    }
+
+    public List<SystemJobSchedule> schedules() {
+        return registrations().stream()
+                .map(registration -> new SystemJobSchedule(registration.job().name(), registration.timing().get()))
+                .toList();
     }
 
     private void requireAvailable(Job job) {
@@ -244,6 +253,12 @@ public final class JobRegistry implements AutoCloseable {
         scheduler.destroy();
     }
 
-    public record Registration(Job job, Supplier<String> effectiveSchedule) {
+    public record Registration(Job job, Supplier<Timing> timing) {
+        public Supplier<String> effectiveSchedule() {
+            return () -> {
+                var schedule = timing.get();
+                return schedule == null ? null : schedule.description();
+            };
+        }
     }
 }

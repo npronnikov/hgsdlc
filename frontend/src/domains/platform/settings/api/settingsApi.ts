@@ -28,10 +28,15 @@ import type {
   ServerStateWorkers,
   WorkerRecoveryConfirmation,
 } from '../model';
+import type { SystemJobSchedules } from '../model/systemJobs';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
 export function getRuntimeSettings(): Promise<RuntimeSettingsData> {
   return fetchRuntimeSettingsLookup<RuntimeSettingsData>();
+}
+
+export function getSystemJobSchedules(workerId?: string, signal?: AbortSignal): Promise<SystemJobSchedules> {
+  return apiRequest(workerPath('/settings/jobs', workerId), { signal });
 }
 
 /** GET /settings/scm-providers (configured providers list). */

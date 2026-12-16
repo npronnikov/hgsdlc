@@ -3,21 +3,28 @@ package ru.hgd.sdlc.adapters.rest.settings;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
+import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -28,13 +35,18 @@ public class SettingsController {
     private final SettingsCommandUseCase settingsCommandUseCase;
     private final SettingsRestMapper mapper;
     private final AuthorizationService authorizationService;
+    private final JobRegistry jobRegistry;
+    private final Optional<WorkerLiveObservability> workerLive;
 
     public SettingsController(SettingsQueryUseCase settingsQueryUseCase, SettingsCommandUseCase settingsCommandUseCase,
-            SettingsRestMapper mapper, AuthorizationService authorizationService) {
+            SettingsRestMapper mapper, AuthorizationService authorizationService, JobRegistry jobRegistry,
+            Optional<WorkerLiveObservability> workerLive) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
+        this.jobRegistry = jobRegistry;
+        this.workerLive = workerLive;
     }
 
     @GetMapping("/runtime")
@@ -43,6 +55,25 @@ public class SettingsController {
         SettingsService.RuntimeSettings settings = settingsQueryUseCase.getRuntimeSettings(new GetRuntimeSettingsQuery());
         return mapper.toRuntimeSettingsResponse(settings);
     }
+
+    @GetMapping("/jobs")
+    public JobSchedulesResponse getJobSchedules(@AuthenticationPrincipal User user,
+            @RequestParam(name = "worker_id", required = false) String workerId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        authorizationService.requireSettingsView(user);
+        var local = jobRegistry.schedules();
+        if (workerId != null && workerLive.isPresent()) {
+            try {
+                return new JobSchedulesResponse(local, workerLive.get().jobs(workerId, authorization));
+            } catch (RunWorkerUnavailableException unavailable) {
+                return new JobSchedulesResponse(local, null);
+            }
+        }
+        return new JobSchedulesResponse(local, null);
+    }
+
+    public record JobSchedulesResponse(List<SystemJobSchedule> local,
+            WorkerObservation<List<SystemJobSchedule>> worker) {}
 
     @GetMapping("/publish-modes")
     public PublishModesResponse getAvailablePublishModes(

@@ -31,6 +31,7 @@ import { McpServersSection } from './McpServersSection';
 import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
 import { ServerStateSection } from './ServerStateSection';
+import { SystemJobsSection } from './SystemJobsSection';
 
 const { Text } = Typography;
 
@@ -231,11 +232,13 @@ export function SettingsPage(): JSX.Element {
             <ApiKeysSection readOnly={isReadOnlySettings} />
           )}
 
+          {activeSection === 'background-jobs' && <SystemJobsSection />}
+
           {!loading && activeSection === 'cleanup-metrics' && (
-            <ServerStateSection
-              mode="settings"
-              readOnly={isReadOnlySettings}
-            />
+            <>
+              <ServerStateSection mode="settings" readOnly={isReadOnlySettings} />
+              <SystemJobsSection cleanupAndMetrics />
+            </>
           )}
 
           {showWorkers && !loading && (

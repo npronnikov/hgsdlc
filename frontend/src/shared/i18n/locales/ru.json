@@ -2721,6 +2721,92 @@
     "sectionApiKeysDesc": "Ключи, позволяющие внешним системам и CI-пайплайнам запускать сценарии через API.",
     "sectionServerSettings": "Очистка и метрики",
     "sectionServerSettingsDesc": "Очистка рабочих пространств и параметры сбора метрик.",
+    "sectionBackgroundJobs": "Фоновые задачи",
+    "sectionBackgroundJobsDesc": "Действующее расписание системных задач API и выбранного воркера.",
+    "jobs": {
+      "timer": "Таймер",
+      "behavior": "Что делает",
+      "frequency": "Когда запускается",
+      "execution": "Где выполняется",
+      "activeSchedules": "Действующее расписание",
+      "loadFailed": "Не удалось загрузить расписание фоновых задач.",
+      "workerUnavailable": "Расписание воркера недоступно.",
+      "scheduleUnavailable": "Нет данных",
+      "apiInterval": "API · {{interval}}",
+      "workerInterval": "Воркер · {{interval}}",
+      "fixedRate": "Каждые {{interval}} с",
+      "fixedDelay": "Через {{interval}} с после завершения",
+      "daily": "Ежедневно в {{time}}",
+      "hourly": "Каждый час в HH:{{minute}}",
+      "locations": {
+        "worker": "На воркере",
+        "leader": "На лидере",
+        "apiAndWorker": "На API и воркерах",
+        "workerAndLeader": "На воркере и лидере"
+      },
+      "entries": {
+        "run-schedule-dispatch": {
+          "name": "Запуск Run по расписанию",
+          "description": "Проверяет календарь и создаёт Run для наступивших запусков."
+        },
+        "worker-run-queue": {
+          "name": "Очередь воркера",
+          "description": "Подбирает назначенные Run, проверяет команду остановки воркера и запросы каталога моделей."
+        },
+        "worker-external-gate-poll": {
+          "name": "Опрос внешних Gate",
+          "description": "Запрашивает результаты внешних Gate, срок опроса которых наступил."
+        },
+        "pr-queue": {
+          "name": "Проверка статусов PR",
+          "description": "Проверяет PR ожидающих Run на их воркерах и PR публикаций на воркере каталога."
+        },
+        "benchmark-dispatch": {
+          "name": "Запуск бенчмарков",
+          "description": "Готовит Run-кандидаты и обрабатывает их ожидающие Gate."
+        },
+        "benchmark-evidence": {
+          "name": "Материалы бенчмарков",
+          "description": "Собирает материалы для сравнения исходного Run и кандидата."
+        },
+        "benchmark-judge": {
+          "name": "Оценка и отчёты бенчмарков",
+          "description": "Воркер запускает оценку кейсов, лидер собирает и публикует готовые отчёты."
+        },
+        "worker-heartbeat": {
+          "name": "Heartbeat воркера",
+          "description": "Обновляет отметку активности воркера и запрашивает сверку настроек."
+        },
+        "acp-process-sweep": {
+          "name": "Проверка процессов ACP",
+          "description": "Освобождает ресурсы завершившихся и слишком долго простаивающих процессов ACP."
+        },
+        "acp-deferred-cleanup": {
+          "name": "Повтор очистки ACP",
+          "description": "Повторяет отложенную очистку ресурсов процессов ACP."
+        },
+        "assistant-acp-session-sweep": {
+          "name": "Проверка ACP-сессий ассистента",
+          "description": "Закрывает простаивающие сессии ассистента и убирает оборванные соединения ACP."
+        },
+        "assistant-chat-expiry": {
+          "name": "Истечение срока чатов",
+          "description": "Закрывает чаты после окончания сессии входа или истечения срока хранения."
+        },
+        "workspace-cleanup-queue": {
+          "name": "Очистка рабочих пространств",
+          "description": "Разбирает очередь удаления и очищает workspace по сроку хранения и свободному месту."
+        },
+        "server-metric-sample": {
+          "name": "Сбор метрик",
+          "description": "Записывает загрузку CPU и использование памяти воркера."
+        },
+        "worker-metric-prune": {
+          "name": "Удаление старых метрик",
+          "description": "Удаляет замеры воркеров старше настроенного срока хранения."
+        }
+      }
+    },
     "sectionWorkers": "Воркеры",
     "sectionWorkersDesc": "Состояние и загрузка воркеров, место на диске и журналы.",
     "monitoringOverview": "Обзор",

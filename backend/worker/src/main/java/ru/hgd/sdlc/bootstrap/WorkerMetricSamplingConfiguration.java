@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
@@ -35,7 +36,10 @@ public class WorkerMetricSamplingConfiguration {
     ServerMetricSamplerJob serverMetricSamplerJob(ServerMetricSamplerService sampler, ServerMetricSettings settings,
             TaskScheduler scheduler, ObjectProvider<WorkerSettingsPolling> polling, JobRegistry jobRegistry) {
         var job = new ServerMetricSamplerJob(sampler, settings, scheduler, () -> polling.getIfAvailable() != null);
-        jobRegistry.track(SystemJobs.SERVER_METRIC_SAMPLE, job::effectiveSchedule, job::stop);
+        jobRegistry.track(SystemJobs.SERVER_METRIC_SAMPLE, () -> {
+            var interval = job.activeInterval();
+            return interval == null ? null : Timing.fixedRate(interval);
+        }, job::stop);
         jobRegistry.cron(SystemJobs.WORKER_METRIC_PRUNE, ServerMetricSamplerJob.class, metrics -> metrics::pruneWorkerSamples);
         return job;
     }

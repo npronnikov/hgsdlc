@@ -14,10 +14,12 @@ import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
 import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.InputStream;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -61,6 +63,11 @@ public class WorkerLiveObservability {
         return isLocal(target) ? localDisk(target) : transport.disk(route(target), authorization);
     }
 
+    public WorkerObservation<List<SystemJobSchedule>> jobs(String workerId, String authorization) {
+        var target = onlineWorker(workerId);
+        return isLocal(target) ? localJobs(target) : transport.jobs(route(target), authorization);
+    }
+
     public Optional<Identity> localLogWorker(String workerId) {
         var target = onlineWorker(workerId);
         if (!isLocal(target)) {
@@ -80,6 +87,10 @@ public class WorkerLiveObservability {
 
     public WorkerObservation<DiskSpaceInfo> localDisk(Identity target) {
         return local.orElseThrow(this::unavailable).disk(target);
+    }
+
+    public WorkerObservation<List<SystemJobSchedule>> localJobs(Identity target) {
+        return local.orElseThrow(this::unavailable).jobs(target);
     }
 
     public Identity addressedWorker(String workerId, UUID incarnationId) {

@@ -9,9 +9,12 @@ interface WorkerTabsProps {
   selection: WorkerSelection;
   acpStatus?: AcpStatus | null;
   showPools?: boolean;
+  showOverview?: boolean;
 }
 
-export function WorkerTabs({ selection, acpStatus, showPools = acpStatus != null }: WorkerTabsProps): JSX.Element {
+export function WorkerTabs({
+  selection, acpStatus, showPools = acpStatus != null, showOverview = true,
+}: WorkerTabsProps): JSX.Element {
   const { t } = useTranslation();
   const { workers, selectedWorker, workerSelectionRequired, workerDirectoryLoaded, workerDiscoveryFailed, selectWorker } = selection;
   return (
@@ -41,7 +44,7 @@ export function WorkerTabs({ selection, acpStatus, showPools = acpStatus != null
           })}
         />
       )}
-      {selectedWorker && (
+      {showOverview && selectedWorker && (
         <WorkerOverview worker={selectedWorker} acpStatus={acpStatus} showPools={showPools} />
       )}
       {workerDiscoveryFailed && (

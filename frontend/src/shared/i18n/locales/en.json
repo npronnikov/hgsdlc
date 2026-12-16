@@ -2717,6 +2717,92 @@
     "sectionApiKeysDesc": "Keys that allow external systems and CI pipelines to launch flows via the API.",
     "sectionServerSettings": "Cleanup and Metrics",
     "sectionServerSettingsDesc": "Workspace cleanup and metric collection settings.",
+    "sectionBackgroundJobs": "Background Jobs",
+    "sectionBackgroundJobsDesc": "Active system job schedules for the API and the selected worker.",
+    "jobs": {
+      "timer": "Job",
+      "behavior": "What it does",
+      "frequency": "When it runs",
+      "execution": "Where it runs",
+      "activeSchedules": "Active schedules",
+      "loadFailed": "Could not load background job schedules.",
+      "workerUnavailable": "The worker schedule is unavailable.",
+      "scheduleUnavailable": "Unavailable",
+      "apiInterval": "API · {{interval}}",
+      "workerInterval": "Worker · {{interval}}",
+      "fixedRate": "Every {{interval}} s",
+      "fixedDelay": "{{interval}} s after completion",
+      "daily": "Daily at {{time}}",
+      "hourly": "Hourly at HH:{{minute}}",
+      "locations": {
+        "worker": "Worker",
+        "leader": "Leader",
+        "apiAndWorker": "API and workers",
+        "workerAndLeader": "Worker and leader"
+      },
+      "entries": {
+        "run-schedule-dispatch": {
+          "name": "Scheduled Run dispatch",
+          "description": "Checks the calendar and creates Runs for due schedules."
+        },
+        "worker-run-queue": {
+          "name": "Worker queue",
+          "description": "Picks up assigned Runs and checks for a worker shutdown request and model catalog requests."
+        },
+        "worker-external-gate-poll": {
+          "name": "External Gate polling",
+          "description": "Requests results for external Gates due for polling."
+        },
+        "pr-queue": {
+          "name": "Pull request status",
+          "description": "Checks pull requests for waiting Runs and checks publication requests on the catalog worker."
+        },
+        "benchmark-dispatch": {
+          "name": "Benchmark dispatch",
+          "description": "Prepares candidate Runs and handles their pending Gates."
+        },
+        "benchmark-evidence": {
+          "name": "Benchmark evidence",
+          "description": "Collects evidence for comparing the source Run with the candidate."
+        },
+        "benchmark-judge": {
+          "name": "Benchmark evaluation and reporting",
+          "description": "The worker starts case evaluation. The leader assembles and publishes completed reports."
+        },
+        "worker-heartbeat": {
+          "name": "Worker heartbeat",
+          "description": "Updates the worker activity timestamp and requests a settings refresh."
+        },
+        "acp-process-sweep": {
+          "name": "ACP process sweep",
+          "description": "Releases resources for exited ACP processes and processes that have been idle too long."
+        },
+        "acp-deferred-cleanup": {
+          "name": "ACP cleanup retry",
+          "description": "Retries deferred cleanup of ACP process resources."
+        },
+        "assistant-acp-session-sweep": {
+          "name": "Assistant ACP session sweep",
+          "description": "Closes idle assistant sessions and removes broken ACP connections."
+        },
+        "assistant-chat-expiry": {
+          "name": "Assistant chat expiry",
+          "description": "Closes chats when the sign-in session or chat retention period expires."
+        },
+        "workspace-cleanup-queue": {
+          "name": "Workspace cleanup",
+          "description": "Drains the deletion queue and cleans workspaces based on retention and free disk space."
+        },
+        "server-metric-sample": {
+          "name": "Metric collection",
+          "description": "Records worker CPU and memory usage."
+        },
+        "worker-metric-prune": {
+          "name": "Expired metric cleanup",
+          "description": "Deletes worker samples older than the configured retention period."
+        }
+      }
+    },
     "sectionWorkers": "Workers",
     "sectionWorkersDesc": "Worker status and load, disk space, and logs.",
     "monitoringOverview": "Overview",

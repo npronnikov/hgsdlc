@@ -11,6 +11,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.scheduling.support.SimpleTriggerContext;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -70,6 +71,7 @@ class JobRegistryTest {
             assertFalse(context.getBean("startedBeforeRefresh", Boolean.class));
             assertEquals(1, jobs.registrations().size());
             assertEquals("PT0.02S / initial delay PT0.3S", jobs.registrations().getFirst().effectiveSchedule().get());
+            assertEquals(20L, jobs.schedules().getFirst().timing().intervalMillis());
             context.publishEvent(new ContextRefreshedEvent(context));
             assertEquals(1, jobs.registrations().size());
             assertTrue(ticks.await(5, TimeUnit.SECONDS));
@@ -85,9 +87,10 @@ class JobRegistryTest {
             var jobs = new JobRegistry(context);
             jobs.fixedDelay(SystemJobs.PR_QUEUE, () -> {});
             var duplicate = SystemJobs.PR_QUEUE.job().onExecutor("dedicated");
-            assertThrows(IllegalStateException.class, () -> jobs.track(duplicate, () -> "PT30S"));
+            var timing = Timing.fixedDelay(Duration.ofSeconds(30), null);
+            assertThrows(IllegalStateException.class, () -> jobs.track(duplicate, () -> timing));
             jobs.close();
-            assertThrows(IllegalStateException.class, () -> jobs.track(SystemJobs.WORKER_HEARTBEAT, () -> "PT1M"));
+            assertThrows(IllegalStateException.class, () -> jobs.track(SystemJobs.WORKER_HEARTBEAT, () -> timing));
         }
     }
 

@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
 import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
@@ -25,6 +26,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 
 import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.INCARNATION_HEADER;
 import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.PATH;
@@ -49,6 +51,11 @@ public class WorkerObservabilityHttpClient implements WorkerObservabilityTranspo
     @Override
     public WorkerObservation<DiskSpaceInfo> disk(Route route, String authorization) {
         return probe(route, "disk", authorization, new TypeReference<>() {});
+    }
+
+    @Override
+    public WorkerObservation<List<SystemJobSchedule>> jobs(Route route, String authorization) {
+        return probe(route, "jobs", authorization, new TypeReference<>() {});
     }
 
     @Override

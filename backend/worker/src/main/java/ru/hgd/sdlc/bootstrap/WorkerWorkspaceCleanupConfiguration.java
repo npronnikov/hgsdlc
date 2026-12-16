@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
+import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 @Import({CatalogMirrorAccess.class, CatalogMirrorCleanup.class, PublicationPersistenceConfiguration.class,
         SystemSettingStore.class, SettingsWriteOperations.class, WorkerWorkspaceCleanupController.class})
@@ -47,7 +48,7 @@ public class WorkerWorkspaceCleanupConfiguration {
                 JobRegistry.monitor(job, cleanup::scheduled));
         jobRegistry.track(job, () -> {
             String cron = schedule.effectiveSchedule();
-            return cron == null ? null : cron + " / " + scheduler.getClock().getZone();
+            return cron == null ? null : Timing.cron(cron, scheduler.getClock().getZone());
         }, schedule::stop);
         return schedule;
     }

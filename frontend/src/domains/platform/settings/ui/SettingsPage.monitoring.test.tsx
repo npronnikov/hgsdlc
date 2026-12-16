@@ -16,6 +16,7 @@ const workerApi = vi.hoisted(() => ({
       { worker_id: 'worker-b', incarnation_id: 'generation-b', online: true, state: 'READY', workspace_root: '/worker/b' },
     ],
   }),
+  getSystemJobSchedules: vi.fn(),
   shutdownWorker: vi.fn().mockResolvedValue(undefined),
   confirmWorkerRecovery: vi.fn().mockResolvedValue(undefined),
 }));
@@ -70,6 +71,32 @@ function RouteProbe(): JSX.Element {
 }
 
 describe('SettingsPage workers', () => {
+  it('shows the active background intervals for each worker tab', async () => {
+    workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
+      local: [],
+      worker: workerId ? {
+        workerId,
+        incarnationId: workerId === 'worker-a' ? 'generation-a' : 'generation-b',
+        value: [{
+          name: 'run-schedule-dispatch',
+          timing: { intervalMillis: workerId === 'worker-a' ? 30_000 : 75_000, fixedRate: false },
+        }],
+      } : null,
+    }));
+    render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /></MemoryRouter>);
+
+    expect(await screen.findByText('30 s after completion')).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Scheduled Run dispatch/ })).toHaveTextContent('Leader');
+    expect(screen.getByRole('tab', { name: 'worker-a' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText('workspace-cleanup-queue')).not.toBeInTheDocument();
+    expect(screen.queryByText('server-metric-sample')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'worker-b' }));
+    expect(await screen.findByText('75 s after completion')).toBeInTheDocument();
+    expect(screen.queryByText('30 s after completion')).not.toBeInTheDocument();
+  });
+
   it('uses the URL for the settings section and keeps the selected worker and detail tab local', async () => {
     auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
     render(
