@@ -51,9 +51,6 @@ public class RunExternalGateBindingEntity {
     @Column(name = "completion_timeout_seconds", updatable = false)
     private Integer completionTimeoutSeconds;
 
-    @Column(name = "poll_interval_seconds", updatable = false)
-    private Integer pollIntervalSeconds;
-
     @Column(name = "binding_source", nullable = false, updatable = false, length = 24)
     private String bindingSource;
 

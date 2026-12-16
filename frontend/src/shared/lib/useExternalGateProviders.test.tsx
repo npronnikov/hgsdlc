@@ -8,11 +8,12 @@ vi.mock('@shared/api/request', () => ({ apiRequest: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 
 it('loads provider options from the authenticated API', async () => {
-  vi.mocked(apiRequest).mockResolvedValueOnce([{ type: 'gitlab', display_name: 'GitLab CI' }]);
+  const providers = [{ type: 'gitlab', display_name: 'GitLab CI', poll_interval_seconds: 30 }];
+  vi.mocked(apiRequest).mockResolvedValueOnce(providers);
   const { result } = renderHook(() => useExternalGateProviders());
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(apiRequest).toHaveBeenCalledWith('/external-gates/providers');
-  expect(result.current.providers).toEqual([{ type: 'gitlab', display_name: 'GitLab CI' }]);
+  expect(result.current.providers).toEqual(providers);
   expect(result.current.error).toBeNull();
 });
 

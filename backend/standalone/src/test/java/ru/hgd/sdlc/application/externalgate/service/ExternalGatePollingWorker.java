@@ -130,7 +130,6 @@ public class ExternalGatePollingWorker {
     private void pollOne(ExternalGateExecutionEntity execution) {
         ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
         ExternalGateProviderPort.ProviderConfig config;
-        int pollInterval;
         String secret;
         try {
             var binding = bindingRepository.findById(execution.getBindingId())
@@ -138,7 +137,7 @@ public class ExternalGatePollingWorker {
             config = provider.parseAndValidate(binding.getConfigYaml());
             var access = runtimeAccess.read(execution.getAdapterId(), execution.getCompletionMode());
             secret = access.secret();
-            pollInterval = ExternalGateSettingsSnapshot.pollSeconds(execution, binding, access.adapter());
+            ExternalGateSettingsSnapshot.from(binding, access.adapter());
         } catch (RuntimeException setupFailure) {
             // Пропавший секрет/битый конфиг — техническая ошибка гейта: без этого
             // опрос молча ретраился бы каждый тик до deadline (лог-шум и зависший ран)
@@ -165,13 +164,13 @@ public class ExternalGatePollingWorker {
                 outcome = provider.parsePollResponse(config, response);
             } catch (ExternalGateProviderPort.ProtocolException ex) {
                 if (ex.isRetryable()) {
-                    reschedule(execution, pollInterval, 1);
+                    reschedule(execution, 1);
                     return;
                 }
                 if ("LOCATOR_LOST".equals(ex.code())) {
                     // 404 queue item (гонка GC Jenkins): job мог уже выполняться —
                     // гасить нельзя, повторяем опрос с удвоенным интервалом
-                    reschedule(execution, pollInterval, 2);
+                    reschedule(execution, 2);
                     return;
                 }
                 journalPoll(execution, request, response, "ERROR", ex.code());
@@ -181,7 +180,7 @@ public class ExternalGatePollingWorker {
             if (outcome instanceof ExternalGateProviderPort.PollPending pending) {
                 journalPoll(execution, request, response, "PENDING", null);
                 txService.recordPollPending(execution.getId(), pending.phase(), pending.locator(),
-                        Instant.now().plusSeconds(pollInterval));
+                        Instant.now().plus(ExternalGateProperties.POLL_INTERVAL));
             } else if (outcome instanceof ExternalGateProviderPort.PollTerminal terminal) {
                 ExternalGateExchangeEntity exchange = journalPoll(execution, request, response, "TERMINAL", null);
                 resolutionService.resolveTerminal(execution.getId(), terminal.terminal(), "POLL",
@@ -190,18 +189,14 @@ public class ExternalGatePollingWorker {
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
             log.warn("external_gate_poll_transport_failed executionId={}: {}",
                     execution.getId(), ex.getMessage());
-            reschedule(execution, pollInterval, 1);
+            reschedule(execution, 1);
         }
     }
 
-    private void reschedule(
-            ExternalGateExecutionEntity execution,
-            int pollIntervalSeconds,
-            int multiplier
-    ) {
+    private void reschedule(ExternalGateExecutionEntity execution, int multiplier) {
         try {
             txService.recordPollPending(execution.getId(), execution.getExternalPhase(), null,
-                    Instant.now().plusSeconds((long) pollIntervalSeconds * multiplier));
+                    Instant.now().plus(ExternalGateProperties.POLL_INTERVAL.multipliedBy(multiplier)));
         } catch (RuntimeException ex) {
             log.warn("external_gate_reschedule_failed executionId={}", execution.getId());
         }

@@ -40,10 +40,9 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
-          // completion-параметры — поля адаптера (БД), не YAML: fast-polling для e2e
+          // completion-параметры — поля адаптера (БД)
           completion_mode: 'polling',
           completion_timeout_seconds: 300,
-          poll_interval_seconds: 5,
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
@@ -130,10 +129,9 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
-          // completion-параметры — поля адаптера (БД), не YAML: fast-polling для e2e
+          // completion-параметры — поля адаптера (БД)
           completion_mode: 'polling',
           completion_timeout_seconds: 300,
-          poll_interval_seconds: 5,
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();
@@ -214,10 +212,9 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
           configYaml,
           secretInput: 'fake-jenkins-token',
           activate: true,
-          // completion-параметры — поля адаптера (БД), не YAML: fast-polling для e2e
+          // completion-параметры — поля адаптера (БД)
           completion_mode: 'polling',
           completion_timeout_seconds: 300,
-          poll_interval_seconds: 5,
         },
       });
       expect(res.ok(), `adapter create: ${await res.text()}`).toBeTruthy();

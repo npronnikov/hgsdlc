@@ -5,6 +5,7 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -32,7 +33,7 @@ public final class WorkerRuntimeSchedule {
 
     public ScheduledTaskRegistrar createTasks(WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
             Runnable requestSettingsRefresh, Runnable pollOperatorShutdown, Runnable wakeModelDiscovery) {
-        var tasks = new OwnedWorkerTimers();
+        var tasks = new OwnedWorkerTimers(SystemJobs.WORKER_TIMERS, 2);
         jobs.completionDelay(tasks, SystemJobs.WORKER_HEARTBEAT, this::heartbeatInterval, () -> {
             try {
                 session.heartbeat();
@@ -46,6 +47,12 @@ public final class WorkerRuntimeSchedule {
                     wakeModelDiscovery.run();
                     dispatcher.poll(PAGE_SIZE);
                 });
+        return tasks;
+    }
+
+    static ScheduledTaskRegistrar createExternalGatePollTasks(JobRegistry jobs, Runnable poll) {
+        var tasks = new OwnedWorkerTimers(SystemJobs.WORKER_EXTERNAL_GATE_POLL.executor(), 1);
+        jobs.fixedDelay(tasks, SystemJobs.WORKER_EXTERNAL_GATE_POLL, ExternalGateProperties.POLL_INTERVAL, poll);
         return tasks;
     }
 
@@ -66,8 +73,8 @@ public final class WorkerRuntimeSchedule {
     private static final class OwnedWorkerTimers extends ContextLifecycleScheduledTaskRegistrar {
         private final ExecutorService timers;
 
-        private OwnedWorkerTimers() {
-            var scheduler = Executors.newScheduledThreadPool(2, Thread.ofPlatform().name(SystemJobs.WORKER_TIMERS + "-", 0).factory());
+        private OwnedWorkerTimers(String threadPrefix, int poolSize) {
+            var scheduler = Executors.newScheduledThreadPool(poolSize, Thread.ofPlatform().name(threadPrefix + "-", 0).factory());
             timers = scheduler;
             setScheduler(scheduler);
         }

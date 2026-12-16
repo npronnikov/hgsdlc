@@ -139,12 +139,11 @@ public class ExternalGateDispatchWorker {
             return;
         }
         String secret;
-        int pollInterval;
         ExternalGateCompletionMode completionMode = execution.getCompletionMode();
         try {
             var access = runtimeAccess.read(execution.getAdapterId(), completionMode);
             secret = access.secret();
-            pollInterval = ExternalGateSettingsSnapshot.pollSeconds(execution, binding, access.adapter());
+            ExternalGateSettingsSnapshot.from(binding, access.adapter());
         } catch (RuntimeException ex) {
             String code = ex.getMessage() != null && ex.getMessage().contains(":")
                     ? ex.getMessage().split(":", 2)[0] : "CONFIG_INVALID";
@@ -204,7 +203,7 @@ public class ExternalGateDispatchWorker {
                 // Сначала фиксируем принятие: сбой журнала не должен оставлять execution
                 // в DISPATCHING с неизвестной доставкой.
                 Instant nextPollAt = completionMode == ExternalGateCompletionMode.POLLING
-                        ? Instant.now().plusSeconds(pollInterval)
+                        ? Instant.now().plus(ExternalGateProperties.POLL_INTERVAL)
                         : null;
                 txService.triggerAccepted(execution.getId(), outcome.queueUrl(), nextPollAt);
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,

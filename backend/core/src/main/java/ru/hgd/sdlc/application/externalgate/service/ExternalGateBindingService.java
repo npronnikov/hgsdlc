@@ -80,7 +80,6 @@ public class ExternalGateBindingService {
                     .configSha256(locked.getConfigSha256())
                     .completionMode(locked.getCompletionMode())
                     .completionTimeoutSeconds(locked.getCompletionTimeoutSeconds())
-                    .pollIntervalSeconds(locked.getPollIntervalSeconds())
                     .bindingSource(selection.source())
                     .boundAt(Instant.now())
                     .build());

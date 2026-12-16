@@ -64,8 +64,10 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].type").value("gitlab"))
                 .andExpect(jsonPath("$.data[0].display_name").value("GitLab CI"))
+                .andExpect(jsonPath("$.data[0].poll_interval_seconds").value(30))
                 .andExpect(jsonPath("$.data[1].type").value("jenkins"))
-                .andExpect(jsonPath("$.data[1].display_name").value("Jenkins"));
+                .andExpect(jsonPath("$.data[1].display_name").value("Jenkins"))
+                .andExpect(jsonPath("$.data[1].poll_interval_seconds").value(30));
     }
 
     @Test
@@ -104,8 +106,7 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
                 "secretInput", "test-token",
                 "activate", false,
                 "completion_mode", "POLLING",
-                "completion_timeout_seconds", 300,
-                "poll_interval_seconds", 5));
+                "completion_timeout_seconds", 300));
         mockMvc.perform(post(ownUrl).header("Authorization", "Bearer " + token)
                         .contentType("application/json").content(payload))
                 .andExpect(status().isCreated());
@@ -114,6 +115,22 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post(foreignUrl).header("Authorization", "Bearer " + token)
                         .contentType("application/json").content(payload))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void adapterViewOmitsPollingIntervalEvenWhenSentByAnOlderClient() throws Exception {
+        String url = "/api/projects/" + project.getId() + "/external-gates/adapters";
+        var payload = objectMapper.createObjectNode()
+                .put("providerType", "jenkins")
+                .put("displayName", "Polling CI")
+                .put("configYaml", "connection:\n  baseUrl: http://127.0.0.1:8089\n  username: demo\njob:\n  path: e2e/gate-job\n")
+                .put("secretInput", "test-token")
+                .put("completion_mode", "POLLING")
+                .put("poll_interval_seconds", 50);
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload.toString()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.poll_interval_seconds").doesNotExist());
     }
 
     @Test

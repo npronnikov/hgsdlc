@@ -97,7 +97,6 @@ public class ExternalGateOpenTxService {
                 .adapterId(binding.getAdapterId())
                 .providerType(extractProviderType(binding.getAdapterId()))
                 .completionMode(settings.mode())
-                .pollIntervalSeconds(settings.pollSeconds())
                 .status(ExternalGateExecutionStatus.DISPATCH_PENDING)
                 .deadlineAt(now.plus(timeout))
                 .externalPhase("QUEUE")

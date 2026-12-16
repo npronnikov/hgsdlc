@@ -47,8 +47,7 @@ public class ExternalGateAdapterController {
             String secretInput,
             Boolean activate,
             @com.fasterxml.jackson.annotation.JsonProperty("completion_mode") String completionMode,
-            @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds,
-            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds
+            @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds
     ) {
     }
 
@@ -58,8 +57,7 @@ public class ExternalGateAdapterController {
             String secretInput,
             String status,
             @com.fasterxml.jackson.annotation.JsonProperty("completion_mode") String completionMode,
-            @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds,
-            @com.fasterxml.jackson.annotation.JsonProperty("poll_interval_seconds") Integer pollIntervalSeconds
+            @com.fasterxml.jackson.annotation.JsonProperty("completion_timeout_seconds") Integer completionTimeoutSeconds
     ) {
     }
 
@@ -96,8 +94,7 @@ public class ExternalGateAdapterController {
                 request.secretInput(),
                 Boolean.TRUE.equals(request.activate()),
                 parseCompletionMode(request.completionMode()),
-                request.completionTimeoutSeconds(),
-                request.pollIntervalSeconds()));
+                request.completionTimeoutSeconds()));
         return mutationResponse(result, HttpStatus201());
     }
 
@@ -116,8 +113,7 @@ public class ExternalGateAdapterController {
                 request.secretInput(),
                 parseStatus(request.status()),
                 parseCompletionMode(request.completionMode()),
-                request.completionTimeoutSeconds(),
-                request.pollIntervalSeconds())), org.springframework.http.HttpStatus.OK);
+                request.completionTimeoutSeconds())), org.springframework.http.HttpStatus.OK);
     }
 
     @PostMapping("/{id}/callback-token/rotate")
@@ -203,7 +199,6 @@ public class ExternalGateAdapterController {
         view.put("status", entity.getStatus().name().toLowerCase());
         view.put("completion_mode", entity.getCompletionMode().name().toLowerCase());
         view.put("completion_timeout_seconds", entity.getCompletionTimeoutSeconds());
-        view.put("poll_interval_seconds", entity.getPollIntervalSeconds());
         view.put("callback_token_configured", entity.getCallbackTokenHash() != null);
         view.put("callback_token_issued_at", entity.getCallbackTokenIssuedAt() == null
                 ? null : entity.getCallbackTokenIssuedAt().toString());

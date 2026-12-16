@@ -646,9 +646,12 @@ class OwnedExternalGateCallbackPostgresTest {
             }
             int step = polls.incrementAndGet();
             if (step == 1) {
+                throw new ExternalGateTransportException("response timeout", true, null);
+            }
+            if (step == 2) {
                 return new ExternalGateHttpResponse(503, Map.of(), "");
             }
-            return new ExternalGateHttpResponse(200, Map.of(), step == 2
+            return new ExternalGateHttpResponse(200, Map.of(), step == 3
                     ? "{\"executable\":{\"number\":42,\"url\":\"https://jenkins.example.test/job/test/42\"}}"
                     : "{\"number\":42,\"building\":false,\"result\":\"SUCCESS\"}");
         });
@@ -667,18 +670,31 @@ class OwnedExternalGateCallbackPostgresTest {
             assertThat(polls.get()).isZero();
             makePollDue();
             dispatcher.poll(10);
-            dispatcher.poll(10);
             dispatcher.wake(runId);
+            assertThat(polls.get()).isZero();
+            runtime.poll(queue.findOwnedDueExternalGatePolls(owner, null, 10).getFirst());
             assertThat(polls.get()).isEqualTo(1);
             assertThat(gateStatus()).isEqualTo("WAITING");
             makePollDue();
-            dispatcher.poll(10);
+            runtime.poll(queue.findOwnedDueExternalGatePolls(owner, null, 10).getFirst());
             assertThat(gateStatus()).isEqualTo("WAITING");
             makePollDue();
-            dispatcher.poll(10);
+            runtime.poll(queue.findOwnedDueExternalGatePolls(owner, null, 10).getFirst());
+            makePollDue();
+            runtime.poll(queue.findOwnedDueExternalGatePolls(owner, null, 10).getFirst());
+            assertThat(gateStatus()).isEqualTo("WAITING");
+            assertThat(queue.findDispatchable(owner, runId)).isPresent();
             dispatcher.poll(10);
         }
-        assertThat(polls.get()).isEqualTo(3);
+        assertThat(polls.get()).isEqualTo(4);
+        assertThat(jdbc.queryForList("""
+                SELECT observation FROM external_gate_exchange WHERE execution_id=?
+                  AND exchange_type IN ('QUEUE_POLL', 'BUILD_POLL') ORDER BY sequence_no
+                """, String.class, gateId)).containsExactly("ERROR", "ERROR", "PENDING", "TERMINAL");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_exchange WHERE execution_id=? AND exchange_type='QUEUE_POLL'
+                  AND observation='ERROR' AND error_code='TRANSPORT_UNREACHABLE' AND response_code IS NULL
+                """, Integer.class, gateId)).isEqualTo(1);
         assertThat(gateStatus()).isEqualTo("RESOLVED");
         assertThat(jdbc.queryForObject("SELECT current_node_id FROM runs WHERE id=?", String.class, runId)).isEqualTo("done");
         assertThat(jdbc.queryForObject("""
@@ -782,9 +798,10 @@ class OwnedExternalGateCallbackPostgresTest {
                 .thenThrow(new TransientDataAccessResourceException("after saving the terminal poll"))
                 .thenReturn("stub".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var owner = new Identity(workerId, workerIncarnation);
-        var first = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        var first = queue.findOwnedDueExternalGatePolls(owner, null, 10).getFirst();
         try (var worker = workerContext()) {
             var runtime = worker.getBean(OwnedExternalGateWorker.class);
+            runtime.poll(first);
             runtime.process(first);
             assertThat(gateStatus()).isEqualTo("RESOLVING");
             var replacement = new Identity(workerId, UUID.randomUUID());
@@ -946,12 +963,12 @@ class OwnedExternalGateCallbackPostgresTest {
 
     private void preparePollingGate() {
         jdbc.update("""
-                UPDATE external_adapter_config SET completion_mode='POLLING',poll_interval_seconds=5,
+                UPDATE external_adapter_config SET completion_mode='POLLING',
                     callback_token_hash=NULL,callback_token_issued_at=NULL WHERE id=?
                 """, adapterId);
         jdbc.update("""
                 UPDATE external_gate_execution SET completion_mode='POLLING',status='DISPATCH_PENDING',
-                    next_dispatch_at=NULL,poll_interval_seconds=5 WHERE id=?
+                    next_dispatch_at=NULL WHERE id=?
                 """, gateId);
         jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
     }

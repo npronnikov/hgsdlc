@@ -31,8 +31,8 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 
+import java.time.Duration;
 import java.time.Instant;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -47,7 +47,7 @@ public class OwnedExternalGateWork {
     record Candidate(RunEntity run, ExternalGateExecutionEntity gate, Action action) {}
     record TriggerClaim(UUID gateId, UUID exchangeId, int dispatchAttempt) {}
     record TriggerObservation(Delivery delivery, ExternalGateHttpResponse response, String locator,
-            String code, String message, int pollSeconds, long durationMs) {}
+            String code, String message, long durationMs) {}
 
     private final RunWorkerQueueRepository queue;
     private final ExecutionRunRepository runs;
@@ -127,7 +127,7 @@ public class OwnedExternalGateWork {
                 gate.setExternalLocator(observed.locator());
                 gate.setErrorCode(null);
                 if (gate.getCompletionMode() == ExternalGateCompletionMode.POLLING) {
-                    gate.setNextPollAt(now.plusSeconds(observed.pollSeconds()));
+                    gate.setNextPollAt(now);
                 }
             }
             case DEFINITELY_UNSENT -> {
@@ -162,32 +162,46 @@ public class OwnedExternalGateWork {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    void reschedulePoll(RunWork work, Candidate expected, PollPending pending, long delaySeconds,
-            ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
+    void reschedulePoll(RunWork work, Candidate expected, PollPending pending, Duration delay,
+            ExternalGateHttpRequest request, ExternalGateHttpResponse response, String errorCode) {
         var current = lockCurrent(work);
         if (!sameCandidate(current, expected) || current.action() != Action.POLL) return;
         var gate = current.gate();
-        if (response != null) journal.appendExchange(exchange(gate, pollType(gate), request, response, "PENDING", null));
+        String observation = errorCode == null ? "PENDING" : "ERROR";
+        journal.appendExchange(exchange(gate, pollType(gate), request, response, observation, errorCode));
         if (pending != null) {
             gate.setExternalPhase(pending.phase());
             if (pending.locator() != null && !pending.locator().isBlank()) gate.setExternalLocator(pending.locator());
         }
         gate.setPollCount(gate.getPollCount() + 1);
-        gate.setNextPollAt(inbox.databaseNow().plusSeconds(delaySeconds));
+        gate.setNextPollAt(inbox.databaseNow().plus(delay));
         gates.save(gate);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    boolean saveTerminalPoll(RunWork work, Candidate expected, TerminalResult result,
+    void saveTerminalPoll(RunWork work, Candidate expected, TerminalResult result,
+            ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
+        savePollResult(work, expected, ExternalGateCallbackResult.polled(result), request, response);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    void savePollError(RunWork work, Candidate expected, String code, String message,
+            ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
+        savePollResult(work, expected,
+                ExternalGateCallbackResult.technicalError(code, message, ExternalGateCallbackResult.Source.POLL),
+                request, response);
+    }
+
+    private void savePollResult(RunWork work, Candidate expected, ExternalGateCallbackResult result,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
         var current = lockCurrent(work);
-        if (!sameCandidate(current, expected) || current.action() != Action.POLL) return false;
+        if (!sameCandidate(current, expected) || current.action() != Action.POLL) return;
         var gate = current.gate();
-        var exchange = journal.appendExchange(exchange(gate, pollType(gate), request, response, "TERMINAL", null));
-        if (!inbox.saveFirstResult(gate.getId(), exchange.getId(), json.toJson(ExternalGateCallbackResult.polled(result)))) {
+        String observation = result.terminal() == null ? "ERROR" : "TERMINAL";
+        var exchange = journal.appendExchange(exchange(gate, pollType(gate), request, response, observation, result.errorCode()));
+        if (!inbox.saveFirstResult(gate.getId(), exchange.getId(), json.toJson(result))) {
             throw new IllegalStateException("A different result filled the locked External Gate slot");
         }
-        return true;
     }
 
     private void markDeliveryUnknown(RunWork work, ExternalGateExecutionEntity gate, String reason) {
@@ -258,9 +272,9 @@ public class OwnedExternalGateWork {
 
     private static AppendExchangeRequest exchange(ExternalGateExecutionEntity gate, String type,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response, String observation, String errorCode) {
-        Objects.requireNonNull(request);
         return new AppendExchangeRequest(gate.getId(), ExternalGateExchangeDirection.OUTBOUND,
-                type, null, request.method(), request.url(), request.headers(), request.body(),
+                type, null, request == null ? null : request.method(), request == null ? null : request.url(),
+                request == null ? null : request.headers(), request == null ? null : request.body(),
                 response == null ? null : response.statusCode(), response == null ? null : response.headers(),
                 response == null ? null : response.body(), observation, errorCode, null);
     }

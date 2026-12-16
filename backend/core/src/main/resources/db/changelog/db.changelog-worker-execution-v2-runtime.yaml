@@ -11,3 +11,5 @@ databaseChangeLog:
       file: db/changelog/db.changelog-worker-execution-v2-structure.yaml
   - include:
       file: db/changelog/147-finalize-external-adapter-secret-deletion.sql
+  - include:
+      file: db/changelog/148-global-external-gate-polling.sql

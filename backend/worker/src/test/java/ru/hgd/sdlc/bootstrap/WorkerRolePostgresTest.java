@@ -120,7 +120,7 @@ class WorkerRolePostgresTest {
                             "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-judge",
                             "pr-queue", "run-schedule-dispatch", "server-metric-sample", "worker-heartbeat",
                             "worker-metric-prune", "worker-model-discovery",
-                            "worker-run-queue", "workspace-cleanup-queue");
+                            "worker-run-queue", "worker-external-gate-poll", "workspace-cleanup-queue");
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .filteredOn(registration -> registration.job().name().equals("worker-model-discovery"))
                     .singleElement().satisfies(registration ->

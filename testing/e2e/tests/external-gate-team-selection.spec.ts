@@ -92,7 +92,6 @@ test.describe('external gate adapter selection by project', () => {
             // fast-polling для e2e; completion-настройки живут в полях адаптера
             completion_mode: 'polling',
             completion_timeout_seconds: 300,
-            poll_interval_seconds: 5,
           },
         });
         expect(res.ok(), `${displayName}: ${await res.text()}`).toBeTruthy();

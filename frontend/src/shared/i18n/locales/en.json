@@ -2084,7 +2084,7 @@
     "externalGatesSecret": "Outbound secret",
     "externalGatesSecretKeep": "Leave blank to keep the current secret.",
     "externalGatesTimeout": "Timeout (seconds)",
-    "externalGatesPollInterval": "Poll interval (seconds)",
+    "externalGatesPollIntervalHelp": "The worker starts the next polling round {{seconds}} seconds after the previous round completes.",
     "externalGatesCallbackContract": "Configure inbound requests",
     "externalGatesCallbackTokenCreate": "When you click Create, HGSDLC generates a callback token and shows it once. Copy it to the Jenkins job or GitLab pipeline secrets.",
     "externalGatesCallbackTokenEnable": "When you click Save, HGSDLC generates a callback token and shows it once. Copy it to the Jenkins job or GitLab pipeline secrets.",

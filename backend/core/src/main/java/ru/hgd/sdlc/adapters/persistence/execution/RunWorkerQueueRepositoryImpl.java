@@ -49,25 +49,33 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
              LIMIT 1)
             """;
 
-    private static final String EXTERNAL_GATE_READY = """
+    private static final String CURRENT_EXTERNAL_GATE = """
             r.status = 'WAITING_EXTERNAL_GATE' AND r.cleared_at IS NULL AND EXISTS (
                 SELECT 1 FROM external_gate_execution g
                 WHERE g.run_id = r.id AND g.node_id = r.current_node_id
                   AND g.debug_continuation_epoch = r.debug_continuation_epoch
                   AND g.node_execution_id = %s
-                  AND ((g.callback_result_json IS NOT NULL AND g.terminal_exchange_id IS NOT NULL
+                  AND (%s)
+            )
+            """;
+
+    private static final String EXTERNAL_GATE_READY = CURRENT_EXTERNAL_GATE.formatted(CURRENT_ATTEMPT, """
+                    (g.callback_result_json IS NOT NULL AND g.terminal_exchange_id IS NOT NULL
                         AND g.status IN ('DISPATCH_PENDING', 'DISPATCHING', 'WAITING', 'DELIVERY_UNKNOWN', 'RESOLVING'))
                     OR (g.callback_result_json IS NULL AND (
                         (g.status = 'DISPATCH_PENDING'
                             AND (g.next_dispatch_at IS NULL OR g.next_dispatch_at <= clock_timestamp()))
                         OR g.status = 'DISPATCHING'
-                        OR (g.status = 'WAITING' AND g.completion_mode = 'POLLING'
-                            AND g.next_poll_at <= clock_timestamp())
                         OR (g.status IN ('DISPATCH_PENDING', 'WAITING', 'DELIVERY_UNKNOWN')
                             AND g.deadline_at <= clock_timestamp())
-                    )))
-            )
-            """.formatted(CURRENT_ATTEMPT);
+                    ))
+            """);
+
+    private static final String EXTERNAL_GATE_POLL_READY = CURRENT_EXTERNAL_GATE.formatted(CURRENT_ATTEMPT, """
+            g.status = 'WAITING' AND g.completion_mode = 'POLLING'
+                AND g.callback_result_json IS NULL
+                AND g.next_poll_at <= clock_timestamp() AND g.deadline_at > clock_timestamp()
+            """);
 
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkerRegistryRepository registry;
@@ -236,6 +244,16 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public List<RunWork> findOwnedAwaitingMerge(Identity owner, UUID afterRunId, int limit) {
+        return findOwnedAvailableRuns(owner, afterRunId, limit, "r.status = 'AWAITING_MERGE'");
+    }
+
+    @Override
+    public List<RunWork> findOwnedDueExternalGatePolls(Identity owner, UUID afterRunId, int limit) {
+        return schemaV2Enabled ? findOwnedAvailableRuns(owner, afterRunId, limit,
+                "w.operator_shutdown_requested_at IS NULL AND " + EXTERNAL_GATE_POLL_READY) : List.of();
+    }
+
+    private List<RunWork> findOwnedAvailableRuns(Identity owner, UUID afterRunId, int limit, String candidates) {
         var parameters = new MapSqlParameterSource("workerId", owner.workerId())
                 .addValue("incarnationId", owner.incarnationId())
                 .addValue("afterRunId", afterRunId, java.sql.Types.OTHER)
@@ -246,11 +264,11 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId
-                  AND %s AND r.status = 'AWAITING_MERGE'
+                  AND %s AND (%s)
                   AND (CAST(:afterRunId AS uuid) IS NULL OR r.id > :afterRunId)
                 ORDER BY r.id
                 LIMIT :limit
-                """.formatted(CURRENT_ATTEMPT, readyOrDraining), parameters, (row, index) -> new RunWork(
+                """.formatted(CURRENT_ATTEMPT, readyOrDraining, candidates), parameters, (row, index) -> new RunWork(
                 row.getObject("id", UUID.class), owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)));
     }

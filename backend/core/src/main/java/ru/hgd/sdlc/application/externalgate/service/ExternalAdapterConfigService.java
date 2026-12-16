@@ -67,8 +67,7 @@ public class ExternalAdapterConfigService {
             String secretValue,
             boolean activate,
             ExternalGateCompletionMode completionMode,
-            Integer completionTimeoutSeconds,
-            Integer pollIntervalSeconds
+            Integer completionTimeoutSeconds
     ) {
     }
 
@@ -78,8 +77,7 @@ public class ExternalAdapterConfigService {
             String secretValue,
             ExternalAdapterStatus status,
             ExternalGateCompletionMode completionMode,
-            Integer completionTimeoutSeconds,
-            Integer pollIntervalSeconds
+            Integer completionTimeoutSeconds
     ) {
     }
 
@@ -125,8 +123,7 @@ public class ExternalAdapterConfigService {
         }
         ExternalGateRequestParameters.validateCompletion(config, completionMode);
         int timeout = normalizeTimeout(command.completionTimeoutSeconds());
-        int pollInterval = normalizePollInterval(command.pollIntervalSeconds());
-        validateCompletionModeAvailability(completionMode, timeout, pollInterval);
+        validateCompletionModeAvailability(completionMode);
         ExternalGateCallbackTokenService.IssuedToken token = completionMode == ExternalGateCompletionMode.CALLBACK
                 ? callbackTokenService.issue() : null;
 
@@ -143,7 +140,6 @@ public class ExternalAdapterConfigService {
                 .secretRef(secretRef)
                 .completionMode(completionMode)
                 .completionTimeoutSeconds(timeout)
-                .pollIntervalSeconds(pollInterval)
                 .callbackTokenHash(token == null ? null : token.hash())
                 .callbackTokenIssuedAt(token == null ? null : now)
                 .status(command.activate() ? ExternalAdapterStatus.ACTIVE : ExternalAdapterStatus.UNVERIFIED)
@@ -194,16 +190,13 @@ public class ExternalAdapterConfigService {
         }
         int effectiveTimeout = normalizeTimeout(command.completionTimeoutSeconds() != null
                 ? command.completionTimeoutSeconds() : entity.getCompletionTimeoutSeconds());
-        int effectivePollInterval = normalizePollInterval(command.pollIntervalSeconds() != null
-                ? command.pollIntervalSeconds() : entity.getPollIntervalSeconds());
-        validateCompletionModeAvailability(effectiveMode, effectiveTimeout, effectivePollInterval);
+        validateCompletionModeAvailability(effectiveMode);
         ExternalGateCallbackTokenService.IssuedToken token =
                 effectiveMode == ExternalGateCompletionMode.CALLBACK
                         && entity.getCompletionMode() != ExternalGateCompletionMode.CALLBACK
                         ? callbackTokenService.issue() : null;
         entity.setCompletionMode(effectiveMode);
         entity.setCompletionTimeoutSeconds(effectiveTimeout);
-        entity.setPollIntervalSeconds(effectivePollInterval);
         if (effectiveMode == ExternalGateCompletionMode.POLLING) {
             entity.setCallbackTokenHash(null);
             entity.setCallbackTokenIssuedAt(null);
@@ -364,18 +357,7 @@ public class ExternalAdapterConfigService {
         return seconds;
     }
 
-    private static int normalizePollInterval(Integer seconds) {
-        if (seconds == null) {
-            return 10;
-        }
-        if (seconds < 5 || seconds > 600) {
-            throw new ValidationException("poll_interval_seconds must be between 5s and 10m");
-        }
-        return seconds;
-    }
-
-    private void validateCompletionModeAvailability(
-            ExternalGateCompletionMode mode, int timeout, int pollInterval) {
+    private void validateCompletionModeAvailability(ExternalGateCompletionMode mode) {
         if (mode == ExternalGateCompletionMode.CALLBACK
                 && (properties.getPublicBaseUrl() == null || properties.getPublicBaseUrl().isBlank())) {
             throw new ValidationException(

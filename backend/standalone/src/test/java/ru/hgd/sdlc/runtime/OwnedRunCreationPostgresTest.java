@@ -313,8 +313,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var adapterYaml = "connection:\n  baseUrl: https://jenkins.example.test\n  username: test\njob:\n  path: test\n";
         jdbcTemplate.update("""
                 INSERT INTO external_adapter_config(id,project_id,provider_type,display_name,status,completion_mode,
-                    completion_timeout_seconds,poll_interval_seconds,config_yaml,config_sha256,secret_ref,created_at,updated_at)
-                VALUES (?,?,'jenkins','Test Jenkins','ACTIVE','POLLING',120,5,?,'x','unused',now(),now())
+                    completion_timeout_seconds,config_yaml,config_sha256,secret_ref,created_at,updated_at)
+                VALUES (?,?,'jenkins','Test Jenkins','ACTIVE','POLLING',120,?,'x','unused',now(),now())
                 """, adapterId, projectId, adapterYaml);
         flow = createPublishedFlow("owned-external-gate", """
                 id: owned-external-gate

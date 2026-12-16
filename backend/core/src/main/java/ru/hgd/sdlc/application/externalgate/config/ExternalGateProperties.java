@@ -8,6 +8,8 @@ import java.time.Duration;
 @Component
 @ConfigurationProperties(prefix = "runtime.external-gate")
 public class ExternalGateProperties {
+    public static final Duration POLL_INTERVAL = Duration.ofSeconds(30);
+
     /** Таймаут одного исходящего HTTP-запроса (trigger/poll). */
     private Duration httpTimeout = Duration.ofSeconds(15);
 

@@ -69,7 +69,6 @@ test('developer integrations: configure Jenkins and MCP on an isolated team proj
           activate: true,
           completion_mode: 'polling',
           completion_timeout_seconds: 300,
-          poll_interval_seconds: 5,
         },
       });
       expect(adapter.ok(), await adapter.text()).toBe(true);

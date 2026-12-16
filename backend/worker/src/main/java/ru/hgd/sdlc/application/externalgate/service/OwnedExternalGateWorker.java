@@ -52,10 +52,15 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
                 case TRIGGER -> trigger(work, candidate);
                 // The dispatcher reserves this Run until the triggering invocation returns.
                 case RECOVER_DISPATCH -> gates.recoverDispatch(work, candidate);
-                case POLL -> poll(work, candidate);
+                case POLL -> { /* The External Gate timer owns polling. */ }
                 case TIMEOUT -> gates.timeout(work);
             }
         });
+    }
+
+    public void poll(RunWork work) {
+        gates.findDue(work).filter(candidate -> candidate.action() == OwnedExternalGateWork.Action.POLL)
+                .ifPresent(candidate -> poll(work, candidate));
     }
 
     private void trigger(RunWork work, Candidate candidate) {
@@ -106,7 +111,7 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
             log.warn("External Gate trigger observation deferred for Run {} ({})", work.runId(),
                     failure.getClass().getSimpleName());
             gates.finishTrigger(work, claim.get(), new TriggerObservation(Delivery.UNKNOWN, observed.response(),
-                    null, "DELIVERY_UNKNOWN", "Could not commit trigger observation", 0, observed.durationMs()));
+                    null, "DELIVERY_UNKNOWN", "Could not commit trigger observation", observed.durationMs()));
         }
         applySavedIfDue(work);
     }
@@ -119,22 +124,21 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
             var outcome = prepared.provider().parseTriggerResponse(prepared.config(), response);
             boolean accepted = outcome.accepted() && outcome.queueUrl() != null && !outcome.queueUrl().isBlank();
             if (accepted) {
-                return new TriggerObservation(Delivery.ACCEPTED, response, outcome.queueUrl(), null, null,
-                        prepared.pollSeconds(), elapsedMs(start));
+                return new TriggerObservation(Delivery.ACCEPTED, response, outcome.queueUrl(), null, null, elapsedMs(start));
             }
             var status = response.statusCode();
             var delivery = status >= 500 || (status >= 200 && status < 300) ? Delivery.UNKNOWN : Delivery.REJECTED;
             return new TriggerObservation(delivery, response, null,
                     delivery == Delivery.UNKNOWN ? "DELIVERY_UNKNOWN" : Objects.requireNonNullElse(outcome.errorCode(), "TRIGGER_REJECTED"),
                     Objects.requireNonNullElse(outcome.errorMessage(), "The trigger response did not confirm delivery"),
-                    0, elapsedMs(start));
+                    elapsedMs(start));
         } catch (ExternalGateTransportException failure) {
             boolean unknown = failure.isRequestPossiblySent();
             return new TriggerObservation(unknown ? Delivery.UNKNOWN : Delivery.DEFINITELY_UNSENT, response, null,
-                    unknown ? "DELIVERY_UNKNOWN" : "TRANSPORT_UNREACHABLE", failure.getMessage(), 0, elapsedMs(start));
+                    unknown ? "DELIVERY_UNKNOWN" : "TRANSPORT_UNREACHABLE", failure.getMessage(), elapsedMs(start));
         } catch (RuntimeException failure) {
             return new TriggerObservation(Delivery.UNKNOWN, response, null, "DELIVERY_UNKNOWN",
-                    "The provider response could not be verified", 0, elapsedMs(start));
+                    "The provider response could not be verified", elapsedMs(start));
         }
     }
 
@@ -150,20 +154,22 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
             response = transport.execute(request, properties.getHttpTimeout());
             var outcome = prepared.provider().parsePollResponse(prepared.config(), response);
             if (outcome instanceof ExternalGateProviderPort.PollPending pending) {
-                gates.reschedulePoll(work, candidate, pending, prepared.pollSeconds(), request, response);
-            } else if (outcome instanceof ExternalGateProviderPort.PollTerminal terminal
-                    && gates.saveTerminalPoll(work, candidate, terminal.terminal(), request, response)) {
-                resolver.apply(work);
+                gates.reschedulePoll(work, candidate, pending, ExternalGateProperties.POLL_INTERVAL,
+                        request, response, null);
+            } else if (outcome instanceof ExternalGateProviderPort.PollTerminal terminal) {
+                gates.saveTerminalPoll(work, candidate, terminal.terminal(), request, response);
             }
         } catch (ExternalGateTransportException failure) {
-            gates.reschedulePoll(work, candidate, null, prepared.pollSeconds(), request, null);
+            gates.reschedulePoll(work, candidate, null, ExternalGateProperties.POLL_INTERVAL,
+                    request, null, "TRANSPORT_UNREACHABLE");
         } catch (ProtocolException failure) {
             boolean missingLocator = "LOCATOR_LOST".equals(failure.code());
             if (failure.isRetryable() || missingLocator) {
-                gates.reschedulePoll(work, candidate, null, (long) prepared.pollSeconds() * (missingLocator ? 2 : 1),
-                        request, response);
+                gates.reschedulePoll(work, candidate, null,
+                        ExternalGateProperties.POLL_INTERVAL.multipliedBy(missingLocator ? 2 : 1),
+                        request, response, failure.code());
             } else {
-                gates.fail(work, candidate, failure.code(), failure.getMessage(), request, response);
+                gates.savePollError(work, candidate, failure.code(), failure.getMessage(), request, response);
             }
         }
     }
@@ -176,8 +182,8 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
             var provider = providers.require(gate.getProviderType());
             var config = provider.parseAndValidate(binding.getConfigYaml());
             var credentials = access.read(gate.getAdapterId(), gate.getCompletionMode());
-            return new Setup(provider, config, credentials.secret(),
-                    ExternalGateSettingsSnapshot.pollSeconds(gate, binding, credentials.adapter()));
+            ExternalGateSettingsSnapshot.from(binding, credentials.adapter());
+            return new Setup(provider, config, credentials.secret());
         } catch (RuntimeException failure) {
             if (failure instanceof DataAccessException || failure instanceof TransactionException
                     || failure.getCause() instanceof DataAccessException || failure.getCause() instanceof TransactionException) {
@@ -188,7 +194,11 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
             String code = failure instanceof ProtocolException protocol ? protocol.code()
                     : message.contains(":") && message.substring(0, message.indexOf(':')).matches("[A-Z_]{1,64}")
                             ? message.substring(0, message.indexOf(':')) : "CONFIG_INVALID";
-            gates.fail(work, candidate, code, message, null, null);
+            if (candidate.action() == OwnedExternalGateWork.Action.POLL) {
+                gates.savePollError(work, candidate, code, message, null, null);
+            } else {
+                gates.fail(work, candidate, code, message, null, null);
+            }
             return null;
         }
     }
@@ -202,7 +212,7 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
         return (System.nanoTime() - start) / 1_000_000;
     }
 
-    private record Setup(ExternalGateProviderPort provider, ProviderConfig config, String secret, int pollSeconds) {
+    private record Setup(ExternalGateProviderPort provider, ProviderConfig config, String secret) {
         @Override public String toString() { return "External Gate setup"; }
     }
 }

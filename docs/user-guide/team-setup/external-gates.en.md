@@ -27,7 +27,7 @@ After rework, the Flow must return to this gate: the remote branch is updated, a
 
 ## Create and test an adapter
 
-A member of the project's team (except `PRODUCT_OWNER`), an `ADMIN`, or a `FLOW_CONFIGURATOR` opens **project settings → External Gates**, adds an adapter, and selects **Jenkins** or **GitLab CI**. Enter a name, connection YAML, secret, completion mode, and timeout. For `POLLING`, also set the poll interval. Save the adapter and use **Test connection**. It must be `ACTIVE` to be selected for a Run.
+A member of the project's team (except `PRODUCT_OWNER`), an `ADMIN`, or a `FLOW_CONFIGURATOR` opens **project settings → External Gates**, adds an adapter, and selects **Jenkins** or **GitLab CI**. Enter a name, connection YAML, secret, completion mode, and timeout. For `POLLING`, the form shows the shared interval between polling rounds. Save the adapter and use **Test connection**. It must be `ACTIVE` to be selected for a Run.
 
 Jenkins YAML example (the separate secret is the API token for `svc-hgsdlc`):
 

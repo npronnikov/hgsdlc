@@ -137,7 +137,7 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
                   username: ci
                 job:
                   path: check
-                """, "test-token", true, ExternalGateCompletionMode.POLLING, null, null)).getId();
+                """, "test-token", true, ExternalGateCompletionMode.POLLING, null)).getId();
         FlowModel flow = FlowModel.builder().nodes(List.of(NodeModel.builder()
                 .id("gate").nodeKind("external_gate").adapter(Map.of("type", "jenkins")).build())).build();
         UUID runId = UUID.randomUUID();

@@ -197,8 +197,8 @@ const mkYaml = (jobName) => [
 
 // completion-параметры адаптера — поля БД; минимум таймаута 60s
 const completionFor = (key) => key === 'hold'
-  ? { completion_mode: 'polling', completion_timeout_seconds: 1800, poll_interval_seconds: 5 }
-  : { completion_mode: 'polling', completion_timeout_seconds: 60, poll_interval_seconds: 5 };
+  ? { completion_mode: 'polling', completion_timeout_seconds: 1800 }
+  : { completion_mode: 'polling', completion_timeout_seconds: 60 };
 
 const summary = { adapters: [], configs: [], runs: [], notes: [] };
 

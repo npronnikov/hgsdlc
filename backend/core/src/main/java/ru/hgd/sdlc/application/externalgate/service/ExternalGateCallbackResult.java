@@ -25,8 +25,12 @@ record ExternalGateCallbackResult(@JsonProperty("schema_version") int schemaVers
     }
 
     static ExternalGateCallbackResult technicalError(String code, String message) {
+        return technicalError(code, message, Source.CALLBACK);
+    }
+
+    static ExternalGateCallbackResult technicalError(String code, String message, Source source) {
         return new ExternalGateCallbackResult(SCHEMA_VERSION, null, code,
-                ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(message), 4096), Source.CALLBACK);
+                ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(message), 4096), source);
     }
 
     boolean supported() {

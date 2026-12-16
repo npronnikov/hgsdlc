@@ -179,6 +179,30 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
+    void pollingMigrationRemovesStoredIntervalsAndPreservesPollHistory() throws Exception {
+        var ds = database("global_gate_polling");
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        seed(ds, jdbc);
+        jdbc.update("""
+                UPDATE external_gate_execution
+                SET poll_interval_seconds = 600, poll_count = 1, next_poll_at = now() + interval '10 minutes'
+                """);
+        var history = snapshot(jdbc, List.of("external_gate_exchange"));
+
+        migrate(ds, "db/changelog/148-global-external-gate-polling.sql", new Contexts());
+
+        assertThat(jdbc.queryForList("""
+                SELECT table_name FROM information_schema.columns
+                WHERE table_schema = 'public' AND column_name = 'poll_interval_seconds'
+                """, String.class)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT next_poll_at <= CURRENT_TIMESTAMP AND poll_count = 1 FROM external_gate_execution
+                """, Boolean.class)).isTrue();
+        assertThat(snapshot(jdbc, List.of("external_gate_exchange"))).isEqualTo(history);
+    }
+
+    @Test
     void normalBootKeepsExistingRunsOnPreviewSchemaThatPreservedHistory() throws Exception {
         var ds = database("preview_history");
         migrate(ds, MASTER, new Contexts());
@@ -572,6 +596,10 @@ class ClusterConfigurationMigrationPostgresTest {
 
     private Map<String, List<String>> keptDefinitions(JdbcTemplate jdbc) {
         var rows = snapshot(jdbc, KEPT);
+        rows.put("external_adapter_config", jdbc.queryForList("""
+                SELECT (to_jsonb(t) - 'poll_interval_seconds')::text
+                FROM external_adapter_config t ORDER BY 1
+                """, String.class));
         rows.put("projects", jdbc.queryForList(
                 "SELECT (to_jsonb(t) - 'last_run_id')::text FROM projects t ORDER BY 1", String.class));
         rows.put("run_schedules", jdbc.queryForList("""

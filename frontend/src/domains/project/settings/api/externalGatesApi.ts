@@ -10,7 +10,6 @@ export interface ExternalAdapterConfig {
   status: string;
   completion_mode: 'polling' | 'callback';
   completion_timeout_seconds: number;
-  poll_interval_seconds: number;
   callback_token_configured: boolean;
   callback_token_issued_at: string | null;
   created_at: string;
@@ -29,7 +28,6 @@ export interface AdapterPayload {
   activate?: boolean;
   completionMode: 'POLLING' | 'CALLBACK';
   completionTimeoutSeconds: number;
-  pollIntervalSeconds: number;
   status?: string;
 }
 
@@ -50,7 +48,6 @@ export const createExternalAdapter = (projectId: string, payload: AdapterPayload
       activate: payload.activate,
       completion_mode: payload.completionMode,
       completion_timeout_seconds: payload.completionTimeoutSeconds,
-      poll_interval_seconds: payload.pollIntervalSeconds,
     }),
   });
 export const updateExternalAdapter = (projectId: string, id: string, payload: Partial<AdapterPayload>) =>
@@ -63,7 +60,6 @@ export const updateExternalAdapter = (projectId: string, id: string, payload: Pa
       status: payload.status,
       completion_mode: payload.completionMode,
       completion_timeout_seconds: payload.completionTimeoutSeconds,
-      poll_interval_seconds: payload.pollIntervalSeconds,
     }),
   });
 export const rotateExternalAdapterToken = (projectId: string, id: string) =>

@@ -15,7 +15,7 @@ describe('project external adapter transport', () => {
     await createExternalAdapter('project-1', {
       providerType: 'jenkins', displayName: 'CI', configYaml: 'connection: {}',
       secretInput: 'secret', activate: true, completionMode: 'CALLBACK',
-      completionTimeoutSeconds: 600, pollIntervalSeconds: 10,
+      completionTimeoutSeconds: 600,
     });
     const [url, options] = vi.mocked(apiRequest).mock.calls[0]!;
     const body = JSON.parse(String(options?.body));
@@ -23,6 +23,7 @@ describe('project external adapter transport', () => {
     expect(body.completion_mode).toBe('CALLBACK');
     expect(body).not.toHaveProperty('id');
     expect(body).not.toHaveProperty('callback_api_key_id');
+    expect(body).not.toHaveProperty('poll_interval_seconds');
   });
 
   it('rotates through the project adapter endpoint', async () => {

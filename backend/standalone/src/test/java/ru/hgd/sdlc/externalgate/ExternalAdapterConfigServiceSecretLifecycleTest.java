@@ -65,7 +65,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     private ExternalAdapterConfigService.CreateCommand command(String id, String secret) {
         return new ExternalAdapterConfigService.CreateCommand(
                 UUID.randomUUID(), "jenkins", "Display " + id, "connection: {}", secret, false,
-                ExternalGateCompletionMode.POLLING, null, null);
+                ExternalGateCompletionMode.POLLING, null);
     }
 
     private String firstId() { return configRepository.rows.keySet().iterator().next(); }
@@ -87,7 +87,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         service.create(command("jenkins@one", "secret-one"));
         configRepository.failNextSave = true;
         assertThatThrownBy(() -> service.update(firstId(),
-                        new ExternalAdapterConfigService.UpdateCommand("New name", null, "secret-two", null, null, null, null)))
+                        new ExternalAdapterConfigService.UpdateCommand("New name", null, "secret-two", null, null, null)))
                 .isInstanceOf(ValidationException.class);
         // ссылка откачена на старый секрет, старый жив, новый вычищен
         ExternalAdapterConfigEntity row = configRepository.rows.get(firstId());
@@ -100,7 +100,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     void updateSuccessDeletesReplacedSecret() {
         service.create(command("jenkins@one", "secret-one"));
         service.update(firstId(),
-                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null, null, null, null));
+                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null, null, null));
         assertThat(secretStore.secrets).containsOnlyKeys("mem://2");
         assertThat(service.resolveSecretValue(configRepository.rows.get(firstId()))).isEqualTo("secret-two");
     }
@@ -110,7 +110,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         ExternalAdapterConfigEntity created = service.create(command("one", "secret-one"));
         assertThat(created.getId()).matches("jenkins@[0-9a-f]{32}");
         ExternalAdapterConfigEntity renamed = service.update(created.getId(),
-                new ExternalAdapterConfigService.UpdateCommand("Renamed", null, null, null, null, null, null));
+                new ExternalAdapterConfigService.UpdateCommand("Renamed", null, null, null, null, null));
         assertThat(renamed.getId()).isEqualTo(created.getId());
         assertThat(renamed.getDisplayName()).isEqualTo("Renamed");
     }
@@ -120,7 +120,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
         ExternalAdapterConfigEntity created = service.create(command("one", "secret-one"));
         assertThatThrownBy(() -> service.update(created.getId(),
                 new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null,
-                        ExternalGateCompletionMode.POLLING, 1, null)))
+                        ExternalGateCompletionMode.POLLING, 1)))
                 .isInstanceOf(ValidationException.class);
         assertThat(secretStore.secrets).containsOnlyKeys("mem://1");
     }

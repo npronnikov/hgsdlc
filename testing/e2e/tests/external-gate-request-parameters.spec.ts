@@ -11,7 +11,7 @@ async function adapter(world: World, configYaml: string) {
     headers: world.authHeaders(), data: {
       providerType: 'jenkins', displayName: 'Request parameters CI', configYaml,
       secretInput: 'fake-token', activate: true, completion_mode: 'polling',
-      completion_timeout_seconds: 300, poll_interval_seconds: 5,
+      completion_timeout_seconds: 300,
     },
   });
   expect(response.ok(), await response.text()).toBeTruthy();

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap.scheduling;
 
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.env.Environment;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 
@@ -65,9 +66,12 @@ public final class SystemJobs {
     // Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
     public static final Job WORKER_HEARTBEAT = runtimeJob("worker-heartbeat", HEARTBEAT_INTERVAL);
 
-    // Проверяет остановку worker, подбирает его Run, External Gate и запросы каталога моделей.
+    // Проверяет остановку worker, подбирает его Run и запросы каталога моделей.
     // Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
     public static final Job WORKER_RUN_QUEUE = runtimeJob("worker-run-queue", QUEUE_INTERVAL);
+
+    public static final Job WORKER_EXTERNAL_GATE_POLL = new Job("worker-external-gate-poll", "owned-external-gate-timer",
+            "fixed delay " + ExternalGateProperties.POLL_INTERVAL);
 
     public static final Duration MODEL_DISCOVERY_INTERVAL = Duration.ofDays(1);
 

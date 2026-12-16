@@ -20,7 +20,6 @@ interface FormValues {
   secretInput: string;
   completionMode: 'POLLING' | 'CALLBACK';
   completionTimeoutSeconds: number;
-  pollIntervalSeconds: number;
 }
 
 const YAML_TEMPLATES: Record<string, string> = {
@@ -70,12 +69,11 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const configYaml = Form.useWatch('configYaml', form);
   const secretInput = Form.useWatch('secretInput', form);
   const completionTimeoutSeconds = Form.useWatch('completionTimeoutSeconds', form);
-  const pollIntervalSeconds = Form.useWatch('pollIntervalSeconds', form);
+  const selectedProvider = providerCatalog.providers.find(provider => provider.type === providerType);
   const canCreate = Boolean(!providerCatalog.loading && !providerCatalog.error
-    && providerCatalog.providers.some(provider => provider.type === providerType)
+    && selectedProvider
     && displayName?.trim() && configYaml?.trim()
-    && secretInput?.trim() && mode && completionTimeoutSeconds != null
-    && (mode !== 'POLLING' || pollIntervalSeconds != null));
+    && secretInput?.trim() && mode && completionTimeoutSeconds != null);
   const completionModeLabels: Record<string, string> = {
     polling: t('projectSettings.externalGatesResultPolling'),
     callback: t('projectSettings.externalGatesInboundRequest'),
@@ -100,7 +98,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     setActiveTab('outbound');
     form.resetFields();
     form.setFieldsValue({ providerType: defaultProvider, displayName: '', configYaml: YAML_TEMPLATES[defaultProvider] ?? '',
-      secretInput: '', completionMode: 'POLLING', completionTimeoutSeconds: 2700, pollIntervalSeconds: 300 });
+      secretInput: '', completionMode: 'POLLING', completionTimeoutSeconds: 2700 });
     setOpen(true);
   };
   const edit = (adapter: ExternalAdapterConfig) => {
@@ -110,8 +108,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     form.setFieldsValue({ providerType: adapter.provider_type, displayName: adapter.display_name,
       configYaml: adapter.config_yaml, secretInput: '',
       completionMode: adapter.completion_mode.toUpperCase() as FormValues['completionMode'],
-      completionTimeoutSeconds: adapter.completion_timeout_seconds,
-      pollIntervalSeconds: adapter.poll_interval_seconds });
+      completionTimeoutSeconds: adapter.completion_timeout_seconds });
     setOpen(true);
   };
   const submit = async () => {
@@ -290,9 +287,9 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
             <Form.Item name="completionTimeoutSeconds" label={t('projectSettings.externalGatesTimeout')} rules={[{ required: true }]}>
               <InputNumber min={60} max={86400} style={{ width: '100%' }} />
             </Form.Item>
-            {mode === 'POLLING' ? <Form.Item name="pollIntervalSeconds" label={t('projectSettings.externalGatesPollInterval')} rules={[{ required: true }]}>
-              <InputNumber min={5} max={600} style={{ width: '100%' }} />
-            </Form.Item> : <>
+            {mode === 'POLLING' ? selectedProvider && <Typography.Text type="secondary">
+              {t('projectSettings.externalGatesPollIntervalHelp', { seconds: selectedProvider.poll_interval_seconds })}
+            </Typography.Text> : <>
               <Alert type="warning" showIcon message={t('projectSettings.externalGatesCallbackContract')} description={<>
                 <Typography.Paragraph>{t(callbackTokenHelpKey)}</Typography.Paragraph>
                 <Typography.Paragraph>{t('projectSettings.externalGatesCallbackHelp')}</Typography.Paragraph>

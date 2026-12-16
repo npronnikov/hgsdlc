@@ -77,10 +77,6 @@ public class ExternalAdapterConfigEntity {
     @Builder.Default
     private int completionTimeoutSeconds = 2700;
 
-    @Column(name = "poll_interval_seconds", nullable = false)
-    @Builder.Default
-    private int pollIntervalSeconds = 10;
-
     @Column(name = "callback_token_hash", length = 64)
     private String callbackTokenHash;
 

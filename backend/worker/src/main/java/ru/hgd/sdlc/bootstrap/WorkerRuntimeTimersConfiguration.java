@@ -8,11 +8,15 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGatePolling;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
@@ -42,5 +46,13 @@ public class WorkerRuntimeTimersConfiguration {
         return new WorkerRuntimeSchedule(settings::findById, jobs, legacySettingsInterval)
                 .createTasks(session, dispatcher, polling::requestRefresh,
                         lifecycle::pollOperatorShutdown, () -> models.ifAvailable(WorkerModelDiscovery::wake));
+    }
+
+    @Bean
+    @Conditional(WorkerExecutionMode.V2Schema.class)
+    ScheduledTaskRegistrar externalGatePollTimer(WorkerRegistrationSession session, RunWorkerQueueRepository queue,
+            RunActivityRegistry activities, OwnedExternalGateWorker gates, OwnedRunDispatcher dispatcher, JobRegistry jobs) {
+        var polling = new OwnedExternalGatePolling(session, queue, activities, gates, dispatcher);
+        return WorkerRuntimeSchedule.createExternalGatePollTasks(jobs, polling::pollDue);
     }
 }

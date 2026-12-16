@@ -15,12 +15,12 @@ const reload = vi.fn();
 const testConnection = vi.fn();
 const adapter = { id: 'jenkins@abcdef', project_id: 'project-a', provider_type: 'jenkins',
   display_name: 'CI', config_yaml: 'connection: {}', status: 'active', completion_mode: 'callback',
-  completion_timeout_seconds: 300, poll_interval_seconds: 5,
+  completion_timeout_seconds: 300,
   callback_token_configured: true, callback_token_issued_at: '2026-10-30T00:00:00Z' };
 let adapters = [adapter];
 let providerOptions = [
-  { type: 'jenkins', display_name: 'Jenkins' },
-  { type: 'gitlab', display_name: 'GitLab CI' },
+  { type: 'jenkins', display_name: 'Jenkins', poll_interval_seconds: 30 },
+  { type: 'gitlab', display_name: 'GitLab CI', poll_interval_seconds: 30 },
 ];
 
 vi.mock('../hooks/useExternalGates', () => ({ useExternalGates: () => ({
@@ -49,8 +49,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   adapters = [adapter];
   providerOptions = [
-    { type: 'jenkins', display_name: 'Jenkins' },
-    { type: 'gitlab', display_name: 'GitLab CI' },
+    { type: 'jenkins', display_name: 'Jenkins', poll_interval_seconds: 30 },
+    { type: 'gitlab', display_name: 'GitLab CI', poll_interval_seconds: 30 },
   ];
   reload.mockResolvedValue(undefined);
   create.mockResolvedValue({ ...adapter, callback_token: 'hgdcb_created' });
@@ -60,12 +60,15 @@ beforeEach(async () => {
 });
 
 describe('ExternalGatesSection', () => {
-  it('defaults the polling interval to 300 seconds when adding an adapter', () => {
+  it('displays the polling cadence from the backend without an editable interval', () => {
+    providerOptions[0] = { ...providerOptions[0]!, poll_interval_seconds: 45 };
     page();
     fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
     fireEvent.click(screen.getByRole('tab', { name: 'Result polling' }));
 
-    expect(screen.getByRole('spinbutton', { name: 'Poll interval (seconds)' })).toHaveValue('300');
+    expect(screen.getByText('The worker starts the next polling round 45 seconds after the previous round completes.'))
+      .toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: 'Poll interval (seconds)' })).not.toBeInTheDocument();
   });
 
   it('shows the standard notification after a successful connection test', async () => {
@@ -80,7 +83,7 @@ describe('ExternalGatesSection', () => {
   });
 
   it('offers only provider types returned by the backend', async () => {
-    providerOptions = [{ type: 'gitlab', display_name: 'GitLab CI' }];
+    providerOptions = [{ type: 'gitlab', display_name: 'GitLab CI', poll_interval_seconds: 30 }];
     page();
     fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));

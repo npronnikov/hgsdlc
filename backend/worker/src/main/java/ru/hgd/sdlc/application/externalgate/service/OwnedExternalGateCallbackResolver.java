@@ -186,7 +186,7 @@ public class OwnedExternalGateCallbackResolver {
                                     ? exchange.getDirection() == ExternalGateExchangeDirection.INBOUND
                                             && Integer.valueOf(202).equals(exchange.getResponseCode())
                                     : exchange.getDirection() == ExternalGateExchangeDirection.OUTBOUND
-                                            && "TERMINAL".equals(exchange.getObservation())
+                                            && ("TERMINAL".equals(exchange.getObservation()) || "ERROR".equals(exchange.getObservation()))
                                             && ("QUEUE_POLL".equals(exchange.getExchangeType())
                                                 || "BUILD_POLL".equals(exchange.getExchangeType())))
                             .isPresent();

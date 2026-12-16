@@ -20,7 +20,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DueRun;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.OperatorShutdown;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
@@ -153,14 +153,17 @@ class WorkerRuntimeH2PersistenceTest {
     }
 
     @Test
-    void workerQueueDispatchesDuePollingGateForItsOwner() {
+    void onlyTheGatePollQueueSelectsDuePollsForTheCurrentOwner() {
         var registry = new WorkerRegistryRepositoryImpl(NAMED);
         var queue = new RunWorkerQueueRepositoryImpl(NAMED, registry, true);
         var gateOwner = new Identity("worker-gate", UUID.randomUUID());
         var run = insertPollingGate(gateOwner);
-        assertThat(queue.findDueOwned(gateOwner.workerId(), null, 10))
-                .extracting(DueRun::runId).containsExactly(run);
-        assertThat(queue.findDispatchable(gateOwner, run)).isPresent();
+        assertThat(queue.findDueOwned(gateOwner.workerId(), null, 10)).isEmpty();
+        assertThat(queue.findDispatchable(gateOwner, run)).isEmpty();
+        assertThat(queue.findOwnedDueExternalGatePolls(gateOwner, null, 10))
+                .extracting(RunWork::runId).containsExactly(run);
+        assertThat(queue.findOwnedDueExternalGatePolls(
+                new Identity(gateOwner.workerId(), UUID.randomUUID()), null, 10)).isEmpty();
 
         JDBC.update("""
                 UPDATE run_workers SET last_heartbeat_at = DATEADD('MINUTE', -3, clock_timestamp())
@@ -168,9 +171,10 @@ class WorkerRuntimeH2PersistenceTest {
                 """, gateOwner.workerId());
         assertThat(registry.findByWorkerId(gateOwner.workerId())).get()
                 .extracting(entry -> entry.state()).isEqualTo(State.UNREACHABLE);
-        assertThat(queue.findDispatchable(gateOwner, run)).isEmpty();
+        assertThat(queue.findOwnedDueExternalGatePolls(gateOwner, null, 10)).isEmpty();
         assertThat(registry.heartbeat(gateOwner, 1)).isTrue();
-        assertThat(queue.findDispatchable(gateOwner, run)).isPresent();
+        assertThat(queue.findOwnedDueExternalGatePolls(gateOwner, null, 10))
+                .extracting(RunWork::runId).containsExactly(run);
     }
 
     @Test

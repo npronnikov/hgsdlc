@@ -17,7 +17,7 @@ test('schedule pins its external gate adapter across later adapter additions', a
         data: { providerType: 'jenkins', displayName: name,
           configYaml: `connection:\n  baseUrl: ${url}\n  username: svc-e2e\njob:\n  path: e2e/gate-job\n`,
           secretInput: 'fake-token', activate: true, completion_mode: 'polling',
-          completion_timeout_seconds: 300, poll_interval_seconds: 5 },
+          completion_timeout_seconds: 300 },
       });
       expect(res.ok(), await res.text()).toBeTruthy();
       return ((await res.json()) as { data: { id: string } }).data.id;

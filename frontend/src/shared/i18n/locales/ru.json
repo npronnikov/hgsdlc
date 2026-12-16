@@ -2088,7 +2088,7 @@
     "externalGatesSecret": "Исходящий секрет",
     "externalGatesSecretKeep": "Оставьте пустым, чтобы сохранить текущий секрет.",
     "externalGatesTimeout": "Таймаут (секунды)",
-    "externalGatesPollInterval": "Интервал опроса (секунды)",
+    "externalGatesPollIntervalHelp": "Воркер запускает следующий обход через {{seconds}} с после предыдущего.",
     "externalGatesCallbackContract": "Настройка входящего запроса",
     "externalGatesCallbackTokenCreate": "После нажатия «Создать» система сгенерирует токен входящего запроса и покажет его один раз. Скопируйте токен и сохраните в секретах Jenkins или GitLab.",
     "externalGatesCallbackTokenEnable": "После нажатия «Сохранить» система сгенерирует токен входящего запроса и покажет его один раз. Скопируйте токен и сохраните в секретах Jenkins или GitLab.",

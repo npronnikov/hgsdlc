@@ -26,27 +26,24 @@ class ExternalGateSettingsSnapshotTest {
                 new ExternalGateProperties());
         var binding = binding();
         var adapter = ExternalAdapterConfigEntity.builder().completionMode(ExternalGateCompletionMode.POLLING)
-                .completionTimeoutSeconds(3600).pollIntervalSeconds(60).build();
+                .completionTimeoutSeconds(3600).build();
         var openedAt = Instant.now();
         var execution = tx.openLegacyExternalGate(RunEntity.builder().id(UUID.randomUUID()).build(),
                 NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate").build(), binding, adapter);
         assertThat(execution.getCompletionMode()).isEqualTo(ExternalGateCompletionMode.CALLBACK);
-        assertThat(execution.getPollIntervalSeconds()).isEqualTo(10);
         assertThat(execution.getDeadlineAt()).isBetween(openedAt.plusSeconds(1800), Instant.now().plusSeconds(1800));
         assertThat(execution.getCallbackUrl()).contains(execution.getId().toString());
-        adapter.setPollIntervalSeconds(90);
-        assertThat(ExternalGateSettingsSnapshot.pollSeconds(execution, binding, adapter)).isEqualTo(10);
     }
 
     @Test
     void onlyWhollyAbsentSnapshotMayFallBackToAdapter() {
-        var adapter = ExternalAdapterConfigEntity.builder().pollIntervalSeconds(60).build();
-        assertThat(ExternalGateSettingsSnapshot.from(new RunExternalGateBindingEntity(), adapter).pollSeconds()).isEqualTo(60);
+        var adapter = ExternalAdapterConfigEntity.builder()
+                .completionMode(ExternalGateCompletionMode.POLLING).completionTimeoutSeconds(3600).build();
+        assertThat(ExternalGateSettingsSnapshot.from(new RunExternalGateBindingEntity(), adapter))
+                .isEqualTo(new ExternalGateSettingsSnapshot(ExternalGateCompletionMode.POLLING, 3600));
         var partial = binding();
         partial.setCompletionTimeoutSeconds(null);
         assertThatThrownBy(() -> ExternalGateSettingsSnapshot.from(partial, adapter)).hasMessageContaining("incomplete");
-        assertThatThrownBy(() -> ExternalGateSettingsSnapshot.pollSeconds(new ExternalGateExecutionEntity(), binding(), adapter))
-                .hasMessageContaining("missing execution");
     }
 
     @Test
@@ -62,7 +59,6 @@ class ExternalGateSettingsSnapshotTest {
 
     private RunExternalGateBindingEntity binding() {
         return RunExternalGateBindingEntity.builder().id(UUID.randomUUID()).adapterId("jenkins@a")
-                .completionMode(ExternalGateCompletionMode.CALLBACK).completionTimeoutSeconds(1800)
-                .pollIntervalSeconds(10).build();
+                .completionMode(ExternalGateCompletionMode.CALLBACK).completionTimeoutSeconds(1800).build();
     }
 }

@@ -23,7 +23,7 @@ test('launch UI requires an adapter choice and dispatches only to the selected J
           providerType: 'jenkins', displayName: name,
           configYaml: `connection:\n  baseUrl: ${url}\n  username: svc-e2e\njob:\n  path: e2e/gate-job\n`,
           secretInput: 'fake-token', activate: true, completion_mode: 'polling',
-          completion_timeout_seconds: 300, poll_interval_seconds: 5,
+          completion_timeout_seconds: 300,
         },
       });
       expect(response.ok(), await response.text()).toBeTruthy();

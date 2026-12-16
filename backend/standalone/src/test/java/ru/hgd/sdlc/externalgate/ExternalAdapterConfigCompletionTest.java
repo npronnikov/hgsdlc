@@ -46,7 +46,7 @@ class ExternalAdapterConfigCompletionTest {
 
     private ExternalAdapterConfigService.CreateCommand command(ExternalGateCompletionMode mode) {
         return new ExternalAdapterConfigService.CreateCommand(UUID.randomUUID(), "jenkins", "Jenkins",
-                "connection: {}", "outbound-secret", true, mode, null, null);
+                "connection: {}", "outbound-secret", true, mode, null);
     }
 
     @Test
@@ -54,12 +54,11 @@ class ExternalAdapterConfigCompletionTest {
         var adapter = service.create(command(ExternalGateCompletionMode.POLLING));
         when(bindings.existsByAdapterIdAndRunStatusIn(eq(adapter.getId()), any())).thenReturn(true);
         assertThatThrownBy(() -> service.update(adapter.getId(), new ExternalAdapterConfigService.UpdateCommand(
-                null, null, null, null, ExternalGateCompletionMode.CALLBACK, null, null)))
+                null, null, null, null, ExternalGateCompletionMode.CALLBACK, null)))
                 .isInstanceOf(ru.hgd.sdlc.domain.shared.ConflictException.class);
         var updated = service.update(adapter.getId(), new ExternalAdapterConfigService.UpdateCommand(
-                null, null, null, null, null, 3600, 60));
+                null, null, null, null, null, 3600));
         assertThat(updated.getCompletionTimeoutSeconds()).isEqualTo(3600);
-        assertThat(updated.getPollIntervalSeconds()).isEqualTo(60);
     }
 
     @Test
@@ -82,15 +81,15 @@ class ExternalAdapterConfigCompletionTest {
 
         assertThatThrownBy(() -> service.updateWithToken(row.getId(),
                 new ExternalAdapterConfigService.UpdateCommand(
-                        null, null, null, ExternalAdapterStatus.DISABLED, null, null, null)))
+                        null, null, null, ExternalAdapterStatus.DISABLED, null, null)))
                 .isInstanceOf(ValidationException.class).hasMessageContaining("DELETE");
         var edited = service.updateWithToken(row.getId(), new ExternalAdapterConfigService.UpdateCommand(
-                "Renamed", null, null, null, null, null, null));
+                "Renamed", null, null, null, null, null));
         assertThat(edited.callbackTokenOnce()).isNull();
         assertThat(edited.adapter().getCallbackTokenHash()).isEqualTo(issuedHash);
         assertThat(edited.adapter().getId()).isEqualTo(row.getId());
         var enabled = service.updateWithToken(row.getId(), new ExternalAdapterConfigService.UpdateCommand(
-                null, null, null, ExternalAdapterStatus.ACTIVE, null, null, null));
+                null, null, null, ExternalAdapterStatus.ACTIVE, null, null));
         assertThat(enabled.callbackTokenOnce()).isNull();
         assertThat(enabled.adapter().getCallbackTokenHash()).isEqualTo(issuedHash);
     }
@@ -101,10 +100,10 @@ class ExternalAdapterConfigCompletionTest {
         var created = service.createWithToken(command(ExternalGateCompletionMode.CALLBACK));
         String id = created.adapter().getId();
         service.update(id, new ExternalAdapterConfigService.UpdateCommand(null, null, null, null,
-                ExternalGateCompletionMode.POLLING, null, null));
+                ExternalGateCompletionMode.POLLING, null));
         assertThat(repo.rows.get(id).getCallbackTokenHash()).isNull();
         var switched = service.updateWithToken(id, new ExternalAdapterConfigService.UpdateCommand(null, null, null,
-                null, ExternalGateCompletionMode.CALLBACK, null, null));
+                null, ExternalGateCompletionMode.CALLBACK, null));
         assertThat(switched.callbackTokenOnce()).isNotEqualTo(created.callbackTokenOnce());
         var rotated = service.rotateCallbackToken(id);
         assertThat(rotated.callbackTokenOnce()).isNotEqualTo(switched.callbackTokenOnce());
@@ -121,7 +120,7 @@ class ExternalAdapterConfigCompletionTest {
                 .isInstanceOf(ValidationException.class).hasMessageContaining("HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL");
         assertThatThrownBy(() -> service.create(new ExternalAdapterConfigService.CreateCommand(
                 UUID.randomUUID(), "jenkins", "Bad", "connection: {}", "secret", true,
-                ExternalGateCompletionMode.POLLING, 10, 1)))
+                ExternalGateCompletionMode.POLLING, 10)))
                 .isInstanceOf(ValidationException.class).hasMessageContaining("completion_timeout_seconds");
     }
 
@@ -134,7 +133,7 @@ class ExternalAdapterConfigCompletionTest {
         assertThat(repo.rows).isEmpty();
         var polling = service.create(command(ExternalGateCompletionMode.POLLING));
         assertThatThrownBy(() -> service.update(polling.getId(), new ExternalAdapterConfigService.UpdateCommand(
-                null, "changed: {}", null, null, ExternalGateCompletionMode.CALLBACK, null, null)))
+                null, "changed: {}", null, null, ExternalGateCompletionMode.CALLBACK, null)))
                 .hasMessageContaining("CALLBACK_PARAMETER_REQUIRED");
         assertThat(polling.getConfigYaml()).isEqualTo("connection: {}");
         assertThat(polling.getCompletionMode()).isEqualTo(ExternalGateCompletionMode.POLLING);

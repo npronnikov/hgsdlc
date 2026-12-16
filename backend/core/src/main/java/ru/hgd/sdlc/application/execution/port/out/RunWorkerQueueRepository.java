@@ -42,6 +42,8 @@ public interface RunWorkerQueueRepository {
 
     List<RunWork> findOwnedAwaitingMerge(Identity owner, UUID afterRunId, int limit);
 
+    List<RunWork> findOwnedDueExternalGatePolls(Identity owner, UUID afterRunId, int limit);
+
     List<DueRun> findDueOwned(String workerId, DueRun after, int limit);
 
     Map<String, Long> countReadyByWorker(Collection<String> workerIds);

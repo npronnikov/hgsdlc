@@ -18,7 +18,7 @@ test('project adapter callback token authorizes both callback routes and rotates
             { name: 'RETURN_URL', value: '${gate.callback_url}', in: 'body' },
           ] } }),
         secretInput: 'fake-token', activate: true, completion_mode: 'callback',
-        completion_timeout_seconds: 300, poll_interval_seconds: 5 },
+        completion_timeout_seconds: 300 },
     });
     expect(created.ok(), await created.text()).toBeTruthy();
     expect(created.headers()['cache-control']).toContain('no-store');

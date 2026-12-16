@@ -4,6 +4,7 @@ import { apiRequest } from '@shared/api/request';
 export interface ExternalGateProviderOption {
   type: string;
   display_name: string;
+  poll_interval_seconds: number;
 }
 
 export function useExternalGateProviders(enabled = true): {
