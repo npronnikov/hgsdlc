@@ -12,7 +12,6 @@ import java.time.temporal.ChronoUnit;
 public final class SystemJobs {
     private static final String SPRING = "taskScheduler";
     public static final String WORKER_TIMERS = "owned-worker-timer";
-    public static final String EXTERNAL_GATE_DEFAULT_MS = "5000";
 
     // Закрывает чаты с завершённой сессией входа или истёкшим сроком хранения. Каждый час в HH:11 по зоне планировщика.
     public static final Cron ASSISTANT_CHAT_EXPIRY = new Cron("assistant-chat-expiry", "0 11 * * * *");
@@ -87,7 +86,7 @@ public final class SystemJobs {
     // Обновляет отметку активности worker в реестре. Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
     public static final Job WORKER_HEARTBEAT = runtimeJob("worker-heartbeat", HEARTBEAT_INTERVAL);
 
-    // Подбирает готовые к выполнению Run своего worker. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
+    // Подбирает готовые Run и External Gate своего worker. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
     public static final Job WORKER_RUN_QUEUE = runtimeJob("worker-run-queue", QUEUE_INTERVAL);
 
     // Возобновляет подготовку прерванных снимков сбоя. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
@@ -98,13 +97,6 @@ public final class SystemJobs {
     // Проверяет запрос оператора на остановку worker и продвигает остановку. Первый вызов сразу, затем раз в секунду.
     public static final Job WORKER_OPERATOR_SHUTDOWN = new Job("worker-operator-shutdown", WORKER_TIMERS,
             "fixed delay " + OPERATOR_SHUTDOWN_INTERVAL);
-    public static final String EXTERNAL_GATE_DISPATCH_INTERVAL = "${runtime.external-gate.dispatch-interval-ms:" + EXTERNAL_GATE_DEFAULT_MS + "}";
-    public static final String EXTERNAL_GATE_POLL_INTERVAL = "${runtime.external-gate.poll-interval-ms:" + EXTERNAL_GATE_DEFAULT_MS + "}";
-
-    // Подбирает Run, для которых пора отправить или опросить External Gate. Первый вызов сразу, затем обычно раз в 5 с.
-    // Пауза равна меньшему из интервалов отправки и опроса.
-    public static final Job WORKER_EXTERNAL_GATE_QUEUE = new Job("worker-external-gate-queue", WORKER_TIMERS,
-            "minimum of " + EXTERNAL_GATE_DISPATCH_INTERVAL + " and " + EXTERNAL_GATE_POLL_INTERVAL);
 
     public static final String WORKER_SETTINGS_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
     public static final String WORKER_SETTINGS_DEFAULT = "${hgsdlc.worker.settings-poll-interval:60s}";

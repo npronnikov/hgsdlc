@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -21,19 +20,10 @@ import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
-
-import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
 public class WorkerRuntimeTimersConfiguration {
-    @Value(SystemJobs.EXTERNAL_GATE_DISPATCH_INTERVAL)
-    private String externalGateDispatchInterval = SystemJobs.EXTERNAL_GATE_DEFAULT_MS;
-
-    @Value(SystemJobs.EXTERNAL_GATE_POLL_INTERVAL)
-    private String externalGatePollInterval = SystemJobs.EXTERNAL_GATE_DEFAULT_MS;
-
     @Bean
     AcpProcessSweeper acpProcessSweeper(AcpProcessManager processManager, SystemSettingStore settings) {
         return new AcpProcessSweeper(processManager, settings::getAcpGateIdleTimeoutSeconds);
@@ -59,10 +49,7 @@ public class WorkerRuntimeTimersConfiguration {
     ScheduledTaskRegistrar ownedWorkerTimers(SettingsRepository settings,
             WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
             FailureSnapshotOwnerRecovery snapshots, WorkerRuntimeLifecycle lifecycle, JobRegistry jobs) {
-        Duration dispatchDelay = SystemJobs.parseDuration(externalGateDispatchInterval);
-        Duration pollDelay = SystemJobs.parseDuration(externalGatePollInterval);
         return new WorkerRuntimeSchedule(settings::findById, jobs).createTasks(session, dispatcher,
-                lifecycle::pollOperatorShutdown, snapshots::recover, dispatchDelay.compareTo(pollDelay) <= 0
-                        ? dispatchDelay : pollDelay);
+                lifecycle::pollOperatorShutdown, snapshots::recover);
     }
 }

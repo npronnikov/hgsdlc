@@ -257,15 +257,6 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public List<DueRun> findDueOwned(String workerId, DueRun after, int limit) {
-        return findDueOwned(workerId, after, limit, "status = 'STOPPING' OR (" + dispatchReady() + ")");
-    }
-
-    @Override
-    public List<DueRun> findDueOwnedExternalGates(String workerId, DueRun after, int limit) {
-        return schemaV2Enabled ? findDueOwned(workerId, after, limit, EXTERNAL_GATE_READY) : List.of();
-    }
-
-    private List<DueRun> findDueOwned(String workerId, DueRun after, int limit, String eligibility) {
         if (limit < 1) {
             throw new IllegalArgumentException("Run queue page size must be positive");
         }
@@ -286,13 +277,13 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                         ELSE 1
                     END AS priority
                     FROM runs r
-                    WHERE worker_id = :workerId AND (%s)
+                    WHERE worker_id = :workerId AND (status = 'STOPPING' OR (%s))
                 )
                 SELECT id, created_at, priority FROM due
                 %s
                 ORDER BY priority, created_at, id
                 LIMIT :limit
-                """.formatted(eligibility, cursorFilter), parameters, (row, index) -> new DueRun(
+                """.formatted(dispatchReady(), cursorFilter), parameters, (row, index) -> new DueRun(
                 row.getObject("id", UUID.class), row.getObject("created_at", OffsetDateTime.class).toInstant(),
                 row.getInt("priority")));
     }

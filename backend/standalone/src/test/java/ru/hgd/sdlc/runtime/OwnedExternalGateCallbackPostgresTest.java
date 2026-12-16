@@ -311,8 +311,8 @@ class OwnedExternalGateCallbackPostgresTest {
 
         try (var worker = workerContext()) {
             var dispatcher = gateDispatcher(new Identity(workerId, workerIncarnation), worker.getBean(OwnedExternalGateWorker.class));
-            dispatcher.pollExternalGates(10);
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
+            dispatcher.poll(10);
 
             assertThat(jdbc.queryForObject("SELECT error_code FROM external_gate_execution WHERE id=?", String.class, gateId))
                     .isEqualTo(code);
@@ -332,8 +332,8 @@ class OwnedExternalGateCallbackPostgresTest {
 
             // Restore the supported fixture to verify processing can resume for the same receipt.
             jdbc.update("UPDATE external_gate_execution SET callback_result_json=? WHERE id=?", savedResult, gateId);
-            dispatcher.pollExternalGates(10);
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
+            dispatcher.poll(10);
         }
 
         assertThat(jdbc.queryForObject("""
@@ -615,16 +615,14 @@ class OwnedExternalGateCallbackPostgresTest {
         assertThat(queue.findDispatchable(new Identity("other-owner", UUID.randomUUID()), runId)).isEmpty();
         assertThat(queue.findDueOwned(workerId, null, 10)).extracting(RunWorkerQueueRepository.DueRun::runId)
                 .containsExactly(runId);
-        assertThat(queue.findDueOwnedExternalGates(workerId, null, 10))
-                .extracting(RunWorkerQueueRepository.DueRun::runId).containsExactly(runId);
-        assertThat(queue.findDueOwnedExternalGates("other-owner", null, 10)).isEmpty();
+        assertThat(queue.findDueOwned("other-owner", null, 10)).isEmpty();
         jdbc.update("UPDATE external_gate_execution SET status='DELIVERY_UNKNOWN' WHERE id=?", gateId);
         assertThat(queue.findDispatchable(owner, runId)).isEmpty();
-        assertThat(queue.findDueOwnedExternalGates(workerId, null, 10)).isEmpty();
+        assertThat(queue.findDueOwned(workerId, null, 10)).isEmpty();
         jdbc.update("UPDATE external_gate_execution SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=?",
                 gateId);
         assertThat(queue.findDispatchable(owner, runId)).isPresent();
-        assertThat(queue.findDueOwnedExternalGates(workerId, null, 10))
+        assertThat(queue.findDueOwned(workerId, null, 10))
                 .extracting(RunWorkerQueueRepository.DueRun::runId).containsExactly(runId);
     }
 
@@ -662,23 +660,23 @@ class OwnedExternalGateCallbackPostgresTest {
                     work.resourceVersion(), work.nodeId(), work.attemptId()));
             assertThat(posts.get()).isZero();
             var dispatcher = gateDispatcher(owner, runtime);
-            dispatcher.pollExternalGates(10);
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
+            dispatcher.poll(10);
             assertThat(gateStatus()).isEqualTo("WAITING");
             assertThat(posts.get()).isEqualTo(1);
             assertThat(polls.get()).isZero();
             makePollDue();
-            dispatcher.pollExternalGates(10);
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
+            dispatcher.poll(10);
             dispatcher.wake(runId);
             assertThat(polls.get()).isEqualTo(1);
             assertThat(gateStatus()).isEqualTo("WAITING");
             makePollDue();
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
             assertThat(gateStatus()).isEqualTo("WAITING");
             makePollDue();
-            dispatcher.pollExternalGates(10);
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
+            dispatcher.poll(10);
         }
         assertThat(polls.get()).isEqualTo(3);
         assertThat(gateStatus()).isEqualTo("RESOLVED");
@@ -709,7 +707,7 @@ class OwnedExternalGateCallbackPostgresTest {
                 var request = call.getArgument(0, ExternalGateHttpRequest.class);
                 if (request.method().equals("GET")) return new ExternalGateHttpResponse(404, Map.of(), "");
                 posts.incrementAndGet();
-                dispatcher.pollExternalGates(10);
+                dispatcher.poll(10);
                 assertThat(gateStatus()).isEqualTo("DISPATCHING");
                 doThrow(new TransientDataAccessResourceException("first write during DB outage"))
                         .doThrow(new TransientDataAccessResourceException("second write during DB outage"))
@@ -718,13 +716,13 @@ class OwnedExternalGateCallbackPostgresTest {
                         Map.of("Location", "https://jenkins.example.test/queue/item/42"), "");
             });
 
-            assertThatThrownBy(() -> dispatcher.pollExternalGates(10))
+            assertThatThrownBy(() -> dispatcher.poll(10))
                     .isInstanceOf(TransientDataAccessResourceException.class)
                     .hasMessage("second write during DB outage");
             assertThat(gateStatus()).isEqualTo("DISPATCHING");
             assertThat(queue.findDispatchable(owner, runId)).isPresent();
-            dispatcher.pollExternalGates(10);
-            dispatcher.pollExternalGates(10);
+            dispatcher.poll(10);
+            dispatcher.poll(10);
         }
 
         assertThat(posts.get()).isEqualTo(1);
@@ -838,7 +836,6 @@ class OwnedExternalGateCallbackPostgresTest {
     @Test
     void ownerCompletesStopWithoutApplyingOrDiscardingTheAcceptedExternalGateResult() {
         assertThat(deliverGenericReceipt("before-stop", "success")).isEqualTo("accepted");
-        jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
         jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
         var owner = new Identity(workerId, workerIncarnation);
         var finalizer = new OwnedRunStopFinalizer(queue, runs, gateInputs, work -> Optional.empty(),
@@ -846,8 +843,9 @@ class OwnedExternalGateCallbackPostgresTest {
         var dispatcher = new OwnedRunDispatcher(owner, queue, () -> false, Runnable::run,
                 work -> { throw new AssertionError("A stopping Run cannot apply the accepted callback"); },
                 stop -> assertThat(finalizer.finishStop(stop)).isTrue());
-        dispatcher.pollExternalGates(10);
+        dispatcher.poll(10);
         assertThat(gateStatus()).isEqualTo("WAITING");
+        jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
         dispatcher.poll(10);
         assertThat(gateStatus()).isEqualTo("CANCELLED");
         assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId)).isEqualTo("CANCELLED");

@@ -258,7 +258,7 @@ class WorkerRuntimeCompositionTest {
     }
 
     @Test
-    void managedWorkerRegistersTheExternalGateCadenceSeparatelyFromTheRunQueue() {
+    void managedWorkerRegistersOneFixedDelayForOperatorShutdown() {
         var dispatcher = mock(OwnedRunDispatcher.class);
         var lifecycle = mock(WorkerRuntimeLifecycle.class);
         var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
@@ -266,10 +266,9 @@ class WorkerRuntimeCompositionTest {
                 new JobRegistry(new GenericApplicationContext()));
         try {
             assertThat(timers.getFixedDelayTaskList()).extracting(task -> task.getIntervalDuration())
-                    .containsExactlyInAnyOrder(Duration.ofSeconds(1), Duration.ofSeconds(5));
+                    .containsExactly(Duration.ofSeconds(1));
             timers.getFixedDelayTaskList().forEach(task -> task.getRunnable().run());
             verify(lifecycle).pollOperatorShutdown();
-            verify(dispatcher).pollExternalGates(100);
         } finally {
             timers.destroy();
         }

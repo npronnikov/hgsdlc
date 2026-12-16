@@ -27,7 +27,7 @@ public final class WorkerRuntimeSchedule {
     }
 
     public ScheduledTaskRegistrar createTasks(WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
-            Runnable pollOperatorShutdown, Runnable recoverFailureSnapshots, Duration externalGateDelay) {
+            Runnable pollOperatorShutdown, Runnable recoverFailureSnapshots) {
         var tasks = new OwnedWorkerTimers();
         jobs.completionDelay(tasks, SystemJobs.WORKER_HEARTBEAT, () -> interval(SystemJobs.HEARTBEAT_INTERVAL),
                 session::heartbeat);
@@ -35,8 +35,6 @@ public final class WorkerRuntimeSchedule {
                 () -> dispatcher.poll(PAGE_SIZE));
         jobs.fixedDelay(tasks, SystemJobs.WORKER_OPERATOR_SHUTDOWN, SystemJobs.OPERATOR_SHUTDOWN_INTERVAL,
                 pollOperatorShutdown);
-        jobs.fixedDelay(tasks, SystemJobs.WORKER_EXTERNAL_GATE_QUEUE, externalGateDelay,
-                () -> dispatcher.pollExternalGates(PAGE_SIZE));
         jobs.completionDelay(tasks, SystemJobs.WORKER_FAILURE_SNAPSHOT_RECOVERY, () -> interval(SystemJobs.QUEUE_INTERVAL),
                 recoverFailureSnapshots);
         return tasks;

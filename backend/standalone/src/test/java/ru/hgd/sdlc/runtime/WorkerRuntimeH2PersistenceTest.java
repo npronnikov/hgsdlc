@@ -158,7 +158,7 @@ class WorkerRuntimeH2PersistenceTest {
         var queue = new RunWorkerQueueRepositoryImpl(NAMED, registry, true);
         var gateOwner = new Identity("worker-gate", UUID.randomUUID());
         var run = insertPollingGate(gateOwner);
-        assertThat(queue.findDueOwnedExternalGates(gateOwner.workerId(), null, 10))
+        assertThat(queue.findDueOwned(gateOwner.workerId(), null, 10))
                 .extracting(DueRun::runId).containsExactly(run);
         assertThat(queue.findDispatchable(gateOwner, run)).isPresent();
 

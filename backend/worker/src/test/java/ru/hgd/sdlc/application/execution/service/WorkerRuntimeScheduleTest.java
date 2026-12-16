@@ -27,7 +27,7 @@ class WorkerRuntimeScheduleTest {
         var snapshots = mock(Runnable.class);
         var schedule = new WorkerRuntimeSchedule(key -> Optional.ofNullable(settings.get(key)),
                 new JobRegistry(new GenericApplicationContext()));
-        var tasks = schedule.createTasks(worker, dispatcher, () -> {}, snapshots, Duration.ofSeconds(5));
+        var tasks = schedule.createTasks(worker, dispatcher, () -> {}, snapshots);
         try {
             var registered = tasks.getTriggerTaskList();
             assertEquals(3, registered.size());

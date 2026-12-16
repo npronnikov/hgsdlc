@@ -70,13 +70,13 @@ class OwnedRunDispatcherTest {
     }
 
     @Test
-    void externalGateTimerSharesTheWakeReservationAndDefersAnUnchangedRunUntilTheNextTick() {
+    void runQueueSharesTheExternalGateWakeReservationAndDefersAnUnchangedRunUntilTheNextTick() {
         var gate = work(runId, 10, Stage.WAITING_EXTERNAL_GATE);
         when(queue.findDispatchable(worker, runId)).thenReturn(Optional.of(gate));
-        when(queue.findDueOwnedExternalGates(worker.workerId(), null, 2))
+        when(queue.findDueOwned(worker.workerId(), null, 2))
                 .thenReturn(List.of(new DueRun(runId, Instant.now(), 1)));
 
-        dispatcher.pollExternalGates(2);
+        dispatcher.poll(2);
         dispatcher.wake(runId);
         assertEquals(1, pool.size());
 
@@ -84,12 +84,12 @@ class OwnedRunDispatcherTest {
         assertEquals(List.of(gate), advances);
         assertTrue(pool.isEmpty());
 
-        dispatcher.pollExternalGates(2);
+        dispatcher.poll(2);
         assertEquals(1, pool.size());
 
         accepting = false;
         pool.removeFirst().run();
-        dispatcher.pollExternalGates(2);
+        dispatcher.poll(2);
         assertEquals(List.of(gate), advances);
         assertTrue(pool.isEmpty());
     }

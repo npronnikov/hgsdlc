@@ -75,21 +75,9 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
     }
 
     public void poll(int pageSize) {
-        poll(pageSize, false);
-    }
-
-    public void pollExternalGates(int pageSize) {
-        if (admittingWork.getAsBoolean() && activities.admitsNewWork()) {
-            poll(pageSize, true);
-        }
-    }
-
-    private void poll(int pageSize, boolean externalGateOnly) {
         DueRun cursor = null;
         while (true) {
-            var page = externalGateOnly
-                    ? queue.findDueOwnedExternalGates(worker.workerId(), cursor, pageSize)
-                    : queue.findDueOwned(worker.workerId(), cursor, pageSize);
+            var page = queue.findDueOwned(worker.workerId(), cursor, pageSize);
             page.forEach(run -> wake(run.runId()));
             if (page.size() < pageSize) {
                 return;
