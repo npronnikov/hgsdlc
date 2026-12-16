@@ -13,12 +13,16 @@ Runtime settings:
   child completion, status queries and parent finalization.
 - `runtime.acp_idle_timeout_seconds`: idle timeout outside gate waits.
 - `runtime.acp_gate_idle_timeout_seconds`: idle timeout during gate waits and human takeover.
-- `runtime.acp_max_live_processes`: maximum live ACP processes per worker, shared by Runs, Assistant, benchmarks and model probes.
+- `runtime.acp_max_live_processes`: maximum live ACP processes per worker shared by Runs, Assistant and benchmarks. Model discovery has one additional temporary process slot per worker.
 
 Each worker manages its own ACP processes. A Run uses the pool of its assigned
 worker. The API forwards workspace operations to that worker, and the standalone
 application hosts the API and worker in one JVM. Worker monitoring reports pool
 usage and applied settings revision per worker. [Backend roles and ownership](run_lifecycle/design.md#роли-backend)
+
+The shared model catalog is valid for 24 hours by default. Reading an expired
+or missing catalog triggers one worker probe for the agent, shared by concurrent
+readers. The worker publishes the new snapshot after a successful probe.
 
 ## AI completion (ACP v1)
 

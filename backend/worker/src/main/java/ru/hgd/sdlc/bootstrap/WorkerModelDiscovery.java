@@ -10,27 +10,26 @@ import ru.hgd.sdlc.application.execution.event.ModelCatalogRefreshQueued;
 import ru.hgd.sdlc.application.execution.exception.AcpModelProbeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Claim;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
-import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.RefreshReason;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Selection;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class WorkerModelDiscovery implements AutoCloseable {
+final class WorkerModelDiscovery implements WorkerModelCatalogRefresh, AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WorkerModelDiscovery.class);
 
     private final WorkerRegistrationSession session;
@@ -38,8 +37,8 @@ final class WorkerModelDiscovery implements AutoCloseable {
     private final RuntimeModelSelection selections;
     private final WorkerModelCatalogStore store;
     private final AcpModelCatalogProbe probe;
-    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name(SystemJobs.WORKER_MODEL_DISCOVERY.executor()).factory());
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("worker-model-discovery").factory());
     private final AtomicBoolean demandQueued = new AtomicBoolean();
 
     WorkerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings, RuntimeModelSelection selections,
@@ -53,8 +52,23 @@ final class WorkerModelDiscovery implements AutoCloseable {
 
     @EventListener(ApplicationReadyEvent.class)
     void start() {
-        executor.scheduleWithFixedDelay(JobRegistry.monitor(SystemJobs.WORKER_MODEL_DISCOVERY, this::checkDue),
-                0, SystemJobs.MODEL_DISCOVERY_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
+        wake();
+    }
+
+    @Override
+    public boolean refresh(Selection selection, UUID checkId) {
+        if (!session.acceptsWork()) {
+            return false;
+        }
+        Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
+        var claim = store.claim(selection, session.identity(), heartbeatTimeout, checkId);
+        if (claim.isPresent()) {
+            return run(claim.orElseThrow(), heartbeatTimeout) != Outcome.BUSY;
+        }
+        return switch (store.checkStatus(selection, checkId, heartbeatTimeout).state()) {
+            case QUEUED, WAITING_FOR_WORKER, WAITING_FOR_SETTINGS -> false;
+            default -> true;
+        };
     }
 
     @TransactionalEventListener
@@ -80,16 +94,6 @@ final class WorkerModelDiscovery implements AutoCloseable {
         }
     }
 
-    private void checkDue() {
-        if (session.acceptsWork()) {
-            Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
-            for (var agent : CodingAgents.SUPPORTED) {
-                store.requestCheck(selections.forAgent(agent), RefreshReason.DUE, heartbeatTimeout);
-            }
-        }
-        wake();
-    }
-
     private void processRequests() {
         if (!session.acceptsWork()) {
             return;
@@ -105,7 +109,7 @@ final class WorkerModelDiscovery implements AutoCloseable {
         }
     }
 
-    private void run(Claim claim, Duration heartbeatTimeout) {
+    private Outcome run(Claim claim, Duration heartbeatTimeout) {
         List<AcpModelInfo> models = List.of();
         Outcome outcome;
         String errorCode = null;
@@ -128,6 +132,7 @@ final class WorkerModelDiscovery implements AutoCloseable {
         if (session.acceptsWork()) {
             store.finish(claim, outcome, models, heartbeatTimeout, errorCode);
         }
+        return outcome;
     }
 
     @Override

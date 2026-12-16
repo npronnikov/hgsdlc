@@ -119,7 +119,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
                         "worker-external-gate-queue", "run-workspace-retention", "worker-operator-shutdown",
                         "worker-failure-snapshot-recovery", "external-adapter-secret-cleanup",
-                        "worker-settings-poll").hasSize(16);
+                        "worker-settings-poll", "worker-model-discovery").hasSize(15);
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class))
                 .containsOnlyKeys("workerWorkspaceCleanupJob");

@@ -60,7 +60,7 @@ class AcpProcessManagerTest {
         manager.acquireTransientSlot();
 
         var pool = mapper.valueToTree(manager.snapshot()).path("pool");
-        Assertions.assertEquals(5, pool.path("occupied").asInt(-1));
+        Assertions.assertEquals(4, pool.path("occupied").asInt(-1));
         Assertions.assertEquals(1, pool.path("runSlots").asInt(-1));
         Assertions.assertEquals(1, pool.path("assistantSlots").asInt(-1));
         Assertions.assertEquals(2, pool.path("assistantLimit").asInt(-1));

@@ -101,8 +101,9 @@ class AcpCapacityAdmissionTest {
     @Test
     void assistantJudgeAndRunCompeteAtomicallyForTheLastGlobalSlot() throws Exception {
         AcpProcessManager manager = manager();
-        limits.set(new AcpCapacityLimits(3, 1, 1));
-        UUID probe1 = manager.acquireTransientSlot(), probe2 = manager.acquireTransientSlot();
+        limits.set(new AcpCapacityLimits(3, 2, 1));
+        manager.acquireAssistantSlot(UUID.randomUUID());
+        assertTrue(manager.reserveBenchmarkSlot(UUID.randomUUID()));
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger admitted = new AtomicInteger();
         try (ExecutorService pool = Executors.newFixedThreadPool(12)) {
@@ -125,10 +126,12 @@ class AcpCapacityAdmissionTest {
         }
         assertEquals(1, admitted.get());
         assertEquals(3, manager.liveCount());
-        manager.releaseTransientSlot(probe1);
-        manager.releaseTransientSlot(probe1);
-        assertEquals(2, manager.liveCount());
-        manager.releaseTransientSlot(probe2);
+        UUID probe = manager.acquireTransientSlot();
+        assertEquals(4, manager.liveCount());
+        assertThrows(AcpProcessLimitReachedException.class, manager::acquireTransientSlot);
+        manager.releaseTransientSlot(probe);
+        manager.releaseTransientSlot(probe);
+        assertEquals(3, manager.liveCount());
     }
 
     @Test

@@ -43,6 +43,7 @@ import java.util.function.BooleanSupplier;
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
     private static final Logger log = LoggerFactory.getLogger(AcpProcessManager.class);
+    private static final int MODEL_PROBE_LIMIT = 1;
     /** Грейс TERM→SIGKILL: в проде 2s, в тестах короче (свойство hgsdlc.acp.termination-grace). */
     private final Duration processTerminationWait;
     private static final Duration PROCESS_IDENTITY_START_TOLERANCE = Duration.ofSeconds(5);
@@ -565,12 +566,12 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             byAgent.merge(process.codingAgent(), 1, Integer::sum);
         }
         var limits = limits();
-        int occupied = liveCount();
+        int occupied = pooledLiveCount();
         int assistantSlots = assistantLiveCount();
         int benchmarkSlots = benchmarkLiveCount();
         int modelProbeSlots = count(Consumer.MODEL_PROBE);
         // The process list can include benchmark processes and exclude slots that are still reserved.
-        int runSlots = occupied - assistantSlots - benchmarkSlots - modelProbeSlots;
+        int runSlots = occupied - assistantSlots - benchmarkSlots;
         return new AcpRuntimeStatusSnapshot(
                 limits.total(),
                 processSnapshots.size(),
@@ -652,8 +653,14 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     public synchronized UUID acquireTransientSlot() {
+        int probes = count(Consumer.MODEL_PROBE);
+        if (shuttingDown || probes >= MODEL_PROBE_LIMIT) {
+            throw new AcpProcessLimitReachedException("ACP model probe capacity reached",
+                    Map.of("process_kind", Consumer.MODEL_PROBE.name(), "max_live_processes", MODEL_PROBE_LIMIT,
+                            "live_processes", probes));
+        }
         UUID owner = UUID.randomUUID();
-        reserveSlot(owner, Consumer.MODEL_PROBE);
+        reservations.put(owner, Consumer.MODEL_PROBE);
         return owner;
     }
 
@@ -702,9 +709,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private boolean available(Consumer consumer, ru.hgd.sdlc.application.settings.AcpCapacityLimits limits) {
-        return liveCount() < limits.total()
+        return pooledLiveCount() < limits.total()
                 && (consumer != Consumer.BENCHMARK || count(consumer) < limits.benchmark())
                 && (consumer != Consumer.ASSISTANT || count(consumer) < limits.assistant());
+    }
+
+    private int pooledLiveCount() {
+        return liveCount() - count(Consumer.MODEL_PROBE);
     }
 
     private boolean hasCapacity(UUID owner, Consumer consumer) {
@@ -740,7 +751,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if ((consumer == Consumer.BENCHMARK && benchmarkJudgePending && !judge) || !hasCapacity(owner, consumer)) {
             throw new AcpProcessLimitReachedException("ACP process capacity reached",
                     Map.of("process_kind", consumer.name(), "max_live_processes", limits().total(),
-                            "live_processes", liveCount()));
+                            "live_processes", pooledLiveCount()));
         }
         reservations.put(owner, consumer);
     }

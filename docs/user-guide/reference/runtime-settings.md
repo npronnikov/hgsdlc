@@ -31,7 +31,7 @@ Runtime settings влияют на все новые запуски. Измен�
 - `ai_timeout_seconds` — предел AI-ноды.
 - `acp_idle_timeout_seconds` — простой ACP во время обычной ноды.
 - `acp_gate_idle_timeout_seconds` — простой ACP в gate/takeover.
-- `acp_max_live_processes` — предел ACP-процессов.
+- `acp_max_live_processes` — предел ACP-процессов для запусков, ассистента и бенчмарков. У проверки каталога моделей есть отдельный слот на воркер.
 - `assistant_max_sessions` и `assistant_turn_timeout_seconds` — лимиты встроенного Assistant.
 
 Увеличение timeout маскирует проблему только тогда, когда операция действительно долгая. При зависании сначала изучите Node log и состояние ACP processes.

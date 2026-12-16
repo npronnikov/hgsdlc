@@ -509,6 +509,19 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 row.getObject("workspace_binding_id", UUID.class))).stream().findFirst();
     }
 
+    @Override
+    public List<Route> findReadyModelCatalogWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id, endpoint_uri FROM run_workers
+                WHERE state = 'READY' AND capacity > 0 AND execution_profile_key = :profile
+                  AND settings_applied_revision = :revision AND last_heartbeat_at > %s
+                ORDER BY worker_id
+                """.formatted(heartbeatCutoff("clock_timestamp()")),
+                Map.of("profile", executionProfileKey, "revision", settingsRevision, "timeoutMillis", timeoutMillis(timeout)),
+                (row, index) -> new Route(new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
+                        URI.create(row.getString("endpoint_uri")), State.READY));
+    }
+
     private String heartbeatCutoff(String postgresClock) {
         return heartbeatCutoff(dialect, postgresClock);
     }

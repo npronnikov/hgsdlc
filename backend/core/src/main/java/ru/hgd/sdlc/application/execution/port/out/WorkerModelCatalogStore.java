@@ -32,11 +32,15 @@ public interface WorkerModelCatalogStore {
     record Claim(Selection selection, long configurationRevision, UUID attemptId, Identity worker) {}
 
     enum Outcome { PUBLISH, FAILED, BUSY }
-    enum RefreshReason { MANUAL, DUE, MISSING_SNAPSHOT }
+    enum RefreshReason { MANUAL, MISSING_SNAPSHOT }
     enum CheckState { WAITING_FOR_WORKER, WAITING_FOR_SETTINGS, QUEUED, RUNNING, SUCCEEDED, FAILED, SUPERSEDED }
     record CheckStatus(UUID checkId, CheckState state, String workerId, int modelCount, String errorCode) {}
 
-    Optional<CatalogModels> readOrRequest(Selection selection);
+    record Lookup(Optional<CatalogModels> snapshot, Optional<UUID> checkId) {}
+
+    Lookup readOrRequest(Selection selection);
+
+    Optional<CatalogModels> read(Selection selection);
 
     Optional<CheckStatus> requestCheck(Selection selection, RefreshReason reason, Duration heartbeatTimeout);
 
@@ -52,6 +56,8 @@ public interface WorkerModelCatalogStore {
     boolean invalidateMissingModel(String catalogKey, long catalogRevision, String modelId);
 
     Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout);
+
+    Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout, UUID checkId);
 
     default boolean finish(Claim claim, Outcome outcome, List<AcpModelInfo> models, Duration heartbeatTimeout) {
         return finish(claim, outcome, models, heartbeatTimeout, null);

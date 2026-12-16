@@ -99,7 +99,8 @@ class ApiRolePostgresTest {
             assertThat(http.exchange(path, HttpMethod.GET, new HttpEntity<>(headers), String.class)
                     .getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
             Duration fresh = Duration.ofMinutes(2);
-            var claim = store.claim(profile, owner, fresh).orElseThrow();
+            var checkId = store.readOrRequest(profile).checkId().orElseThrow();
+            var claim = store.claim(profile, owner, fresh, checkId).orElseThrow();
             assertThat(store.finish(claim, WorkerModelCatalogStore.Outcome.PUBLISH,
                     List.of(new AcpModelInfo("model-from-postgres", "PostgreSQL model", null)), fresh)).isTrue();
 

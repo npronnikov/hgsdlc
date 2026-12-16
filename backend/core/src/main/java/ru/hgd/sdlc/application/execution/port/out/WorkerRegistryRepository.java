@@ -177,5 +177,7 @@ public interface WorkerRegistryRepository {
     /** Resolves the exact current incarnation only while the permanent owner can receive work. */
     Optional<Registration> findReadyCatalogOwner(Duration timeout);
 
+    List<Route> findReadyModelCatalogWorkers(String executionProfileKey, long settingsRevision, Duration timeout);
+
     Optional<Entry> findByWorkerId(String workerId);
 }

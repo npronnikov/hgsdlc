@@ -27,13 +27,11 @@ import java.util.UUID;
 
 public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     private static final Duration FAILED_RETRY_DELAY = Duration.ofSeconds(10);
-    private static final Duration REFRESH_AHEAD = Duration.ofMinutes(5);
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final RuntimePersistenceDialect dialect;
     private final Duration validity;
-    private final Duration refreshAhead;
     private final Duration refreshDeadline;
     private final Duration leaseDuration;
     private final ApplicationEventPublisher events;
@@ -47,8 +45,6 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
             throw new IllegalArgumentException("Model catalog TTL must be positive");
         }
         this.validity = validity;
-        this.refreshAhead = validity.compareTo(REFRESH_AHEAD.multipliedBy(2)) < 0
-                ? validity.dividedBy(2) : REFRESH_AHEAD;
         this.refreshDeadline = refreshDeadline;
         this.leaseDuration = leaseDuration;
         this.events = events;
@@ -56,33 +52,40 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<CatalogModels> readOrRequest(Selection selection) {
+    public Lookup readOrRequest(Selection selection) {
         if (!lockCurrentSettings(selection.settingsRevision())) {
-            return Optional.empty();
+            return new Lookup(Optional.empty(), Optional.empty());
         }
         String key = selection.catalogKey();
         var existing = row(key, "");
         if (existing != null && isFresh(existing)) {
-            return Optional.of(models(existing, selection));
+            return new Lookup(Optional.of(models(existing, selection)), Optional.empty());
         }
         var locked = lockOrCreate(key, existing);
         if (isFresh(locked)) {
-            return Optional.of(models(locked, selection));
+            return new Lookup(Optional.of(models(locked, selection)), Optional.empty());
         }
-        requestLocked(key, locked, RefreshReason.MISSING_SNAPSHOT);
-        return Optional.empty();
+        return new Lookup(Optional.empty(),
+                requestLocked(key, locked, RefreshReason.MISSING_SNAPSHOT).map(Refresh::checkId));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<CatalogModels> read(Selection selection) {
+        if (!lockCurrentSettings(selection.settingsRevision())) {
+            return Optional.empty();
+        }
+        var existing = row(selection.catalogKey(), "");
+        return existing != null && isFresh(existing) ? Optional.of(models(existing, selection)) : Optional.empty();
     }
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<CheckStatus> requestCheck(Selection selection, RefreshReason reason, Duration heartbeatTimeout) {
-        var existing = row(selection.catalogKey(), "");
-        if (reason == RefreshReason.DUE && (existing == null || !needsRefresh(reason, existing))) {
-            return Optional.empty();
-        }
         if (!lockCurrentSettings(selection.settingsRevision())) {
             return Optional.empty();
         }
+        var existing = row(selection.catalogKey(), "");
         var locked = lockOrCreate(selection.catalogKey(), existing);
         return requestLocked(selection.catalogKey(), locked, reason)
                 .map(refresh -> status(selection, refresh, locked.now(), heartbeatTimeout));
@@ -137,7 +140,9 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
         }
         var refresh = locked.refresh();
         if (refresh == null || !refresh.active(locked.now())) {
-            refresh = Refresh.requested(locked.now(), refreshDeadline);
+            refresh = Refresh.requested(locked.now(), refreshDeadline, false);
+        } else {
+            refresh = refresh.forBackground();
         }
         jdbc.update("""
                 UPDATE agent_model_catalog
@@ -151,15 +156,21 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout) {
+        return claim(selection, worker, heartbeatTimeout, null);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout, UUID checkId) {
         var existing = row(selection.catalogKey(), "");
-        if (existing == null || !canClaim(existing)) {
+        if (existing == null || !canClaim(existing, checkId)) {
             return Optional.empty();
         }
         if (!lockCurrentSettings(selection.settingsRevision()) || !lockReadyWorker(selection, worker, heartbeatTimeout)) {
             return Optional.empty();
         }
         var locked = row(selection.catalogKey(), "FOR UPDATE");
-        if (locked == null || !canClaim(locked)) {
+        if (locked == null || !canClaim(locked, checkId)) {
             return Optional.empty();
         }
         var refresh = locked.refresh();
@@ -224,20 +235,20 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
         }
         var refresh = row.refresh();
         if (refresh != null && refresh.active(row.now())) {
+            if (reason == RefreshReason.MANUAL && refresh.onDemand()) {
+                refresh = refresh.forBackground();
+                writeRefresh(key, refresh);
+                events.publishEvent(new ModelCatalogRefreshQueued());
+            }
             return Optional.of(refresh);
         }
-        if (reason != RefreshReason.MANUAL && refresh != null) {
-            if (refresh.inProgress()) {
-                writeRefresh(key, refresh.failed(row.now(), "DEADLINE_EXPIRED"));
-                return Optional.empty();
-            }
-            if (refresh.retryAt() != null && refresh.retryAt().isAfter(row.now())) {
-                return Optional.empty();
-            }
+        if (reason == RefreshReason.MISSING_SNAPSHOT && refresh != null
+                && refresh.retryAt() != null && refresh.retryAt().isAfter(row.now())) {
+            return Optional.empty();
         }
-        var requested = Refresh.requested(row.now(), refreshDeadline);
+        var requested = Refresh.requested(row.now(), refreshDeadline, reason == RefreshReason.MISSING_SNAPSHOT);
         writeRefresh(key, requested);
-        if (reason != RefreshReason.DUE) {
+        if (reason == RefreshReason.MANUAL) {
             events.publishEvent(new ModelCatalogRefreshQueued());
         }
         return Optional.of(requested);
@@ -246,7 +257,6 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     private boolean needsRefresh(RefreshReason reason, Row row) {
         return switch (reason) {
             case MANUAL -> true;
-            case DUE -> row.snapshot() != null && !row.snapshot().validUntil().isAfter(row.now().plus(refreshAhead));
             case MISSING_SNAPSHOT -> !isFresh(row);
         };
     }
@@ -331,9 +341,10 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
         return jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class).toInstant();
     }
 
-    private static boolean canClaim(Row row) {
+    private static boolean canClaim(Row row, UUID checkId) {
         var refresh = row.refresh();
-        return refresh != null && refresh.inProgress() && (refresh.state() == RefreshState.PENDING
+        return refresh != null && (checkId == null ? !refresh.onDemand() : checkId.equals(refresh.checkId()))
+                && refresh.inProgress() && (refresh.state() == RefreshState.PENDING
                 || !refresh.leaseUntil().isAfter(row.now()) || !refresh.deadlineAt().isAfter(row.now()));
     }
 
@@ -386,30 +397,36 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     private record Refresh(UUID checkId, RefreshState state, UUID attemptId, String workerId, UUID incarnationId,
-                           Instant leaseUntil, Instant deadlineAt, Instant retryAt, String error, int modelCount) {
-        static Refresh requested(Instant now, Duration deadline) {
+                           Instant leaseUntil, Instant deadlineAt, Instant retryAt, String error, int modelCount,
+                           boolean onDemand) {
+        static Refresh requested(Instant now, Duration deadline, boolean onDemand) {
             return new Refresh(UUID.randomUUID(), RefreshState.PENDING, null, null, null,
-                    null, now.plus(deadline), null, null, 0);
+                    null, now.plus(deadline), null, null, 0, onDemand);
+        }
+
+        Refresh forBackground() {
+            return new Refresh(checkId, state, attemptId, workerId, incarnationId,
+                    leaseUntil, deadlineAt, retryAt, error, modelCount, false);
         }
 
         Refresh pending() {
             return new Refresh(checkId, RefreshState.PENDING, null, null, null,
-                    null, deadlineAt, null, null, 0);
+                    null, deadlineAt, null, null, 0, onDemand);
         }
 
         Refresh running(UUID attempt, Identity worker, Instant lease) {
             return new Refresh(checkId, RefreshState.RUNNING, attempt, worker.workerId(), worker.incarnationId(),
-                    lease, deadlineAt, null, null, 0);
+                    lease, deadlineAt, null, null, 0, onDemand);
         }
 
         Refresh failed(Instant now, String errorCode) {
             return new Refresh(checkId, RefreshState.FAILED, null, workerId, null,
-                    null, deadlineAt, now.plus(FAILED_RETRY_DELAY), errorCode, 0);
+                    null, deadlineAt, now.plus(FAILED_RETRY_DELAY), errorCode, 0, onDemand);
         }
 
         Refresh succeeded(int count) {
             return new Refresh(checkId, RefreshState.SUCCEEDED, null, workerId, null,
-                    null, deadlineAt, null, null, count);
+                    null, deadlineAt, null, null, count, onDemand);
         }
 
         boolean inProgress() {

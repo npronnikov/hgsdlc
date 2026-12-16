@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
@@ -10,6 +11,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerModelCatalogStoreImpl;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
@@ -40,8 +42,9 @@ public class RunModelCatalogConfiguration {
         @Bean
         @Primary
         CodingAgentModelCatalogPort sharedWorkerModelCatalog(RuntimeModelSelection selections,
-                WorkerModelCatalogStore store) {
-            return new SharedWorkerModelCatalog(selections, store);
+                WorkerModelCatalogStore store, ObjectProvider<WorkerModelCatalogRefresh> refreshes,
+                SettingsRepository settings) {
+            return new SharedWorkerModelCatalog(selections, store, refreshes, settings);
         }
 
         @Bean
