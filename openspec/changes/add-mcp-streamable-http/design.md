@@ -54,7 +54,8 @@ check(url, auth, headers)
   │     └─ иначе ↓
   │
   ├─ 2. LEGACY: POST initialize (protocolVersion 2025-06-18, capabilities, clientInfo)
-  │     ├─ 200 + result.protocolVersion    → POST notifications/initialized → POST tools/list → OK (legacy)
+  │     ├─ 200 + result.protocolVersion    → сохранить Mcp-Session-Id, если возвращён
+  │     │                                  → POST notifications/initialized и tools/list с Mcp-Session-Id → OK (legacy)
   │     └─ иначе ↓
   │
   └─ 3. FAIL: классифицировать (401/403 auth, 404 endpoint, timeout сеть, malformed не MCP)
@@ -76,7 +77,13 @@ check(url, auth, headers)
 
 ### D5: API для Test connection
 
-`POST /api/settings/mcp-servers/preview-connection` (или `/test-connection`) — принимает config (без сохранения), выполняет health-check, возвращает `{status: ok|failed, mode: modern|legacy, protocol_version, error_code?, message?}`. Реализация переиспользует `McpServerPreviewService`-паттерн.
+`POST /api/settings/mcp-servers/test-connection` и project-scoped аналог — принимают `canonical_name`, `config` и опциональный `server_id`, выполняют health-check, возвращают `{status: ok|failed, mode: modern|legacy, protocol_version, error_code?, message?}`. Реализация переиспользует `McpServerPreviewService`-паттерн.
+
+`PLAIN` и `SECRET` с inline `value` проверяются без сохранения. Для `SECRET` с одним `secret_id` требуется `server_id`: backend проверяет, что сервер существует в запрошенной global/project scope, а секрет принадлежит этому серверу. Значение читается только для формирования исходящих заголовков и не попадает в ответ API.
+
+### D6: Сохранение идентификатора секрета в форме редактирования
+
+`auth_secret_id` регистрируется как скрытое поле Ant Design Form. Это включает идентификатор в `onValuesChange`, `validateFields` и PUT payload при изменении описания и других независимых полей. Маска токена не сериализуется как новое значение; существующее поведение `buildMcpValue` сохраняется.
 
 ## Risks / Trade-offs
 

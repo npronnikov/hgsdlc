@@ -122,6 +122,9 @@ public class McpConnectionChecker {
                     McpConnectionCheckResult.ErrorCode.NOT_MCP,
                     "Response to initialize is not a valid MCP handshake");
         }
+        response.firstHeader("Mcp-Session-Id")
+                .filter(sessionId -> !sessionId.isBlank())
+                .ifPresent(sessionId -> headers.put("Mcp-Session-Id", sessionId));
 
         ObjectNode initialized = objectMapper.createObjectNode();
         initialized.put("jsonrpc", "2.0");

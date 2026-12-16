@@ -120,7 +120,7 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
     }
     setTestingConnection(true);
     try {
-      const result = await testConnection({ canonical_name: canonicalName, config: parsedConfig });
+      const result = await testConnection({ canonical_name: canonicalName, config: parsedConfig, server_id: editing?.id });
       setConnectionTest(result);
     } catch (err) {
       setConnectionTestError(err instanceof Error ? err.message : String(err));
@@ -326,6 +326,7 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
             setJsonPreviewError(null);
           }}
         >
+          <Form.Item name="auth_secret_id" hidden><Input /></Form.Item>
           <div className="mcp-builder-form-grid">
             <div className="mcp-builder-constructor" data-testid="mcp-modal-constructor">
               <Row gutter={16}>

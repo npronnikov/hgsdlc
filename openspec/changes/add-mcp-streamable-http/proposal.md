@@ -8,8 +8,8 @@
 
 - Новый транспорт `STREAMABLE_HTTP` в модели MCP-серверов: enum `McpTransport`, селектор в UI настроек сервера, валидация `connection.type=STREAMABLE_HTTP`, рендеринг конфигов для всех агентов (Claude получает явный `"type": "http"`).
 - Существующие серверы с транспортом `HTTP` сохраняются как legacy HTTP+SSE — автоматическая миграция не выполняется, выбор режима остаётся за пользователем.
-- Двухрежимный health-check подключения к удалённому MCP-серверу: сначала modern stateless-запрос (заголовки `MCP-Protocol-Version`, `Mcp-Method`), при неуспехе — fallback на legacy initialize-handshake (`initialize` → `notifications/initialized` → `tools/list`) согласно разделу Backward Compatibility спецификации.
-- Проверка доступна в двух местах: кнопка Test connection в настройках сервера и preflight перед запуском рана (блокирующая для явно невалидных серверов, мягкая — при сетевых ошибках).
+- Двухрежимный health-check подключения к удалённому MCP-серверу: сначала modern stateless-запрос (заголовки `MCP-Protocol-Version`, `Mcp-Method`), при неуспехе — fallback на legacy initialize-handshake (`initialize` → `notifications/initialized` → `tools/list`) согласно разделу Backward Compatibility спецификации. Для stateful-серверов `Mcp-Session-Id` из ответа `initialize` передаётся в последующих запросах handshake.
+- Проверка доступна в двух местах: кнопка Test connection в настройках сервера и preflight перед запуском рана (блокирующая для явно невалидных серверов, мягкая — при сетевых ошибках). Форма проверяет как новые inline-секреты, так и сохранённые `secret_id` по `server_id` с проверкой области и владения, не возвращая значения секрета.
 - Обновление демо-сервера `tools/mcp-server` до актуальной ревизии протокола не входит в scope.
 
 ## Capabilities

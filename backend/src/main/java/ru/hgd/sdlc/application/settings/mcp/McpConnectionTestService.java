@@ -5,15 +5,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 
 /**
- * Health-check подключения к удалённому MCP-серверу из формы настроек (без сохранения).
- * Поддерживает только PLAIN-значения токена/заголовков: SECRET-ссылки требуют
- * сохранённого секрета и в preview-режиме недоступны.
+ * Health-check подключения к удалённому MCP-серверу из формы настроек.
+ * Поддерживает inline-значения и секреты, принадлежащие сохранённому серверу.
  */
 @Service
 public class McpConnectionTestService {
@@ -22,20 +24,30 @@ public class McpConnectionTestService {
     private final McpSettingsValidator validator;
     private final McpConnectionChecker checker;
     private final ObjectMapper objectMapper;
+    private final McpServerSettingsRepository settingsRepository;
+    private final McpServerSecretRepository secretRepository;
 
     public McpConnectionTestService(
             McpSettingsNormalizer normalizer,
             McpSettingsValidator validator,
             McpConnectionChecker checker,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            McpServerSettingsRepository settingsRepository,
+            McpServerSecretRepository secretRepository
     ) {
         this.normalizer = normalizer;
         this.validator = validator;
         this.checker = checker;
         this.objectMapper = objectMapper;
+        this.settingsRepository = settingsRepository;
+        this.secretRepository = secretRepository;
     }
 
     public McpConnectionCheckResult test(String canonicalName, JsonNode config) {
+        return test(canonicalName, config, null, null);
+    }
+
+    public McpConnectionCheckResult test(String canonicalName, JsonNode config, UUID serverId, UUID projectId) {
         String normalizedName = normalizer.normalizeCanonicalName(canonicalName);
         JsonNode withName = withServerName(config, normalizedName);
         validator.validate(normalizedName, withName);
@@ -48,29 +60,47 @@ public class McpConnectionTestService {
         Map<String, String> headers = new LinkedHashMap<>();
         JsonNode auth = connection.path("auth");
         if ("BEARER".equalsIgnoreCase(auth.path("type").asText())) {
-            headers.put("Authorization", "Bearer " + plainValue(auth.path("token"), "connection.auth.token"));
+            headers.put("Authorization", "Bearer "
+                    + resolveValue(auth.path("token"), "connection.auth.token", serverId, projectId));
         }
         JsonNode configHeaders = withName.path("headers");
         if (configHeaders.isArray()) {
             for (JsonNode entry : configHeaders) {
-                headers.put(entry.path("name").asText(),
-                        plainValue(entry.path("value"), "headers." + entry.path("name").asText()));
+                headers.put(entry.path("name").asText(), resolveValue(
+                        entry.path("value"), "headers." + entry.path("name").asText(), serverId, projectId));
             }
         }
         return checker.check(url, headers);
     }
 
-    private String plainValue(JsonNode value, String field) {
-        String kind = value.path("kind").asText();
-        if ("SECRET".equalsIgnoreCase(kind)) {
-            throw new ValidationException(field
-                    + " references a secret; save the server first or use a plain value for the preview check");
+    private String resolveValue(JsonNode value, String field, UUID serverId, UUID projectId) {
+        String inlineValue = value.path("value").asText(null);
+        if (inlineValue != null && !inlineValue.isBlank()) {
+            return inlineValue;
         }
-        String text = value.path("value").asText(null);
-        if (text == null || text.isBlank()) {
-            throw new ValidationException(field + " value is required for the connection test");
+        if ("SECRET".equalsIgnoreCase(value.path("kind").asText())) {
+            return storedSecretValue(value, field, serverId, projectId);
         }
-        return text;
+        throw new ValidationException(field + " value is required for the connection test");
+    }
+
+    private String storedSecretValue(JsonNode value, String field, UUID serverId, UUID projectId) {
+        if (serverId == null) {
+            throw new ValidationException(field + " references a stored secret; server_id is required");
+        }
+        settingsRepository.findById(serverId)
+                .filter(server -> Objects.equals(server.getProjectId(), projectId))
+                .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + serverId));
+        UUID secretId;
+        try {
+            secretId = UUID.fromString(value.path("secret_id").asText());
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException(field + " secret_id is invalid");
+        }
+        return secretRepository.findById(secretId)
+                .filter(secret -> serverId.equals(secret.getServerId()))
+                .map(secret -> secret.getSecretValue())
+                .orElseThrow(() -> new ValidationException(field + " secret_id does not belong to this server"));
     }
 
     private JsonNode withServerName(JsonNode config, String canonicalName) {

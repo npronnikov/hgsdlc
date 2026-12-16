@@ -206,7 +206,8 @@ public class SettingsController {
         if (request == null) {
             throw new ValidationException("Request body is required");
         }
-        McpConnectionCheckResult result = mcpConnectionTestService.test(request.canonicalName(), request.config());
+        McpConnectionCheckResult result = mcpConnectionTestService.test(
+                request.canonicalName(), request.config(), request.serverId(), null);
         return McpConnectionTestResponse.from(result);
     }
 
@@ -628,7 +629,8 @@ public class SettingsController {
 
     public record McpConnectionTestRequest(
             @JsonProperty("canonical_name") String canonicalName,
-            @JsonProperty("config") JsonNode config
+            @JsonProperty("config") JsonNode config,
+            @JsonProperty("server_id") UUID serverId
     ) {}
 
     public record McpConnectionTestResponse(

@@ -43,7 +43,7 @@ public class JdkMcpHttpExchange implements McpHttpExchangePort {
                     HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8)
             );
             String contentType = response.headers().firstValue("Content-Type").orElse("");
-            return new McpHttpResponse(response.statusCode(), contentType, response.body());
+            return new McpHttpResponse(response.statusCode(), contentType, response.body(), response.headers().map());
         } catch (java.net.http.HttpTimeoutException | java.net.SocketTimeoutException
                  | ConnectException | UnknownHostException ex) {
             throw new McpNetworkException("MCP health-check network failure: " + ex.getMessage(), ex);

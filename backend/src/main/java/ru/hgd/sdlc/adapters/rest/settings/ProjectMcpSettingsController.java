@@ -7,6 +7,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
+import ru.hgd.sdlc.application.settings.mcp.McpConnectionCheckResult;
+import ru.hgd.sdlc.application.settings.mcp.McpConnectionTestService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingRecord;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
@@ -27,6 +29,7 @@ public class ProjectMcpSettingsController {
     private final AuthorizationService authorizationService;
     private final McpSettingsService settingsService;
     private final McpServerPreviewService previewService;
+    private final McpConnectionTestService connectionTestService;
 
     @GetMapping
     public List<SettingsController.McpServerSettingResponse> list(
@@ -69,6 +72,18 @@ public class ProjectMcpSettingsController {
                 new RenderMcpServerPreviewCommand(request.codingAgent(), request.canonicalName(), request.config())));
     }
 
+    @PostMapping("/test-connection")
+    public SettingsController.McpConnectionTestResponse testConnection(
+            @PathVariable UUID projectId,
+            @RequestBody SettingsController.McpConnectionTestRequest request,
+            @AuthenticationPrincipal User user) {
+        authorizationService.requireProjectMcpManage(projectId, user);
+        requireBody(request);
+        McpConnectionCheckResult result = connectionTestService.test(
+                request.canonicalName(), request.config(), request.serverId(), projectId);
+        return SettingsController.McpConnectionTestResponse.from(result);
+    }
+
     @PutMapping("/{id}")
     public SettingsController.McpServerSettingResponse update(
             @PathVariable UUID projectId, @PathVariable UUID id,
@@ -103,7 +118,7 @@ public class ProjectMcpSettingsController {
         settingsService.delete(projectId, id, resourceVersion);
     }
 
-    private void requireBody(SettingsController.McpServerSettingRequest request) {
+    private void requireBody(Object request) {
         if (request == null) {
             throw new ValidationException("Request body is required");
         }

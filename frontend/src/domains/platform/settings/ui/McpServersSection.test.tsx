@@ -305,6 +305,117 @@ describe('McpServersSection', () => {
     expect(screen.getByLabelText('Command')).toHaveValue('uvx');
   });
 
+  it('sends the saved server id when testing a stored bearer secret', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/settings/mcp-servers' && !options) {
+        return [{
+          id: 'server-gitverse',
+          canonical_name: 'gitverse',
+          enabled: true,
+          transport: 'STREAMABLE_HTTP',
+          config: {
+            connection: {
+              type: 'STREAMABLE_HTTP',
+              url: 'https://mcp.gitverse.ru',
+              auth: {
+                type: 'BEARER',
+                token: { kind: 'SECRET', secret_id: '00000000-0000-0000-0000-000000000001' },
+              },
+            },
+          },
+          required_env: [],
+          resource_version: 2,
+        }];
+      }
+      if (path === '/settings/mcp-servers/test-connection' && options?.method === 'POST') {
+        return { status: 'OK', mode: 'LEGACY', protocol_version: '2024-11-05', error_code: 'NONE', message: null };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+
+    await screen.findByText('gitverse');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByTestId('mcp-test-connection'));
+
+    expect(await screen.findByText('Connection successful (mode LEGACY, protocol 2024-11-05)')).toBeInTheDocument();
+    const testCall = vi.mocked(apiRequest).mock.calls.find(
+      ([path, options]) => path === '/settings/mcp-servers/test-connection' && options?.method === 'POST',
+    );
+    expect(JSON.parse(String(testCall?.[1]?.body))).toMatchObject({
+      canonical_name: 'gitverse',
+      server_id: 'server-gitverse',
+      config: {
+        connection: {
+          auth: {
+            token: { kind: 'SECRET', secret_id: '00000000-0000-0000-0000-000000000001' },
+          },
+        },
+      },
+    });
+  });
+
+  it('keeps the stored bearer secret when only the description changes', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/settings/mcp-servers' && !options) {
+        return [{
+          id: 'server-gitverse',
+          canonical_name: 'gitverse',
+          description: 'Old description',
+          enabled: true,
+          transport: 'STREAMABLE_HTTP',
+          config: {
+            connection: {
+              type: 'STREAMABLE_HTTP',
+              url: 'https://mcp.gitverse.ru',
+              auth: {
+                type: 'BEARER',
+                token: { kind: 'SECRET', secret_id: '00000000-0000-0000-0000-000000000001' },
+              },
+            },
+          },
+          required_env: [],
+          resource_version: 2,
+        }];
+      }
+      if (path === '/settings/mcp-servers/server-gitverse' && options?.method === 'PUT') {
+        const payload = JSON.parse(String(options.body));
+        return {
+          ...payload,
+          id: 'server-gitverse',
+          transport: 'STREAMABLE_HTTP',
+          required_env: [],
+          resource_version: 3,
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+
+    await screen.findByText('gitverse');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.clear(screen.getByLabelText('Description'));
+    await user.type(screen.getByLabelText('Description'), 'New description');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    const updateCall = vi.mocked(apiRequest).mock.calls.find(
+      ([path, options]) => path === '/settings/mcp-servers/server-gitverse' && options?.method === 'PUT',
+    );
+    expect(updateCall).toBeTruthy();
+    expect(JSON.parse(String(updateCall?.[1]?.body))).toMatchObject({
+      description: 'New description',
+      config: {
+        connection: {
+          auth: {
+            token: { kind: 'SECRET', secret_id: '00000000-0000-0000-0000-000000000001' },
+          },
+        },
+      },
+    });
+  });
+
   it('submits constructor values as structured MCP config', async () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {

@@ -67,6 +67,31 @@ class McpConnectionCheckerTest {
     }
 
     @Test
+    void legacyServerForwardsSessionIdAfterInitialize() {
+        StubExchange exchange = new StubExchange();
+        exchange.respond(400, "");
+        exchange.respond(200,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\"}}",
+                Map.of("mcp-session-id", List.of("mcp-session-gitverse")));
+        exchange.respond(202, "");
+        exchange.respond(200, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}");
+        McpConnectionChecker checker = new McpConnectionChecker(exchange, objectMapper);
+
+        McpConnectionCheckResult result = checker.check(
+                "https://mcp.gitverse.ru", Map.of("Authorization", "Bearer token"));
+
+        Assertions.assertEquals(McpConnectionCheckResult.Status.OK, result.status());
+        Assertions.assertEquals(McpConnectionCheckResult.Mode.LEGACY, result.mode());
+        Assertions.assertEquals("2024-11-05", result.protocolVersion());
+        Assertions.assertFalse(exchange.requests.get(1).headers().containsKey("Mcp-Session-Id"));
+        Assertions.assertEquals("mcp-session-gitverse",
+                exchange.requests.get(2).headers().get("Mcp-Session-Id"));
+        Assertions.assertEquals("mcp-session-gitverse",
+                exchange.requests.get(3).headers().get("Mcp-Session-Id"));
+        Assertions.assertEquals("Bearer token", exchange.requests.get(3).headers().get("Authorization"));
+    }
+
+    @Test
     void nonMcpEndpointFailsHandshake() {
         StubExchange exchange = new StubExchange();
         exchange.respond(404, "<html>not found</html>");
@@ -124,7 +149,11 @@ class McpConnectionCheckerTest {
         private final List<McpHttpRequest> requests = new ArrayList<>();
 
         void respond(int status, String body) {
-            outcomes.add(new McpHttpResponse(status, "application/json", body));
+            respond(status, body, Map.of());
+        }
+
+        void respond(int status, String body, Map<String, List<String>> headers) {
+            outcomes.add(new McpHttpResponse(status, "application/json", body, headers));
         }
 
         void fail(McpNetworkException ex) {
@@ -133,7 +162,7 @@ class McpConnectionCheckerTest {
 
         @Override
         public McpHttpResponse execute(McpHttpRequest request) {
-            requests.add(request);
+            requests.add(new McpHttpRequest(request.url(), Map.copyOf(request.headers()), request.jsonBody()));
             Object outcome = outcomes.poll();
             if (outcome == null) {
                 return new McpHttpResponse(500, "application/json", "no stub");

@@ -188,6 +188,7 @@ export interface McpServerPreviewPayload {
 export interface McpConnectionTestPayload {
   canonical_name: string;
   config: unknown;
+  server_id?: string;
 }
 
 /** Результат health-check удалённого MCP-сервера. */
