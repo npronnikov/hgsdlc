@@ -18,6 +18,7 @@ import org.springframework.web.servlet.function.ServerResponse;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeEndpoint;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeRequest;
 import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -30,9 +31,9 @@ public class WorkerWakeConfiguration {
 
     @Bean
     @Conditional(WorkerExecutionMode.Managed.class)
-    @ConditionalOnProperty(name = "hgsdlc.worker.local-wake-enabled", havingValue = "true")
-    RouterFunction<ServerResponse> localWorkerWakeRoute(OwnedRunDispatcher dispatcher) {
-        return new WorkerWakeEndpoint(dispatcher).routes();
+    RouterFunction<ServerResponse> workerWakeRoute(OwnedRunDispatcher dispatcher, AuthorizeUseCase authorization,
+            @Value("${hgsdlc.worker.local-wake-enabled:false}") boolean localWake) {
+        return new WorkerWakeEndpoint(dispatcher, authorization, localWake).routes();
     }
 
     @Bean

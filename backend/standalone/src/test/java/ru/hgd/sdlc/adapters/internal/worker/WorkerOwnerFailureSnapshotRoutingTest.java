@@ -133,7 +133,7 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             when(operations.findByRunIdAndRequestKey(runId, requestKey)).thenReturn(Optional.of(operation));
             when(operations.findByIdAndRunId(operationId, runId)).thenReturn(Optional.of(operation));
             var snapshotClient = new WorkerFailureSnapshotClient(
-                    new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+                    new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
             var snapshots = new RoutedFailureSnapshots(runs, operations, new JsonPayloads(mapper), snapshotClient);
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunView(runId, actor)).thenReturn(run);

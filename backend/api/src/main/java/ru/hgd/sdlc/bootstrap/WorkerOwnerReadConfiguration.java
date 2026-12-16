@@ -6,8 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -26,14 +25,15 @@ class WorkerOwnerReadConfiguration {
     }
 
     @Bean
-    WorkerRunWorkspaceClient workerRunWorkspaceClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes,
+    WorkerHttpClient workerHttpClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes,
             ObjectMapper mapper) {
-        return new WorkerRunWorkspaceClient(queue, routes, mapper);
+        return new WorkerHttpClient(queue, routes, mapper);
     }
 
     @Bean
     @Primary
-    RunWorkerAdapter apiRunWakeAdapter(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
-        return new RunWorkerWakeRouter(queue, routes, new WorkerWakeHttpClient(mapper));
+    RunWorkerAdapter apiRunWakeAdapter(RunWorkerQueueRepository queue, WorkerRouteDirectory routes,
+            WorkerHttpClient workerHttp) {
+        return new RunWorkerWakeRouter(queue, routes, workerHttp);
     }
 }

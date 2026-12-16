@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -14,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerWakeSender;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.domain.auth.User;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -64,8 +67,10 @@ class WorkerWakeRoutingTest {
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
             var mapper = new ObjectMapper();
             var routes = new WorkerRouteDirectory(registry);
-            var router = new RunWorkerWakeRouter(queue, routes, new WorkerWakeHttpClient(mapper));
+            var router = new RunWorkerWakeRouter(queue, routes, new WorkerHttpClient(queue, routes, mapper));
             var service = new RunWorkerApplicationService(router);
+            SecurityContextHolder.getContext().setAuthentication(
+                    UsernamePasswordAuthenticationToken.authenticated(new User(), "worker-test", List.of()));
 
             service.wakeAfterCommit(runId);
             assertEquals(1, calls.get());
@@ -76,6 +81,7 @@ class WorkerWakeRoutingTest {
             assertEquals(2, calls.get());
             assertArrival(nextRequest.get(), replacement, runId, mapper);
         } finally {
+            SecurityContextHolder.clearContext();
             server.stop(0);
         }
     }

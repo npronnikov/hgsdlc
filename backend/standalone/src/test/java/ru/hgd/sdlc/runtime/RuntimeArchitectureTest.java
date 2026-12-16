@@ -14,7 +14,7 @@ import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.Schedules;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
@@ -45,7 +45,7 @@ class RuntimeArchitectureTest {
     @Test
     void architectureScanIncludesAllBackendModules() {
         assertTrue(RUNTIME_CLASSES.contain(RunEntity.class));
-        assertTrue(RUNTIME_CLASSES.contain(WorkerWakeHttpClient.class));
+        assertTrue(RUNTIME_CLASSES.contain(WorkerHttpClient.class));
         assertTrue(RUNTIME_CLASSES.contain(RunCodeViewService.class));
         assertTrue(ASSISTANT_EXECUTION.contain(RunCodeViewService.class));
     }

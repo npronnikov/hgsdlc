@@ -135,7 +135,7 @@ class WorkerOwnerDebugContinuationRoutingTest {
         try {
             when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
-            var client = new WorkerDebugContinuationClient(new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+            var client = new WorkerDebugContinuationClient(new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
             var apiAuthorization = mock(AuthorizationService.class);
             when(apiAuthorization.requireRunOperate(runId, actor)).thenReturn(run);
             var repository = mock(DebugContinuationRepository.class);

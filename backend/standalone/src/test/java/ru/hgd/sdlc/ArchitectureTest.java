@@ -13,7 +13,7 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -31,7 +31,7 @@ class ArchitectureTest {
     @Test
     void architectureScanIncludesAllBackendModules() {
         assertTrue(CLASSES.contain(RunEntity.class));
-        assertTrue(CLASSES.contain(WorkerWakeHttpClient.class));
+        assertTrue(CLASSES.contain(WorkerHttpClient.class));
         assertTrue(CLASSES.contain(RunCodeViewService.class));
     }
 

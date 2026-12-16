@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerWakeSender;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
@@ -56,9 +57,10 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
-        RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader, BenchmarkJudgeLogReader {
+public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
+        RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader, BenchmarkJudgeLogReader, WorkerWakeSender {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration WAKE_TIMEOUT = Duration.ofSeconds(2);
 
     private final RunWorkerQueueRepository queue;
     private final WorkerRouteDirectory routes;
@@ -66,10 +68,39 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public WorkerRunWorkspaceClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+    public WorkerHttpClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
         this.queue = queue;
         this.routes = routes;
         this.mapper = mapper;
+    }
+
+    @Override
+    public Outcome send(Route destination, UUID runId) {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal() instanceof User) || !isHttpEndpoint(destination.endpoint())) {
+            return Outcome.UNAVAILABLE;
+        }
+        String authorization = requestAuthorization();
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return Outcome.UNAVAILABLE;
+        }
+        var identity = destination.identity();
+        String path = WorkerWakeRequest.PATH.replace("{runId}", runId.toString());
+        try {
+            var request = post(destination.endpoint().resolve(path), authorization, WAKE_TIMEOUT,
+                    new WorkerWakeRequest(identity.workerId(), identity.incarnationId())).build();
+            return switch (http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()) {
+                case 202 -> Outcome.DELIVERED;
+                case 409 -> Outcome.STALE_INCARNATION;
+                default -> Outcome.UNAVAILABLE;
+            };
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return Outcome.UNAVAILABLE;
+        } catch (IOException failure) {
+            return Outcome.UNAVAILABLE;
+        }
     }
 
     @Override
@@ -232,18 +263,13 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
                 .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
                 .orElseThrow(this::unavailable);
         URI endpoint = destination.endpoint();
-        if (endpoint.getHost() == null || endpoint.getUserInfo() != null
-                || !("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
+        if (!isHttpEndpoint(endpoint)) {
             throw unavailable();
         }
         var identity = destination.identity();
         try {
             var payload = payloadFactory.apply(identity);
-            var builder = WorkerHttpProtocol.request(endpoint.resolve(path))
-                    .timeout(REQUEST_TIMEOUT)
-                    .header(HttpHeaders.AUTHORIZATION, authorization)
-                    .header(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)));
+            var builder = post(endpoint.resolve(path), authorization, REQUEST_TIMEOUT, payload);
             if (idempotencyKey != null) {
                 builder.header("Idempotency-Key", idempotencyKey);
             }
@@ -267,6 +293,20 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
             routes.refreshAfterFailure(destination);
             throw unavailable();
         }
+    }
+
+    private static boolean isHttpEndpoint(URI endpoint) {
+        return endpoint.getHost() != null && endpoint.getUserInfo() == null
+                && ("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()));
+    }
+
+    private HttpRequest.Builder post(URI uri, String authorization, Duration timeout, Object payload)
+            throws JsonProcessingException {
+        return WorkerHttpProtocol.request(uri)
+                .timeout(timeout)
+                .header(HttpHeaders.AUTHORIZATION, authorization)
+                .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)));
     }
 
     private RuntimeException workerError(HttpResponse<byte[]> response) throws IOException {

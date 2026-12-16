@@ -11,9 +11,9 @@ import java.util.UUID;
 @Component
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 public class WorkerFailureSnapshotClient implements RunOwnerFailureSnapshot {
-    private final WorkerRunWorkspaceClient worker;
+    private final WorkerHttpClient worker;
 
-    public WorkerFailureSnapshotClient(WorkerRunWorkspaceClient worker) {
+    public WorkerFailureSnapshotClient(WorkerHttpClient worker) {
         this.worker = worker;
     }
 

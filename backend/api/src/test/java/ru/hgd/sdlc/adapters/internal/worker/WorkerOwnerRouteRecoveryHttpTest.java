@@ -310,7 +310,7 @@ class WorkerOwnerRouteRecoveryHttpTest {
         assertThat(file.content()).isEqualTo(worker.identity.get().incarnationId().toString());
     }
 
-    private record ApiReplica(WorkerRunWorkspaceClient workspace, WorkerGateConversationClient gate) {}
+    private record ApiReplica(WorkerHttpClient workspace, WorkerGateConversationClient gate) {}
 
     private record HttpFailure(int status, String body) {
         void send(HttpExchange exchange) throws IOException {
@@ -342,7 +342,7 @@ class WorkerOwnerRouteRecoveryHttpTest {
 
         ApiReplica replica(Duration responseHeaderTimeout) {
             var routes = new WorkerRouteDirectory(store);
-            return new ApiReplica(new WorkerRunWorkspaceClient(queue, routes, JSON),
+            return new ApiReplica(new WorkerHttpClient(queue, routes, JSON),
                     new WorkerGateConversationClient(queue, routes, JSON, sessionId -> responseHeaderTimeout));
         }
     }

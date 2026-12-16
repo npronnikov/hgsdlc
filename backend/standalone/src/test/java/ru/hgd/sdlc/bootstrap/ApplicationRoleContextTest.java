@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.type.classreading.SimpleMetadataReaderFactory;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.mock.env.MockEnvironment;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
@@ -65,6 +66,7 @@ class ApplicationRoleContextTest {
                 .withPropertyValues("hgsdlc.application.role=worker")
                 .withBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone)
                 .withBean(OwnedRunDispatcher.class, () -> dispatcher)
+                .withBean(AuthorizeUseCase.class, () -> mock(AuthorizeUseCase.class))
                 .run(context -> {
                     context.getBean(RunWorkerApplicationService.class).wakeAfterCommit(runId);
                     verify(dispatcher).wake(runId);

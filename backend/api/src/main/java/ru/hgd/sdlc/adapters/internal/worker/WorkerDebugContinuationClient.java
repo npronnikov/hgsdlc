@@ -11,9 +11,9 @@ import java.util.UUID;
 @Component
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 public class WorkerDebugContinuationClient implements RunOwnerDebugContinuation {
-    private final WorkerRunWorkspaceClient worker;
+    private final WorkerHttpClient worker;
 
-    public WorkerDebugContinuationClient(WorkerRunWorkspaceClient worker) {
+    public WorkerDebugContinuationClient(WorkerHttpClient worker) {
         this.worker = worker;
     }
 

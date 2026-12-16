@@ -7,6 +7,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -20,6 +22,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -148,7 +151,7 @@ class WorkerHttpClientProtocolTest {
         var routes = new WorkerRouteDirectory(registry);
         switch (client) {
             case WORKSPACE -> assertThatThrownBy(() ->
-                    new WorkerRunWorkspaceClient(queue, routes, mapper).readTree(runId, null, AUTH))
+                    new WorkerHttpClient(queue, routes, mapper).readTree(runId, null, AUTH))
                     .isInstanceOf(AuthException.class);
             case GATE -> assertThatThrownBy(() -> new WorkerGateConversationClient(queue, routes, mapper,
                     session -> Duration.ofSeconds(2)).models(runId, UUID.randomUUID(), null, AUTH))
@@ -170,7 +173,16 @@ class WorkerHttpClientProtocolTest {
                     transport.close();
                 }
             }
-            case WAKE -> assertThat(new WorkerWakeHttpClient(mapper).send(route, runId)).isEqualTo(Outcome.DELIVERED);
+            case WAKE -> {
+                SecurityContextHolder.getContext().setAuthentication(
+                        UsernamePasswordAuthenticationToken.authenticated(new User(), "worker-owner-fixture", List.of()));
+                try {
+                    assertThat(new WorkerHttpClient(queue, routes, mapper).send(route, runId))
+                            .isEqualTo(Outcome.DELIVERED);
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            }
         }
     }
 }

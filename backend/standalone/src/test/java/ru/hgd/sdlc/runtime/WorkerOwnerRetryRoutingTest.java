@@ -10,7 +10,7 @@ import org.springframework.security.web.method.annotation.AuthenticationPrincipa
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
@@ -81,7 +81,7 @@ class WorkerOwnerRetryRoutingTest {
         when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
         when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
-        ReflectionTestUtils.invokeMethod(commands, "setOwnerLifecycle", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+        ReflectionTestUtils.invokeMethod(commands, "setOwnerLifecycle", new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
         when(authorization.requireRunOperate(runId, actor)).thenAnswer(invocation -> stored.get());
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {

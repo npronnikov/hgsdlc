@@ -43,7 +43,7 @@ class WorkspaceWorkerProcess {
     public static void main(String[] args) throws IOException {
         var loader = WorkspaceWorkerProcess.class.getClassLoader();
         if (loader.getResource("ru/hgd/sdlc/bootstrap/HgdSdlcApplication.class") != null
-                || loader.getResource("ru/hgd/sdlc/adapters/internal/worker/WorkerRunWorkspaceClient.class") != null) {
+                || loader.getResource("ru/hgd/sdlc/adapters/internal/worker/WorkerHttpClient.class") != null) {
             throw new IllegalStateException("Workspace worker fixture must run without root or API classes");
         }
 

@@ -28,7 +28,7 @@ last_updated: 2026-12-12
 
 ### Маршрутизация и сохранение
 
-В раздельном развёртывании `RunWorkspaceReadController` и `RunWorkspaceWriteController` принимают запросы в API. `WorkerRunWorkspaceClient` находит актуальное поколение владельца. Владелец выполняет `RunCodeViewService` или регистрирует операцию записи и вызывает `RunCodeEditService`. `standalone` обслуживает workspace в одной JVM. [Маршрутизация Run](../run_lifecycle/design.md#роли-backend)
+В раздельном развёртывании `RunWorkspaceReadController` и `RunWorkspaceWriteController` принимают запросы в API. `WorkerHttpClient` находит актуальное поколение владельца. Владелец выполняет `RunCodeViewService` или регистрирует операцию записи и вызывает `RunCodeEditService`. `standalone` обслуживает workspace в одной JVM. [Маршрутизация Run](../run_lifecycle/design.md#роли-backend)
 
 `PUT /api/runs/{runId}/file?path=<file>` принимает `content` и `base_hash`, возвращает новый `hash`. Воркер проверяет допустимость записи, путь и текущий SHA-256 содержимого. Сохранение пишет текст в рабочую копию.
 

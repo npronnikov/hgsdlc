@@ -802,7 +802,7 @@ flowchart TB
     subgraph api["api"]
         create["RunCreationController"]
         command["Команды Run / Gate"]
-        route["WorkerRunWorkspaceClient"]
+        route["WorkerHttpClient"]
     end
     subgraph core["core"]
         admission["OwnedRunAdmission"]

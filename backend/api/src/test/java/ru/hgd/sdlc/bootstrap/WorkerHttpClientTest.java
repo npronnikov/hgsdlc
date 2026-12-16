@@ -7,9 +7,11 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -17,6 +19,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.auth.User;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -37,7 +40,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-class WorkerRunWorkspaceClientTest {
+class WorkerHttpClientTest {
     private static final String CREDENTIAL = "Bearer transport-test";
     private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
     private final UUID runId = UUID.randomUUID();
@@ -45,7 +48,7 @@ class WorkerRunWorkspaceClientTest {
     private final RunWorkerAdapter standalone = mock(RunWorkerAdapter.class);
     private HttpServer server;
     private AnnotationConfigApplicationContext context;
-    private WorkerRunWorkspaceClient client;
+    private WorkerHttpClient client;
 
     @BeforeEach
     void startListener() throws IOException {
@@ -66,7 +69,7 @@ class WorkerRunWorkspaceClientTest {
         context.registerBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone);
         context.register(WorkerOwnerReadConfiguration.class);
         context.refresh();
-        client = context.getBean(WorkerRunWorkspaceClient.class);
+        client = context.getBean(WorkerHttpClient.class);
     }
 
     @AfterEach
@@ -136,15 +139,31 @@ class WorkerRunWorkspaceClientTest {
     }
 
     @Test
-    void apiWakeUsesThePrimaryRouterAndSendsWorkerIdentity() throws IOException {
+    void apiWakeForwardsTheUserCredentialAndWorkerIdentity() throws IOException {
+        var request = respond("/internal/worker/runs/" + runId + "/wake", 202, "");
+        var authentication = UsernamePasswordAuthenticationToken.authenticated(
+                new User(), CREDENTIAL.substring("Bearer ".length()), List.of());
+
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        try {
+            context.getBean(RunWorkerAdapter.class).wake(runId);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+
+        verifyNoInteractions(standalone);
+        assertRequest(request, """
+                {"worker_id":"owner","incarnation_id":"%s"}
+                """.formatted(owner.incarnationId()));
+    }
+
+    @Test
+    void apiWakeLeavesTheRunForPollingWithoutAUserCredential() {
         var request = respond("/internal/worker/runs/" + runId + "/wake", 202, "");
 
         context.getBean(RunWorkerAdapter.class).wake(runId);
 
-        verifyNoInteractions(standalone);
-        assertRequest(request, null, """
-                {"worker_id":"owner","incarnation_id":"%s"}
-                """.formatted(owner.incarnationId()));
+        assertNull(request.get());
     }
 
     private AtomicReference<Request> respond(String path, String responseBody) {

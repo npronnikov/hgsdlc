@@ -9,6 +9,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import org.springframework.web.servlet.function.RouterFunction;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 
@@ -32,7 +33,8 @@ class WorkerWakeEndpointTest {
 
         try (var context = new GenericWebApplicationContext(new MockServletContext())) {
             new AnnotatedBeanDefinitionReader(context).register(TestMvcConfig.class);
-            context.registerBean("wakeRoute", RouterFunction.class, () -> new WorkerWakeEndpoint(dispatcher).routes());
+            context.registerBean("wakeRoute", RouterFunction.class,
+                    () -> new WorkerWakeEndpoint(dispatcher, mock(AuthorizeUseCase.class), true).routes());
             context.refresh();
             var mvc = MockMvcBuilders.webAppContextSetup(context).build();
             String path = "/internal/worker/runs/" + runId + "/wake";

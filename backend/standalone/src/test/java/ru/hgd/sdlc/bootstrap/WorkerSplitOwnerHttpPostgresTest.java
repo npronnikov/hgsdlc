@@ -25,7 +25,7 @@ import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -112,9 +112,37 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     WorkerRegistryRepository registry;
 
     @SpyBean
-    WorkerRunWorkspaceClient ownerHttp;
+    WorkerHttpClient ownerHttp;
 
     private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void apiWakesNetworkWorkerForLaunchAndStopWithoutPolling() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), remote);
+        setting("runtime.worker.queue-poll-interval", "1h");
+        var project = createProject(remote);
+        var flow = createPublishedFlow("split-network-wake",
+                waitingInputFlow().replace("split-http", "split-network-wake"), "prepare");
+        String token = loginOverHttp("admin", "admin");
+
+        try (var worker = startWorker("network-wake-worker", false)) {
+            worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
+            UUID runId = launch(token, project.getId(), flow.getCanonicalName());
+            waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+            assertAuthenticationRequired(apiPort, worker, runId);
+            var outsider = createTeamUser("wake-outsider", "split-test-password", TeamRole.DEV,
+                    createTeam("wake outsider team").getId());
+            String outsiderToken = loginOverHttp(outsider.getUsername(), "split-test-password");
+            var identity = Map.of("worker_id", worker.identity().workerId(), "incarnation_id", worker.identity().incarnationId());
+            assertThat(request(port(worker.context()), "POST", "/internal/worker/runs/" + runId + "/wake",
+                    outsiderToken, identity, null).statusCode()).isEqualTo(404);
+
+            assertThat(request("POST", "/api/runs/" + runId + "/cancel", token, null, null).statusCode())
+                    .isEqualTo(202);
+            waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED);
+        }
+    }
 
     @Test
     void authenticatedApiRoutesToTwoOwnersAndRejectsRevokedAndUnavailableAccess() throws Exception {
@@ -448,7 +476,14 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             originalWorkspace = awaitOwnedWorkspace(first, waitingRun, "preserved on owner's volume");
             originalGate = gateSnapshot(waitingRun);
 
-            receipt = data(request(port(originalApi), "POST", "/api/runs", token, input, key), 201);
+            jdbcTemplate.update("UPDATE run_workers SET endpoint_uri = ? WHERE worker_id = ?", "http://127.0.0.1:0", name);
+            originalApi.getBean(WorkerRouteDirectory.class).refresh();
+            try {
+                receipt = data(request(port(originalApi), "POST", "/api/runs", token, input, key), 201);
+            } finally {
+                jdbcTemplate.update("UPDATE run_workers SET endpoint_uri = ? WHERE worker_id = ?",
+                        "http://127.0.0.1:" + port(first.context()), name);
+            }
             createdRun = UUID.fromString(receipt.path("run_id").asText());
             assertThat(receipt.path("status").asText()).isEqualTo("created");
             assertThat(runRepository.findById(createdRun).orElseThrow().getStatus()).isEqualTo(RunStatus.CREATED);

@@ -18,7 +18,7 @@ import org.springframework.security.web.method.annotation.AuthenticationPrincipa
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunLifecycleController;
@@ -215,7 +215,7 @@ class WorkerOwnerReadRoutingTest {
         });
         worker.start();
         var request = get("/api/runs/{runId}/pr-states", runId).header("Authorization", "Bearer client-test-token");
-        var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
+        var client = new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper);
         var mvc = ownerDataMvc(ownerDataQueries(Optional.of(client), "api"));
         try {
             var endpoint = URI.create("http://127.0.0.1:" + worker.getAddress().getPort());
@@ -353,7 +353,7 @@ class WorkerOwnerReadRoutingTest {
             when(queue.findOwner(runId)).thenReturn(Optional.of(current.workerId()));
             when(registry.findRoutes()).thenReturn(List.of(new Route(current, endpoint, State.READY)))
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
-            var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
+            var client = new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper);
             ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
             var workspaceReadController = new RunWorkspaceReadController(new RunWorkspaceQueryService(
                     authorization, Optional.of(localFiles), Optional.of(client), "api"));
@@ -553,7 +553,7 @@ class WorkerOwnerReadRoutingTest {
         var local = mock(GateDecisionService.class);
         ReflectionTestUtils.setField(commands, "gateDecisionService", local);
         ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover",
-                new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper),
+                new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper),
                 new TakeoverReplyRecovery(authorization, new JsonPayloads(mapper)));
         var controller = new TakeoverController(commands);
         var mvc = MockMvcBuilders.standaloneSetup(controller)
