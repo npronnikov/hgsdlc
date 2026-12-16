@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -281,6 +282,26 @@ public class SettingsNormalizer {
             throw new ValidationException("assistant_turn_timeout_seconds must not exceed 3600");
         }
         return turnTimeoutSeconds;
+    }
+
+    public String normalizeWorkspaceCleanupCron(String cron) {
+        if (cron == null || cron.isBlank()) {
+            throw new ValidationException("workspace_cleanup_cron is required");
+        }
+        String trimmed = cron.trim();
+        try {
+            CronExpression.parse(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException("Invalid workspace_cleanup_cron: " + trimmed);
+        }
+        return trimmed;
+    }
+
+    public String resolveWorkspaceCleanupCron(String cron) {
+        if (cron == null || cron.isBlank()) {
+            return WorkspaceRetentionSettings.DAILY_CLEANUP_CRON;
+        }
+        return normalizeWorkspaceCleanupCron(cron);
     }
 
     public int normalizeServerMetricIntervalSeconds(int intervalSeconds) {

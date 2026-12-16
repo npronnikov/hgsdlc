@@ -10,7 +10,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
-/** Serializes daily maintenance and coalesces signals to drain the durable queue. */
+/** Serializes scheduled maintenance and coalesces signals to drain the durable queue. */
 public final class WorkerWorkspaceCleanupJob implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WorkerWorkspaceCleanupJob.class);
 
@@ -29,7 +29,7 @@ public final class WorkerWorkspaceCleanupJob implements AutoCloseable {
         this.retention = retention;
     }
 
-    public void daily() {
+    public void scheduled() {
         request(true);
     }
 

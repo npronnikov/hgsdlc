@@ -118,7 +118,7 @@ public class RuntimeSettingsAssembler {
                 normalizer.resolveDiskMinFreeGb(str(all, SettingsService.DISK_MIN_FREE_GB_KEY, null)),
                 normalizer.resolveWorkspaceRetentionDaysTerminal(str(all, SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY, null)),
                 normalizer.resolveWorkspaceRetentionDaysActive(str(all, SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY, null)),
-                WorkspaceRetentionSettings.DAILY_CLEANUP_CRON,
+                normalizer.resolveWorkspaceCleanupCron(str(all, SettingsService.WORKSPACE_CLEANUP_CRON_KEY, null)),
                 normalizer.resolveServerMetricIntervalSeconds(str(all, SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY, null)),
                 normalizer.resolveServerMetricRetentionDays(str(all, SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, null)),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
@@ -199,6 +199,7 @@ public class RuntimeSettingsAssembler {
                 null,
                 null,
                 null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -227,6 +228,7 @@ public class RuntimeSettingsAssembler {
             Integer diskMinFreeGb,
             Integer workspaceRetentionDaysTerminal,
             Integer workspaceRetentionDaysActive,
+            String workspaceCleanupCron,
             Integer serverMetricIntervalSeconds,
             Integer serverMetricRetentionDays,
             Boolean allowParallelRuns,
@@ -319,6 +321,9 @@ public class RuntimeSettingsAssembler {
                     : systemSettingStore.getWorkspaceRetentionDaysActive();
             SystemSetting workspaceRetentionDaysActiveSetting = systemSettingStore.updateWorkspaceRetentionDaysActive(
                     normalizedWorkspaceRetentionDaysActive, actorId);
+            SystemSetting workspaceCleanupCronSetting = workspaceCleanupCron == null
+                    ? null
+                    : systemSettingStore.updateWorkspaceCleanupCron(workspaceCleanupCron, actorId);
             int normalizedServerMetricIntervalSeconds = serverMetricIntervalSeconds != null
                     ? serverMetricIntervalSeconds
                     : systemSettingStore.getServerMetricIntervalSeconds();
@@ -375,7 +380,7 @@ public class RuntimeSettingsAssembler {
                     assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
                     assistantTurnTimeoutSetting,
                     diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,
-                    serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
+                    workspaceCleanupCronSetting, serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
                     allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
                     settingsJsonSetting, settingsJsonEnabledSetting,
                     loginShellEnabledSetting, benchJudgeFlowSetting
@@ -383,6 +388,9 @@ public class RuntimeSettingsAssembler {
 
             systemSettingStore.advanceExecutionRevision(revision, actorId);
             SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
+            if (eventPublisher != null && !before.workspaceCleanupCron().equals(updated.workspaceCleanupCron())) {
+                eventPublisher.publishEvent(new WorkspaceCleanupScheduleChanged());
+            }
             boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
             if (modelCatalogChanged && modelCatalog != null) {
                 if (before.agentLoginShellEnabled() != updated.agentLoginShellEnabled()) {

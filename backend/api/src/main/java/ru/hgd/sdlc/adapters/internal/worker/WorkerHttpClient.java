@@ -45,6 +45,7 @@ import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
+import ru.hgd.sdlc.application.settings.WorkspaceCleanupScheduleChanged;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -129,6 +130,48 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
             routes.refreshAfterMismatch(identity);
         } else if (outcome == Outcome.UNAVAILABLE) {
             routes.refreshAfterFailure(destination);
+        }
+    }
+
+    @TransactionalEventListener
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void refreshWorkspaceCleanupSchedules(WorkspaceCleanupScheduleChanged event) {
+        String authorization = requestAuthorization();
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return;
+        }
+        List<Route> destinations;
+        try {
+            destinations = routes.refreshRoutes();
+        } catch (RuntimeException failure) {
+            log.warn("Workspace cleanup schedule refresh deferred ({})", failure.getClass().getSimpleName());
+            return;
+        }
+        for (Route route : destinations) {
+            if ((route.state() == State.READY || route.state() == State.DRAINING) && isHttpEndpoint(route.endpoint())) {
+                requestWorkspaceCleanupScheduleRefresh(route, authorization);
+            }
+        }
+    }
+
+    private void requestWorkspaceCleanupScheduleRefresh(Route route, String authorization) {
+        var target = route.identity();
+        try {
+            var request = post(route.endpoint().resolve(WorkerWorkspaceCleanupWakeRequest.SCHEDULE_REFRESH_PATH),
+                    authorization, WAKE_TIMEOUT, new WorkerWorkspaceCleanupWakeRequest(target.workerId(), target.incarnationId()))
+                    .build();
+            http.sendAsync(request, HttpResponse.BodyHandlers.discarding()).whenComplete((response, failure) -> {
+                if (failure != null) {
+                    log.debug("Workspace cleanup schedule refresh deferred for worker {} ({})", target.workerId(),
+                            failure.getClass().getSimpleName());
+                } else if (response.statusCode() != 204) {
+                    log.debug("Workspace cleanup schedule refresh deferred for worker {} (HTTP {})", target.workerId(),
+                            response.statusCode());
+                }
+            });
+        } catch (JsonProcessingException | RuntimeException failure) {
+            log.warn("Workspace cleanup schedule refresh deferred for worker {} ({})", target.workerId(),
+                    failure.getClass().getSimpleName());
         }
     }
 

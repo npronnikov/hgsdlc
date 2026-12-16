@@ -41,6 +41,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -149,6 +150,35 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void settingsUpdateRefreshesTheWorkerCleanupScheduleOverHttpWithoutPolling() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), remote);
+        String token = loginOverHttp("admin", "admin");
+        String original = data(request("GET", "/api/settings/runtime", token, null, null), 200)
+                .path("workspace_cleanup_cron").asText();
+
+        try (var worker = startWorker("cleanup-schedule-worker", false)) {
+            worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
+            worker.context().getBean(WorkerSettingsPolling.class).close();
+            var schedule = worker.context().getBean(WorkerWorkspaceCleanupSchedule.class);
+            assertThat(schedule.effectiveSchedule()).isEqualTo(original);
+
+            var stale = Map.of("worker_id", worker.identity().workerId(), "incarnation_id", UUID.randomUUID());
+            assertThat(request(port(worker.context()), "POST", WorkerWorkspaceCleanupWakeRequest.SCHEDULE_REFRESH_PATH,
+                    token, stale, null).statusCode()).isEqualTo(409);
+
+            String updated = "0 30 3 * * *";
+            assertThat(request("PUT", "/api/settings/runtime", token,
+                    Map.of("workspace_cleanup_cron", updated), null).statusCode()).isEqualTo(200);
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                    assertThat(schedule.effectiveSchedule()).isEqualTo(updated));
+        } finally {
+            assertThat(request("PUT", "/api/settings/runtime", token,
+                    Map.of("workspace_cleanup_cron", original), null).statusCode()).isEqualTo(200);
+        }
+    }
+
+    @Test
     void purgeWakesTheWorkspaceOwnerAndTheDailyPassRetriesALostSignal() throws Exception {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), remote);
@@ -182,7 +212,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 purgeOldRun(token, second);
                 assertThat(cleanupError(second)).isNull();
 
-                worker.context().getBean(WorkerWorkspaceCleanupJob.class).daily();
+                worker.context().getBean(WorkerWorkspaceCleanupJob.class).scheduled();
                 await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                         assertThat(cleanupError(second)).contains("writers"));
             }

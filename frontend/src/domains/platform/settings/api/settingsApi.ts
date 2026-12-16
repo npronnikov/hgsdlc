@@ -330,6 +330,7 @@ export function updateServerStateSettings(
       disk_min_free_gb: payload.disk_min_free_gb,
       workspace_retention_days_terminal: payload.workspace_retention_days_terminal,
       workspace_retention_days_active: payload.workspace_retention_days_active,
+      workspace_cleanup_cron: payload.workspace_cleanup_cron,
       server_metric_interval_seconds: payload.server_metric_interval_seconds,
       server_metric_retention_days: payload.server_metric_retention_days,
     }),

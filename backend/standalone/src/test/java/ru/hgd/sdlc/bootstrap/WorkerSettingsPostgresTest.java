@@ -26,6 +26,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
@@ -349,7 +350,8 @@ class WorkerSettingsPostgresTest {
                     .serverMetricSamplerJob(mock(ServerMetricSamplerService.class), systemSettings, scheduler,
                             worker.getBeanProvider(WorkerSettingsPolling.class), worker.getBean(JobRegistry.class)));
             worker.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsConfiguration()
-                    .workerSettingsPolling(lifecycle, worker.getBeanProvider(ServerMetricSamplerJob.class)));
+                    .workerSettingsPolling(lifecycle, worker.getBeanProvider(ServerMetricSamplerJob.class),
+                            worker.getBeanProvider(WorkerWorkspaceCleanupSchedule.class)));
             worker.registerBean(ScheduledTaskRegistrar.class, () -> new WorkerRuntimeTimersConfiguration()
                     .ownedWorkerTimers(mock(SettingsRepository.class), session, mock(OwnedRunDispatcher.class),
                             lifecycle, worker.getBeanProvider(WorkerModelDiscovery.class),

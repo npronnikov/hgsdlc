@@ -273,6 +273,7 @@ export interface ServerStateSettings {
   disk_min_free_gb: number;
   workspace_retention_days_terminal: number;
   workspace_retention_days_active: number;
+  workspace_cleanup_cron: string;
   server_metric_interval_seconds: number;
   server_metric_retention_days: number;
 }

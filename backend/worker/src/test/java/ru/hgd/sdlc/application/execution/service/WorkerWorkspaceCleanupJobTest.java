@@ -30,7 +30,7 @@ class WorkerWorkspaceCleanupJobTest {
 
             assertThat(job.wake(local)).isTrue();
             assertThat(job.wake(local)).isTrue();
-            job.daily();
+            job.scheduled();
             assertThat(passes).hasValue(1);
             finishFirstPass.countDown();
 

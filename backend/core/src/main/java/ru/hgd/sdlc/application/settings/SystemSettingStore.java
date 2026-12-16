@@ -402,6 +402,11 @@ public class SystemSettingStore implements ServerMetricSettings {
         return upsert(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, String.valueOf(normalized), actorId);
     }
 
+    public SystemSetting updateWorkspaceCleanupCron(String cron, String actorId) {
+        String normalized = normalizer.normalizeWorkspaceCleanupCron(cron);
+        return upsert(SettingsService.WORKSPACE_CLEANUP_CRON_KEY, normalized, actorId);
+    }
+
     public SystemSetting updateAssistantMaxSessions(int maxSessions, String actorId) {
         int normalized = normalizer.normalizeAssistantMaxSessions(maxSessions);
         return upsert(SettingsService.ASSISTANT_MAX_SESSIONS_KEY, String.valueOf(normalized), actorId);

@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -58,6 +59,10 @@ public class WorkerRouteDirectory {
 
     public void refresh() {
         refresh(current);
+    }
+
+    public List<Route> refreshRoutes() {
+        return List.copyOf(refresh(current).routes().values());
     }
 
     /** Refreshes after the destination rejected the cached incarnation, without repeating the request. */

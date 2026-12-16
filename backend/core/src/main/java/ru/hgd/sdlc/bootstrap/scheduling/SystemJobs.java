@@ -48,9 +48,9 @@ public final class SystemJobs {
     // Закрывает простаивающие сессии ассистента и убирает оборванные соединения ACP. Сразу, затем раз в минуту.
     public static final FixedDelay ASSISTANT_ACP_SESSION_SWEEP = springDelay("assistant-acp-session-sweep", "60000", "0");
 
-    // Разбирает очередь удаления и очищает workspace по сроку хранения. Каждый день в 03:00 по зоне планировщика.
-    public static final Cron WORKSPACE_CLEANUP_QUEUE = new Cron("workspace-cleanup-queue",
-            WorkspaceRetentionSettings.DAILY_CLEANUP_CRON);
+    // Разбирает очередь удаления и очищает workspace по сроку хранения. По умолчанию ежедневно в 03:00.
+    public static final Job WORKSPACE_CLEANUP_QUEUE = new Job("workspace-cleanup-queue", SPRING,
+            "database cron " + WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY);
 
     // Лидер удаляет замеры worker старше настроенного срока хранения. Каждый день в 04:00 по зоне планировщика.
     public static final Cron WORKER_METRIC_PRUNE = new Cron("worker-metric-prune", "0 0 4 * * *");
