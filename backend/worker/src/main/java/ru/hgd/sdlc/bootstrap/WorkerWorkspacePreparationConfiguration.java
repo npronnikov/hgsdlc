@@ -1,12 +1,10 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
 import ru.hgd.sdlc.adapters.plugin.shared.OwnedRunWorkspaceRetentionArea;
@@ -21,7 +19,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -31,8 +28,6 @@ import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
-import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
@@ -61,15 +56,5 @@ public class WorkerWorkspacePreparationConfiguration {
         return new OwnedRunWorkspaceRetention(registration, registry, activities, new OwnedWorkspaceRetentionStoreImpl(jdbc),
                 new OwnedRunWorkspaceRetentionArea(resources.root(), resources.lease(), resources.processes()), settings,
                 disks, clock, logs, transactions);
-    }
-
-    @Bean
-    RunWorkspaceCleanupJob ownedRunWorkspaceCleanupJob(OwnedRunWorkspaceRetention retention,
-            WorkspaceRetentionSettings settings, TaskScheduler taskScheduler,
-            ObjectProvider<WorkerSettingsPolling> polling, JobRegistry jobRegistry) {
-        var job = new RunWorkspaceCleanupJob(() -> retention.cleanup("system", false), settings::getWorkspaceCleanupCron,
-                taskScheduler, () -> polling.getIfAvailable() != null);
-        jobRegistry.track(SystemJobs.RUN_WORKSPACE_RETENTION, job::effectiveSchedule, job::stop);
-        return job;
     }
 }

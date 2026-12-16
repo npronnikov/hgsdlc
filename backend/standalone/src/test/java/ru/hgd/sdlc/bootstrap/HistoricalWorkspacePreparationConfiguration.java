@@ -7,7 +7,6 @@ import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
-import org.springframework.scheduling.TaskScheduler;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -18,14 +17,11 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.PreviousSchema.class, RuntimeRole.class})
@@ -47,12 +43,9 @@ class HistoricalWorkspacePreparationConfiguration {
 
     @Bean
     @Conditional(LegacyStandalone.class)
-    RunWorkspaceCleanupJob runWorkspaceCleanupJob(RunWorkspaceCleanupService cleanup,
-            SystemSettingStore settings, TaskScheduler taskScheduler, JobRegistry jobRegistry) {
-        var job = new RunWorkspaceCleanupJob(() -> cleanup.cleanupWorkspaces(new CleanupWorkspacesCommand("system")),
-                settings::getWorkspaceCleanupCron, taskScheduler);
-        jobRegistry.track(SystemJobs.RUN_WORKSPACE_RETENTION, job::effectiveSchedule, job::stop);
-        return job;
+    WorkerWorkspaceCleanupJob historicalWorkspaceCleanupJob(RunWorkspaceCleanupService cleanup) {
+        return new WorkerWorkspaceCleanupJob(() -> null, () -> {},
+                () -> cleanup.cleanupWorkspaces(new CleanupWorkspacesCommand("system")));
     }
 
     static final class LegacyStandalone implements Condition {

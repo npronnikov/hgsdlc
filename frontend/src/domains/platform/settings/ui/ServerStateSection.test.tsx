@@ -151,11 +151,12 @@ describe('ServerStateSection', () => {
     )).toBe(false);
   });
 
-  it('saves all six server-state fields via PUT /settings/runtime', async () => {
+  it('shows the daily cleanup schedule and saves the editable server-state fields', async () => {
     const user = userEvent.setup();
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
     await screen.findByText('Workspace cleanup');
+    expect(screen.getByText('Daily')).toBeInTheDocument();
     expect(screen.queryByTestId(TESTIDS.serverState.chart)).not.toBeInTheDocument();
     expect(screen.queryByText('Cleanup log')).not.toBeInTheDocument();
     const inputs = screen.getAllByRole('spinbutton');
@@ -177,7 +178,6 @@ describe('ServerStateSection', () => {
       disk_min_free_gb: 5,
       workspace_retention_days_terminal: 7,
       workspace_retention_days_active: 21,
-      workspace_cleanup_cron: '0 0 13 * * *',
       server_metric_interval_seconds: 30,
       server_metric_retention_days: 14,
     });

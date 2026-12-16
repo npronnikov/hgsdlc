@@ -65,16 +65,12 @@ public final class SystemJobs {
     // Закрывает простаивающие сессии ассистента и убирает оборванные соединения ACP. Сразу, затем раз в минуту.
     public static final FixedDelay ASSISTANT_ACP_SESSION_SWEEP = springDelay("assistant-acp-session-sweep", "60000", "0");
 
-    // Обрабатывает очередь удаления локальных workspace. Первый вызов сразу, затем по умолчанию раз в 30 с.
-    public static final FixedDelay WORKSPACE_CLEANUP_QUEUE = springDelay("workspace-cleanup-queue",
-            "${hgsdlc.worker.cleanup-poll-interval:PT30S}", "0");
+    // Разбирает очередь удаления и очищает workspace по сроку хранения. Каждый день в 03:00 по зоне планировщика.
+    public static final Cron WORKSPACE_CLEANUP_QUEUE = new Cron("workspace-cleanup-queue",
+            WorkspaceRetentionSettings.DAILY_CLEANUP_CRON);
 
     // Лидер удаляет замеры worker старше настроенного срока хранения. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay WORKER_METRIC_PRUNE = springDelay("worker-metric-prune", "60000", "60000");
-
-    // Чистит workspace Run по сроку хранения и при нехватке места. Cron из БД, по умолчанию в начале каждого часа.
-    public static final Job RUN_WORKSPACE_RETENTION = new Job("run-workspace-retention", SPRING,
-            "database cron " + WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY);
 
     // Записывает загрузку CPU и память. Первый замер сразу, затем по умолчанию каждые 10 с по fixed rate из БД.
     public static final Job SERVER_METRIC_SAMPLE = new Job("server-metric-sample", SPRING,

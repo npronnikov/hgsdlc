@@ -185,13 +185,13 @@ class SettingsControllerTest {
                         .content(partialPayload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.workspace_root").value("/tmp/partial-put-check"))
-                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 13 * * *"));
+                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 3 * * *"));
 
         mockMvc.perform(get("/api/settings/runtime")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.workspace_root").value("/tmp/partial-put-check"))
-                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 13 * * *"));
+                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 3 * * *"));
     }
 
     @Test

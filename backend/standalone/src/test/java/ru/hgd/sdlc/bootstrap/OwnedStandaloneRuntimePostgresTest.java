@@ -25,7 +25,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkCommandController;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
@@ -112,12 +112,12 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .contains("assistant-chat-expiry", "acp-process-sweep", "run-schedule-dispatch",
-                        "server-metric-sample", "run-workspace-retention", "worker-heartbeat")
+                        "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat")
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
-                        "worker-external-gate-queue").hasSize(23);
+                        "worker-external-gate-queue", "run-workspace-retention").hasSize(22);
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
-        assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class))
-                .containsOnlyKeys("ownedRunWorkspaceCleanupJob");
+        assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class))
+                .containsOnlyKeys("workerWorkspaceCleanupJob");
         var identity = resources.processes().identity();
         assertThat(identity.workerId()).isEqualTo("worker_solo");
         assertThat(jdbcTemplate.queryForList("SELECT worker_id FROM run_workers", String.class))

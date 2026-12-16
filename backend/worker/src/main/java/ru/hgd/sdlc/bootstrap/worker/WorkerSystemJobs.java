@@ -3,13 +3,13 @@ package ru.hgd.sdlc.bootstrap.worker;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
-import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterSecretCleanupJob;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkReportTimer;
@@ -32,6 +32,6 @@ public class WorkerSystemJobs {
         jobs.fixedDelay(SystemJobs.ACP_DEFERRED_CLEANUP, AcpProcessLauncher.class, job -> job::retryDeferredCleanup);
         jobs.fixedDelay(SystemJobs.ASSISTANT_ACP_SESSION_SWEEP, AssistantAcpSessionStore.class,
                 job -> job::sweepIdleAssistantSessions);
-        jobs.fixedDelay(SystemJobs.WORKSPACE_CLEANUP_QUEUE, WorkerWorkspaceCleanupExecutor.class, job -> job::poll);
+        jobs.cron(SystemJobs.WORKSPACE_CLEANUP_QUEUE, WorkerWorkspaceCleanupJob.class, job -> job::daily);
     }
 }

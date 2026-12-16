@@ -49,7 +49,7 @@ class SettingsRestMapperTest {
         SettingsController.RuntimeSettingsResponse response = mapper.toRuntimeSettingsResponse(runtimeSettings());
 
         Assertions.assertEquals(List.of("ACP_TIMEOUT", "COMMAND_EXECUTION_FAILED"), response.retryableNodeErrorCodes());
-        Assertions.assertEquals("0 0 * * * *", response.workspaceCleanupCron());
+        Assertions.assertEquals("0 0 3 * * *", response.workspaceCleanupCron());
         Assertions.assertEquals(10, response.serverMetricIntervalSeconds());
         Assertions.assertEquals(7, response.serverMetricRetentionDays());
         Assertions.assertEquals("qwen3-coder-plus", response.defaultCodingModel());
@@ -72,7 +72,7 @@ class SettingsRestMapperTest {
                 10,
                 3,
                 10,
-                "0 0 * * * *",
+                "0 0 3 * * *",
                 10,
                 7,
                 false,

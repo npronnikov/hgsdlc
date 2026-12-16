@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
+import { Alert, Button, Checkbox, DatePicker, Form, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
@@ -282,17 +282,8 @@ export function ServerStateSection({
             <InputNumber min={1} max={3650} precision={0} style={{ width: 120 }} placeholder="10" />
           </Form.Item>
         </SettingRow>
-        <SettingRow
-          label={t('settingsPage.workspaceCleanupCron')}
-          hint={t('settingsPage.workspaceCleanupCronHint')}
-        >
-          <Form.Item
-            name="workspace_cleanup_cron"
-            noStyle
-            rules={[{ required: true, message: t('settingsPage.workspaceCleanupCronRequired') }]}
-          >
-            <Input style={{ width: 200 }} placeholder="0 0 * * * *" />
-          </Form.Item>
+        <SettingRow label={t('settingsPage.workspaceCleanupSchedule')}>
+          <span>{t('settingsPage.workspaceCleanupDaily')}</span>
         </SettingRow>
       </SettingSection>
       <SettingSection title={t('settingsPage.serverState.collectionTitle')} last>

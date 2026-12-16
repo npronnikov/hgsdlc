@@ -225,7 +225,7 @@ class SettingsServiceTest {
         ));
 
         Assertions.assertEquals("25", storage.get(SettingsService.DISK_MIN_FREE_GB_KEY).getSettingValue());
-        Assertions.assertEquals("0 0 5 * * *", storage.get(SettingsService.WORKSPACE_CLEANUP_CRON_KEY).getSettingValue());
+        Assertions.assertFalse(storage.containsKey("runtime.workspace_cleanup_cron"));
         Assertions.assertEquals("7", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY).getSettingValue());
         Assertions.assertEquals("14", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY).getSettingValue());
         Assertions.assertEquals(25, service.getRuntimeSettings().diskMinFreeGb());
@@ -262,7 +262,7 @@ class SettingsServiceTest {
         Assertions.assertEquals("/tmp/workspace", service.getRuntimeSettings().workspaceRoot());
         Assertions.assertEquals("claude", service.getRuntimeSettings().codingAgent());
         Assertions.assertEquals(900, service.getRuntimeSettings().aiTimeoutSeconds());
-        Assertions.assertEquals("0 0/30 * * * *", service.getRuntimeSettings().workspaceCleanupCron());
+        Assertions.assertEquals(WorkspaceRetentionSettings.DAILY_CLEANUP_CRON, service.getRuntimeSettings().workspaceCleanupCron());
     }
 
     @Test
@@ -296,7 +296,7 @@ class SettingsServiceTest {
         Assertions.assertEquals("25", storage.get(SettingsService.DISK_MIN_FREE_GB_KEY).getSettingValue());
         Assertions.assertEquals("7", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY).getSettingValue());
         Assertions.assertEquals("14", storage.get(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY).getSettingValue());
-        Assertions.assertEquals("0 0 5 * * *", storage.get(SettingsService.WORKSPACE_CLEANUP_CRON_KEY).getSettingValue());
+        Assertions.assertFalse(storage.containsKey("runtime.workspace_cleanup_cron"));
         Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
         Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
     }
@@ -339,14 +339,6 @@ class SettingsServiceTest {
                 () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                         "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null, null,
                         null, null, 3651, null, null, null,
-                        false, "en", "qwen --acp", "", false, null, null, "tester"
-                ))
-        );
-        Assertions.assertThrows(
-                ru.hgd.sdlc.domain.shared.ValidationException.class,
-                () -> service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
-                        "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null, null, null,
-                        null, null, null, "not-a-cron", null, null,
                         false, "en", "qwen --acp", "", false, null, null, "tester"
                 ))
         );

@@ -59,7 +59,7 @@ last_updated: 2026-12-12
 
 - `runs` хранит владельца, версию, статус, текущую ноду и снимок Flow. `node_executions` хранит попытки и checkpoint, `run_repositories` — состояние checkout и публикации по каждому репозиторию.
 - `run_workers` хранит поколение, маршрут, состояние регистрации, heartbeat и применённую ревизию настроек. Документы воркера на томе подтверждают его привязку к workspace между рестартами.
-- При purge метаданные и задания в `workspace_cleanup_jobs` фиксируются транзакционно. Файлы удаляет владелец на проверенном томе после остановки писателей. Задание сохраняется, пока владелец недоступен. [Очередь очистки](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/WorkspaceCleanupQueueImpl.java) · [Исполнитель очистки](../../../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/WorkerWorkspaceCleanupExecutor.java)
+- При purge метаданные и задания в `workspace_cleanup_jobs` фиксируются транзакционно. После коммита API будит каждого затронутого воркера. Файлы удаляет владелец на проверенном томе после остановки писателей. Суточная джоба `workspace-cleanup-queue` подбирает оставшиеся задания и очищает workspace по настроенным срокам хранения. [Очередь очистки](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/WorkspaceCleanupQueueImpl.java) · [Исполнитель очистки](../../../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/WorkerWorkspaceCleanupExecutor.java)
 
 ## Переход на кластерную конфигурацию
 

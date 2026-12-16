@@ -10,6 +10,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -24,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.worker.WorkerSystemJobs;
@@ -36,6 +39,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -96,18 +102,47 @@ class WorkerWorkspaceCleanupExecutorTest {
     }
 
     @Test
-    void schedulesPollingWithTheDefaultDelayInSpring() {
-        when(session.canAccessOwnedWorkspace()).thenReturn(false);
+    void dailyScheduleDrainsTheQueueAndRunsRetention() {
+        var scheduler = mock(TaskScheduler.class);
+        var callback = new AtomicReference<Runnable>();
+        var retention = mock(Runnable.class);
+        when(scheduler.schedule(any(Runnable.class), any(Trigger.class))).thenAnswer(call -> {
+            callback.set(call.getArgument(0));
+            return mock(ScheduledFuture.class);
+        });
         try (var context = new AnnotationConfigApplicationContext()) {
             context.register(Scheduling.class, JobRegistry.class, WorkerSystemJobs.class);
-            context.registerBean(WorkerWorkspaceCleanupExecutor.class, () -> executor);
+            context.registerBean("taskScheduler", TaskScheduler.class, () -> scheduler);
+            context.registerBean(WorkerWorkspaceCleanupJob.class,
+                    () -> new WorkerWorkspaceCleanupJob(session::identity, executor::poll, retention));
             context.refresh();
             assertThat(context.getBean(JobRegistry.class).registrations()).singleElement().satisfies(registration -> {
                 assertThat(registration.job().name()).isEqualTo("workspace-cleanup-queue");
-                assertThat(registration.effectiveSchedule().get()).isEqualTo("PT30S / initial delay PT0S");
+                assertThat(registration.effectiveSchedule().get()).startsWith("0 0 3 * * *");
             });
-            verify(session, timeout(3000)).canAccessOwnedWorkspace();
+            callback.get().run();
+            verify(queue, timeout(3000)).pending(worker.workerId(), null, 32);
+            verify(retention, timeout(3000)).run();
         }
+    }
+
+    @Test
+    void onePassReadsAllPagesAndLeavesRejectedJobsForTheNextPass() {
+        var jobs = IntStream.range(0, 33).mapToObj(index -> {
+            var run = UUID.randomUUID();
+            return new Job(worker.workerId(), Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        }).toList();
+        when(queue.pending(worker.workerId(), null, 32)).thenReturn(jobs.subList(0, 32));
+        when(queue.pending(worker.workerId(), jobs.get(31), 32)).thenReturn(List.of(jobs.getLast()));
+
+        executor.poll();
+
+        verify(queue).pending(worker.workerId(), null, 32);
+        verify(queue).pending(worker.workerId(), jobs.get(31), 32);
+        for (Job job : jobs) {
+            verify(queue).recordError(eq(job), contains("canonical target"));
+        }
+        verify(queue, never()).complete(any());
     }
 
     @Configuration(proxyBeanMethods = false)

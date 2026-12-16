@@ -26,6 +26,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerWorkspaceCleanupWakeRequest;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -39,6 +40,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -54,10 +56,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -142,6 +146,74 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     .isEqualTo(202);
             waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED);
         }
+    }
+
+    @Test
+    void purgeWakesTheWorkspaceOwnerAndTheDailyPassRetriesALostSignal() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), remote);
+        var project = createProject(remote);
+        var flow = createPublishedFlow("split-cleanup", waitingInputFlow().replace("split-http", "split-cleanup"), "prepare");
+        String token = loginOverHttp("admin", "admin");
+
+        try (var worker = startWorker("cleanup-worker", false)) {
+            var activities = worker.context().getBean(RunActivityRegistry.class);
+            var identity = worker.identity();
+            var destination = Map.of("worker_id", identity.workerId(), "incarnation_id", identity.incarnationId());
+            assertThat(request(port(worker.context()), "POST", WorkerWorkspaceCleanupWakeRequest.PATH,
+                    null, destination, null).statusCode()).isEqualTo(401);
+            var stale = Map.of("worker_id", identity.workerId(), "incarnation_id", UUID.randomUUID());
+            assertThat(request(port(worker.context()), "POST", WorkerWorkspaceCleanupWakeRequest.PATH,
+                    token, stale, null).statusCode()).isEqualTo(409);
+
+            var first = cancelledRunWithWorkspace(token, project.getId(), flow.getCanonicalName(), worker);
+            try (var existingCleanup = holdCleanup(activities, first)) {
+                purgeOldRun(token, first);
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                        assertThat(cleanupError(first)).contains("writers"));
+            }
+
+            var second = cancelledRunWithWorkspace(token, project.getId(), flow.getCanonicalName(), worker);
+            try (var existingCleanup = holdCleanup(activities, second);
+                    var unresponsive = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                jdbcTemplate.update("UPDATE run_workers SET endpoint_uri=? WHERE worker_id=?",
+                        "http://127.0.0.1:" + unresponsive.getLocalPort(), identity.workerId());
+                routes.refresh();
+                purgeOldRun(token, second);
+                assertThat(cleanupError(second)).isNull();
+
+                worker.context().getBean(WorkerWorkspaceCleanupJob.class).daily();
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                        assertThat(cleanupError(second)).contains("writers"));
+            }
+        }
+    }
+
+    private RunActivityRegistry.Permit holdCleanup(RunActivityRegistry activities, UUID run) {
+        return await().atMost(Duration.ofSeconds(5))
+                .until(() -> activities.tryBeginCleanupWithProcessRecovery(run), Objects::nonNull);
+    }
+
+    private UUID cancelledRunWithWorkspace(String token, UUID project, String flow, WorkerNode worker) throws Exception {
+        UUID run = launch(token, project, flow);
+        awaitOwnedWorkspace(worker, run, "cleanup test");
+        assertThat(request("POST", "/api/runs/" + run + "/cancel", token, null, null).statusCode()).isEqualTo(202);
+        waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.CANCELLED);
+        return run;
+    }
+
+    private void purgeOldRun(String token, UUID run) throws Exception {
+        jdbcTemplate.update("UPDATE runs SET created_at=clock_timestamp()-interval '2 days' WHERE id=?", run);
+        var result = request("POST", "/api/runs/purge", token,
+                Map.of("delete_before", Instant.now().minus(Duration.ofDays(1)).toString()), null);
+        assertThat(data(result, 200).path("candidate_run_count").asInt()).isOne();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE id=?", Integer.class, run)).isZero();
+    }
+
+    private String cleanupError(UUID run) {
+        return jdbcTemplate.queryForObject("""
+                SELECT last_error FROM workspace_cleanup_jobs WHERE target_kind='RUN' AND target_key=?
+                """, String.class, run.toString());
     }
 
     @Test

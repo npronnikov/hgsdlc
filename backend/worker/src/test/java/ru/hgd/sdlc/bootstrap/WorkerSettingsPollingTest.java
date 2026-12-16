@@ -3,8 +3,6 @@ package ru.hgd.sdlc.bootstrap;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
-import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
@@ -55,7 +53,7 @@ class WorkerSettingsPollingTest {
     }
 
     @Test
-    void runningTimersUseTheNewSettingsOnTheNextPollWithoutAnExecutionRevision() throws InterruptedException {
+    void metricSamplerUsesTheNewSettingsOnTheNextPollWithoutAnExecutionRevision() throws InterruptedException {
         var storedValues = new AtomicReference<>(Map.<String, String>of());
         var latestSettings = mock(SettingsRepository.class);
         when(latestSettings.findById(anyString())).thenAnswer(call -> Optional.ofNullable(
@@ -71,7 +69,6 @@ class WorkerSettingsPollingTest {
         var sampler = mock(ServerMetricSamplerService.class);
         var originalSample = new CountDownLatch(1);
         var updatedSample = new CountDownLatch(1);
-        var updatedCleanup = new CountDownLatch(2);
         doAnswer(call -> {
             originalSample.countDown();
             return null;
@@ -83,30 +80,21 @@ class WorkerSettingsPollingTest {
 
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(ThreadPoolTaskScheduler.class);
-            context.registerBean(RunWorkspaceCleanupJob.class, () -> new RunWorkspaceCleanupJob(() -> {
-                updatedCleanup.countDown();
-                return new CleanupWorkspaceResult(0, 0);
-            }, store::getWorkspaceCleanupCron, context.getBean(ThreadPoolTaskScheduler.class), () -> true));
             context.registerBean(ServerMetricSamplerJob.class, () -> new ServerMetricSamplerJob(sampler, store,
                     context.getBean(ThreadPoolTaskScheduler.class), () -> true));
             context.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsPolling(() -> {}, latestSettings,
                     "25ms", Map.of(
-                            "workspace", context.getBean(RunWorkspaceCleanupJob.class)::reschedule,
                             "metrics", context.getBean(ServerMetricSamplerJob.class)::reschedule)));
             context.refresh();
 
-            var workspace = context.getBean(RunWorkspaceCleanupJob.class);
             var metrics = context.getBean(ServerMetricSamplerJob.class);
-            assertThat(workspace.effectiveSchedule()).isEqualTo("0 0 * * * *");
             assertThat(metrics.effectiveSchedule()).isEqualTo("PT10S");
             assertThat(originalSample.await(5, TimeUnit.SECONDS)).isTrue();
 
-            storedValues.set(Map.of("runtime.workspace_cleanup_cron", "* * * * * *",
-                    "runtime.server_metric_interval_seconds", "5", "runtime.server_metric_retention_days", "14"));
+            storedValues.set(Map.of("runtime.server_metric_interval_seconds", "5",
+                    "runtime.server_metric_retention_days", "14"));
 
             assertThat(updatedSample.await(4, TimeUnit.SECONDS)).isTrue();
-            assertThat(updatedCleanup.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(workspace.effectiveSchedule()).isEqualTo("* * * * * *");
             assertThat(metrics.effectiveSchedule()).isEqualTo("PT5S");
         }
     }

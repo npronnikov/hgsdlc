@@ -119,7 +119,7 @@ class WorkerRolePostgresTest {
                     .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
                             "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-gate-dispatch",
                             "benchmark-judge", "benchmark-report", "external-adapter-secret-cleanup", "publication-pr-poll",
-                            "run-pr-state", "run-schedule-dispatch", "run-workspace-retention", "server-metric-sample",
+                            "run-pr-state", "run-schedule-dispatch", "server-metric-sample",
                             "worker-failure-snapshot-recovery", "worker-heartbeat",
                             "worker-metric-prune", "worker-model-discovery", "worker-operator-shutdown",
                             "worker-run-queue", "worker-settings-poll", "workspace-cleanup-queue");

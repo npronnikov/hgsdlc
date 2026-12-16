@@ -37,7 +37,6 @@ public final class WorkerWorkspaceCleanupExecutor {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final WorkspaceCleanupFilesystem filesystem = new WorkspaceCleanupFilesystem();
-    private Job cursor;
 
     public WorkerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue, WorkerRegistrationSession session,
             WorkerRegistryRepository registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
@@ -58,16 +57,19 @@ public final class WorkerWorkspaceCleanupExecutor {
             return;
         }
         String workerId = session.identity().workerId();
-        var jobs = queue.pending(workerId, cursor, BATCH_SIZE);
-        for (Job job : jobs) {
-            if (Thread.currentThread().isInterrupted()) {
+        Job cursor = null;
+        while (!Thread.currentThread().isInterrupted()) {
+            var jobs = queue.pending(workerId, cursor, BATCH_SIZE);
+            for (Job job : jobs) {
+                if (Thread.currentThread().isInterrupted()) {
+                    return;
+                }
+                consume(job);
+            }
+            if (jobs.size() < BATCH_SIZE) {
                 return;
             }
-            consume(job);
-            cursor = job;
-        }
-        if (jobs.size() < BATCH_SIZE) {
-            cursor = null;
+            cursor = jobs.getLast();
         }
     }
 

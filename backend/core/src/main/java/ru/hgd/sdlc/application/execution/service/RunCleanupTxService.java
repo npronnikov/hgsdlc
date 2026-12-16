@@ -4,10 +4,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.event.WorkspaceCleanupQueued;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -53,6 +55,9 @@ public class RunCleanupTxService {
 
     @Autowired(required = false)
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ApplicationEventPublisher events;
 
     private WorkspaceCleanupQueue queue;
 
@@ -166,6 +171,10 @@ public class RunCleanupTxService {
         runRepositoryRepository.deleteByRunIdIn(runIds);
         runRepository.deleteByIdIn(runIds);
         externalGatePurgeRepository.finalizeDeletedAdapters();
+        if (!owners.isEmpty()) {
+            events.publishEvent(new WorkspaceCleanupQueued(
+                    owners.values().stream().map(RunOwner::workerId).collect(Collectors.toSet())));
+        }
     }
 
     boolean usesOwnedCleanupQueue() {

@@ -17,7 +17,6 @@ const DEFAULT_SERVER_STATE_SETTINGS: ServerStateSettings = {
   disk_min_free_gb: 10,
   workspace_retention_days_terminal: 3,
   workspace_retention_days_active: 10,
-  workspace_cleanup_cron: '0 0 * * * *',
   server_metric_interval_seconds: 10,
   server_metric_retention_days: 7,
 };
@@ -87,9 +86,6 @@ export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResu
           runtimeSettings?.workspace_retention_days_active
             ?? DEFAULT_SERVER_STATE_SETTINGS.workspace_retention_days_active,
         ),
-        workspace_cleanup_cron:
-          runtimeSettings?.workspace_cleanup_cron
-          ?? DEFAULT_SERVER_STATE_SETTINGS.workspace_cleanup_cron,
         server_metric_interval_seconds: Number(
           runtimeSettings?.server_metric_interval_seconds
             ?? DEFAULT_SERVER_STATE_SETTINGS.server_metric_interval_seconds,

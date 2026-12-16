@@ -2,9 +2,14 @@ package ru.hgd.sdlc.adapters.internal.worker;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
@@ -15,6 +20,7 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkSourceReader;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
+import ru.hgd.sdlc.application.execution.event.WorkspaceCleanupQueued;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
@@ -59,6 +65,7 @@ import java.util.function.Function;
 
 public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
         RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader, BenchmarkJudgeLogReader, WorkerWakeSender {
+    private static final Logger log = LoggerFactory.getLogger(WorkerHttpClient.class);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration WAKE_TIMEOUT = Duration.ofSeconds(2);
 
@@ -87,9 +94,47 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
         }
         var identity = destination.identity();
         String path = WorkerWakeRequest.PATH.replace("{runId}", runId.toString());
+        return sendWake(destination, path, authorization, new WorkerWakeRequest(identity.workerId(), identity.incarnationId()));
+    }
+
+    @TransactionalEventListener
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void wakeWorkspaceCleanupAfterCommit(WorkspaceCleanupQueued event) {
+        String authorization = requestAuthorization();
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return;
+        }
+        for (String workerId : event.workerIds()) {
+            if (Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            try {
+                wakeWorkspaceCleanup(workerId, authorization);
+            } catch (RuntimeException failure) {
+                log.warn("Workspace cleanup wake deferred for worker {} ({})", workerId, failure.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void wakeWorkspaceCleanup(String workerId, String authorization) {
+        var destination = routes.lookup(workerId).filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
+                .filter(route -> isHttpEndpoint(route.endpoint())).orElse(null);
+        if (destination == null) {
+            return;
+        }
+        var identity = destination.identity();
+        var outcome = sendWake(destination, WorkerWorkspaceCleanupWakeRequest.PATH, authorization,
+                new WorkerWorkspaceCleanupWakeRequest(workerId, identity.incarnationId()));
+        if (outcome == Outcome.STALE_INCARNATION) {
+            routes.refreshAfterMismatch(identity);
+        } else if (outcome == Outcome.UNAVAILABLE) {
+            routes.refreshAfterFailure(destination);
+        }
+    }
+
+    private Outcome sendWake(Route destination, String path, String authorization, Object payload) {
         try {
-            var request = post(destination.endpoint().resolve(path), authorization, WAKE_TIMEOUT,
-                    new WorkerWakeRequest(identity.workerId(), identity.incarnationId())).build();
+            var request = post(destination.endpoint().resolve(path), authorization, WAKE_TIMEOUT, payload).build();
             return switch (http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()) {
                 case 202 -> Outcome.DELIVERED;
                 case 409 -> Outcome.STALE_INCARNATION;

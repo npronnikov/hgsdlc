@@ -18,7 +18,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
@@ -73,7 +73,7 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).isEmpty();
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
-        assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class)).isEmpty();
+        assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).isEmpty();
         assertThat(context.getBeansOfType(SystemMetricsPort.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricQueryService.class)).hasSize(1);
