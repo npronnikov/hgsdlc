@@ -21,40 +21,22 @@ public final class SystemJobs {
             "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:15000}}",
             "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}");
 
-    // Сверяет состояние PR для Run, ожидающих слияния. По умолчанию раз в 30 с, первый вызов через 20 с.
-    public static final FixedDelay RUN_PR_STATE = springDelay("run-pr-state",
-            "${runtime.pr-state-poll-interval-ms:30000}", "${runtime.pr-state-poll-initial-delay-ms:20000}");
+    // Сверяет PR для ожидающих Run и публикаций каталога. По умолчанию раз в 30 с, первый вызов через 20 с.
+    public static final FixedDelay PR_QUEUE = springDelay("pr-queue",
+            "${runtime.pr-queue.interval-ms:${runtime.pr-state-poll-interval-ms:30000}}",
+            "${runtime.pr-queue.initial-delay-ms:${runtime.pr-state-poll-initial-delay-ms:20000}}");
 
-    // Проверяет слияние PR публикаций каталога. По умолчанию раз в минуту, первый вызов через 15 с.
-    public static final FixedDelay PUBLICATION_PR_POLL = springDelay("publication-pr-poll",
-            "${publication.pr-poll-interval-ms:60000}", "${publication.pr-poll-initial-delay-ms:15000}");
-
-    // Повторяет отложенное удаление секретов внешних адаптеров. По умолчанию раз в 5 минут, первый вызов через 5 минут.
-    public static final FixedDelay EXTERNAL_ADAPTER_SECRET_CLEANUP = springDelay("external-adapter-secret-cleanup",
-            "${runtime.external-gate.secret-cleanup-interval-ms:300000}",
-            "${runtime.external-gate.secret-cleanup-initial-delay-ms:300000}");
-    private static final String BENCHMARK_DISPATCH_INTERVAL = "${benchmark.dispatch-interval-ms:5000}";
-    private static final String BENCHMARK_DISPATCH_INITIAL = "${benchmark.dispatch-initial-delay-ms:15000}";
-
-    // Готовит Run-кандидаты benchmark и сверяет состояние уже запущенных. По умолчанию раз в 5 с, впервые через 15 с.
+    // Готовит и сверяет Run-кандидаты benchmark, обрабатывает их ожидающие Gate. Раз в минуту, впервые через 15 с по умолчанию.
     public static final FixedDelay BENCHMARK_DISPATCH = springDelay("benchmark-dispatch",
-            BENCHMARK_DISPATCH_INTERVAL, BENCHMARK_DISPATCH_INITIAL);
-
-    // Обрабатывает ожидающие Gate в benchmark. По умолчанию раз в 5 с, первый вызов через 15 с.
-    public static final FixedDelay BENCHMARK_GATE_DISPATCH = springDelay("benchmark-gate-dispatch",
-            BENCHMARK_DISPATCH_INTERVAL, BENCHMARK_DISPATCH_INITIAL);
+            "${benchmark.dispatch-interval-ms:60000}", "${benchmark.dispatch-initial-delay-ms:15000}");
 
     // Собирает материалы для сравнения исходного Run и кандидата. По умолчанию раз в 10 с, впервые через 18 с.
     public static final FixedDelay BENCHMARK_EVIDENCE = springDelay("benchmark-evidence",
             "${benchmark.evidence-interval-ms:10000}", "${benchmark.evidence-initial-delay-ms:18000}");
 
-    // Передаёт ожидающие кейсы benchmark на оценку. По умолчанию раз в 10 с, первый вызов через 22 с.
+    // Передаёт кейсы benchmark на оценку и публикует готовые отчёты. Раз в 30 с, впервые через 22 с по умолчанию.
     public static final FixedDelay BENCHMARK_JUDGE = springDelay("benchmark-judge",
-            "${benchmark.judge-interval-ms:10000}", "${benchmark.judge-initial-delay-ms:22000}");
-
-    // Лидер публикует отчёты сравнения benchmark. По умолчанию раз в 10 с, первый вызов через 25 с.
-    public static final FixedDelay BENCHMARK_REPORT = springDelay("benchmark-report",
-            "${benchmark.comparison-interval-ms:10000}", "${benchmark.comparison-initial-delay-ms:25000}");
+            "${benchmark.judge-interval-ms:30000}", "${benchmark.judge-initial-delay-ms:22000}");
 
     // Убирает завершившиеся или слишком долго простаивающие процессы ACP. Сразу при запуске таймера, затем раз в минуту.
     public static final FixedDelay ACP_PROCESS_SWEEP = springDelay("acp-process-sweep", "60000", "0");
@@ -79,30 +61,17 @@ public final class SystemJobs {
     public static final RuntimeInterval HEARTBEAT_INTERVAL = runtimeInterval("heartbeat-interval", 60);
     public static final RuntimeInterval QUEUE_INTERVAL = runtimeInterval("queue-poll-interval", 30);
 
-    // Обновляет отметку активности worker в реестре. Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
+    // Обновляет отметку активности worker и запускает асинхронную сверку настроек.
+    // Первый вызов сразу, затем по умолчанию раз в минуту, интервал из БД.
     public static final Job WORKER_HEARTBEAT = runtimeJob("worker-heartbeat", HEARTBEAT_INTERVAL);
 
-    // Подбирает готовые Run и External Gate своего worker. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
+    // Проверяет остановку worker, подбирает его Run, External Gate и запросы каталога моделей.
+    // Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
     public static final Job WORKER_RUN_QUEUE = runtimeJob("worker-run-queue", QUEUE_INTERVAL);
 
-    // Возобновляет подготовку прерванных снимков сбоя. Первый вызов сразу, затем по умолчанию раз в 30 с, интервал из БД.
-    public static final Job WORKER_FAILURE_SNAPSHOT_RECOVERY = runtimeJob("worker-failure-snapshot-recovery", QUEUE_INTERVAL);
+    public static final Duration MODEL_DISCOVERY_INTERVAL = Duration.ofDays(1);
 
-    public static final Duration OPERATOR_SHUTDOWN_INTERVAL = Duration.ofSeconds(1);
-
-    // Проверяет запрос оператора на остановку worker и продвигает остановку. Первый вызов сразу, затем раз в секунду.
-    public static final Job WORKER_OPERATOR_SHUTDOWN = new Job("worker-operator-shutdown", WORKER_TIMERS,
-            "fixed delay " + OPERATOR_SHUTDOWN_INTERVAL);
-
-    public static final String WORKER_SETTINGS_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
-    public static final String WORKER_SETTINGS_DEFAULT = "${hgsdlc.worker.settings-poll-interval:60s}";
-
-    // Сверяет настройки исполнения и таймеров. При старте, по умолчанию раз в минуту и вне очереди по локальному событию.
-    public static final Job WORKER_SETTINGS_POLL = new Job("worker-settings-poll", "owned-worker-settings",
-            "database " + WORKER_SETTINGS_INTERVAL_KEY + " or " + WORKER_SETTINGS_DEFAULT);
-    public static final Duration MODEL_DISCOVERY_INTERVAL = Duration.ofSeconds(1);
-
-    // Проверяет, пора ли обновить каталог моделей агентов. Первый вызов сразу, затем раз в секунду.
+    // Проверяет срок действия сохранённых каталогов моделей после готовности приложения, затем раз в сутки.
     public static final Job WORKER_MODEL_DISCOVERY = new Job("worker-model-discovery", "worker-model-discovery",
             "fixed delay " + MODEL_DISCOVERY_INTERVAL);
 

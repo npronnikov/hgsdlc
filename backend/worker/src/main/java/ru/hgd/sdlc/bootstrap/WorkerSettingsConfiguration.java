@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
@@ -20,7 +19,6 @@ import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 import java.util.Map;
@@ -49,12 +47,9 @@ public class WorkerSettingsConfiguration {
     }
 
     @Bean
-    WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle, SettingsRepository settings,
-            @Value(SystemJobs.WORKER_SETTINGS_DEFAULT) String pollInterval, JobRegistry jobRegistry,
+    WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle,
             ObjectProvider<ServerMetricSamplerJob> metrics) {
-        var polling = new WorkerSettingsPolling(lifecycle::refreshSettings, settings, pollInterval, Map.of(
+        return new WorkerSettingsPolling(lifecycle::refreshSettings, Map.of(
                 SystemJobs.SERVER_METRIC_SAMPLE.name(), () -> metrics.ifAvailable(ServerMetricSamplerJob::reschedule)));
-        jobRegistry.track(SystemJobs.WORKER_SETTINGS_POLL, polling::effectiveSchedule);
-        return polling;
     }
 }

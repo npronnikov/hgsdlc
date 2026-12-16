@@ -23,7 +23,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -37,7 +36,6 @@ import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 
@@ -229,7 +227,7 @@ class WorkerSettingsPostgresTest {
     }
 
     @Test
-    void committedRefreshBurstCannotStarveHeartbeatTimer() throws Exception {
+    void committedRefreshBurstCannotStarveTheSharedHeartbeat() throws Exception {
         var wiring = new WorkerRuntimeTimersConfiguration();
         var store = mock(SettingsRepository.class);
         when(store.findById("runtime.worker.heartbeat-interval"))
@@ -256,10 +254,11 @@ class WorkerSettingsPostgresTest {
             context.registerBean(TransactionalEventListenerFactory.class);
             context.registerBean(JobRegistry.class, () -> new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store,
-                    session, mock(OwnedRunDispatcher.class),
-                    mock(FailureSnapshotOwnerRecovery.class), lifecycle, context.getBean(JobRegistry.class)));
+                    session, mock(OwnedRunDispatcher.class), lifecycle,
+                    context.getBeanProvider(WorkerModelDiscovery.class), context.getBean(WorkerSettingsPolling.class),
+                    Duration.ofSeconds(60), context.getBean(JobRegistry.class)));
             context.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsPolling(
-                    lifecycle::refreshSettings, mock(SettingsRepository.class), "60s"));
+                    lifecycle::refreshSettings, Map.of()));
             context.refresh();
             try {
                 assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -286,13 +285,14 @@ class WorkerSettingsPostgresTest {
             } else {
                 committedPoll.countDown();
             }
-        }, mock(SettingsRepository.class), "60s"));
+        }, Map.of()));
 
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(TransactionalEventListenerFactory.class);
             context.registerBean(WorkerSettingsPolling.class, () -> polling);
             context.refresh();
 
+            polling.requestRefresh();
             assertThat(firstPoll.await(5, TimeUnit.SECONDS)).isTrue();
             var tx = new TransactionTemplate(transactions);
             tx.executeWithoutResult(transaction -> {
@@ -317,41 +317,31 @@ class WorkerSettingsPostgresTest {
         var originalSampling = mock(ScheduledFuture.class);
         var replacementSampling = mock(ScheduledFuture.class);
         var rejectSampling = new AtomicBoolean(true);
+        var rejectedPoll = new CountDownLatch(1);
         when(scheduler.scheduleAtFixedRate(any(Runnable.class), any(Duration.class))).thenAnswer(call -> {
             if (!newInterval.equals(call.getArgument(1, Duration.class))) {
                 return originalSampling;
             }
             if (rejectSampling.getAndSet(false)) {
+                rejectedPoll.countDown();
                 throw new RejectedExecutionException("metrics scheduler temporarily unavailable");
             }
             return replacementSampling;
         });
         var initialPoll = new CountDownLatch(1);
-        var finishInitialPoll = new CountDownLatch(1);
-        var rejectedPoll = new CountDownLatch(1);
+        var retryPoll = new CountDownLatch(1);
         var allowRetry = new CountDownLatch(1);
-        var pollCount = new AtomicInteger();
-        var pollingStore = mock(SettingsRepository.class);
-        when(pollingStore.findById(SystemJobs.WORKER_SETTINGS_INTERVAL_KEY)).thenAnswer(call -> {
-            switch (pollCount.incrementAndGet()) {
-                case 1 -> {
-                    initialPoll.countDown();
-                    assertThat(finishInitialPoll.await(10, TimeUnit.SECONDS)).isTrue();
-                }
-                case 2 -> {
-                    rejectedPoll.countDown();
-                    assertThat(allowRetry.await(10, TimeUnit.SECONDS)).isTrue();
-                }
-                default -> { }
-            }
-            return Optional.empty();
-        });
         var session = registerWorker("retry-system-timers", "/retry-system-timers");
         try (var worker = new AnnotationConfigApplicationContext()) {
             var applier = new WorkerSettingsApplier(revisions, session, registry, worker);
             var lifecycle = mock(WorkerRuntimeLifecycle.class);
             doAnswer(call -> {
+                if (rejectedPoll.getCount() == 0) {
+                    retryPoll.countDown();
+                    assertThat(allowRetry.await(10, TimeUnit.SECONDS)).isTrue();
+                }
                 applier.refresh();
+                initialPoll.countDown();
                 return null;
             }).when(lifecycle).refreshSettings();
             worker.registerBean(TransactionalEventListenerFactory.class);
@@ -360,8 +350,12 @@ class WorkerSettingsPostgresTest {
                     .serverMetricSamplerJob(mock(ServerMetricSamplerService.class), systemSettings, scheduler,
                             worker.getBeanProvider(WorkerSettingsPolling.class), worker.getBean(JobRegistry.class)));
             worker.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsConfiguration()
-                    .workerSettingsPolling(lifecycle, pollingStore, "25ms", worker.getBean(JobRegistry.class),
-                            worker.getBeanProvider(ServerMetricSamplerJob.class)));
+                    .workerSettingsPolling(lifecycle, worker.getBeanProvider(ServerMetricSamplerJob.class)));
+            worker.registerBean(ScheduledTaskRegistrar.class, () -> new WorkerRuntimeTimersConfiguration()
+                    .ownedWorkerTimers(mock(SettingsRepository.class), session, mock(OwnedRunDispatcher.class),
+                            lifecycle, worker.getBeanProvider(WorkerModelDiscovery.class),
+                            worker.getBean(WorkerSettingsPolling.class), Duration.ofMillis(25),
+                            worker.getBean(JobRegistry.class)));
             worker.refresh();
 
             var sampling = worker.getBean(ServerMetricSamplerJob.class);
@@ -373,8 +367,7 @@ class WorkerSettingsPostgresTest {
 
                 writeMetricInterval(writerToken, newIntervalSeconds);
                 long desired = revision();
-                finishInitialPoll.countDown();
-                assertThat(rejectedPoll.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(retryPoll.await(5, TimeUnit.SECONDS)).isTrue();
                 assertThat(rejectSampling).isFalse();
                 assertThat(sampling.effectiveSchedule()).isEqualTo(oldInterval);
                 verify(originalSampling, never()).cancel(false);
@@ -391,7 +384,6 @@ class WorkerSettingsPostgresTest {
                 });
                 assertThat(revision()).isEqualTo(desired);
             } finally {
-                finishInitialPoll.countDown();
                 allowRetry.countDown();
             }
         } finally {

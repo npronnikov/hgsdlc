@@ -9,6 +9,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -68,7 +69,9 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), VOLUME_ID.toString());
-        WorkerSchemaTestDatabase.migrate(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        var dataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        WorkerSchemaTestDatabase.migrate(dataSource);
+        WorkerSchemaTestDatabase.setQueuePollInterval(dataSource, Duration.ofMillis(250));
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
@@ -99,7 +102,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).hasSize(1);
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .contains("benchmark-report");
+                .contains("benchmark-judge").doesNotContain("benchmark-report");
     }
 
     @Test
@@ -114,7 +117,9 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                 .contains("assistant-chat-expiry", "acp-process-sweep", "run-schedule-dispatch",
                         "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat")
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
-                        "worker-external-gate-queue", "run-workspace-retention").hasSize(22);
+                        "worker-external-gate-queue", "run-workspace-retention", "worker-operator-shutdown",
+                        "worker-failure-snapshot-recovery", "external-adapter-secret-cleanup",
+                        "worker-settings-poll").hasSize(15);
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class))
                 .containsOnlyKeys("workerWorkspaceCleanupJob");

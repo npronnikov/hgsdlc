@@ -156,7 +156,5 @@ class ExternalAdapterConfigCompletionTest {
         public Optional<ExternalAdapterStatus> findStatusById(String id) {
             return findById(id).map(ExternalAdapterConfigEntity::getStatus);
         }
-        public void markSecretDeletedAndFinalize(String id) { }
-        public List<ExternalAdapterConfigEntity> findPendingSecretCleanup() { return List.of(); }
     }
 }

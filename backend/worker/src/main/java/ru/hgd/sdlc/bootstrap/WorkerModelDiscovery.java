@@ -2,17 +2,20 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.InitializingBean;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.event.ModelCatalogRefreshQueued;
 import ru.hgd.sdlc.application.execution.exception.AcpModelProbeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Claim;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.RefreshReason;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
-import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.RefreshReason;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -22,10 +25,12 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
+final class WorkerModelDiscovery implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WorkerModelDiscovery.class);
 
     private final WorkerRegistrationSession session;
@@ -35,6 +40,7 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
     private final AcpModelCatalogProbe probe;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name(SystemJobs.WORKER_MODEL_DISCOVERY.executor()).factory());
+    private final AtomicBoolean demandQueued = new AtomicBoolean();
 
     WorkerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings, RuntimeModelSelection selections,
             WorkerModelCatalogStore store, AcpModelCatalogProbe probe) {
@@ -45,37 +51,57 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
         this.probe = probe;
     }
 
-    @Override
-    public void afterPropertiesSet() {
-        executor.scheduleWithFixedDelay(JobRegistry.monitor(SystemJobs.WORKER_MODEL_DISCOVERY, this::poll),
+    @EventListener(ApplicationReadyEvent.class)
+    void start() {
+        executor.scheduleWithFixedDelay(JobRegistry.monitor(SystemJobs.WORKER_MODEL_DISCOVERY, this::checkDue),
                 0, SystemJobs.MODEL_DISCOVERY_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
     }
 
-    private void poll() {
-        if (!session.acceptsWork()) {
+    @TransactionalEventListener
+    void wakeAfterCommit(ModelCatalogRefreshQueued event) {
+        wake();
+    }
+
+    void wake() {
+        if (!demandQueued.compareAndSet(false, true)) {
             return;
         }
         try {
+            executor.execute(() -> {
+                demandQueued.set(false);
+                try {
+                    processRequests();
+                } catch (RuntimeException failure) {
+                    log.warn("Worker could not process model refresh requests", failure);
+                }
+            });
+        } catch (RejectedExecutionException closed) {
+            demandQueued.set(false);
+        }
+    }
+
+    private void checkDue() {
+        if (session.acceptsWork()) {
             Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
-            var current = selections.current();
-            store.requestCheck(current, RefreshReason.DUE, heartbeatTimeout);
-            var activeCheck = store.claim(current, session.identity(), heartbeatTimeout);
-            if (activeCheck.isPresent()) {
-                run(activeCheck.orElseThrow(), heartbeatTimeout);
-                return;
-            }
             for (var agent : CodingAgents.SUPPORTED) {
-                if (agent.equals(current.codingAgent())) {
-                    continue;
-                }
-                var claim = store.claim(selections.forAgent(agent), session.identity(), heartbeatTimeout);
-                if (claim.isPresent()) {
-                    run(claim.orElseThrow(), heartbeatTimeout);
-                    return;
-                }
+                store.requestCheck(selections.forAgent(agent), RefreshReason.DUE, heartbeatTimeout);
             }
-        } catch (RuntimeException failure) {
-            log.debug("Worker model refresh deferred ({})", failure.getClass().getSimpleName());
+        }
+        wake();
+    }
+
+    private void processRequests() {
+        if (!session.acceptsWork()) {
+            return;
+        }
+        Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
+        var current = selections.current();
+        store.claim(current, session.identity(), heartbeatTimeout).ifPresent(claim -> run(claim, heartbeatTimeout));
+        for (var agent : CodingAgents.SUPPORTED) {
+            if (!agent.equals(current.codingAgent()) && session.acceptsWork()) {
+                store.claim(selections.forAgent(agent), session.identity(), heartbeatTimeout)
+                        .ifPresent(claim -> run(claim, heartbeatTimeout));
+            }
         }
     }
 

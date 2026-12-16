@@ -4,9 +4,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
@@ -18,6 +23,8 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import java.util.UUID;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -29,6 +36,15 @@ import org.springframework.http.MediaType;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
+    @Autowired
+    private ExternalAdapterConfigService adapters;
+
+    @Autowired
+    private SecretStorePort secrets;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
+
     private Project project;
     private String adminToken;
 
@@ -111,6 +127,31 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/teams/" + project.getTeamId() + "/external-gates/adapters")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void adapterAndDatabaseSecretAreRolledBackOrCommittedTogether() {
+        String id = "jenkins@" + UUID.randomUUID().toString().replace("-", "");
+        byte[] token = {1, 2, 3};
+        String reference = secrets.store(token);
+        Instant now = Instant.now();
+        jdbcTemplate.update("""
+                INSERT INTO external_adapter_config
+                    (id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256,
+                     secret_ref, status, created_at, updated_at, resource_version)
+                VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', ?, 'ACTIVE', ?, ?, 0)
+                """, id, project.getId(), reference, now, now);
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            adapters.delete(project.getId(), id);
+            status.setRollbackOnly();
+        });
+        assertThat(adapters.get(id).getSecretRef()).isEqualTo(reference);
+        assertThat(secrets.resolve(reference)).isEqualTo(token);
+
+        adapters.delete(project.getId(), id);
+        assertThatThrownBy(() -> adapters.get(id)).isInstanceOf(ru.hgd.sdlc.domain.shared.NotFoundException.class);
+        assertThatThrownBy(() -> secrets.resolve(reference)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test

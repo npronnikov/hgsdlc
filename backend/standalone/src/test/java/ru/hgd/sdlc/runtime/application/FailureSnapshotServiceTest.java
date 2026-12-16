@@ -16,10 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
-import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
-import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -42,7 +39,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -199,7 +195,7 @@ class FailureSnapshotServiceTest {
     }
 
     @Test
-    void recoveryKeepsTheOriginalLocalPinAndLeavesPushForAnExplicitRetry() throws Exception {
+    void explicitRetryRecoversTheOriginalPinAndMarksUncapturedRepositories() throws Exception {
         Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
         var worker = mock(RunWorkerQueueRepository.class);
         var fence = new RunWork(run.getId(), "worker-0", UUID.randomUUID(), 1, "node", null);
@@ -215,31 +211,21 @@ class FailureSnapshotServiceTest {
                         {"main":{"status":"CAPTURING"},"unused":{"status":"PENDING"}}
                         """).build());
         var pin = new FailureSnapshotGitService.CaptureResult("c".repeat(40), "d".repeat(40));
-        when(git.findPinnedSnapshotLocally(eq(run), any(), eq(operation.getId()))).thenReturn(Optional.of(pin));
-        var owner = new OwnedRun(fence, RunStatus.FAILED);
-        var session = mock(WorkerRegistrationSession.class);
-        var identity = new Identity(fence.workerId(), fence.incarnationId());
-        when(session.acceptsWork()).thenReturn(true);
-        when(session.identity()).thenReturn(identity);
-        when(worker.findOwnedRun(identity, run.getId())).thenReturn(Optional.of(owner));
-        var candidates = mock(FailureSnapshotRepository.class);
-        when(candidates.findPendingOwned(eq(identity), eq(2L), isNull(), anyInt())).thenReturn(List.of(operation));
-        var recovery = new FailureSnapshotOwnerRecovery(session, () -> OptionalLong.of(2), candidates,
-                worker, new RunActivityRegistry(), service);
+        when(git.findPinnedSnapshot(eq(run), any(), eq(operation.getId()))).thenReturn(Optional.of(pin));
+        when(git.pushAndVerify(eq(run), any(), eq(pin.snapshotSha())))
+                .thenReturn(new FailureSnapshotGitService.PushOutcome(
+                        FailureSnapshotGitService.PushStatus.PUSHED, pin.snapshotSha(), null));
 
-        recovery.recover();
-        recovery.recover();
-
-        var receipt = service.findByRequest(run.getId(), operation.getRequestKey()).orElseThrow();
+        var receipt = service.retryPushOwned(new OwnedRun(fence, RunStatus.FAILED), operation.getId(), "operator");
         assertEquals(operation.getId(), receipt.operationId());
-        assertEquals(FailureSnapshotStatus.PENDING, receipt.status());
+        assertEquals(FailureSnapshotStatus.PARTIAL, receipt.status());
         assertEquals(pin.snapshotSha(), receipt.repositories().getFirst().snapshotSha());
-        assertEquals("PENDING", receipt.repositories().getFirst().pushStatus());
+        assertEquals("PUSHED", receipt.repositories().getFirst().pushStatus());
         assertNull(receipt.repositories().getLast().snapshotSha());
         assertEquals("CAPTURE_INTERRUPTED", receipt.repositories().getLast().errorCode());
-        verify(git).findPinnedSnapshotLocally(eq(run), any(), eq(operation.getId()));
-        verifyNoMoreInteractions(git);
-        verify(audits).save(argThat(event -> event.getActorId().equals("operator")));
+        verify(git, never()).capture(any(), any(), any());
+        verify(audits).save(argThat(event -> "failure_snapshot_captured".equals(event.getEventType())
+                && event.getActorId().equals("operator")));
     }
 
     @Test
@@ -682,10 +668,6 @@ class FailureSnapshotServiceTest {
             operation.setHasUnresolvedLocalSnapshot(unresolved);
             operation.setResourceVersion(version + 1);
             return operation;
-        }
-        @Override public List<FailureSnapshotOperationEntity> findPendingOwned(Identity owner, long settingsRevision,
-                UUID afterOperationId, int limit) {
-            throw new UnsupportedOperationException();
         }
         @Override public List<FailureSnapshotOperationEntity> findUnresolvedByRunId(UUID runId) {
             return byId.values().stream().filter(value -> value.getRunId().equals(runId)

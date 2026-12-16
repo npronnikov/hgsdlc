@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Import;
@@ -32,8 +33,8 @@ public class RunModelCatalogConfiguration {
 
         @Bean
         WorkerModelCatalogStore workerModelCatalogStore(JdbcTemplate jdbc, ObjectMapper mapper,
-                @Value("${runtime.model-names-cache.ttl:24h}") Duration ttl) {
-            return new WorkerModelCatalogStoreImpl(jdbc, mapper, ttl, Duration.ofMinutes(2), Duration.ofSeconds(45));
+                @Value("${runtime.model-names-cache.ttl:24h}") Duration ttl, ApplicationEventPublisher events) {
+            return new WorkerModelCatalogStoreImpl(jdbc, mapper, ttl, Duration.ofMinutes(2), Duration.ofSeconds(45), events);
         }
 
         @Bean

@@ -4,11 +4,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.event.ModelCatalogRefreshQueued;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -34,9 +36,10 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     private final Duration refreshAhead;
     private final Duration refreshDeadline;
     private final Duration leaseDuration;
+    private final ApplicationEventPublisher events;
 
     public WorkerModelCatalogStoreImpl(JdbcTemplate jdbc, ObjectMapper mapper, Duration validity,
-            Duration refreshDeadline, Duration leaseDuration) {
+            Duration refreshDeadline, Duration leaseDuration, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.dialect = RuntimePersistenceDialect.from(jdbc);
@@ -48,6 +51,7 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
                 ? validity.dividedBy(2) : REFRESH_AHEAD;
         this.refreshDeadline = refreshDeadline;
         this.leaseDuration = leaseDuration;
+        this.events = events;
     }
 
     @Override
@@ -140,6 +144,7 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
                 SET catalog_revision = catalog_revision + 1, snapshot_json = NULL, refresh_json = ?
                 WHERE profile_key = ?
                 """, encode(refresh), catalogKey);
+        events.publishEvent(new ModelCatalogRefreshQueued());
         return true;
     }
 
@@ -232,6 +237,9 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
         }
         var requested = Refresh.requested(row.now(), refreshDeadline);
         writeRefresh(key, requested);
+        if (reason != RefreshReason.DUE) {
+            events.publishEvent(new ModelCatalogRefreshQueued());
+        }
         return Optional.of(requested);
     }
 

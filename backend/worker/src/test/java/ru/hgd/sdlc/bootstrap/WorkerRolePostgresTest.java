@@ -117,12 +117,18 @@ class WorkerRolePostgresTest {
             assertThat(context.getBean(RunScheduleDispatchJob.class)).isNotNull();
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
-                            "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-gate-dispatch",
-                            "benchmark-judge", "benchmark-report", "external-adapter-secret-cleanup", "publication-pr-poll",
-                            "run-pr-state", "run-schedule-dispatch", "server-metric-sample",
-                            "worker-failure-snapshot-recovery", "worker-heartbeat",
-                            "worker-metric-prune", "worker-model-discovery", "worker-operator-shutdown",
-                            "worker-run-queue", "worker-settings-poll", "workspace-cleanup-queue");
+                            "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-judge",
+                            "pr-queue", "run-schedule-dispatch", "server-metric-sample", "worker-heartbeat",
+                            "worker-metric-prune", "worker-model-discovery",
+                            "worker-run-queue", "workspace-cleanup-queue");
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .filteredOn(registration -> registration.job().name().equals("worker-model-discovery"))
+                    .singleElement().satisfies(registration ->
+                            assertThat(registration.effectiveSchedule().get()).isEqualTo("PT24H"));
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .filteredOn(registration -> registration.job().name().equals("benchmark-dispatch"))
+                    .singleElement().satisfies(registration ->
+                            assertThat(registration.effectiveSchedule().get()).isEqualTo("PT1M / initial delay PT15S"));
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();

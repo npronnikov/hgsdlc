@@ -5,7 +5,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRecoveryPort;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
@@ -39,7 +38,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
 
 import static ru.hgd.sdlc.application.execution.support.FailureSnapshotStates.eligible;
 import static ru.hgd.sdlc.application.execution.support.FailureSnapshotStates.ensureLocalSnapshotRetained;
@@ -49,7 +47,7 @@ import static ru.hgd.sdlc.application.execution.support.FailureSnapshotStates.va
 /** Manual, run-scoped snapshot orchestration. No DB transaction surrounds Git I/O. */
 @Service
 @RequiredArgsConstructor
-public class FailureSnapshotService implements FailureSnapshotRecoveryPort, RunFailureSnapshotUseCase, RunFailureSnapshotAvailability {
+public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFailureSnapshotAvailability {
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository bindings;
     private final FailureSnapshotRepository operations;
@@ -132,58 +130,6 @@ public class FailureSnapshotService implements FailureSnapshotRecoveryPort, RunF
     }
 
     /** Recovers capture metadata from durable local pins. Push remains an authenticated user operation. */
-    @Override
-    public void recoverInterrupted(OwnedRun owner, UUID operationId, long expectedVersion, BooleanSupplier acceptsWork) {
-        UUID runId = owner.fence().runId();
-        locks.withLock(runId, () -> {
-            var operation = operations.findByIdAndRunId(operationId, runId).orElse(null);
-            if (!acceptsWork.getAsBoolean() || owner.status() != RunStatus.FAILED || operation == null
-                    || operation.getResourceVersion() != expectedVersion || operation.getStatus() != FailureSnapshotStatus.PENDING) {
-                return;
-            }
-            var states = parse(operation.getRepositoryStatesJson());
-            if (states.values().stream().noneMatch(RepositoryState::mayHaveInterruptedCapture)) {
-                return;
-            }
-            verifyOwner(owner);
-            RunEntity run = getRun(runId);
-            if (run.getStatus() != RunStatus.FAILED || run.getClearedAt() != null) {
-                return;
-            }
-            var repositories = repositories(run, bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId));
-            for (var entry : states.entrySet()) {
-                if (!acceptsWork.getAsBoolean()) {
-                    return;
-                }
-                String alias = entry.getKey();
-                RepositoryState state = entry.getValue();
-                if (!state.mayHaveInterruptedCapture()) {
-                    continue;
-                }
-                if ("PENDING".equals(state.status())) {
-                    states.put(alias, RepositoryState.failed(null, "CAPTURE_INTERRUPTED"));
-                    operation = save(owner, operation, states);
-                } else {
-                    RunRepositoryWorkspace repository = repositories.get(alias);
-                    if (repository == null || !workspace.isDirectory(repository.root())) {
-                        continue;
-                    }
-                    verifyOwner(owner);
-                    var pin = git.findPinnedSnapshotLocally(run, repository, operationId);
-                    if (!acceptsWork.getAsBoolean()) {
-                        return;
-                    }
-                    if (pin.isPresent()) {
-                        operation = saveCaptured(owner, operation, states, alias, operation.getRequestedBy(), pin.get());
-                    } else {
-                        states.put(alias, RepositoryState.failed(null, "CAPTURE_INTERRUPTED"));
-                        operation = save(owner, operation, states);
-                    }
-                }
-            }
-        });
-    }
-
     private FailureSnapshotResult retryPushLocked(UUID runId, UUID operationId, String actorId, OwnedRun owner) {
         verifyOwner(owner);
         if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);

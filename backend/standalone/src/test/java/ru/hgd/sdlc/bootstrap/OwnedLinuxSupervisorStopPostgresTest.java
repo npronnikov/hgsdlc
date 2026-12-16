@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -70,7 +71,9 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
         String username = System.getProperty("hgsdlc.test.native-postgres.username");
         String databasePassword = System.getProperty("hgsdlc.test.native-postgres.password",
                 System.getenv("HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD"));
-        WorkerSchemaTestDatabase.migrate(url, username, databasePassword);
+        var dataSource = new DriverManagerDataSource(url, username, databasePassword);
+        WorkerSchemaTestDatabase.migrate(dataSource);
+        WorkerSchemaTestDatabase.setQueuePollInterval(dataSource, Duration.ofMillis(250));
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> username);
         registry.add("spring.datasource.password", () -> databasePassword);

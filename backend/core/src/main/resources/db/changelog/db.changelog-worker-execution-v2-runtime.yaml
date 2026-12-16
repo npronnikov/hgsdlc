@@ -9,3 +9,5 @@ databaseChangeLog:
       file: db/changelog/139-execution-settings-revision.sql
   - include:
       file: db/changelog/db.changelog-worker-execution-v2-structure.yaml
+  - include:
+      file: db/changelog/147-finalize-external-adapter-secret-deletion.sql

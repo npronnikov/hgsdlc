@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 
@@ -33,6 +32,4 @@ public interface FailureSnapshotRepository {
     );
 
     List<FailureSnapshotOperationEntity> findUnresolvedByRunId(UUID runId);
-
-    List<FailureSnapshotOperationEntity> findPendingOwned(Identity owner, long settingsRevision, UUID afterOperationId, int limit);
 }

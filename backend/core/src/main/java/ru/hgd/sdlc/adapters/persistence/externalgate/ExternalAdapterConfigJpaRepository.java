@@ -25,8 +25,6 @@ public interface ExternalAdapterConfigJpaRepository extends JpaRepository<Extern
 
     Optional<ExternalAdapterConfigEntity> findByProviderTypeAndDisplayName(String providerType, String displayName);
 
-    List<ExternalAdapterConfigEntity> findByDeletedAtIsNotNullAndSecretDeletedAtIsNull();
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from ExternalAdapterConfigEntity a where a.id = :id")
     Optional<ExternalAdapterConfigEntity> lockById(@Param("id") String id);

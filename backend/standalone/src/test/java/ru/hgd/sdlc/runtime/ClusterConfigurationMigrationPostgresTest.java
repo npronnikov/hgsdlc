@@ -134,6 +134,51 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
+    void adapterSecretMigrationCompletesPendingDeletionsAndPreservesHistoricalBindings() throws Exception {
+        var ds = database("pending_adapter_deletion");
+        migrate(ds, BEFORE_CLUSTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        String retiredSecret = seed(ds, jdbc);
+        var secrets = secretStore(jdbc);
+        String orphanSecret = secrets.store(TEST_SECRET);
+        String activeSecret = secrets.store(TEST_SECRET);
+        String historicalId = jdbc.queryForObject("SELECT adapter_id FROM run_external_gate_binding", String.class);
+        jdbc.update("""
+                UPDATE external_adapter_config SET deleted_at = CURRENT_TIMESTAMP,
+                    active_display_name = NULL, status = 'DISABLED' WHERE id = ?
+                """, historicalId);
+        jdbc.update("""
+                INSERT INTO external_adapter_config
+                    (id, project_id, provider_type, display_name, config_yaml, config_sha256,
+                     secret_ref, status, created_at, updated_at, resource_version, deleted_at)
+                SELECT 'fixture@orphan', project_id, provider_type, 'Orphan', config_yaml, config_sha256,
+                    ?, 'DISABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, CURRENT_TIMESTAMP
+                FROM external_adapter_config WHERE id = ?
+                """, orphanSecret, historicalId);
+        jdbc.update("""
+                INSERT INTO external_adapter_config
+                    (id, project_id, provider_type, display_name, active_display_name, config_yaml,
+                     config_sha256, secret_ref, status, created_at, updated_at, resource_version)
+                SELECT 'fixture@active', project_id, provider_type, 'Active', 'Active', config_yaml,
+                    config_sha256, ?, 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0
+                FROM external_adapter_config WHERE id = ?
+                """, activeSecret, historicalId);
+
+        migrate(ds, "db/changelog/147-finalize-external-adapter-secret-deletion.sql", new Contexts());
+
+        assertThat(jdbc.queryForList("""
+                SELECT id FROM external_adapter_config WHERE secret_deleted_at IS NOT NULL
+                """, String.class)).containsExactly(historicalId);
+        assertThat(jdbc.queryForList("SELECT id FROM external_adapter_config", String.class))
+                .containsExactlyInAnyOrder(historicalId, "fixture@active");
+        assertThat(jdbc.queryForList("SELECT adapter_id FROM run_external_gate_binding", String.class))
+                .containsExactly(historicalId);
+        assertThatThrownBy(() -> secrets.resolve(retiredSecret)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> secrets.resolve(orphanSecret)).isInstanceOf(IllegalStateException.class);
+        assertThat(secrets.resolve(activeSecret)).isEqualTo(TEST_SECRET);
+    }
+
+    @Test
     void normalBootKeepsExistingRunsOnPreviewSchemaThatPreservedHistory() throws Exception {
         var ds = database("preview_history");
         migrate(ds, MASTER, new Contexts());

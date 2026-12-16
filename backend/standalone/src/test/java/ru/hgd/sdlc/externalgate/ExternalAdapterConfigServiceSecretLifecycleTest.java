@@ -19,7 +19,6 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -156,15 +155,16 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     }
 
     @Test
-    void failedSecretEraseCanBeRetriedThroughDelete() {
+    void failedSecretEraseLeavesAdapterAvailableAndCanBeRetriedThroughDelete() {
         var adapter = service.create(command("retry", "secret-one"));
         secretStore.failNextDelete = true;
-        service.delete(adapter.getProjectId(), adapter.getId());
+        assertThatThrownBy(() -> service.delete(adapter.getProjectId(), adapter.getId()))
+                .isInstanceOf(IllegalStateException.class);
         assertThat(secretStore.secrets).containsKey(adapter.getSecretRef());
-        assertThat(configRepository.rows.get(adapter.getId()).getSecretDeletedAt()).isNull();
-        service.retryPendingSecretCleanup();
+        assertThat(service.get(adapter.getId()).getDeletedAt()).isNull();
+        service.delete(adapter.getProjectId(), adapter.getId());
         assertThat(secretStore.secrets).doesNotContainKey(adapter.getSecretRef());
-        assertThat(configRepository.rows.get(adapter.getId()).getSecretDeletedAt()).isNotNull();
+        assertThat(configRepository.rows).doesNotContainKey(adapter.getId());
     }
 
     private record TestConfig(
@@ -254,15 +254,5 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
             return findById(id).map(ExternalAdapterConfigEntity::getStatus);
         }
 
-        @Override
-        public void markSecretDeletedAndFinalize(String id) {
-            rows.get(id).setSecretDeletedAt(Instant.now());
-        }
-
-        @Override
-        public List<ExternalAdapterConfigEntity> findPendingSecretCleanup() {
-            return rows.values().stream().filter(row -> row.getDeletedAt() != null
-                    && row.getSecretDeletedAt() == null).toList();
-        }
     }
 }

@@ -28,7 +28,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
@@ -258,19 +257,25 @@ class WorkerRuntimeCompositionTest {
     }
 
     @Test
-    void managedWorkerRegistersOneFixedDelayForOperatorShutdown() {
+    void managedWorkerPollsOperatorShutdownThroughTheRunQueue() {
         var dispatcher = mock(OwnedRunDispatcher.class);
         var lifecycle = mock(WorkerRuntimeLifecycle.class);
-        var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
-                mock(WorkerRegistrationSession.class), dispatcher, mock(FailureSnapshotOwnerRecovery.class), lifecycle,
-                new JobRegistry(new GenericApplicationContext()));
-        try {
-            assertThat(timers.getFixedDelayTaskList()).extracting(task -> task.getIntervalDuration())
-                    .containsExactly(Duration.ofSeconds(1));
-            timers.getFixedDelayTaskList().forEach(task -> task.getRunnable().run());
-            verify(lifecycle).pollOperatorShutdown();
-        } finally {
-            timers.destroy();
+        try (var context = new GenericApplicationContext()) {
+            context.refresh();
+            var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
+                    mock(WorkerRegistrationSession.class), dispatcher, lifecycle,
+                    context.getBeanProvider(WorkerModelDiscovery.class), mock(WorkerSettingsPolling.class),
+                    Duration.ofSeconds(60), new JobRegistry(context));
+            try {
+                assertThat(timers.getFixedDelayTaskList()).isEmpty();
+                assertThat(timers.getTriggerTaskList()).hasSize(2);
+                timers.getTriggerTaskList().forEach(task -> task.getRunnable().run());
+                var order = inOrder(lifecycle, dispatcher);
+                order.verify(lifecycle).pollOperatorShutdown();
+                order.verify(dispatcher).poll(100);
+            } finally {
+                timers.destroy();
+            }
         }
     }
 

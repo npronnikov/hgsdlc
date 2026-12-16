@@ -65,8 +65,8 @@ class WorkerRoleContextTest {
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("assistant-chat-expiry", "run-pr-state", "publication-pr-poll",
-                        "external-adapter-secret-cleanup", "acp-deferred-cleanup", "acp-process-sweep",
+                .containsExactlyInAnyOrder("assistant-chat-expiry", "pr-queue",
+                        "acp-deferred-cleanup", "acp-process-sweep",
                         "assistant-acp-session-sweep", "server-metric-sample", "worker-metric-prune");
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();

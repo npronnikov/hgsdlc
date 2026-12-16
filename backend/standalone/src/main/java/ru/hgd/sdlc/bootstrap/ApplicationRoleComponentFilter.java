@@ -19,7 +19,6 @@ import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterSecretCleanupJob;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
@@ -43,7 +42,6 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             OwnedBenchmarkEvidenceService.class.getName(),
             OwnedBenchmarkGateDispatch.class.getName(),
             OwnedBenchmarkJudge.class.getName(),
-            ExternalAdapterSecretCleanupJob.class.getName(),
             "ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker",
             OwnedExternalGateCallbackResolver.class.getName(),
             OwnedExternalGateWork.class.getName(),

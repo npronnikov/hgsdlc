@@ -17,27 +17,46 @@ import java.util.function.Function;
 
 public final class WorkerRuntimeSchedule {
     private static final int PAGE_SIZE = 100;
+    private static final String LEGACY_SETTINGS_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
 
     private final Function<String, Optional<SystemSetting>> settings;
     private final JobRegistry jobs;
+    private final Duration legacySettingsInterval;
 
-    public WorkerRuntimeSchedule(Function<String, Optional<SystemSetting>> settings, JobRegistry jobs) {
+    public WorkerRuntimeSchedule(Function<String, Optional<SystemSetting>> settings, JobRegistry jobs,
+            Duration legacySettingsInterval) {
         this.settings = settings;
         this.jobs = jobs;
+        this.legacySettingsInterval = legacySettingsInterval;
     }
 
     public ScheduledTaskRegistrar createTasks(WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
-            Runnable pollOperatorShutdown, Runnable recoverFailureSnapshots) {
+            Runnable requestSettingsRefresh, Runnable pollOperatorShutdown, Runnable wakeModelDiscovery) {
         var tasks = new OwnedWorkerTimers();
-        jobs.completionDelay(tasks, SystemJobs.WORKER_HEARTBEAT, () -> interval(SystemJobs.HEARTBEAT_INTERVAL),
-                session::heartbeat);
+        jobs.completionDelay(tasks, SystemJobs.WORKER_HEARTBEAT, this::heartbeatInterval, () -> {
+            try {
+                session.heartbeat();
+            } finally {
+                requestSettingsRefresh.run();
+            }
+        });
         jobs.completionDelay(tasks, SystemJobs.WORKER_RUN_QUEUE, () -> interval(SystemJobs.QUEUE_INTERVAL),
-                () -> dispatcher.poll(PAGE_SIZE));
-        jobs.fixedDelay(tasks, SystemJobs.WORKER_OPERATOR_SHUTDOWN, SystemJobs.OPERATOR_SHUTDOWN_INTERVAL,
-                pollOperatorShutdown);
-        jobs.completionDelay(tasks, SystemJobs.WORKER_FAILURE_SNAPSHOT_RECOVERY, () -> interval(SystemJobs.QUEUE_INTERVAL),
-                recoverFailureSnapshots);
+                () -> {
+                    pollOperatorShutdown.run();
+                    wakeModelDiscovery.run();
+                    dispatcher.poll(PAGE_SIZE);
+                });
         return tasks;
+    }
+
+    private Duration heartbeatInterval() {
+        var heartbeat = SystemJobs.HEARTBEAT_INTERVAL;
+        var configured = WorkerScheduleTimers.interval(settings, heartbeat.key(), null);
+        if (configured != null) {
+            return configured;
+        }
+        var legacy = WorkerScheduleTimers.interval(settings, LEGACY_SETTINGS_INTERVAL_KEY, legacySettingsInterval);
+        return legacy.isPositive() && legacy.compareTo(heartbeat.fallback()) < 0 ? legacy : heartbeat.fallback();
     }
 
     private Duration interval(SystemJobs.RuntimeInterval definition) {
@@ -48,7 +67,7 @@ public final class WorkerRuntimeSchedule {
         private final ExecutorService timers;
 
         private OwnedWorkerTimers() {
-            var scheduler = Executors.newScheduledThreadPool(4, Thread.ofPlatform().name(SystemJobs.WORKER_TIMERS + "-", 0).factory());
+            var scheduler = Executors.newScheduledThreadPool(2, Thread.ofPlatform().name(SystemJobs.WORKER_TIMERS + "-", 0).factory());
             timers = scheduler;
             setScheduler(scheduler);
         }

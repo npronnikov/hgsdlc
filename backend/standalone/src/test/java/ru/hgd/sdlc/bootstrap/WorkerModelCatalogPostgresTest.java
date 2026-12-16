@@ -169,6 +169,12 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                     """, String.class, run)).isEqualTo("1");
             assertThat(Files.readAllLines(peer.resolve("requests.jsonl")).stream()
                     .filter(line -> line.contains("\"method\":\"initialize\""))).hasSize(1);
+
+            expireSnapshot();
+            var localCatalog = worker.getBean(ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort.class);
+            assertThatThrownBy(() -> localCatalog.loadModels("qwen")).isInstanceOf(RunModelException.class);
+            await().atMost(Duration.ofSeconds(15)).until(() -> Long.valueOf(2).equals(
+                    jdbcTemplate.queryForObject("SELECT catalog_revision FROM agent_model_catalog", Long.class)));
             verifyNoInteractions(launcher);
         } finally {
             AcpShellFixture.cleanup(peer);

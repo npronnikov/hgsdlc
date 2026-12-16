@@ -21,8 +21,4 @@ public interface ExternalAdapterConfigRepository {
     void deleteById(String id);
 
     Optional<ExternalAdapterStatus> findStatusById(String id);
-
-    void markSecretDeletedAndFinalize(String id);
-
-    List<ExternalAdapterConfigEntity> findPendingSecretCleanup();
 }

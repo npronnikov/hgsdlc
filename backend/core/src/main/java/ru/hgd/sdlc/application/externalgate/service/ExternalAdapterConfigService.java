@@ -5,8 +5,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
@@ -36,8 +34,6 @@ import java.util.regex.Pattern;
  */
 @Service
 public class ExternalAdapterConfigService {
-    private static final Logger log = LoggerFactory.getLogger(ExternalAdapterConfigService.class);
-
     private final ExternalAdapterConfigRepository configRepository;
     private final RunExternalGateBindingRepository bindingRepository;
     private final ExternalGateProviderRegistry providerRegistry;
@@ -280,45 +276,29 @@ public class ExternalAdapterConfigService {
         if (!entity.getProjectId().equals(projectId)) {
             throw new NotFoundException("Adapter not found: " + id);
         }
+        if (entity.getDeletedAt() == null
+                && bindingRepository.existsByAdapterIdAndRunStatusIn(id, RunStatus.activeStatuses())) {
+            throw new ConflictException("Adapter is bound to an active Run: " + id);
+        }
+        if (entity.getSecretDeletedAt() != null) {
+            return;
+        }
+        secretStore.delete(entity.getSecretRef());
+        if (!bindingRepository.existsByAdapterId(id)) {
+            configRepository.deleteById(id);
+            return;
+        }
+        Instant now = Instant.now();
         if (entity.getDeletedAt() == null) {
-            if (bindingRepository.existsByAdapterIdAndRunStatusIn(id, RunStatus.activeStatuses())) {
-                throw new ConflictException("Adapter is bound to an active Run: " + id);
-            }
-            entity.setDeletedAt(Instant.now());
-            entity.setActiveDisplayName(null);
-            entity.setStatus(ExternalAdapterStatus.DISABLED);
-            entity.setCallbackTokenHash(null);
-            entity.setCallbackTokenIssuedAt(null);
-            entity.setUpdatedAt(Instant.now());
-            configRepository.save(entity);
+            entity.setDeletedAt(now);
         }
-        if (entity.getSecretDeletedAt() != null) return;
-        Runnable eraseSecret = () -> eraseSecret(entity);
-        if (TransactionSynchronizationManager.isActualTransactionActive()
-                && TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() { eraseSecret.run(); }
-            });
-        } else {
-            eraseSecret.run();
-        }
-    }
-
-    /** Retried by the scheduler after crashes or temporary SecretStore failures. */
-    public void retryPendingSecretCleanup() {
-        for (ExternalAdapterConfigEntity adapter : configRepository.findPendingSecretCleanup()) {
-            eraseSecret(adapter);
-        }
-    }
-
-    private void eraseSecret(ExternalAdapterConfigEntity adapter) {
-        try {
-            secretStore.delete(adapter.getSecretRef());
-            configRepository.markSecretDeletedAndFinalize(adapter.getId());
-        } catch (RuntimeException ex) {
-            log.warn("Adapter secret deletion can be retried adapter_id={}", adapter.getId(), ex);
-        }
+        entity.setSecretDeletedAt(now);
+        entity.setActiveDisplayName(null);
+        entity.setStatus(ExternalAdapterStatus.DISABLED);
+        entity.setCallbackTokenHash(null);
+        entity.setCallbackTokenIssuedAt(null);
+        entity.setUpdatedAt(now);
+        configRepository.save(entity);
     }
 
     /** Cleanup best-effort: сбой удаления не должен маскировать исходную ошибку. */

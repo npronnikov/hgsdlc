@@ -64,6 +64,35 @@ public final class JobRegistry implements AutoCloseable {
         addSpringJob(definition.job(), () -> prepareFixedDelay(definition, monitorSpringJob(definition.job(), handler)));
     }
 
+    public synchronized void fixedDelay(SystemJobs.FixedDelay definition, Step<?>... steps) {
+        var job = definition.job();
+        addSpringJob(job, () -> {
+            var invocations = new ArrayList<Runnable>();
+            for (var step : steps) {
+                var invocation = step.resolve(context);
+                if (invocation != null) {
+                    invocations.add(() -> {
+                        try {
+                            invocation.run();
+                        } catch (RuntimeException failure) {
+                            log.warn("system_job_step_failed name={} target={}", job.name(),
+                                    step.target().getSimpleName(), failure);
+                        }
+                    });
+                }
+            }
+            return invocations.isEmpty() ? () -> {} : prepareFixedDelay(definition,
+                    monitorSpringJob(job, () -> invocations.forEach(Runnable::run)));
+        });
+    }
+
+    public record Step<T>(Class<T> target, Function<T, Runnable> handler) {
+        private Runnable resolve(ConfigurableApplicationContext context) {
+            var bean = context.getBeanProvider(target).getIfAvailable();
+            return bean == null ? null : handler.apply(bean);
+        }
+    }
+
     private synchronized <T> void defer(Job job, Class<T> target, Function<T, Runnable> handler,
             Function<Runnable, Runnable> prepare) {
         addSpringJob(job, () -> {

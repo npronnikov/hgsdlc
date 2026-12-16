@@ -14,14 +14,11 @@ import java.util.UUID;
 @Transactional
 public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfigRepository {
     private final ExternalAdapterConfigJpaRepository repository;
-    private final RunExternalGateBindingJpaRepository bindings;
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
 
-    public ExternalAdapterConfigRepositoryImpl(ExternalAdapterConfigJpaRepository repository,
-            RunExternalGateBindingJpaRepository bindings) {
+    public ExternalAdapterConfigRepositoryImpl(ExternalAdapterConfigJpaRepository repository) {
         this.repository = repository;
-        this.bindings = bindings;
     }
 
     @Override
@@ -63,21 +60,5 @@ public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfi
     public Optional<ExternalAdapterStatus> findStatusById(String id) {
         return repository.findById(id).filter(a -> a.getDeletedAt() == null)
                 .map(ExternalAdapterConfigEntity::getStatus);
-    }
-
-    @Override
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
-    public void markSecretDeletedAndFinalize(String id) {
-        repository.lockById(id).ifPresent(adapter -> {
-            if (adapter.getDeletedAt() == null) return;
-            adapter.setSecretDeletedAt(java.time.Instant.now());
-            repository.saveAndFlush(adapter);
-            if (!bindings.existsByAdapterId(id)) repository.delete(adapter);
-        });
-    }
-
-    @Override
-    public List<ExternalAdapterConfigEntity> findPendingSecretCleanup() {
-        return repository.findByDeletedAtIsNotNullAndSecretDeletedAtIsNull();
     }
 }

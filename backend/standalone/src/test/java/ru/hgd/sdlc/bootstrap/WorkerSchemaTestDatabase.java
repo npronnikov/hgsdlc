@@ -2,9 +2,12 @@ package ru.hgd.sdlc.bootstrap;
 
 import liquibase.exception.LiquibaseException;
 import liquibase.integration.spring.SpringLiquibase;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 import javax.sql.DataSource;
+import java.time.Duration;
 
 public final class WorkerSchemaTestDatabase {
     private WorkerSchemaTestDatabase() {}
@@ -19,6 +22,14 @@ public final class WorkerSchemaTestDatabase {
         } catch (LiquibaseException ex) {
             throw new IllegalStateException("Could not migrate Worker execution v2 test database", ex);
         }
+    }
+
+    static void setQueuePollInterval(DataSource dataSource, Duration interval) {
+        new JdbcTemplate(dataSource).update("""
+                INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+                VALUES (?, ?, CURRENT_TIMESTAMP, 'test')
+                ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value
+                """, SystemJobs.QUEUE_INTERVAL.key(), interval.toString());
     }
 
     static void apply(DataSource dataSource, String file, String context) throws LiquibaseException {

@@ -5,3 +5,5 @@ databaseChangeLog:
       file: db/changelog/137-run-execution-column-cleanup.sql
   - include:
       file: db/changelog/139-execution-settings-revision.sql
+  - include:
+      file: db/changelog/147-finalize-external-adapter-secret-deletion.sql

@@ -401,7 +401,7 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                             "--hgsdlc.application.role=worker", "--hgsdlc.test.worker-fixture=foundation",
                             "--server.forward-headers-strategy=none",
-                            "--publication.pr-poll-initial-delay-ms=3600000",
+                            "--runtime.pr-queue.initial-delay-ms=3600000",
                             "--hgsdlc.worker.execution-profile-key=catalog-owner",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             var registration = context.getBean(WorkerRegistrationSession.class);

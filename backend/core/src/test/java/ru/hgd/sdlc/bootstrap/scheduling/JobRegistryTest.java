@@ -41,7 +41,7 @@ class JobRegistryTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.register(SchedulingConfiguration.class);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("short delays", Map.of(
-                    "runtime.pr-state-poll-interval-ms", "20", "runtime.pr-state-poll-initial-delay-ms", "300")));
+                    "runtime.pr-queue.interval-ms", "20", "runtime.pr-queue.initial-delay-ms", "300")));
             context.registerBean("taskScheduler", ThreadPoolTaskScheduler.class, () -> {
                 var scheduler = new ThreadPoolTaskScheduler();
                 scheduler.setThreadNamePrefix("system-job-test-");
@@ -49,7 +49,7 @@ class JobRegistryTest {
             });
             context.registerBean(JobRegistry.class, () -> {
                 var jobs = new JobRegistry(context);
-                jobs.fixedDelay(SystemJobs.RUN_PR_STATE, () -> {
+                jobs.fixedDelay(SystemJobs.PR_QUEUE, () -> {
                     attempts.incrementAndGet();
                     if (entered.getCount() != 0) {
                         entered.countDown();
@@ -83,8 +83,8 @@ class JobRegistryTest {
     void detectsDuplicateNamesAcrossExecutors() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var jobs = new JobRegistry(context);
-            jobs.fixedDelay(SystemJobs.RUN_PR_STATE, () -> {});
-            var duplicate = SystemJobs.RUN_PR_STATE.job().onExecutor("dedicated");
+            jobs.fixedDelay(SystemJobs.PR_QUEUE, () -> {});
+            var duplicate = SystemJobs.PR_QUEUE.job().onExecutor("dedicated");
             assertThrows(IllegalStateException.class, () -> jobs.track(duplicate, () -> "PT30S"));
             jobs.close();
             assertThrows(IllegalStateException.class, () -> jobs.track(SystemJobs.WORKER_HEARTBEAT, () -> "PT1M"));
@@ -108,7 +108,7 @@ class JobRegistryTest {
             context.registerBean("taskScheduler", TaskScheduler.class, () -> scheduler);
             context.registerBean(JobRegistry.class, () -> {
                 var jobs = new JobRegistry(context);
-                jobs.fixedDelay(SystemJobs.RUN_PR_STATE, invocations::incrementAndGet);
+                jobs.fixedDelay(SystemJobs.PR_QUEUE, invocations::incrementAndGet);
                 return jobs;
             });
             context.refresh();
