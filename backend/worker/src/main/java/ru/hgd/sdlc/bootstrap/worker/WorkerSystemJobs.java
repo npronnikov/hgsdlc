@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap.worker;
 
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.mcp.AgentMcpDiagnosticsAdapter;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
@@ -30,6 +31,7 @@ public class WorkerSystemJobs {
                 new Step<>(WorkerBenchmarkReportTimer.class, job -> job::publish));
         jobs.fixedDelay(SystemJobs.ACP_PROCESS_SWEEP, AcpProcessSweeper.class, job -> job::sweepStaleProcesses);
         jobs.fixedDelay(SystemJobs.ACP_DEFERRED_CLEANUP, AcpProcessLauncher.class, job -> job::retryDeferredCleanup);
+        jobs.fixedDelay(SystemJobs.MCP_DIAGNOSTIC_CLEANUP, AgentMcpDiagnosticsAdapter.class, job -> job::cleanAbandonedChecks);
         jobs.fixedDelay(SystemJobs.ASSISTANT_ACP_SESSION_SWEEP, AssistantAcpSessionStore.class,
                 job -> job::sweepIdleAssistantSessions);
     }

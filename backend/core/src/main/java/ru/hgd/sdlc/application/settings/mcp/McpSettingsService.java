@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.mcp.McpSecretBinding;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity;
@@ -87,8 +88,7 @@ public class McpSettingsService {
     @Transactional
     public McpServerSettingRecord create(UUID projectId, CreateMcpServerSettingCommand command, User actor) {
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        JsonNode config = withServerName(command.config(), canonicalName);
-        validator.validate(canonicalName, config);
+        JsonNode config = validator.validate(canonicalName, command.config());
         McpTransport transport = validator.resolveTransport(config);
         findByScopeAndName(projectId, canonicalName).ifPresent(existing -> {
             throw new ValidationException("MCP server setting already exists: " + canonicalName);
@@ -130,8 +130,7 @@ public class McpSettingsService {
         McpServerSettingEntity entity = requireScoped(id, projectId);
         requireResourceVersion(command.resourceVersion(), entity);
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        JsonNode config = withServerName(command.config(), canonicalName);
-        validator.validate(canonicalName, config);
+        JsonNode config = validator.validate(canonicalName, command.config());
         McpTransport transport = validator.resolveTransport(config);
         findByScopeAndName(projectId, canonicalName)
                 .filter(existing -> !existing.getId().equals(id))
@@ -139,6 +138,13 @@ public class McpSettingsService {
                     throw new ValidationException("MCP server setting already exists: " + canonicalName);
                 });
 
+        // Saving a changed endpoint first must not bypass the same check during diagnostics.
+        if (transport == McpTransport.HTTP) {
+            var saved = new McpSavedSecrets(id, readJson(entity.getConfigJson()), config, secretRepository);
+            for (var binding : McpSecretBinding.from(canonicalName, config)) {
+                if (binding.value().path("value").asText("").isBlank()) saved.requireActive(binding);
+            }
+        }
         entity.setCanonicalName(canonicalName);
         entity.setDescription(trimToNull(command.description()));
         entity.setEnabled(command.enabled());
@@ -229,15 +235,6 @@ public class McpSettingsService {
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Stored MCP config is invalid");
         }
-    }
-
-    private JsonNode withServerName(JsonNode config, String canonicalName) {
-        if (config == null || !config.isObject()) {
-            return config;
-        }
-        ObjectNode copy = config.deepCopy();
-        copy.put("server_name", canonicalName);
-        return copy;
     }
 
     private JsonNode sanitizeSecrets(UUID serverId, JsonNode config, Instant now, List<McpServerSecretEntity> pendingSecrets) {

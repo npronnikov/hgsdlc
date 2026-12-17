@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerMcpDiagnosticsClient;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
@@ -23,6 +24,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleRestMapper;
 import ru.hgd.sdlc.adapters.rest.settings.ApiKeySettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
+import ru.hgd.sdlc.adapters.rest.settings.McpDiagnosticsController;
 import ru.hgd.sdlc.adapters.rest.settings.McpSettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.ProjectMcpSettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.ScmProviderSettingsController;
@@ -131,6 +133,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         ProjectPublicationTemplatesRepositoryImpl.class, InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
         CodingAgentModelsController.class, AgentWorkspaceSettings.class, AgentTemplateLoader.class, SettingsNormalizer.class,
         ApiKeySettingsController.class, McpSettingsController.class, ProjectMcpSettingsController.class,
+        McpDiagnosticsController.class, WorkerMcpDiagnosticsClient.class,
         McpRendererConfiguration.class, McpSettingsService.class, McpSettingsNormalizer.class,
         McpSettingsValidator.class, McpSecretNameExtractor.class, McpServerPreviewService.class,
         McpServerSecretRepositoryImpl.class, ScmProviderSettingsController.class, ScmProviderConfigService.class,

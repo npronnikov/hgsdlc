@@ -7,26 +7,30 @@
  * не закрывала модалку при ошибке сохранения.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { ApiRequestError, message } from '@shared/index';
 import {
   createMcpServer,
   deleteMcpServer,
+  diagnoseMcpServer,
   listMcpServers,
   renderMcpServerPreview,
   setMcpServerEnabled,
   updateMcpServer,
 } from '../api';
-import { buildMcpConfigFromForm } from '../lib';
-import type { McpServer, McpServerFormValues, McpServerPayload, McpServerPreview, McpServerPreviewPayload } from '../model';
+import type {
+  McpDiagnosticPayload, McpDiagnosticResult, McpServer, McpServerFormValues,
+  McpServerPayload, McpServerPreview, McpServerPreviewPayload,
+} from '../model';
 
 export interface UseMcpServersResult {
   servers: McpServer[];
+  diagnostics: ReturnType<typeof useMcpDiagnostics>;
   loading: boolean;
   saving: boolean;
   load: () => Promise<void>;
-  submit: (values: McpServerFormValues, editing: McpServer | null) => Promise<void>;
+  submit: (values: McpServerFormValues, config: unknown, editing: McpServer | null) => Promise<void>;
   renderPreview: (payload: McpServerPreviewPayload) => Promise<McpServerPreview>;
   toggleEnabled: (server: McpServer, enabled: boolean) => Promise<void>;
   remove: (server: McpServer) => Promise<void>;
@@ -43,6 +47,7 @@ export function useMcpServers(projectId?: string): UseMcpServersResult {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const diagnostics = useMcpDiagnostics(projectId);
 
   const load = useCallback(async () => {
     setServers([]);
@@ -62,12 +67,12 @@ export function useMcpServers(projectId?: string): UseMcpServersResult {
   }, [load]);
 
   const submit = useCallback(
-    async (values: McpServerFormValues, editing: McpServer | null) => {
+    async (values: McpServerFormValues, config: unknown, editing: McpServer | null) => {
       const payload: McpServerPayload = {
         canonical_name: values.canonical_name,
         description: values.description || null,
         enabled: editing?.enabled ?? true,
-        config: buildMcpConfigFromForm(values),
+        config,
       };
       if (editing) {
         payload.resource_version = editing.resource_version;
@@ -116,5 +121,46 @@ export function useMcpServers(projectId?: string): UseMcpServersResult {
     }
   }, [projectId, t]);
 
-  return { servers, loading, saving, load, submit, renderPreview, toggleEnabled, remove };
+  return { servers, loading, saving, load, submit, renderPreview, toggleEnabled, remove, diagnostics };
+}
+
+function useMcpDiagnostics(projectId?: string) {
+  const [result, setResult] = useState<McpDiagnosticResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const active = useRef<AbortController | null>(null);
+
+  const invalidate = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    setResult(null);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    invalidate();
+    return () => active.current?.abort();
+  }, [invalidate, projectId]);
+
+  const diagnose = useCallback(async (payload: McpDiagnosticPayload) => {
+    invalidate();
+    const check = new AbortController();
+    active.current = check;
+    setLoading(true);
+    try {
+      const data = await diagnoseMcpServer(payload, projectId, check.signal);
+      if (!check.signal.aborted) setResult(data);
+    } catch (err) {
+      if (check.signal.aborted) return;
+      const status = err instanceof ApiRequestError ? err.status : undefined;
+      const stage = status === 403 ? 'FORBIDDEN' : status === 404 ? 'NOT_FOUND' : 'REQUEST_FAILED';
+      setResult({ success: false, stage });
+    } finally {
+      if (!check.signal.aborted) {
+        active.current = null;
+        setLoading(false);
+      }
+    }
+  }, [invalidate, projectId]);
+
+  return { result, loading, diagnose, invalidate };
 }

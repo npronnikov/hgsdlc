@@ -114,14 +114,7 @@ public class AcpProcessLauncher {
         AcpClientSideConnection connection = null;
         Instant startedAt = null;
         try {
-            Files.createDirectories(workspaceRoot);
-            ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
-            builder.directory(workspaceRoot.toFile());
-            configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
-            if (environment != null) {
-                builder.environment().putAll(environment);
-            }
-            ProcessShells.configureBashEnvironment(builder);
+            ProcessBuilder builder = prepareProcess(command, codingAgent, workspaceRoot, contextId, environment);
             process = workerProcesses == null
                     ? builder.start()
                     : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
@@ -152,6 +145,42 @@ public class AcpProcessLauncher {
             throw ex instanceof AcpRuntimeException
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
+        }
+    }
+
+    private ProcessBuilder prepareProcess(String command, String codingAgent, Path workspaceRoot, UUID contextId,
+                                          Map<String, String> environment) throws IOException {
+        Files.createDirectories(workspaceRoot);
+        ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
+        builder.directory(workspaceRoot.toFile());
+        configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
+        if (environment != null) {
+            builder.environment().putAll(environment);
+        }
+        ProcessShells.configureBashEnvironment(builder);
+        return builder;
+    }
+
+    public Process startDiagnostic(String command, String localScript, String codingAgent, Path workspaceRoot,
+                                   Map<String, String> environment) throws IOException {
+        UUID contextId = UUID.randomUUID();
+        try (var writer = enterWriter(contextId)) {
+            var builder = prepareProcess(workerProcesses == null ? localScript : command, codingAgent, workspaceRoot,
+                    contextId, environment);
+            if (workerProcesses == null) {
+                return builder.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            }
+            var process = workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
+                    builder.environment(), 0, null, null, false));
+            // Diagnostic stderr can contain draft credentials. Drain it without retaining or logging it.
+            Thread.startVirtualThread(() -> {
+                try (var stderr = process.getErrorStream()) {
+                    stderr.transferTo(java.io.OutputStream.nullOutputStream());
+                } catch (IOException ignored) {
+                    // Stopping the process closes its pipes.
+                }
+            });
+            return process;
         }
     }
 
@@ -333,7 +362,7 @@ public class AcpProcessLauncher {
         }
     }
 
-    private String appendCliArgs(String command, List<String> additionalCliArgs) {
+    public static String appendCliArgs(String command, List<String> additionalCliArgs) {
         if (additionalCliArgs == null || additionalCliArgs.isEmpty()) {
             return command;
         }
@@ -344,7 +373,7 @@ public class AcpProcessLauncher {
         return result.toString();
     }
 
-    private String shellQuote(String value) {
+    private static String shellQuote(String value) {
         return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
     }
 

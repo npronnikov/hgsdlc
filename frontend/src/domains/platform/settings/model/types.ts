@@ -201,7 +201,24 @@ export interface McpServerPreview {
   additional_cli_args: string[];
 }
 
+export interface McpDiagnosticPayload {
+  canonical_name: string;
+  config: unknown;
+  server_id?: string;
+  approve_for_this_check?: boolean;
+}
+
+type McpDiagnosticStage =
+  | 'CONFIGURATION' | 'UNSUPPORTED' | 'AGENT_STATUS' | 'APPROVAL' | 'TIMEOUT' | 'BUSY'
+  | 'FORBIDDEN' | 'NOT_FOUND' | 'REQUEST_FAILED';
+
+export type McpDiagnosticResult = { agent?: string } & (
+  | { success: true }
+  | { success: false; stage: McpDiagnosticStage; error?: string; error_code?: string; approval_available?: boolean }
+);
+
 export interface McpArgumentFormEntry {
+  explicitEmpty?: boolean;
   value?: string;
 }
 
@@ -213,6 +230,7 @@ export interface McpNamedValueFormEntry {
 }
 
 export interface McpCustomFieldFormEntry {
+  jsonType?: string;
   name?: string;
   value?: string;
 }
@@ -227,10 +245,12 @@ export interface McpServerFormValues {
   url: string;
   auth_type: McpAuthType;
   auth_token: string;
+  auth_token_kind?: McpValueKind;
   auth_secret_id?: string;
   environment: McpNamedValueFormEntry[];
   headers: McpNamedValueFormEntry[];
   custom_fields: McpCustomFieldFormEntry[];
+  stdio_cwd?: McpCustomFieldFormEntry;
 }
 
 export type WorkspaceCleanupReason = 'age' | 'low_space';

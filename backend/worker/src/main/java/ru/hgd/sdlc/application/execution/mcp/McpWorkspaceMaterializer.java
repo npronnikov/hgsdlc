@@ -59,8 +59,7 @@ public class McpWorkspaceMaterializer {
 
     public RenderedMcpConfig materialize(RunEntity run, FlowModel flowModel, NodeModel node, Path projectRoot, Path configRoot) {
         String codingAgent = normalize(flowModel == null ? null : flowModel.getCodingAgent());
-        AgentMcpConfigRenderer renderer = renderersByAgent.get(codingAgent);
-        if (renderer == null) {
+        if (!renderersByAgent.containsKey(codingAgent)) {
             return new RenderedMcpConfig(Map.of(), List.of(), Map.of("mcp_refs", List.of()));
         }
         Path targetRoot = configRoot == null ? projectRoot : configRoot;
@@ -68,14 +67,13 @@ public class McpWorkspaceMaterializer {
         McpRunSnapshot.NodeBinding binding = snapshot.nodeBindings().get(node == null ? null : node.getId());
         List<String> selectedRefs = binding == null ? List.of() : binding.resolvedRefs();
         Map<String, String> environment = resolveEnvironment(snapshot, selectedRefs);
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+        RenderedMcpConfig rendered = materialize(new AgentMcpConfigRenderer.RenderRequest(
                 codingAgent,
                 projectRoot,
                 targetRoot,
                 snapshot.settings(),
                 selectedRefs
         ));
-        writeFiles(targetRoot, rendered);
         return new RenderedMcpConfig(
                 rendered.filesToWrite(),
                 rendered.additionalCliArgs(),
@@ -83,6 +81,14 @@ public class McpWorkspaceMaterializer {
                 fingerprint(rendered),
                 rendered.auditMetadata()
         );
+    }
+
+    public RenderedMcpConfig materialize(AgentMcpConfigRenderer.RenderRequest request) {
+        var renderer = renderersByAgent.get(request.codingAgent());
+        if (renderer == null) throw new ValidationException("Unsupported MCP agent");
+        var rendered = renderer.render(request);
+        writeFiles(request.configRoot(), rendered);
+        return rendered;
     }
 
     private McpRunSnapshot readSnapshot(String json) {
@@ -148,57 +154,14 @@ public class McpWorkspaceMaterializer {
             if (setting == null) {
                 continue;
             }
-            putLocalEnvironmentSecrets(result, ref, setting);
-            putHttpSecrets(result, ref, setting);
+            for (var binding : McpSecretBinding.from(ref, setting.config())) {
+                result.put(binding.environmentName(), resolveSecret(binding.secretId(), ref, binding.key()));
+            }
         }
         return result;
     }
 
-    private void putLocalEnvironmentSecrets(Map<String, String> result, String ref, McpRunSnapshot.Setting setting) {
-        var environment = setting.config().get("environment");
-        if (environment == null || !environment.isArray()) {
-            return;
-        }
-        environment.forEach(entry -> {
-            var value = entry.path("value");
-            if (!isSecret(value)) {
-                return;
-            }
-            String name = entry.path("name").asText();
-            result.put(name, resolveSecret(value, ref, "env:" + name));
-        });
-    }
-
-    private void putHttpSecrets(Map<String, String> result, String ref, McpRunSnapshot.Setting setting) {
-        var config = setting.config();
-        var auth = config.path("connection").path("auth");
-        if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
-            result.put(
-                    McpEnvironmentNameUtil.bearerTokenName(auth.path("token"), ref),
-                    resolveSecret(auth.path("token"), ref, "auth:bearer")
-            );
-        }
-        var headers = config.get("headers");
-        if (headers != null && headers.isArray()) {
-            headers.forEach(entry -> {
-                var value = entry.path("value");
-                if (isSecret(value)) {
-                    String headerName = entry.path("name").asText();
-                    result.put(
-                            McpEnvironmentNameUtil.headerSecretName(value, ref, headerName),
-                            resolveSecret(value, ref, "header:" + headerName)
-                    );
-                }
-            });
-        }
-    }
-
-    private boolean isSecret(com.fasterxml.jackson.databind.JsonNode value) {
-        return value != null && value.isObject() && "SECRET".equalsIgnoreCase(value.path("kind").asText());
-    }
-
-    private String resolveSecret(com.fasterxml.jackson.databind.JsonNode value, String ref, String binding) {
-        String secretId = value.path("secret_id").asText("");
+    private String resolveSecret(String secretId, String ref, String binding) {
         try {
             UUID parsedSecretId = UUID.fromString(secretId);
             return secretValueResolver.resolve(parsedSecretId)

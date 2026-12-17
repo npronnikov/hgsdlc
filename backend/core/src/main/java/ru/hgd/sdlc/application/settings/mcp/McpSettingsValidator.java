@@ -1,12 +1,15 @@
 package ru.hgd.sdlc.application.settings.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -18,17 +21,23 @@ public class McpSettingsValidator {
     private static final Set<String> AUTH_FIELDS = Set.of("type", "token");
     private static final Set<String> VALUE_FIELDS = Set.of("kind", "value", "secret_id");
 
-    public void validate(String canonicalName, JsonNode config) {
-        validateCanonicalName(canonicalName);
-        if (config == null || !config.isObject()) {
+    /** Return a private, canonical draft for preview, diagnostics and persistence. */
+    public ObjectNode validate(String canonicalName, JsonNode input) {
+        String name = validateCanonicalName(canonicalName);
+        if (input == null || !input.isObject()) {
             throw new ValidationException("config must be an object");
         }
+        ObjectNode config = input.deepCopy();
+        config.put("server_name", name);
         validateFields(config, ROOT_FIELDS);
         JsonNode connection = config.get("connection");
         if (connection == null || !connection.isObject()) {
             throw new ValidationException("connection is required");
         }
-        String type = requireText(connection, "type").toUpperCase();
+        normalizeKind(connection.at("/auth/token"));
+        for (var entry : config.path("headers")) normalizeKind(entry.path("value"));
+        for (var entry : config.path("environment")) normalizeKind(entry.path("value"));
+        String type = requireText(connection, "type").toUpperCase(Locale.ROOT);
         if ("LOCAL_COMMAND".equals(type)) {
             requireText(connection, "command");
             validateStringArray(connection, "args");
@@ -36,15 +45,22 @@ public class McpSettingsValidator {
         } else if ("REMOTE_ENDPOINT".equals(type)) {
             requireText(connection, "url");
             validateAuth(connection.get("auth"));
-            validateHeaders(config.get("headers"));
+            validateHeaders(config.get("headers"), "BEARER".equals(connection.at("/auth/type").asText()));
         } else {
             throw new ValidationException("connection.type must be LOCAL_COMMAND or REMOTE_ENDPOINT");
         }
         validateEnvironment(config.get("environment"));
+        return config;
+    }
+
+    private static void normalizeKind(JsonNode value) {
+        if (value instanceof ObjectNode object && object.path("kind").isTextual()) {
+            object.put("kind", object.get("kind").asText().trim().toUpperCase(Locale.ROOT));
+        }
     }
 
     public McpTransport resolveTransport(JsonNode config) {
-        String type = config == null ? "" : config.path("connection").path("type").asText("").trim().toUpperCase();
+        String type = config == null ? "" : config.path("connection").path("type").asText("").trim().toUpperCase(Locale.ROOT);
         if ("LOCAL_COMMAND".equals(type)) {
             return McpTransport.STDIO;
         }
@@ -62,7 +78,8 @@ public class McpSettingsValidator {
             throw new ValidationException("connection.auth must be an object");
         }
         validateFields(auth, AUTH_FIELDS);
-        String type = requireText(auth, "type").toUpperCase();
+        String type = requireText(auth, "type").toUpperCase(Locale.ROOT);
+        ((ObjectNode) auth).put("type", type);
         if ("NONE".equals(type)) {
             return;
         }
@@ -72,11 +89,12 @@ public class McpSettingsValidator {
         validateValue(auth.get("token"), "connection.auth.token", true);
     }
 
-    private void validateCanonicalName(String canonicalName) {
-        String normalized = canonicalName == null ? "" : canonicalName.trim().toLowerCase();
+    private String validateCanonicalName(String canonicalName) {
+        String normalized = canonicalName == null ? "" : canonicalName.trim().toLowerCase(Locale.ROOT);
         if (!CANONICAL_NAME.matcher(normalized).matches()) {
             throw new ValidationException("canonical_name must use lowercase letters, digits, '-' or '_'");
         }
+        return normalized;
     }
 
     private void validateFields(JsonNode config, Set<String> allowedFields) {
@@ -119,27 +137,35 @@ public class McpSettingsValidator {
         if (!environment.isArray()) {
             throw new ValidationException("environment must be an array");
         }
+        var names = new HashSet<String>();
         environment.forEach(entry -> {
             if (!entry.isObject()) {
                 throw new ValidationException("environment entries must be objects");
             }
             validateEnvName(entry.get("name"), "environment.name", true);
+            String name = entry.get("name").asText().trim();
+            if (java.io.File.separatorChar == '\\') name = name.toLowerCase(Locale.ROOT);
+            if (!names.add(name)) throw new McpValidationException("ENV_CONFLICT", "Duplicate MCP environment variable");
             validateValue(entry.get("value"), "environment.value", true);
         });
     }
 
-    private void validateHeaders(JsonNode headers) {
+    private void validateHeaders(JsonNode headers, boolean bearer) {
         if (headers == null || headers.isNull()) {
             return;
         }
         if (!headers.isArray()) {
             throw new ValidationException("headers must be an array");
         }
+        var names = new HashSet<String>();
+        if (bearer) names.add("authorization");
         headers.forEach(entry -> {
             if (!entry.isObject()) {
                 throw new ValidationException("headers entries must be objects");
             }
-            requireText(entry, "name");
+            if (!names.add(requireText(entry, "name").toLowerCase(Locale.ROOT))) {
+                throw new McpValidationException("HEADER_CONFLICT", "Duplicate MCP HTTP header or conflicting Bearer authorization");
+            }
             validateValue(entry.get("value"), "headers.value", true);
         });
     }
@@ -159,7 +185,7 @@ public class McpSettingsValidator {
         if (kindNode == null || !kindNode.isTextual() || kindNode.asText().trim().isEmpty()) {
             throw new ValidationException(fieldName + ".kind is required");
         }
-        String kind = kindNode.asText().trim().toUpperCase();
+        String kind = kindNode.asText();
         if ("PLAIN".equals(kind)) {
             requireText(value, "value");
             return;

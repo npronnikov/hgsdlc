@@ -11,6 +11,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogRepairController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerMcpDiagnosticsController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
@@ -70,6 +71,7 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
             assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();
             assertThat(context.getBean(WorkerGateConversationController.class)).isNotNull();
+            assertThat(context.getBean(WorkerMcpDiagnosticsController.class)).isNotNull();
             assertThat(context.getBean(GateAskService.class)).isNotNull();
             var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
             assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
@@ -78,7 +80,7 @@ class WorkerAssistantRoleContextTest {
                     handler.getBeanType().equals(WorkerCatalogRepairController.class));
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
-                    .contains("pr-queue", "acp-process-sweep", "assistant-chat-expiry")
+                    .contains("pr-queue", "acp-process-sweep", "assistant-chat-expiry", "mcp-diagnostic-cleanup")
                     .doesNotContain("api-key-cleanup");
             assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
             assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);

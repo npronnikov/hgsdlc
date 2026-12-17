@@ -3,6 +3,8 @@ package ru.hgd.sdlc.application.settings.mcp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity;
@@ -23,6 +25,56 @@ import java.util.UUID;
 
 class McpSettingsServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void normalizesBearerKindBeforeStoringAndReturningConfig() throws Exception {
+        var servers = new InMemoryMcpRepository();
+        var secrets = new InMemoryMcpSecretRepository();
+        var service = new McpSettingsService(servers, secrets, objectMapper, new McpSettingsNormalizer(),
+                new McpSettingsValidator(), new McpSecretNameExtractor());
+        var config = objectMapper.readTree("""
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.test/mcp",
+                 "auth":{"type":"BEARER","token":{"kind":" secret ","value":"  fixture  "}}}}
+                """);
+        var saved = service.create(new CreateMcpServerSettingCommand("demo", null, true, config), actor());
+        Assertions.assertEquals("SECRET", saved.config().at("/connection/auth/token/kind").asText());
+        Assertions.assertTrue(saved.config().at("/connection/auth/token/secret_id").isTextual());
+        Assertions.assertFalse(servers.saved.get(saved.id()).getConfigJson().contains("fixture"));
+        Assertions.assertFalse(service.list().getFirst().config().toString().contains("fixture"));
+        Assertions.assertEquals("  fixture  ", secrets.saved.values().iterator().next().getSecretValue());
+        Assertions.assertEquals(" secret ", config.at("/connection/auth/token/kind").asText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ENV_CONFLICT", "HEADER_CONFLICT"})
+    void rejectsConflictsBeforeCreateOrUpdateWritesSecrets(String code) throws Exception {
+        var servers = new InMemoryMcpRepository();
+        var secrets = new InMemoryMcpSecretRepository();
+        var service = new McpSettingsService(servers, secrets, objectMapper, new McpSettingsNormalizer(),
+                new McpSettingsValidator(), new McpSecretNameExtractor());
+        var invalid = objectMapper.readTree(code.equals("ENV_CONFLICT") ? """
+                {"connection":{"type":"LOCAL_COMMAND","command":"demo"},
+                 "environment":[{"name":"TOKEN","value":{"kind":"SECRET","value":"one"}},
+                                {"name":" TOKEN ","value":{"kind":"PLAIN","value":"two"}}]}
+                """ : """
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.test/mcp",
+                 "auth":{"type":"BEARER","token":{"kind":"SECRET","value":"one"}}},
+                 "headers":[{"name":" authorization ","value":{"kind":"PLAIN","value":"two"}}]}
+                """);
+        var create = new CreateMcpServerSettingCommand("demo", null, true, invalid);
+        Assertions.assertEquals(code, Assertions.assertThrows(McpValidationException.class,
+                () -> service.create(create, actor())).code());
+        Assertions.assertTrue(servers.saved.isEmpty());
+        var valid = objectMapper.readTree("""
+                {"connection":{"type":"LOCAL_COMMAND","command":"demo","cwd":"${PROJECT_ROOT}/tools"}}
+                """);
+        var saved = service.create(new CreateMcpServerSettingCommand("demo", null, true, valid), actor());
+        var update = new UpdateMcpServerSettingCommand("demo", null, true, invalid, 0L);
+        Assertions.assertEquals(code, Assertions.assertThrows(McpValidationException.class,
+                () -> service.update(saved.id(), update, actor())).code());
+        Assertions.assertEquals(saved.config(), service.list().getFirst().config());
+        Assertions.assertTrue(secrets.saved.isEmpty());
+    }
 
     @Test
     void createStoresSecretEnvironmentValuesAsSecretIds() throws Exception {
@@ -81,6 +133,41 @@ class McpSettingsServiceTest {
                 .path("environment").get(0).path("value").hasNonNull("secret_id"));
         Assertions.assertFalse(created.config().path("environment").get(0).path("value").has("configured"));
         Assertions.assertFalse(created.config().path("environment").get(0).path("value").has("value"));
+    }
+
+    @Test
+    void savingFirstCannotBypassDiagnosticOriginValidation() throws Exception {
+        var servers = new InMemoryMcpRepository();
+        var secrets = new InMemoryMcpSecretRepository();
+        var service = new McpSettingsService(servers, secrets, objectMapper, new McpSettingsNormalizer(),
+                new McpSettingsValidator(), new McpSecretNameExtractor());
+        var config = objectMapper.readTree("""
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.test/mcp",
+                 "auth":{"type":"BEARER","token":{"kind":"SECRET","value":"fixture"}}}}
+                """);
+        var saved = service.create(new CreateMcpServerSettingCommand("demo", null, true, config), actor());
+        var changed = saved.config();
+        changed.withObject("/connection").put("url", "https://other.test/mcp");
+        var edit = new UpdateMcpServerSettingCommand("demo", null, true, changed, 0L);
+        var error = Assertions.assertThrows(McpValidationException.class, () -> service.update(saved.id(), edit, actor()));
+        Assertions.assertEquals("NEW_SECRET_REQUIRED", error.code());
+    }
+
+    @Test
+    void descriptionEditLeavesPlainBearerUntouched() throws Exception {
+        var servers = new InMemoryMcpRepository();
+        var secrets = new InMemoryMcpSecretRepository();
+        var service = new McpSettingsService(servers, secrets, objectMapper, new McpSettingsNormalizer(),
+                new McpSettingsValidator(), new McpSecretNameExtractor());
+        var config = objectMapper.readTree("""
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.test/mcp",
+                 "auth":{"type":"BEARER","token":{"kind":"PLAIN","value":"plain-text"}}}}
+                """);
+        var saved = service.create(new CreateMcpServerSettingCommand("demo", null, true, config), actor());
+        var draft = service.list().getFirst().config();
+        var edited = service.update(saved.id(), new UpdateMcpServerSettingCommand("demo", "edited", true, draft, 0L), actor());
+        Assertions.assertEquals(config.at("/connection"), edited.config().at("/connection"));
+        Assertions.assertTrue(secrets.saved.isEmpty());
     }
 
     @Test

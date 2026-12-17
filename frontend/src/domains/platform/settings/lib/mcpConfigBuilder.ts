@@ -9,6 +9,13 @@ import type {
 } from '../model';
 
 export const MCP_SECRET_MASK = '********';
+const CONNECTION_FIELDS = new Set(['type', 'command', 'args', 'url', 'httpUrl', 'auth']);
+
+export class McpCustomFieldError extends Error {
+  constructor(readonly fieldName: string, readonly reason: 'reserved' | 'type') {
+    super(fieldName);
+  }
+}
 
 export const DEFAULT_MCP_FORM_VALUES: McpServerFormValues = {
   canonical_name: '',
@@ -16,12 +23,13 @@ export const DEFAULT_MCP_FORM_VALUES: McpServerFormValues = {
   connection_type: 'LOCAL_COMMAND',
   command: '',
   arguments: [],
-  url: 'https://mcp.example.com',
+  url: '',
   auth_type: 'NONE',
   auth_token: '',
   environment: [],
   headers: [],
   custom_fields: [],
+  stdio_cwd: undefined,
 };
 
 export interface McpValueConfig {
@@ -53,50 +61,118 @@ export interface McpConfig {
   headers?: McpNamedValueConfig[];
 }
 
-export function buildMcpConfigFromForm(values: Partial<McpServerFormValues> = {}): McpConfig {
-  const connectionType = values.connection_type || 'LOCAL_COMMAND';
-  const config: McpConfig = { connection: { type: connectionType } };
-  if (connectionType === 'REMOTE_ENDPOINT') {
-    config.connection.url = values.url || '';
-    config.connection.auth = buildMcpAuth(values);
-    const headers = buildMcpNamedValues(values.headers || []);
-    if (headers.length > 0) config.headers = headers;
-    appendCustomConnectionFields(config.connection, values.custom_fields || []);
-    return config;
+// Only a transport change replaces the entire connection. Other edits leave unrelated JSON intact.
+export function buildMcpConfigFromForm(
+  values: Partial<McpServerFormValues> = {},
+  source?: unknown,
+  changed?: Partial<McpServerFormValues>,
+): McpConfig {
+  const type = values.connection_type || 'LOCAL_COMMAND';
+  const raw = asRecord(source);
+  const previous = asRecord(raw.connection);
+  const reset = !changed || type !== previous.type;
+  const edit = (key: keyof McpServerFormValues) => reset || key in changed;
+  const connection: McpConnectionConfig = reset ? { type } : { ...previous, type };
+  const config: McpConfig = { ...raw, connection };
+  if (reset) {
+    delete config.environment;
+    delete config.headers;
   }
-
-  config.connection.command = values.command || '';
-  const args = Array.isArray(values.arguments)
-    ? values.arguments.map((item) => item?.value).filter(isNonEmptyString)
-    : [];
-  if (args.length > 0) config.connection.args = args;
-  appendCustomConnectionFields(config.connection, values.custom_fields || []);
-  const environment = buildMcpNamedValues(values.environment || []);
-  if (environment.length > 0) config.environment = environment;
+  if (type === 'REMOTE_ENDPOINT') {
+    if (edit('url')) connection.url = values.url || '';
+    if (edit('auth_type') || edit('auth_token')) connection.auth = buildMcpAuth(values);
+  } else {
+    if (edit('command')) connection.command = values.command || '';
+    if (edit('arguments')) {
+      const args = values.arguments?.filter(item => item?.explicitEmpty || isNonEmptyString(item?.value))
+        .map(item => item.value ?? '');
+      if (args?.length) connection.args = args;
+      else delete connection.args;
+    }
+  }
+  const field = type === 'REMOTE_ENDPOINT' ? 'headers' : 'environment';
+  if (edit(field)) {
+    const entries = buildMcpNamedValues(values[field] || []);
+    if (entries.length) config[field] = entries;
+    else delete config[field];
+  }
+  // A failed switch leaves the draft on its previous transport. Recheck the visible fields on return.
+  if (edit('custom_fields') || changed?.connection_type) {
+    for (const key of Object.keys(connection)) {
+      if (!CONNECTION_FIELDS.has(key)) delete connection[key];
+    }
+    appendCustomConnectionFields(connection, values.custom_fields || []);
+    if (type === 'REMOTE_ENDPOINT' && previous.type === 'LOCAL_COMMAND') delete connection.cwd;
+  }
   return config;
 }
 
-export function mcpConfigToFormValues(server: Pick<McpServer, 'canonical_name' | 'description' | 'enabled' | 'transport' | 'config'> | { config?: unknown } | null = null): McpServerFormValues {
-  const config = asRecord(server?.config);
-  const connection = asRecord(config?.connection);
-  const connectionType = normalizeConnectionType(
-    textValue(connection?.type) || ((server as McpServer | null)?.transport === 'HTTP' ? 'REMOTE_ENDPOINT' : 'LOCAL_COMMAND'),
-  );
+// Normalize a private copy on load or JSON input. Form edits already produce normalized values.
+export function buildMcpDraft(config: unknown, text?: string) {
+  const raw = asRecord(config);
+  const connection = asRecord(raw.connection);
   const auth = asRecord(connection.auth);
-  const token = asRecord(auth.token);
+  const authType = textValue(auth.type).trim().toUpperCase();
+  if (authType !== 'BEARER' && 'token' in auth) {
+    delete auth.token;
+    // Keep partially typed auth types editable until NONE is complete.
+    if (authType === 'NONE') text = undefined;
+  }
+  normalizeKind(auth.token);
+  for (const field of ['environment', 'headers']) {
+    for (const item of arrayValue(raw[field])) {
+      const entry = asRecord(item);
+      if (field === 'environment' && typeof entry.name === 'string') entry.name = entry.name.trim();
+      normalizeKind(entry.value);
+    }
+  }
+  return { text: text ?? JSON.stringify(config, null, 2), config, incompatibleField: incompatibleField(raw, connection) };
+}
+
+function normalizeKind(input: unknown) {
+  const value = asRecord(input);
+  const kind = textValue(value.kind).trim().toUpperCase();
+  if (kind === 'PLAIN' || kind === 'SECRET') value.kind = kind;
+}
+
+function incompatibleField(config: Record<string, unknown>, connection: Record<string, unknown>) {
+  const type = textValue(connection.type).trim().toUpperCase();
+  if (type === 'LOCAL_COMMAND' && arrayValue(config.headers).length) return 'headers';
+  if (type === 'REMOTE_ENDPOINT' && arrayValue(config.environment).length) return 'environment';
+  const fields = type === 'LOCAL_COMMAND' ? ['url', 'httpUrl', 'auth']
+    : type === 'REMOTE_ENDPOINT' ? ['command', 'args'] : [];
+  const field = fields.find(key => Object.hasOwn(connection, key));
+  return field && `connection.${field}`;
+}
+
+type McpFormSource = Partial<Pick<McpServer, 'canonical_name' | 'description' | 'enabled' | 'transport'>> & { config?: unknown };
+
+export function mcpConfigToFormValues(server: McpFormSource | null = null): McpServerFormValues {
+  const config = asRecord(server?.config);
+  const connection = asRecord(config.connection);
+  const connectionType = normalizeConnectionType(
+    textValue(connection.type) || (server?.transport === 'HTTP' ? 'REMOTE_ENDPOINT' : 'LOCAL_COMMAND'),
+  );
+  const remote = connectionType === 'REMOTE_ENDPOINT';
+  const auth = remote ? asRecord(connection.auth) : {};
+  const authType = normalizeAuthType(textValue(auth.type));
+  const token = authType === 'BEARER' ? asRecord(auth.token) : {};
   return {
     ...DEFAULT_MCP_FORM_VALUES,
-    canonical_name: textValue((server as McpServer | null)?.canonical_name) || '',
-    description: textValue((server as McpServer | null)?.description) || '',
+    canonical_name: server?.canonical_name ?? '',
+    description: server?.description ?? '',
     connection_type: connectionType,
-    command: textValue(connection.command),
-    arguments: arrayValue(connection.args).map((value) => ({ value: textValue(value) })).filter((item) => item.value),
-    url: textValue(connection.url) || DEFAULT_MCP_FORM_VALUES.url,
-    auth_type: normalizeAuthType(textValue(auth.type) || 'NONE'),
-    auth_token: textValue(token.secret_id) ? MCP_SECRET_MASK : textValue(token.value) || '',
+    command: remote ? '' : textValue(connection.command),
+    arguments: remote ? [] : arrayValue(connection.args).map(value => ({
+      value: textValue(value), explicitEmpty: value === '',
+    })),
+    url: remote ? textValue(connection.url) : '',
+    auth_type: authType,
+    auth_token_kind: textValue(token.kind).toUpperCase() === 'PLAIN' ? 'PLAIN' : 'SECRET',
+    auth_token: textValue(token.value) || (textValue(token.secret_id) ? MCP_SECRET_MASK : ''),
     auth_secret_id: textValue(token.secret_id) || undefined,
-    environment: arrayValue(config?.environment).map(namedValueToForm).filter((entry) => entry.name),
-    headers: arrayValue(config?.headers).map(namedValueToForm).filter((entry) => entry.name),
+    environment: remote ? [] : arrayValue(config.environment).map(namedValueToForm).filter((entry) => entry.name),
+    headers: !remote ? [] : arrayValue(config.headers).map(namedValueToForm).filter((entry) => entry.name),
     custom_fields: connectionCustomFieldsToForm(connection),
   };
 }
@@ -112,7 +188,7 @@ function buildMcpAuth(values: Partial<McpServerFormValues>): NonNullable<McpConn
   }
   return {
     type: 'BEARER',
-    token: buildMcpValue({ kind: 'SECRET', value: values.auth_token, secret_id: values.auth_secret_id }),
+    token: buildMcpValue({ kind: values.auth_token_kind ?? 'SECRET', value: values.auth_token, secret_id: values.auth_secret_id }),
   };
 }
 
@@ -136,9 +212,24 @@ function buildMcpValue(entry: McpNamedValueFormEntry): McpValueConfig {
 }
 
 function appendCustomConnectionFields(connection: McpConnectionConfig, fields: McpCustomFieldFormEntry[]): void {
-  fields.filter((field) => isNonEmptyString(field?.name)).forEach((field) => {
-    connection[field.name!] = field.value || '';
-  });
+  for (const field of fields) {
+    const name = field?.name;
+    if (!isNonEmptyString(name)) continue;
+    if (CONNECTION_FIELDS.has(name)) throw new McpCustomFieldError(name, 'reserved');
+    const text = field.value ?? '';
+    if (!field.jsonType) {
+      connection[name] = text;
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (jsonValueType(parsed) === field.jsonType && (typeof parsed !== 'number' || Number.isFinite(parsed))) {
+        connection[name] = parsed;
+        continue;
+      }
+    } catch { /* Incomplete input while editing a JSON value. */ }
+    throw new McpCustomFieldError(name, 'type');
+  }
 }
 
 function namedValueToForm(entryValue: unknown): McpNamedValueFormEntry {
@@ -149,16 +240,22 @@ function namedValueToForm(entryValue: unknown): McpNamedValueFormEntry {
   return {
     name: textValue(entry.name) || '',
     kind,
-    value: kind === 'SECRET' ? (secretId ? MCP_SECRET_MASK : textValue(value.value) || '') : textValue(value.value) || '',
+    value: textValue(value.value),
     secret_id: secretId || undefined,
   };
 }
 
 function connectionCustomFieldsToForm(connection: Record<string, unknown>): McpCustomFieldFormEntry[] {
-  const standard = new Set(['type', 'command', 'args', 'url', 'auth']);
   return Object.entries(connection)
-    .filter(([key]) => !standard.has(key))
-    .map(([name, value]) => ({ name, value: value == null ? '' : String(value) }));
+    .filter(([key]) => !CONNECTION_FIELDS.has(key))
+    .map(([name, value]) => typeof value === 'string'
+      ? { name, value }
+      : { name, value: JSON.stringify(value), jsonType: jsonValueType(value) });
+}
+
+function jsonValueType(value: unknown): string {
+  if (value === null) return 'null';
+  return Array.isArray(value) ? 'array' : typeof value;
 }
 
 function normalizeConnectionType(value: string): McpConnectionType {

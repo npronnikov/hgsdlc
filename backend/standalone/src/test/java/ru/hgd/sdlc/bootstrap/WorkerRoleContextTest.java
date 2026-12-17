@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
@@ -46,6 +47,10 @@ class WorkerRoleContextTest {
     @Autowired
     RuntimeRecoveryInitializer recovery;
 
+    // The legacy fixture has no managed worker registration for the cleanup controller.
+    @MockBean
+    WorkerRegistrationSession registration;
+
     @SpyBean
     RuntimeCommandService commands;
 
@@ -66,7 +71,7 @@ class WorkerRoleContextTest {
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("assistant-chat-expiry", "pr-queue",
-                        "acp-deferred-cleanup", "acp-process-sweep",
+                        "acp-deferred-cleanup", "acp-process-sweep", "mcp-diagnostic-cleanup",
                         "assistant-acp-session-sweep", "server-metric-sample", "worker-metric-prune");
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();

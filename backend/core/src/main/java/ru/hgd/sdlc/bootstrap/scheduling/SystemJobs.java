@@ -45,6 +45,9 @@ public final class SystemJobs {
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 
+    // Удаляет временные каталоги прерванных проверок MCP при запуске и затем каждый час.
+    public static final FixedDelay MCP_DIAGNOSTIC_CLEANUP = springDelay("mcp-diagnostic-cleanup", "1h", "0");
+
     // Закрывает простаивающие сессии ассистента и убирает оборванные соединения ACP. Сразу, затем раз в минуту.
     public static final FixedDelay ASSISTANT_ACP_SESSION_SWEEP = springDelay("assistant-acp-session-sweep", "60000", "0");
 

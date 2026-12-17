@@ -116,7 +116,7 @@ class WorkerRolePostgresTest {
             assertThat(owner.settingsAppliedRevision()).isNotNull();
             assertThat(context.getBean(RunScheduleDispatchJob.class)).isNotNull();
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
-                    .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
+                    .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "mcp-diagnostic-cleanup", "assistant-acp-session-sweep",
                             "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-judge",
                             "pr-queue", "run-schedule-dispatch", "server-metric-sample", "worker-heartbeat",
                             "worker-metric-prune",
