@@ -62,7 +62,17 @@ vi.mock('react-router-dom', async () => {
 // useFlowPublication зовет confirm через '@shared/rbac/PermissionModal' → antd Modal.confirm.
 vi.mock('antd', async () => {
   const actual = await vi.importActual<typeof import('antd')>('antd');
-  return { ...actual, Modal: { ...actual.Modal, confirm: vi.fn() } };
+  return {
+    ...actual,
+    Modal: { ...actual.Modal, confirm: vi.fn() },
+    notification: {
+      ...actual.notification,
+      success: vi.fn(),
+      info: vi.fn(),
+      warning: vi.fn(),
+      error: vi.fn(),
+    },
+  };
 });
 
 // '../api': useFlowVersions/useFlowPublication подменяют четыре функции напрямую (mockReset в
