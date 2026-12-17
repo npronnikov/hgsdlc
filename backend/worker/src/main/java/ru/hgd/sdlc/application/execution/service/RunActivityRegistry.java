@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -12,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 public final class RunActivityRegistry {
+    private static final Logger log = LoggerFactory.getLogger(RunActivityRegistry.class);
     private final Map<UUID, Entry> runs = new HashMap<>();
     private final BooleanSupplier workerAdmission;
     private boolean draining;
@@ -33,10 +37,56 @@ public final class RunActivityRegistry {
     public synchronized Permit enterWhenIdle(UUID runId) {
         requireOpen(runId);
         Entry entry = runs.get(runId);
-        if (entry != null && !entry.active.isEmpty()) {
-            throw new RunStoppingException();
+        if (entry != null) {
+            if (entry.stopping || !entry.unconfirmed.isEmpty()) {
+                throw new RunStoppingException();
+            }
+            if (!entry.active.isEmpty()) {
+                throw new RunBusyException();
+            }
         }
         return enter(runId, false);
+    }
+
+    /** A user request may wait briefly for an admitted writer to release the workspace. */
+    public synchronized Permit awaitIdleAndEnter(UUID runId, Duration timeout) throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
+            try {
+                return enterWhenIdle(runId);
+            } catch (RunBusyException busy) {
+                Entry entry = runs.get(runId);
+                if (entry.active.stream().anyMatch(permit -> permit.thread == Thread.currentThread())) {
+                    throw busy;
+                }
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw busy;
+                }
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            }
+        }
+    }
+
+    /**
+     * Registers the dispatcher's one-shot retry for a Run which could not enter while busy.
+     * The callback only signals its asynchronous scanner and runs outside this monitor.
+     */
+    public void whenIdle(UUID runId, Runnable callback) {
+        boolean ready;
+        synchronized (this) {
+            if (!admitsTaskProgress(runId)) {
+                return;
+            }
+            var entry = runs.get(runId);
+            ready = entry == null || entry.active.isEmpty();
+            if (!ready) {
+                entry.idleCallback = callback;
+            }
+        }
+        if (ready) {
+            notifyIdle(runId, callback);
+        }
     }
 
     /** Called after durable cancellation has confirmed that this Run's writers exited. */
@@ -116,17 +166,33 @@ public final class RunActivityRegistry {
         return entry != null && !entry.unconfirmed.isEmpty();
     }
 
-    public synchronized void confirmProcessExit(UUID runId, UUID launchId) {
-        Entry entry = runs.get(runId);
-        if (entry != null && entry.unconfirmed.remove(launchId)) {
-            releaseIdleEntry(runId, entry);
-            notifyAll();
+    public void confirmProcessExit(UUID runId, UUID launchId) {
+        Runnable callback = null;
+        synchronized (this) {
+            Entry entry = runs.get(runId);
+            if (entry != null && entry.unconfirmed.remove(launchId)) {
+                callback = releaseIdleEntry(runId, entry);
+                notifyAll();
+            }
         }
+        notifyIdle(runId, callback);
     }
 
-    private void releaseIdleEntry(UUID runId, Entry entry) {
+    private Runnable releaseIdleEntry(UUID runId, Entry entry) {
         if (entry.active.isEmpty() && entry.unconfirmed.isEmpty() && !entry.stopping) {
             runs.remove(runId, entry);
+            return admitsNewWork() ? entry.idleCallback : null;
+        }
+        return null;
+    }
+
+    private static void notifyIdle(UUID runId, Runnable callback) {
+        if (callback != null) {
+            try {
+                callback.run();
+            } catch (RuntimeException failure) {
+                log.warn("Idle workspace signal failed for run {}", runId, failure);
+            }
         }
     }
 
@@ -137,7 +203,9 @@ public final class RunActivityRegistry {
             entry = runs.computeIfAbsent(runId, ignored -> new Entry());
             if (!entry.stopping) {
                 entry.stopping = true;
+                entry.idleCallback = null;
                 interrupted = activeWriters(entry);
+                notifyAll();
             }
         }
         interrupted.forEach(Permit::interruptWriter);
@@ -147,6 +215,8 @@ public final class RunActivityRegistry {
     /** Stops new work while keeping permits and nested operations of already admitted writers valid. */
     public synchronized void beginDrain() {
         draining = true;
+        runs.values().forEach(entry -> entry.idleCallback = null);
+        notifyAll();
     }
 
     public synchronized boolean admitsNewWork() {
@@ -169,7 +239,9 @@ public final class RunActivityRegistry {
                 return;
             }
             closed = true;
+            runs.values().forEach(entry -> entry.idleCallback = null);
             interrupted = runs.values().stream().flatMap(entry -> activeWriters(entry).stream()).toList();
+            notifyAll();
         }
         interrupted.forEach(Permit::interruptWriter);
     }
@@ -261,15 +333,17 @@ public final class RunActivityRegistry {
             synchronized (this) {
                 permitClosed = true;
             }
+            Runnable callback = null;
             synchronized (RunActivityRegistry.this) {
                 if (entry.active.remove(this)) {
                     if (cleanup) {
                         entry.cleanup = false;
                     }
-                    releaseIdleEntry(runId, entry);
+                    callback = releaseIdleEntry(runId, entry);
                     RunActivityRegistry.this.notifyAll();
                 }
             }
+            notifyIdle(runId, callback);
         }
     }
 
@@ -289,7 +363,7 @@ public final class RunActivityRegistry {
         }
     }
 
-    public static final class RunStoppingException extends IllegalStateException {
+    public static class RunStoppingException extends IllegalStateException {
         private RunStoppingException() {
             this("Run is stopping");
         }
@@ -299,9 +373,16 @@ public final class RunActivityRegistry {
         }
     }
 
+    public static final class RunBusyException extends RunStoppingException {
+        private RunBusyException() {
+            super("Run workspace is busy");
+        }
+    }
+
     private static final class Entry {
         private final Set<Permit> active = new HashSet<>();
         private final Set<UUID> unconfirmed = new HashSet<>();
+        private Runnable idleCallback;
         private boolean stopping;
         private boolean cleanup;
     }

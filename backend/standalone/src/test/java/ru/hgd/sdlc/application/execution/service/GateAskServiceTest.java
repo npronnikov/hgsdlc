@@ -135,6 +135,40 @@ class GateAskServiceTest {
     }
 
     @Test
+    void explicitAskWaitsForPriorWorkspaceWriterThenStartsWithoutOverlap() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, UUID.randomUUID());
+        var activities = new RunActivityRegistry();
+        var dispatcher = Mockito.mock(OwnedRunDispatcher.class);
+        var beans = new StaticListableBeanFactory(Map.of("activities", activities, "dispatcher", dispatcher));
+        fixture.service().configureRunWorkspaceAdmission(beans.getBeanProvider(RunActivityRegistry.class),
+                beans.getBeanProvider(OwnedRunDispatcher.class));
+        Mockito.when(fixture.acpRuntimePort().executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+            Assertions.assertThrows(RunActivityRegistry.RunStoppingException.class,
+                    () -> activities.enterWhenIdle(runId));
+            return new AcpTurnResult("session-1", null, "end_turn", "answer");
+        });
+
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            java.util.concurrent.Future<GateAskResult> ask;
+            try (var ownerRead = activities.enterWriter(runId)) {
+                var started = new java.util.concurrent.CountDownLatch(1);
+                ask = executor.submit(() -> {
+                    started.countDown();
+                    return fixture.service().ask(gateId, "Why?", null, null, "session-1");
+                });
+                Assertions.assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS));
+                Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+                        () -> ask.get(150, java.util.concurrent.TimeUnit.MILLISECONDS));
+                Mockito.verifyNoInteractions(fixture.acpRuntimePort());
+            }
+            Assertions.assertEquals("answer", ask.get(3, java.util.concurrent.TimeUnit.SECONDS).answer());
+        }
+        Mockito.verify(dispatcher).wake(runId);
+    }
+
+    @Test
     void ownedAskRechecksTheCurrentActorBeforeStartingAcp() {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();

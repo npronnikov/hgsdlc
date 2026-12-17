@@ -358,6 +358,42 @@ class OwnedRunDispatcherTest {
         assertTrue(pool.isEmpty());
     }
 
+    @Test
+    void acceptedGateCommandRetriesAsSoonAsOrdinaryOwnerReadersReleaseTheWorkspace() {
+        var scanner = new ArrayDeque<Runnable>();
+        var activities = new RunActivityRegistry();
+        var pending = work(runId, 10, Stage.QUEUED);
+        var current = new AtomicReference<>(pending);
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored -> Optional.ofNullable(current.get()));
+        when(queue.findDueOwned(eq(worker.workerId()), any(), eq(100))).thenAnswer(ignored ->
+                current.get() == null ? List.of() : List.of(new DueRun(runId, Instant.EPOCH, 1)));
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            current.set(null);
+            return Outcome.ADVANCED;
+        }, stops::add, activities, (previous, next) -> true, () -> null, task -> {
+            assertFalse(Thread.holdsLock(activities));
+            scanner.add(task);
+        }, () -> 1);
+        try (var read = activities.enterWriter(runId)) {
+            try (var anotherRead = activities.enterWriter(runId)) {
+                dispatcher.wake(runId);
+                scanner.removeFirst().run();
+                pool.removeFirst().run();
+                scanner.removeFirst().run();
+                assertTrue(pool.isEmpty());
+                assertTrue(advances.isEmpty());
+            }
+            assertTrue(scanner.isEmpty());
+        }
+        assertEquals(1, scanner.size(), "last active writer wakes the scanner without a new poll");
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        scanner.removeFirst().run();
+        assertEquals(List.of(pending), advances);
+        assertTrue(pool.isEmpty());
+    }
+
     private DispatchableRun work(UUID id, long version, Stage stage) {
         return new DispatchableRun(new RunWork(id, worker.workerId(), worker.incarnationId(), version,
                 "start", UUID.randomUUID()), stage);

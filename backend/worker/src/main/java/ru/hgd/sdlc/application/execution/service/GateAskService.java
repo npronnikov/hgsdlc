@@ -60,6 +60,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -594,7 +595,10 @@ public class GateAskService {
         var activities = runActivities == null ? null : runActivities.getIfAvailable();
         RunActivityRegistry.Permit writer;
         try {
-            writer = activities == null ? null : activities.enterWhenIdle(run.getId());
+            writer = activities == null ? null : activities.awaitIdleAndEnter(run.getId(), Duration.ofSeconds(5));
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new ConflictException("The run's workspace is busy");
         } catch (RunActivityRegistry.RunStoppingException busy) {
             throw new ConflictException("The run's workspace is busy");
         }

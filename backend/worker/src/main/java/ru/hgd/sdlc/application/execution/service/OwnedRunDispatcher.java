@@ -264,6 +264,9 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
                 }
                 current = next;
             }
+        } catch (RunActivityRegistry.RunBusyException busy) {
+            outcome = Outcome.WORKSPACE_BUSY;
+            log.debug("Worker deferred run {} until its workspace writers finish", runId);
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             log.debug("Worker skipped revoked work for run {}", runId);
         } catch (RuntimeException failure) {
@@ -276,8 +279,8 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
         } finally {
             // Publish the deferral BEFORE releasing the reservation. A concurrent scanner must
             // never enqueue the same unchanged work just because a place became free.
+            Deferred deferred = new Deferred(last, outcome, reservation);
             if (scanner != null) {
-                var deferred = new Deferred(last, outcome);
                 deferredWork.put(runId, deferred);
                 if (retryEpoch.get() != observedEpoch
                         || outcome != Outcome.CAPACITY_UNAVAILABLE && reservation.wakePending.get()) {
@@ -286,6 +289,9 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
             }
             reservedRuns.remove(runId, reservation);
             if (scanner != null) {
+                if (outcome == Outcome.WORKSPACE_BUSY) {
+                    activities.whenIdle(runId, () -> retryIdleWorkspace(runId, deferred));
+                }
                 requestScan(false);
             }
         }
@@ -299,9 +305,15 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
                 });
     }
 
+    private void retryIdleWorkspace(UUID runId, Deferred deferred) {
+        if (deferredWork.remove(runId, deferred)) {
+            requestScan(false);
+        }
+    }
+
     private static final class Reservation {
         private final AtomicBoolean wakePending = new AtomicBoolean();
     }
 
-    private record Deferred(DispatchableRun work, Outcome reason) {}
+    private record Deferred(DispatchableRun work, Outcome reason, Reservation reservation) {}
 }
