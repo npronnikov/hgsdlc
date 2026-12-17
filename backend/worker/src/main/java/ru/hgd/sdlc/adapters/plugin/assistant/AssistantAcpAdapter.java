@@ -17,6 +17,11 @@ public class AssistantAcpAdapter implements AssistantAcpPort {
     private final AssistantModelCatalog catalog;
 
     @Override
+    public Turn openTurn(String sessionKey) {
+        return sessionStore.openTurn(sessionKey);
+    }
+
+    @Override
     public String ask(String sessionKey, String message, String model) {
         return sessionStore.ask(sessionKey, message, model);
     }

@@ -68,11 +68,14 @@ public class AssistantTurnExecution implements AssistantTurns {
                 return new Reply(raced.get(), Instant.now().toString());
             }
             accepted = true;
-            Warmth warmth = resolveWarmth(id.toString(), user);
-            refreshAdminArtifacts(user, id.toString());
-            assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkFiles(context, user));
-            String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
-            String reply = assistantAcpPort.ask(id.toString(), composed, context.model());
+            String reply;
+            try (var turn = assistantAcpPort.openTurn(id.toString())) {
+                Warmth warmth = resolveWarmth(id.toString(), user);
+                refreshAdminArtifacts(user, id.toString());
+                assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkFiles(context, user));
+                String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
+                reply = assistantAcpPort.ask(id.toString(), composed, context.model());
+            }
             String persisted = chatService.saveAgentReply(id, reply, idemKey);
             AssistantStreamHandler.logTurnEvent("ok", user.getId(), id, screen,
                     entityCount(context), message.length(), reply == null ? 0 : reply.length(),
@@ -127,13 +130,13 @@ public class AssistantTurnExecution implements AssistantTurns {
                     streamHandler.emitCachedReply(out, raced.get());
                     return;
                 }
-                Warmth warmth = resolveWarmth(sessionKey, user);
-                refreshAdminArtifacts(user, sessionKey);
-                assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkFiles(context, user));
-                String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
-                // streamTurn owns its terminal line and never rethrows; only the pre-stream phases above
-                // need the catch below to preserve exactly-one-terminal over the committed 200/NDJSON.
-                streamHandler.streamTurn(new AssistantStreamHandler.StreamTurnRequest(
+                try (var turn = assistantAcpPort.openTurn(sessionKey)) {
+                    Warmth warmth = resolveWarmth(sessionKey, user);
+                    refreshAdminArtifacts(user, sessionKey);
+                    assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkFiles(context, user));
+                    String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
+                    // Finish the process scope before streamTurn persists the reply and writes its terminal line.
+                    streamHandler.streamTurn(new AssistantStreamHandler.StreamTurnRequest(
                         out,
                         sessionKey,
                         composed,
@@ -144,8 +147,13 @@ public class AssistantTurnExecution implements AssistantTurns {
                         context.entityIds(),
                         started,
                         idemKey,
-                        (key, prompt, listener) -> assistantAcpPort.askStreaming(key, prompt, context.model(), listener),
+                        (key, prompt, listener) -> {
+                            try (turn) {
+                                return assistantAcpPort.askStreaming(key, prompt, context.model(), listener);
+                            }
+                        },
                         key -> assistantAcpPort.cancel(key)));
+                }
             } catch (Exception ex) {
                 // 200 + NDJSON is already committed, so GlobalExceptionHandler cannot intercept this; emit
                 // exactly one in-band terminal so the client never hangs on EOF with no done/error event.

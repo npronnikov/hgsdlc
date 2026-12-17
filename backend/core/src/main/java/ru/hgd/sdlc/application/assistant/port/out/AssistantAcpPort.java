@@ -5,6 +5,14 @@ import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 
 public interface AssistantAcpPort {
+    @FunctionalInterface
+    interface Turn extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /** Opens the lifetime of one request, including preparation before its prompt. */
+    Turn openTurn(String sessionKey);
 
     String ask(String sessionKey, String message, String model);
 

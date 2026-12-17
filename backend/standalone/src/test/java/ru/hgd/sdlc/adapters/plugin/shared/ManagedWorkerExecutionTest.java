@@ -168,6 +168,52 @@ class ManagedWorkerExecutionTest {
     }
 
     @Test
+    void taskExitReleasesTheExactAcpSlotAfterItsNativeTreeStops() throws Exception {
+        Path volume = temp.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
+            var groups = new WorkerRunProcesses(lease, instanceId, worker,
+                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+            groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+            var settings = mock(SettingsService.class);
+            var runs = mock(ExecutionRunRepository.class);
+            var workspace = mock(RunWorkspacePaths.class);
+            var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+            when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 0, 0));
+            when(runs.findById(run.getId())).thenReturn(Optional.of(run));
+            when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(volume);
+            Path peer = volume.resolve("task-peer");
+            when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
+                    "(/bin/sleep 120) & echo $! > task-child.pid; " + AcpShellFixture.command(peer, "normal"));
+            var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+            var manager = new AcpProcessManager(settings, workspace, runs, mapper, events,
+                    new AcpProcessLauncher(settings, mapper, groups), Duration.ofMillis(300));
+            try {
+                try (var writer = groups.activities().enterWriter(run.getId());
+                     var tick = groups.beginTask(Duration.ofSeconds(5))) {
+                    var agent = manager.ensureRunProcess(run, "qwen");
+                    assertEquals(1, manager.liveCount());
+                    assertEquals(1, tickets.readAll().size());
+                    assertTrue(agent.process().isAlive());
+                }
+                assertStopped(volume.resolve("task-child.pid"));
+                assertTrue(tickets.readAll().isEmpty());
+                assertEquals(0, manager.liveCount());
+                manager.stop(run.getId(), "already stopped");
+                org.mockito.Mockito.verify(events).publishEvent(
+                        org.mockito.ArgumentMatchers.isA(ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent.class));
+            } finally {
+                manager.stop(run.getId(), "test finished");
+                AcpShellFixture.cleanup(peer);
+            }
+        }
+    }
+
+    @Test
     void stopCannotFinishWhileTheStandardShellAdapterCanStillSpawn() throws Exception {
         Path volume = temp.toRealPath();
         UUID instanceId = UUID.randomUUID();

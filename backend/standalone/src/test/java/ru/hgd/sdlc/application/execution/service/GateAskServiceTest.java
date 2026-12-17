@@ -99,6 +99,42 @@ class GateAskServiceTest {
     }
 
     @Test
+    void explicitAskHoldsTheWorkspaceWriterUntilPromptAndCleanupReturn() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, UUID.randomUUID());
+        var activities = new RunActivityRegistry();
+        var dispatcher = Mockito.mock(OwnedRunDispatcher.class);
+        var beans = new StaticListableBeanFactory(Map.of("activities", activities, "dispatcher", dispatcher));
+        fixture.service().configureRunWorkspaceAdmission(beans.getBeanProvider(RunActivityRegistry.class),
+                beans.getBeanProvider(OwnedRunDispatcher.class));
+
+        Mockito.doAnswer(invocation -> {
+            Assertions.assertThrows(RunActivityRegistry.RunStoppingException.class,
+                    () -> activities.enterWhenIdle(runId));
+            return null;
+        }).when(fixture.workspacePort()).writeString(Mockito.any(), Mockito.anyString(), Mockito.any());
+        Mockito.when(fixture.acpRuntimePort().executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+            Assertions.assertThrows(RunActivityRegistry.RunStoppingException.class,
+                    () -> activities.enterWhenIdle(runId));
+            return new AcpTurnResult("session-1", null, "end_turn", "answer");
+        });
+        Mockito.doAnswer(invocation -> {
+            try (var nextTick = activities.enterWhenIdle(runId)) {
+                return null;
+            }
+        }).when(dispatcher).wake(runId);
+
+        Assertions.assertEquals("answer", fixture.service().ask(gateId, "Why?", null, null, "session-1").answer());
+        Mockito.verify(dispatcher).wake(runId);
+        try (var previousTick = activities.enterWhenIdle(runId)) {
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> fixture.service().ask(gateId, "Why?", null, null, "session-1"));
+        }
+        Mockito.verify(fixture.acpRuntimePort()).executeAskTurn(Mockito.any(), Mockito.any());
+    }
+
+    @Test
     void ownedAskRechecksTheCurrentActorBeforeStartingAcp() {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();

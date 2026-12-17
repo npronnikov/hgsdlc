@@ -209,7 +209,7 @@ class WorkerRuntimeCompositionTest {
             var stages = dispatchWiring.ownedRunDispatchStages(workspace,
                     dispatchWiring.ownedRunStepAction(steps, acpStart, clarification), publish,
                     new HistoricalWorkspacePreparationConfiguration().ownedExternalGateAction(callbacksProvider));
-            var dispatcher = dispatchWiring.ownedRunDispatcher(session, queue, tasks::add, processes,
+            var dispatcher = dispatchWiring.createDispatcher(session, queue, tasks::add, null, () -> 8, processes,
                     stages, acp, stops, controls, activities);
             var created = dispatch(identity, queue, Stage.CREATED);
 
@@ -236,7 +236,7 @@ class WorkerRuntimeCompositionTest {
                 tasks.remove().run();
             }
             verify(workspace).prepare(created);
-            verify(steps).processOwnedExecutionStep(queued, acpStart, clarification);
+            verify(steps).processOwnedTickStep(queued, acpStart, clarification);
             verify(publish).publishOwned(publishing);
             verify(callbacks).process(callback);
 

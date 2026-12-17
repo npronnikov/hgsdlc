@@ -11,6 +11,30 @@ import static org.mockito.Mockito.*;
 
 class RuntimeExecutorSizingTest {
     @Test
+    void managedWorkerResizesTheRunPoolAndKeepsMvcSeparate() {
+        SettingsService settings = mock(SettingsService.class);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(20, 2, 6));
+        var mvc = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
+        new CoreRuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(mvc);
+        mvc.initialize();
+        try (var runs = new RunExecutionPool(8)) {
+            var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(
+                    java.util.Map.of("mvc", mvc, "runs", runs));
+            var sizing = new RuntimeExecutorSizing(beans.getBeanProvider(
+                    org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
+                    beans.getBeanProvider(RunExecutionPool.class), settings);
+            sizing.onReady();
+            assertEquals(24, runs.capacity());
+            assertEquals(24, mvc.getCorePoolSize());
+            sizing.onSettingsUpdated(new RuntimeSettingsUpdatedEvent(false, new AcpCapacityLimits(4, 2, 1)));
+            assertEquals(8, runs.capacity());
+            assertEquals(8, mvc.getCorePoolSize());
+        } finally {
+            mvc.shutdown();
+        }
+    }
+
+    @Test
     @Timeout(15)
     void twentyBlockingTasksStartWithoutFillingQueueAndShrinkDoesNotInterruptWorkers() throws Exception {
         SettingsService settings = mock(SettingsService.class);

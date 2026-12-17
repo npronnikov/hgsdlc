@@ -26,7 +26,7 @@ public class GateConversationAcpAdapter implements GateConversationAcp {
         if (!activeConversations.add(conversationId)) {
             throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another turn is active in this Gate conversation");
         }
-        try {
+        try (var turn = assistant.openTurn(conversationId.toString())) {
             return assistant.askStreaming(conversationId.toString(), prompt, model, listener);
         } finally {
             activeConversations.remove(conversationId);

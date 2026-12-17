@@ -139,6 +139,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
     }
 
+    ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses.Task beginTask() {
+        return processLauncher.beginTask();
+    }
+
     // stderrDumpPath: when a fresh spawn fails, the process's stderr tail is written
     // there before rethrowing — the connection dies with the failure, so the caller
     // can no longer reach the buffer.
@@ -281,6 +285,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (runProcessOwners.get(runId) != RunProcessOwner.CONTINUATION) reservations.remove(runId);
         if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(runId);
         else benchmarkProcesses.remove(runId);
+        processLauncher.afterTaskExit(process.process(), () -> stopPreparedProcess(process, "execution task completed"));
     }
 
     // The caller holds the manager monitor. Only operations on the same Run wait for its handshake.
@@ -315,7 +320,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             return true;
         }
         if (existing != null) {
-            processes.remove(runId);
+            if (processLauncher.hasManagedGroup(existing.process())) {
+                if (removeAndDestroy(runId, AcpProcessStatus.STOPPED, "previous ACP leader exited") != null) {
+                    publishSlotFreed();
+                }
+            } else {
+                processes.remove(runId);
+            }
         }
         Consumer consumer = runRepository.findById(runId)
                 .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK

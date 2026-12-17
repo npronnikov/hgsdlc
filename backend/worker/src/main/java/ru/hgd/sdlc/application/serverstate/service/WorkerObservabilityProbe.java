@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.RunExecutionPool;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -26,6 +27,7 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     private final ServerMetricSampleRepository samples;
     private final AcpRuntimeStatusPort acp;
     private final ObjectProvider<ThreadPoolTaskExecutor> executor;
+    private final ObjectProvider<RunExecutionPool> runPool;
     private final DiskSpacePort disks;
     private final ClockPort clock;
     private final Supplier<List<SystemJobSchedule>> jobs;
@@ -34,11 +36,19 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
             ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
             ObjectProvider<ThreadPoolTaskExecutor> executor, DiskSpacePort disks, ClockPort clock,
             Supplier<List<SystemJobSchedule>> jobs) {
+        this(registration, registry, samples, acp, executor, null, disks, clock, jobs);
+    }
+
+    public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
+            ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
+            ObjectProvider<ThreadPoolTaskExecutor> executor, ObjectProvider<RunExecutionPool> runPool,
+            DiskSpacePort disks, ClockPort clock, Supplier<List<SystemJobSchedule>> jobs) {
         this.registration = registration;
         this.registry = registry;
         this.samples = samples;
         this.acp = acp;
         this.executor = executor;
+        this.runPool = runPool;
         this.disks = disks;
         this.clock = clock;
         this.jobs = jobs;
@@ -60,6 +70,10 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     public WorkerObservation<AcpRuntimeStatusSnapshot> acp(Identity identity) {
         return observe(identity, () -> {
             var snapshot = acp.snapshot();
+            var ownedPool = runPool == null ? null : runPool.getIfAvailable();
+            if (ownedPool != null) {
+                return snapshot.withConfiguredThreads(ownedPool.capacity());
+            }
             var pool = executor.getIfAvailable();
             return pool == null ? snapshot : snapshot.withConfiguredThreads(pool.getCorePoolSize());
         });

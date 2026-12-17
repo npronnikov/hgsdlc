@@ -248,6 +248,12 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener) {
+        try (var task = processManager.beginTask()) {
+            return executeAsk(request, listener);
+        }
+    }
+
+    private AcpTurnResult executeAsk(AskTurnRequest request, AcpTurnListener listener) {
         String sessionId = TextUtil.trimToNull(request.sessionId());
         if (sessionId == null) {
             throw new AcpRuntimeException("ACP_ASK_SESSION_MISSING", "Gate ask requires an upstream ACP session");
@@ -319,6 +325,12 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpSessionModels loadSessionModels(SessionModelsRequest request) {
+        try (var task = processManager.beginTask()) {
+            return loadAskModels(request);
+        }
+    }
+
+    private AcpSessionModels loadAskModels(SessionModelsRequest request) {
         String sessionId = TextUtil.trimToNull(request.sessionId());
         if (sessionId == null) {
             throw new AcpRuntimeException("ACP_SESSION_MISSING", "ACP session id is required to load models");

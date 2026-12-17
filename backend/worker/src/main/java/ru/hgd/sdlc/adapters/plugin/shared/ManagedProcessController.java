@@ -20,7 +20,7 @@ import java.util.function.BooleanSupplier;
 public class ManagedProcessController {
     private final LaunchTicketStore tickets;
     private final PlatformProcessGroups platform;
-    private final Set<UUID> confirmedBeforeSpawn = ConcurrentHashMap.newKeySet();
+    private final ConcurrentMap<UUID, ConfirmedExit> pendingRetirements = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, CompletableFuture<Void>> launching = new ConcurrentHashMap<>();
 
     public ManagedProcessController(LaunchTicketStore tickets, PlatformProcessGroups platform) {
@@ -74,29 +74,62 @@ public class ManagedProcessController {
         if (timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("Process group stop timeout must be positive");
         }
+        long deadline = System.nanoTime() + timeout.toNanos();
         Duration remaining = awaitSpawn(ticket.launchId(), timeout);
         if (remaining.isZero() || remaining.isNegative()) {
             return new ExitEvidence(false, "Process launch is still being confirmed");
         }
-        LaunchTicket stored = tickets.requireStored(ticket);
-        if (confirmedBeforeSpawn.contains(ticket.launchId())) {
-            retire(stored);
-            return ExitEvidence.neverStarted();
+        var pending = pendingRetirements.get(ticket.launchId());
+        if (pending != null) {
+            if (!pending.ticket().equals(ticket)) {
+                throw new IOException("Confirmed exit does not match the requested launch ticket");
+            }
+            return retireConfirmed(pending, deadline);
         }
+        LaunchTicket stored = tickets.requireStored(ticket);
         if (!platform.supportsSupervisorTickets() && tickets.isSupervisorLaunch(stored)) {
             return new ExitEvidence(false, "Supervisor ticket requires supervisor exit evidence");
         }
         ExitEvidence evidence = platform.stopAndConfirm(stored, remaining);
         if (evidence.groupExited()) {
-            retire(stored);
+            return retireConfirmed(new ConfirmedExit(stored, evidence), deadline);
         }
         return evidence;
     }
 
+    private ExitEvidence retireConfirmed(ConfirmedExit confirmed, long deadline) throws IOException {
+        UUID launchId = confirmed.ticket().launchId();
+        pendingRetirements.putIfAbsent(launchId, confirmed);
+        boolean interrupted = Thread.interrupted();
+        try {
+            while (true) {
+                try {
+                    retire(confirmed.ticket());
+                    pendingRetirements.remove(launchId, confirmed);
+                    return confirmed.evidence();
+                } catch (java.nio.channels.ClosedByInterruptException stopped) {
+                    interrupted = true;
+                    Thread.interrupted();
+                    if (System.nanoTime() >= deadline) {
+                        throw stopped;
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private record ConfirmedExit(LaunchTicket ticket, ExitEvidence evidence) {}
+
     private void retireNeverStarted(LaunchTicket ticket, IOException failure) {
-        confirmedBeforeSpawn.add(ticket.launchId());
+        var confirmed = new ConfirmedExit(ticket, ExitEvidence.neverStarted());
+        pendingRetirements.putIfAbsent(ticket.launchId(), confirmed);
         try {
             retire(ticket);
+            pendingRetirements.remove(ticket.launchId(), confirmed);
         } catch (IOException couldNotRetire) {
             failure.addSuppressed(couldNotRetire);
         }
@@ -105,7 +138,6 @@ public class ManagedProcessController {
     private void retire(LaunchTicket ticket) throws IOException {
         tickets.retire(ticket);
         platform.retired(ticket);
-        confirmedBeforeSpawn.remove(ticket.launchId());
     }
 
     private Duration awaitSpawn(UUID launchId, Duration timeout) throws IOException, InterruptedException {
@@ -125,11 +157,25 @@ public class ManagedProcessController {
     }
 
     List<LaunchTicket> findRunLaunches(UUID runId) throws IOException {
-        return tickets.readAll().stream().filter(ticket -> ticket.runId().equals(runId)).toList();
+        return readLaunches().stream().filter(ticket -> ticket.runId().equals(runId)).toList();
     }
 
     List<LaunchTicket> readLaunches() throws IOException {
-        return tickets.readAll();
+        var launches = new java.util.LinkedHashMap<UUID, LaunchTicket>();
+        for (var ticket : tickets.readAll()) {
+            launches.put(ticket.launchId(), ticket);
+        }
+        // The metadata file may have been deleted before its directory sync failed.
+        // Keep the locally confirmed exit visible to subsequent Stop/shutdown scans
+        // until its retirement actually becomes durable.
+        for (var confirmed : pendingRetirements.values()) {
+            var ticket = confirmed.ticket();
+            var recorded = launches.putIfAbsent(ticket.launchId(), ticket);
+            if (recorded != null && !recorded.equals(ticket)) {
+                throw new IOException("Pending confirmed exit does not match the stored launch ticket");
+            }
+        }
+        return List.copyOf(launches.values());
     }
 
     void retireFencedLaunches(Set<UUID> fencedIncarnations) throws IOException {

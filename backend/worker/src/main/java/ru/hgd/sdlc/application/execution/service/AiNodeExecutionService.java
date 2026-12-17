@@ -213,6 +213,11 @@ public class AiNodeExecutionService {
     /** Executes an initial AI turn while the owner's writer registration is held. */
     public boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
             NodeModel node, NodeExecutionEntity attempt) {
+        return executeOwned(steps, starter, queued, run, node, attempt, () -> {});
+    }
+
+    boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
+            NodeModel node, NodeExecutionEntity attempt, Runnable pauseTick) {
         var preparedAttempt = starter.prepareAttempt(queued, run, attempt);
         var turn = prepareInitialTurn(run, node, attempt, true);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
@@ -220,11 +225,16 @@ public class AiNodeExecutionService {
         var paths = turn.invocation();
         var context = new OwnedTurnContext(run, node, turn.codingAgent(), paths.stdoutPath(), paths.stderrPath(),
                 paths.promptPackage().promptChecksum(), turn.clarificationAvailable(), 1, baseline);
-        return executeOwnedTurn(steps, context, () -> starter.execute(preparedAttempt, invocation));
+        return executeOwnedTurn(steps, context, () -> starter.execute(preparedAttempt, invocation), pauseTick);
     }
 
     public boolean continueOwned(RunStepService steps, OwnedAcpClarification starter, RunWork queued, UUID gateId,
             RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return continueOwned(steps, starter, queued, gateId, run, node, execution, () -> {});
+    }
+
+    boolean continueOwned(RunStepService steps, OwnedAcpClarification starter, RunWork queued, UUID gateId,
+            RunEntity run, NodeModel node, NodeExecutionEntity execution, Runnable pauseTick) {
         if (!AiClarificationPolicy.isAvailable(run, node)) {
             throw clarificationFailure("Clarification is disabled for this node");
         }
@@ -249,11 +259,11 @@ public class AiNodeExecutionService {
                     execution.getRequestedModel(), run.getAiSessionMode(), AcpSessionOperation.LOAD_SESSION,
                     saved.sessionId(), "explicit", "ai_clarification", mcp.additionalCliArgs(), mcp.environment(),
                     mcp.fingerprint(), List.of(), ownedContinuation(turnNo, saved.answer().reply(), baseline));
-        }));
+        }), pauseTick);
     }
 
     private boolean executeOwnedTurn(RunStepService steps, OwnedTurnContext context,
-            Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke) {
+            Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke, Runnable pauseTick) {
         OwnedRepair repair = null;
         while (true) {
             long stdoutOffset = context.turnNo() == 1 ? 0 : logSize(context.stdout());
@@ -306,7 +316,7 @@ public class AiNodeExecutionService {
             try {
                 result = prepareTurnResult(context.run(), execution, context.clarificationAvailable(), completed.result(),
                         previous == null ? null : previous.fileSummary(), previous == null ? null : previous.stepSummaryJson());
-                boolean applied = completeOwnedTurn(steps, context, execution, work, result, unsatisfied);
+                boolean applied = completeOwnedTurn(steps, context, execution, work, result, unsatisfied, pauseTick);
                 if (applied && repair != null) {
                     auditOwnedRepairSucceeded(context, repair);
                 }
@@ -394,14 +404,14 @@ public class AiNodeExecutionService {
                                TurnPreparation previousSummary) {}
 
     private boolean completeOwnedTurn(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
-            RunWork work, TurnPreparation result, List<Map<String, Object>> unsatisfied) {
+            RunWork work, TurnPreparation result, List<Map<String, Object>> unsatisfied, Runnable pauseTick) {
         var run = turn.run();
         var node = turn.node();
         String summary = result.stepSummaryJson();
         JsonNode parsed = result.fileSummary() == null ? readSummary(summary) : result.fileSummary();
         if (parsed != null && "needs_input".equals(parsed.path("status").textValue())) {
             if (turn.clarificationAvailable()) {
-                return openOwnedClarification(steps, turn, execution, work, result);
+                return openOwnedClarification(steps, turn, execution, work, result, pauseTick);
             }
             if (parsed.path("clarification").has("form")) {
                 throw clarificationFailure("Clarification is disabled for this node");
@@ -420,7 +430,7 @@ public class AiNodeExecutionService {
     }
 
     private boolean openOwnedClarification(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
-            RunWork work, TurnPreparation result) {
+            RunWork work, TurnPreparation result, Runnable pauseTick) {
         if (result.fileSummary() == null) {
             throw clarificationFailure("Clarification must be written to the current step-summary.json");
         }
@@ -433,6 +443,7 @@ public class AiNodeExecutionService {
         } catch (ValidationException ex) {
             throw clarificationFailure(ex.getMessage());
         }
+        pauseTick.run();
         steps.closeOwnedAiSection(work.runId(), "wait for AI clarification answer");
         return true;
     }

@@ -139,7 +139,7 @@ public class LaunchTicketStore {
         }
     }
 
-    public List<LaunchTicket> readAll() throws IOException {
+    public synchronized List<LaunchTicket> readAll() throws IOException {
         var tickets = new ArrayList<LaunchTicket>();
         try (var entries = Files.newDirectoryStream(directory, "*.json")) {
             for (Path entry : entries) {
@@ -157,8 +157,16 @@ public class LaunchTicketStore {
         return stored;
     }
 
-    void retire(LaunchTicket ticket) throws IOException {
-        requireStored(ticket);
+    synchronized void retire(LaunchTicket ticket) throws IOException {
+        requireOwnTicket(ticket);
+        try {
+            requireStored(ticket);
+        } catch (NoSuchFileException priorRetirement) {
+            // A confirmed exit can have deleted the ticket before the directory sync
+            // was interrupted. Finish the durable retirement on a retry.
+            flushDirectory(directory);
+            return;
+        }
         Files.deleteIfExists(identityPath(ticket.launchId()));
         Files.deleteIfExists(supervisorPath(ticket.launchId()));
         Files.delete(path(ticket.launchId()));

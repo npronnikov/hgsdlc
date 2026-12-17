@@ -133,6 +133,54 @@ class AssistantAcpSessionStoreLifecycleTest {
     }
 
     @Test
+    void eachTurnClosesItsSessionAndReleasesCapacityEvenBeforePrompt() throws Exception {
+        var manager = mock(AcpProcessManager.class);
+        var first = connection(true, false);
+        var second = connection(true, false);
+        AtomicInteger spawns = new AtomicInteger();
+        var store = newStore(2, manager, key -> raw(spawns.getAndIncrement() == 0 ? first : second));
+
+        assertThrows(IllegalStateException.class, () -> {
+            try (var turn = store.openTurn("conversation")) {
+                assertTrue(store.acquire("conversation").freshlyCreated());
+                throw new IllegalStateException("preparation failed");
+            }
+        });
+        assertFalse(store.hasSessionForTest("conversation"));
+        verify(first).close();
+        verify(manager).releaseAssistantSlot(any());
+        try (var turn = store.openTurn("conversation")) {
+            assertTrue(store.acquire("conversation").freshlyCreated());
+        }
+        assertFalse(store.hasSessionForTest("conversation"));
+        assertEquals(2, spawns.get());
+        verify(second).close();
+        verify(manager, times(2)).releaseAssistantSlot(any());
+    }
+
+    @Test
+    void aPreparingTurnCannotBeEvictedToMakeRoomForAnotherConversation() throws Exception {
+        var first = connection(true, false);
+        var store = newStore(1, key -> raw(key.equals("a") ? first : connection(true, false)));
+        try (var turn = store.openTurn("a")) {
+            assertTrue(store.acquire("a").freshlyCreated());
+            store.pinLastUsedMillisForTest("a", 0);
+            store.sweepIdleAssistantSessions();
+            try (var competing = store.openTurn("b")) {
+                var failure = assertThrows(AcpRuntimeException.class, () -> store.acquire("b"));
+                assertEquals("ACP_ASSISTANT_BUSY", failure.getErrorCode());
+            }
+            assertTrue(store.hasSessionForTest("a"));
+            verify(first, never()).close();
+        }
+        assertFalse(store.hasSessionForTest("a"));
+        verify(first).close();
+        try (var turn = store.openTurn("b")) {
+            assertTrue(store.acquire("b").freshlyCreated());
+        }
+    }
+
+    @Test
     void evictsOldestIdleWhenCapReached() throws Exception {
         AcpClientSideConnection connA = connection(true, false);
         AcpClientSideConnection connB = connection(true, false);

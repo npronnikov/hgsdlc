@@ -153,6 +153,11 @@ public final class RunActivityRegistry {
         return !draining && isOpen();
     }
 
+    public synchronized boolean admitsTaskProgress(UUID runId) {
+        var entry = runs.get(runId);
+        return admitsNewWork() && (entry == null || !entry.stopping && entry.unconfirmed.isEmpty());
+    }
+
     public synchronized boolean isAdmissionClosed() {
         return !isOpen();
     }

@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun.Stage;
@@ -25,6 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 class OwnedRunDispatcherTest {
     private final Identity worker = new Identity("worker-0", UUID.randomUUID());
@@ -132,7 +135,7 @@ class OwnedRunDispatcherTest {
     }
 
     @Test
-    void adjacentAiNodesStayInOneTaskAndTheShellStartsInANewTask() {
+    void adjacentAiNodesAndTheShellStayInOneTask() {
         var firstAi = work(runId, 10, Stage.QUEUED);
         var secondAi = work(runId, 12, Stage.QUEUED);
         var shell = work(runId, 14, Stage.QUEUED);
@@ -141,12 +144,9 @@ class OwnedRunDispatcherTest {
         dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
             advances.add(run);
             current.set(run.equals(firstAi) ? secondAi : run.equals(secondAi) ? shell : null);
-        }, stops::add, new RunActivityRegistry(), (previous, next) -> next.equals(secondAi.fence()));
+        }, stops::add, new RunActivityRegistry(), (previous, next) -> true);
 
         dispatcher.wake(runId);
-        assertEquals(1, pool.size());
-        pool.removeFirst().run();
-        assertEquals(List.of(firstAi, secondAi), advances);
         assertEquals(1, pool.size());
         pool.removeFirst().run();
         assertEquals(List.of(firstAi, secondAi, shell), advances);
@@ -202,6 +202,160 @@ class OwnedRunDispatcherTest {
         assertFalse(dispatcher.wake(new Identity(worker.workerId(), UUID.randomUUID()), runId));
         assertTrue(pool.isEmpty());
         verifyNoInteractions(queue);
+    }
+
+    @Test
+    void queueOnlyReservesFreePlacesAndRefillsInOrderBeforeNextPoll() {
+        var scanner = new ArrayDeque<Runnable>();
+        try (var runPool = new RunExecutionPool(5)) {
+            var pending = new ArrayList<DispatchableRun>();
+            for (int i = 0; i < 10; i++) {
+                UUID id = UUID.randomUUID();
+                pending.add(work(id, 1, Stage.QUEUED));
+                when(queue.findDispatchable(worker, id)).thenAnswer(ignored ->
+                        pending.stream().filter(run -> run.fence().runId().equals(id)).findFirst());
+            }
+            when(queue.findDueOwned(eq(worker.workerId()), any(), eq(100))).thenAnswer(ignored ->
+                    pending.stream().map(run -> new DueRun(run.fence().runId(), Instant.EPOCH, 1)).toList());
+            var order = List.copyOf(pending);
+            dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add,
+                    run -> {
+                        advances.add(run);
+                        pending.remove(run);
+                        return Outcome.ADVANCED;
+                    }, stops::add, new RunActivityRegistry(), (previous, next) -> true, () -> null,
+                    scanner::add, runPool::capacity);
+            runPool.onCapacityChanged(dispatcher::onCapacityChanged);
+
+            dispatcher.wake(order.getLast().fence().runId());
+            dispatcher.wake(order.getFirst().fence().runId());
+            assertEquals(1, scanner.size());
+            scanner.removeFirst().run();
+            assertEquals(5, pool.size());
+
+            runPool.resize(4);
+            pool.removeFirst().run();
+            scanner.removeFirst().run();
+            assertEquals(4, pool.size());
+            pool.removeFirst().run();
+            scanner.removeFirst().run();
+            assertEquals(4, pool.size());
+
+            while (!pool.isEmpty()) {
+                pool.removeFirst().run();
+                scanner.removeFirst().run();
+            }
+            assertEquals(order, advances);
+            assertTrue(pending.isEmpty());
+        }
+    }
+
+    @Test
+    void capacityBlockedRunWaitsForSlotSignalAndOtherRunsContinue() {
+        var scanner = new ArrayDeque<Runnable>();
+        var blocked = work(runId, 10, Stage.QUEUED);
+        UUID secondId = UUID.randomUUID();
+        var second = work(secondId, 20, Stage.QUEUED);
+        var pending = new ArrayList<>(List.of(blocked, second));
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored ->
+                pending.contains(blocked) ? Optional.of(blocked) : Optional.empty());
+        when(queue.findDispatchable(worker, secondId)).thenAnswer(ignored ->
+                pending.contains(second) ? Optional.of(second) : Optional.empty());
+        when(queue.findDueOwned(eq(worker.workerId()), any(), eq(100))).thenAnswer(ignored ->
+                pending.stream().map(run -> new DueRun(run.fence().runId(), Instant.EPOCH, 1)).toList());
+        var ready = new java.util.concurrent.atomic.AtomicBoolean();
+        var cleanups = new AtomicInteger();
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            if (run.equals(blocked) && !ready.get()) {
+                return Outcome.CAPACITY_UNAVAILABLE;
+            }
+            pending.remove(run);
+            return Outcome.ADVANCED;
+        }, stops::add, new RunActivityRegistry(), (previous, next) -> true,
+                () -> cleanups::incrementAndGet, scanner::add, () -> 1);
+        dispatcher.poll(100);
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        scanner.removeFirst().run();
+        assertEquals(List.of(blocked, second), advances);
+        assertEquals(2, cleanups.get());
+        assertTrue(pool.isEmpty());
+
+        dispatcher.wake(runId);
+        scanner.removeFirst().run();
+        assertTrue(pool.isEmpty());
+        ready.set(true);
+        dispatcher.onSlotFreed();
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        scanner.removeFirst().run();
+        assertEquals(List.of(blocked, second, blocked), advances);
+        assertEquals(3, cleanups.get());
+    }
+
+    @Test
+    void fastGateAnswerWaitsForTheProcessScopeBeforeStartingAnotherTick() {
+        var scanner = new ArrayDeque<Runnable>();
+        var gate = work(runId, 10, Stage.QUEUED);
+        var afterGate = work(runId, 19, Stage.QUEUED);
+        var current = new AtomicReference<>(gate);
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored -> Optional.ofNullable(current.get()));
+        when(queue.findDueOwned(eq(worker.workerId()), any(), eq(100))).thenAnswer(ignored ->
+                current.get() == null ? List.of() : List.of(new DueRun(runId, Instant.EPOCH, 1)));
+        var cleanupCount = new AtomicInteger();
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            if (run.equals(gate)) {
+                current.set(afterGate);
+                return Outcome.PAUSED;
+            }
+            assertEquals(1, cleanupCount.get());
+            current.set(null);
+            return Outcome.ADVANCED;
+        }, stops::add, new RunActivityRegistry(), (previous, next) -> true, () -> () -> {
+            assertTrue(pool.isEmpty());
+            cleanupCount.incrementAndGet();
+        }, scanner::add, () -> 1);
+        dispatcher.wake(runId);
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        assertEquals(List.of(gate), advances);
+        assertEquals(1, cleanupCount.get());
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        assertEquals(List.of(gate, afterGate), advances);
+        assertEquals(2, cleanupCount.get());
+    }
+
+    @Test
+    void aWakeWhileUnchangedWorkIsReservedAllowsAnotherTickBeforeTheNextPoll() {
+        var scanner = new ArrayDeque<Runnable>();
+        var pending = work(runId, 10, Stage.QUEUED);
+        var current = new AtomicReference<>(pending);
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored -> Optional.ofNullable(current.get()));
+        when(queue.findDueOwned(eq(worker.workerId()), any(), eq(100))).thenAnswer(ignored ->
+                current.get() == null ? List.of() : List.of(new DueRun(runId, Instant.EPOCH, 1)));
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            if (advances.size() == 1) {
+                dispatcher.wake(runId);
+                return Outcome.UNCHANGED;
+            }
+            current.set(null);
+            return Outcome.ADVANCED;
+        }, stops::add, new RunActivityRegistry(), (previous, next) -> true, () -> null, scanner::add, () -> 1);
+        dispatcher.wake(runId);
+        scanner.removeFirst().run();
+        pool.removeFirst().run();
+        scanner.removeFirst().run();
+        assertEquals(1, pool.size());
+        pool.removeFirst().run();
+        scanner.removeFirst().run();
+        assertEquals(List.of(pending, pending), advances);
+        assertTrue(pool.isEmpty());
     }
 
     private DispatchableRun work(UUID id, long version, Stage stage) {

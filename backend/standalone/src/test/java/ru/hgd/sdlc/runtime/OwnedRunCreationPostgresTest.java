@@ -3622,11 +3622,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @EnabledOnOs(OS.MAC)
     void nativeAcpPeerReceivesPromptOnlyAfterItsAttemptCommits(boolean stopDuringInitialize) throws Exception {
         settingsService.updateRuntimeCodingAgent("qwen", "test");
-        flow = createNativeAdjacentAiFlow();
+        flow = stopDuringInitialize ? createNativeAdjacentAiFlow() : createNativeMixedFlow();
         Path peer = tempDir.resolve("acp-commit-peer");
         String mode = stopDuringInitialize ? "initialize-held" : "prompt-ok";
-        settingsService.updateRuntimeAgentLaunchCommand("qwen",
-                AcpShellFixture.command(peer, mode, "e2e-default"), "test");
+        String launchCommand = AcpShellFixture.command(peer, mode, "e2e-default");
+        if (!stopDuringInitialize) {
+            // A real descendant writes its final contents only on TERM. The shell
+            // checkpoint must include that last write, even though its AI attempt ended.
+            launchCommand = """
+                    if [[ ! -e "%s" ]]; then
+                      : > "%s"
+                      (trap 'printf before-shell > main/README.md; exit 0' TERM
+                       while :; do /bin/sleep 0.1; done) &
+                    fi
+                    """.formatted(peer.resolve("writer-created"), peer.resolve("writer-created")) + launchCommand;
+        }
+        settingsService.updateRuntimeAgentLaunchCommand("qwen", launchCommand, "test");
 
         var worker = new Identity("worker-1", UUID.randomUUID());
         UUID instanceId = UUID.randomUUID();
@@ -3652,7 +3663,16 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 if (stopDuringInitialize) {
                     assertStopDuringNativeInitialize(peer, worker, registration, processes, manager, runId);
                 } else {
-                    assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
+                    var target = AopTestUtils.getUltimateTargetObject(steps);
+                    var originalProcesses = org.springframework.test.util.ReflectionTestUtils
+                            .getField(target, "acpProcessLifecyclePort");
+                    org.springframework.test.util.ReflectionTestUtils.setField(target, "acpProcessLifecyclePort", manager);
+                    try {
+                        assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
+                    } finally {
+                        org.springframework.test.util.ReflectionTestUtils.setField(target, "acpProcessLifecyclePort",
+                                originalProcesses);
+                    }
                 }
             } finally {
                 manager.stop(runId, "test finished");
@@ -3683,33 +3703,52 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         List<UUID> completed = new java.util.ArrayList<>();
         var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, executor::add, dispatch -> {
             var work = dispatch.fence();
-            if (!"build".equals(work.nodeId())) {
+            if ("verify".equals(work.nodeId())) {
                 var current = runRepository.findById(runId).orElseThrow();
                 var drift = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(
                         current, "qwen", List.of(), Map.of(), "different-mcp", null));
                 assertEquals("ACP_SECTION_CONFIGURATION_CHANGED", drift.getErrorCode());
             }
-            assertTrue(steps.processOwnedExecutionStep(work, starter, clarification));
-            completed.add(jdbcTemplate.queryForObject("""
+            if ("after-shell".equals(work.nodeId())) {
+                assertEquals(0, manager.liveCount());
+            }
+            var outcome = steps.processOwnedTickStep(work, starter, clarification);
+            assertTrue(List.of(ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome.ADVANCED,
+                    ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome.PAUSED).contains(outcome));
+            if (!"review".equals(work.nodeId())) {
+                completed.add(jdbcTemplate.queryForObject("""
                     SELECT id FROM node_executions WHERE run_id = ? AND node_id = ? AND status = 'SUCCEEDED'
                     """, UUID.class, runId, work.nodeId()));
-        }, stopped -> fail("Run was not stopped"), processes.activities(), steps::continuesOwnedAiSection);
+            }
+            return outcome;
+        }, stopped -> fail("Run was not stopped"), processes.activities(),
+                (previous, next) -> steps.canContinueOwnedTick(next), () -> processes.beginTask(Duration.ofSeconds(10)),
+                null, () -> 1);
 
         dispatcher.wake(runId);
         assertEquals(1, executor.size());
         executor.removeFirst().run();
-        assertEquals(2, completed.size());
-        assertNotEquals(completed.getFirst(), completed.getLast());
-        assertEquals(2, jdbcTemplate.queryForObject("""
+        assertEquals(4, completed.size());
+        assertEquals(4, completed.stream().distinct().count());
+        assertEquals(3, jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'agent_invocation_finished'
                 """, Integer.class, runId));
         String requests = Files.readString(peer.resolve("requests.jsonl"));
         assertTrue(requests.contains("Prepare the change."));
         assertTrue(requests.contains("Verify the change."));
-        assertEquals(1, executor.size());
-        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertTrue(executor.isEmpty());
+        var waiting = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.WAITING_GATE, waiting.getStatus());
+        assertEquals(0, manager.liveCount());
+        var shellCheckpoint = jdbcTemplate.queryForObject("""
+                SELECT pre_attempt_sha FROM node_executions WHERE run_id = ? AND node_id = 'shell'
+                """, String.class, runId);
+        Path repo = Path.of(waiting.getWorkspaceRoot()).resolve("main");
+        assertEquals("before-shell", runFixtureCommand(repo, "git", "show", shellCheckpoint + ":README.md"));
+        assertEquals("after-shell", Files.readString(repo.resolve("README.md")));
         assertEquals(List.of("initialize", "session/new", "qwen/status/session/tasks", "session/prompt",
                 "qwen/status/session/tasks", "session/load", "qwen/status/session/tasks", "session/prompt",
+                "qwen/status/session/tasks", "initialize", "session/load", "qwen/status/session/tasks", "session/prompt",
                 "qwen/status/session/tasks"), acpMethods(peer));
     }
 
@@ -3723,7 +3762,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var stopHandler = new OwnedRunStopHandler(Runnable::run, processes, manager, stopFinalizer, Duration.ofSeconds(5));
         var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, Runnable::run,
                 dispatch -> assertFalse(steps.processOwnedExecutionStep(dispatch.fence(), starter, clarification)),
-                stopHandler, processes.activities(), steps::continuesOwnedAiSection);
+                stopHandler, processes.activities(), (previous, next) -> steps.canContinueOwnedTick(next));
         try (var concurrent = Executors.newSingleThreadExecutor()) {
             var initializing = concurrent.submit(() -> dispatcher.wake(runId));
             await().atMost(Duration.ofSeconds(5)).until(() -> Files.isRegularFile(peer.resolve("requests.jsonl"))
@@ -3772,6 +3811,74 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     expected_mutations: []
                     on_success: {transition: complete}
                     on_failure: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "build", "qwen").getCanonicalName();
+    }
+
+    private String createNativeMixedFlow() throws Exception {
+        return createPublishedFlow("native-mixed-tick", """
+                id: native-mixed-tick
+                version: "1.0"
+                canonical_name: native-mixed-tick@1.0
+                title: Native mixed tick
+                coding_agent: qwen
+                status: published
+                start_node_id: build
+                failure_node_id: complete
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: verify}
+                    on_failure: {transition: complete}
+                  - id: verify
+                    title: Verify
+                    type: ai
+                    routing_type: static
+                    instruction: Verify the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: shell}
+                    on_failure: {transition: complete}
+                  - id: shell
+                    title: Shell
+                    type: command
+                    instruction: test "$(cat README.md)" = before-shell && printf after-shell > README.md
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: after-shell}
+                  - id: after-shell
+                    title: Continue
+                    type: ai
+                    routing_type: static
+                    instruction: Confirm shell finished.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: review}
+                    on_failure: {transition: complete}
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    assignee: TEAM_MEMBER
+                    reviewers: [QA]
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve: {transition: complete}
+                    on_rework: {transition: build}
                   - id: complete
                     title: Complete
                     type: terminal

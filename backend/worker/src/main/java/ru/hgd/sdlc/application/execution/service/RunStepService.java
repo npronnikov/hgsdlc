@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
@@ -73,49 +74,69 @@ public class RunStepService {
     /** Advances an execution node from the dispatcher's per-Run writer registration. */
     @Transactional(propagation = Propagation.NEVER)
     public boolean processOwnedExecutionStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
+        Outcome outcome = processOwnedTickStep(work, starter, clarification);
+        return outcome == Outcome.ADVANCED || outcome == Outcome.PAUSED;
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public Outcome processOwnedTickStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
         if (!isOwnedWorkAt(work, RunStatus.QUEUED)) {
-            return false;
+            return Outcome.UNCHANGED;
         }
         var run = getRunEntity(work.runId());
         if (run.getResourceVersion() != work.resourceVersion()) {
-            return false;
+            return Outcome.UNCHANGED;
         }
         var node = requireNode(RunFlowSnapshot.parse(objectMapper, run), work.nodeId());
         String kind = normalizeNodeKind(node);
         if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)
                 && !NodeKind.HUMAN_INPUT.equals(kind) && !NodeKind.HUMAN_APPROVAL.equals(kind)
                 && !NodeKind.TERMINAL.equals(kind) && !NodeKind.EXTERNAL_GATE.equals(kind)) {
-            return false;
+            return Outcome.UNCHANGED;
         }
+        boolean[] paused = {false};
+        Runnable pauseTick = () -> paused[0] = true;
         try {
+            if (NodeKind.AI.equals(kind) && !acpProcessLifecyclePort.hasCapacity(work.runId())) {
+                return Outcome.CAPACITY_UNAVAILABLE;
+            }
             if (run.getQueuedGateId() != null) {
                 if (!NodeKind.AI.equals(kind) || work.attemptId() == null) {
-                    return false;
+                    return Outcome.UNCHANGED;
                 }
                 var attempt = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
-                return aiNodeExecutionService.continueOwned(this, clarification, work, run.getQueuedGateId(), run,
-                        node, attempt);
+                boolean advanced = aiNodeExecutionService.continueOwned(this, clarification, work, run.getQueuedGateId(),
+                        run, node, attempt, pauseTick);
+                return outcome(advanced, paused[0]);
             }
             int nextAttempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(),
                     node.getId()).map(NodeExecutionEntity::getAttemptNo).orElse(0) + 1;
             var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
                     .nodeId(node.getId()).nodeKind(kind).attemptNo(nextAttempt).build();
-            return switch (kind) {
+            boolean advanced = switch (kind) {
                 case NodeKind.COMMAND -> processOwnedCommand(work, run, node, attempt);
-                case NodeKind.HUMAN_INPUT -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_INPUT);
-                case NodeKind.HUMAN_APPROVAL -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_APPROVAL);
+                case NodeKind.HUMAN_INPUT -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_INPUT, pauseTick);
+                case NodeKind.HUMAN_APPROVAL -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_APPROVAL, pauseTick);
                 case NodeKind.TERMINAL -> processOwnedTerminal(work, attempt);
                 case NodeKind.EXTERNAL_GATE -> processOwnedExternalGate(work, node, attempt);
-                default -> aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
+                default -> aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt, pauseTick);
             };
+            return outcome(advanced, paused[0] || NodeKind.TERMINAL.equals(kind) || NodeKind.EXTERNAL_GATE.equals(kind));
         } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
-            return false;
+            return Outcome.CAPACITY_UNAVAILABLE;
         } catch (AcpRuntimeException failure) {
             if (!isOwnedWorkAt(work, RunStatus.QUEUED)) {
-                return false;
+                return Outcome.UNCHANGED;
             }
             throw failure;
         }
+    }
+
+    private static Outcome outcome(boolean advanced, boolean paused) {
+        if (!advanced) {
+            return Outcome.UNCHANGED;
+        }
+        return paused ? Outcome.PAUSED : Outcome.ADVANCED;
     }
 
     private boolean processOwnedTerminal(RunWork work, NodeExecutionEntity attempt) {
@@ -145,7 +166,7 @@ public class RunStepService {
     }
 
     private boolean processOwnedHumanGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt,
-            GateKind kind) {
+            GateKind kind, Runnable pauseTick) {
         Optional<Boolean> pending = kind == GateKind.HUMAN_INPUT
                 && !REWORK_ACCEPTED.equals(run.getQueuedReason())
                 ? ownedGateInputs.applyIfPending(work) : ownedGateApprovals.applyIfPending(work);
@@ -162,6 +183,9 @@ public class RunStepService {
         var current = getRunEntity(work.runId());
         var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
         try {
+            if (!OwnedHumanGateOpening.shouldSkipGate(current, node)) {
+                pauseTick.run();
+            }
             return humanGateOpening.open(active, current, node, execution, kind);
         } catch (NodeFailureException failure) {
             return finishOwnedFailure(active, failure);
@@ -176,6 +200,10 @@ public class RunStepService {
 
     private boolean processOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt) {
         ownedWorkspace.getObject().requireInitialReady(work);
+        acpProcessLifecyclePort.stop(work.runId(), "leave AI section for shell command");
+        if (!isOwnedWorkAt(work, RunStatus.QUEUED) || isOwnedAdmissionClosed()) {
+            return false;
+        }
         var checkpoint = checkpointService.preparePreAttemptCheckpoint(run, attempt);
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
         var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
@@ -192,6 +220,13 @@ public class RunStepService {
         } catch (NodeFailureException failure) {
             return finishOwnedFailure(active, failure);
         }
+    }
+
+    /** A fast answer to a waiting Gate belongs to a fresh tick. */
+    public boolean canContinueOwnedTick(RunWork next) {
+        var run = getRunEntity(next.runId());
+        return run.getStatus() == RunStatus.QUEUED && run.getResourceVersion() == next.resourceVersion()
+                && run.getQueuedGateId() == null;
     }
 
     private boolean completeOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity execution,
@@ -251,21 +286,6 @@ public class RunStepService {
     private boolean isOwnedAdmissionClosed() {
         var activities = ownedActivities.getIfAvailable();
         return activities != null && activities.isAdmissionClosed();
-    }
-
-    /** The dispatcher retains its executor thread only after an ordinary transition between AI nodes. */
-    public boolean continuesOwnedAiSection(RunWork previous, RunWork next) {
-        if (previous.nodeId().equals(next.nodeId()) || next.resourceVersion() != previous.resourceVersion() + 2) {
-            return false;
-        }
-        var run = getRunEntity(next.runId());
-        if (run.getStatus() != RunStatus.QUEUED || run.getQueuedGateId() != null
-                || run.getResourceVersion() != next.resourceVersion()) {
-            return false;
-        }
-        FlowModel flow = RunFlowSnapshot.parse(objectMapper, run);
-        return NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, previous.nodeId())))
-                && NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, next.nodeId())));
     }
 
     boolean completeOwnedNode(RunWork work, String handler, String summary) {

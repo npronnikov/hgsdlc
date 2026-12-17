@@ -10,6 +10,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
@@ -84,6 +85,50 @@ public class AssistantAcpSessionStore {
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> userTurnCounters = new ConcurrentHashMap<>();
+    private final java.util.Set<String> activeTurns = ConcurrentHashMap.newKeySet();
+
+    public AssistantAcpPort.Turn openTurn(String sessionKey) {
+        synchronized (this) {
+            if (!activeTurns.add(sessionKey)) {
+                throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "A turn is already active for this conversation");
+            }
+        }
+        final RunActivityRegistry.Permit writer;
+        try {
+            writer = enterWorkspaceWriter(sessionKey, true);
+        } catch (RuntimeException | Error failure) {
+            activeTurns.remove(sessionKey);
+            throw failure;
+        }
+        final ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses.Task task;
+        try {
+            task = processLauncher.beginTask();
+        } catch (RuntimeException | Error failure) {
+            if (writer != null) {
+                writer.close();
+            }
+            activeTurns.remove(sessionKey);
+            throw failure;
+        }
+        return new AssistantAcpPort.Turn() {
+            private boolean closed;
+
+            @Override
+            public void close() {
+                if (closed) {
+                    return;
+                }
+                closed = true;
+                // Session and exact native scope share the same exit confirmation. Keep
+                // the conversation's workspace writer until both have finished.
+                try (writer; task) {
+                    evict(sessionKey);
+                } finally {
+                    activeTurns.remove(sessionKey);
+                }
+            }
+        };
+    }
 
     public String ask(String sessionKey, String message, String model) {
         StringBuilder collected = new StringBuilder();
@@ -258,11 +303,17 @@ public class AssistantAcpSessionStore {
     }
 
     private RunActivityRegistry.Permit enterWorkspaceWriter(String sessionKey) {
+        return enterWorkspaceWriter(sessionKey, false);
+    }
+
+    private RunActivityRegistry.Permit enterWorkspaceWriter(String sessionKey, boolean exclusive) {
         if (!ownedWorkspace) {
             return null;
         }
         UUID conversationId = UUID.fromString(sessionKey);
-        var writer = activities.getObject().enterWriter(conversationActivityId(conversationId));
+        var registry = activities.getObject();
+        UUID activityId = conversationActivityId(conversationId);
+        var writer = exclusive ? registry.enterWhenIdle(activityId) : registry.enterWriter(activityId);
         try {
             if (conversations.findById(conversationId).isEmpty()) {
                 throw new NotFoundException("Assistant conversation no longer exists");
@@ -317,6 +368,9 @@ public class AssistantAcpSessionStore {
             return new Entry(existing, false);
         }
         if (existing != null) {
+            if (activeTurns.contains(key)) {
+                throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant process exited during the active turn");
+            }
             dedupStateFor(key).clear();
             closeQuiet(existing);
         }
@@ -465,7 +519,7 @@ public class AssistantAcpSessionStore {
             if (entry.getKey().equals(key)) {
                 continue;
             }
-            if (entry.getValue().getConnection().isAlive()) {
+            if (entry.getValue().getConnection().isAlive() || activeTurns.contains(entry.getKey())) {
                 count++;
             }
         }
@@ -477,7 +531,7 @@ public class AssistantAcpSessionStore {
         Session oldest = null;
         String oldestKey = null;
         for (var entry : sessions.entrySet()) {
-            if (entry.getKey().equals(keyToExclude)) {
+            if (entry.getKey().equals(keyToExclude) || activeTurns.contains(entry.getKey())) {
                 continue;
             }
             Session s = entry.getValue();
@@ -562,9 +616,12 @@ public class AssistantAcpSessionStore {
     }
 
     // Turn-aware LRU: evicts idle sessions older than turnTimeout and dead connections; never mid-turn (a later turn cold-starts and re-feeds history).
-    public void sweepIdleAssistantSessions() {
+    public synchronized void sweepIdleAssistantSessions() {
         long cutoff = System.currentTimeMillis() - limits().turnTimeout().toMillis();
         for (var entry : sessions.entrySet()) {
+            if (activeTurns.contains(entry.getKey())) {
+                continue;
+            }
             Session s = entry.getValue();
             AcpClientSideConnection conn = s.getConnection();
             if (!conn.isAlive() 

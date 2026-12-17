@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunStopProcessPort;
@@ -16,6 +18,7 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecu
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 public final class WorkerRunProcesses implements RunStopProcessPort {
+    private static final Logger log = LoggerFactory.getLogger(WorkerRunProcesses.class);
     private final WorkerWorkspaceLease workspace;
     private final UUID instanceId;
     private final Identity worker;
@@ -37,7 +41,8 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     private final WorkerRegistryRepository recoveryRegistry;
     private final RunActivityRegistry activities;
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
-    private final Map<UUID, Group> unconfirmedGroups = new ConcurrentHashMap<>();
+    private final Map<UUID, Group> liveGroups = new ConcurrentHashMap<>();
+    private final ThreadLocal<Task> currentTask = new ThreadLocal<>();
     private final Set<UUID> stopsInProgress = ConcurrentHashMap.newKeySet();
     private boolean publishingGeneration;
     private volatile boolean recovered;
@@ -236,6 +241,28 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         return activities;
     }
 
+    /**
+     * A task retains its exact launch tickets until all its native writers are confirmed stopped.
+     * The caller must keep its Java writer permit until this scope has closed.
+     */
+    public Task beginTask(Duration timeout) {
+        if (currentTask.get() != null) {
+            throw new IllegalStateException("A process task is already active on this thread");
+        }
+        var task = new Task(timeout);
+        currentTask.set(task);
+        log.debug("Process task {} started on worker {} incarnation {}", task.id, worker.workerId(), worker.incarnationId());
+        return task;
+    }
+
+    public void afterTaskExit(Process process, Runnable cleanup) {
+        var task = currentTask.get();
+        var group = groups.get(process);
+        if (task != null && group != null && task.launches.contains(group)) {
+            task.cleanups.put(group, cleanup);
+        }
+    }
+
     public Process spawn(ProcessExecutionRequest request) throws IOException {
         if (!previousWritersGone()) {
             throw new IOException("Worker must finish recovering previous process groups before spawn");
@@ -248,10 +275,20 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 request.environment(), request.timeoutSeconds(), ticket.stdoutPath(), ticket.stderrPath(),
                 request.cancelOnRunCancellation(), request.stdoutReadLimitBytes());
         try (var launch = activities.enterLaunch(ticket.runId())) {
-            var group = new Group(ticket);
+            var task = currentTask.get();
+            var group = new Group(ticket, task == null ? null : task.id);
+            if (task != null) {
+                if (task.closing) {
+                    throw new ProcessCancelledException("The owning task is closing");
+                }
+                task.launches.add(group);
+                log.debug("process_task_launch task_id={} activity_id={} launch_id={} worker_id={} incarnation_id={}",
+                        task.id, ticket.runId(), ticket.launchId(), worker.workerId(), worker.incarnationId());
+            }
+            liveGroups.put(ticket.launchId(), group);
             try {
                 var started = controller.spawn(ticket, command,
-                        () -> previousWritersGone() && launch.authorizeStart());
+                        () -> previousWritersGone() && (task == null || !task.closing) && launch.authorizeStart());
                 groups.put(started.process(), group);
                 return started.process();
             } catch (StartUnconfirmedException pending) {
@@ -259,6 +296,20 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 holdForExit(group);
                 groups.put(pending.process(), group);
                 throw pending;
+            } catch (IOException | RuntimeException failure) {
+                // A failed prepare can have retired its ticket before START. Otherwise the
+                // exact ticket must remain fenced and be handled by the same task cleanup.
+                try {
+                    if (controller.findRunLaunches(ticket.runId()).contains(ticket)) {
+                        holdForExit(group);
+                    } else {
+                        markNeverStarted(group);
+                    }
+                } catch (IOException uncertain) {
+                    holdForExit(group);
+                    failure.addSuppressed(uncertain);
+                }
+                throw failure;
             }
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             throw new ProcessCancelledException(stopped.getMessage());
@@ -274,7 +325,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         if (group == null) {
             throw new IOException("Process is outside this worker group registry");
         }
-        var evidence = stopGroup(group, deadline(timeout));
+        var evidence = stopGroupWithInterruptRetry(group, deadline(timeout));
         if (!evidence.groupExited()) {
             throw new IOException(evidence.diagnostic());
         }
@@ -355,11 +406,26 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
 
     private void holdForExit(Group group) {
         activities.holdForUnconfirmedProcess(group.ticket.runId(), group.ticket.launchId());
-        unconfirmedGroups.put(group.ticket.launchId(), group);
+        if (group.exitEvidence != null) {
+            activities.confirmProcessExit(group.ticket.runId(), group.ticket.launchId());
+        }
+    }
+
+    private void markNeverStarted(Group group) {
+        group.stopLock.lock();
+        try {
+            if (group.exitEvidence == null) {
+                group.exitEvidence = ExitEvidence.neverStarted();
+            }
+            liveGroups.remove(group.ticket.launchId(), group);
+            activities.confirmProcessExit(group.ticket.runId(), group.ticket.launchId());
+        } finally {
+            group.stopLock.unlock();
+        }
     }
 
     private boolean stopLaunch(LaunchTicket ticket, long deadline) throws IOException, InterruptedException {
-        Group group = unconfirmedGroups.get(ticket.launchId());
+        Group group = liveGroups.get(ticket.launchId());
         if (group == null) {
             synchronized (groups) {
                 group = groups.values().stream().filter(candidate -> candidate.ticket.equals(ticket))
@@ -374,10 +440,19 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             return false;
         }
         requireWorkspace();
+        if (!controller.findRunLaunches(ticket.runId()).contains(ticket)) {
+            // This ticket was selected under the workspace lease. A concurrent
+            // confirmed stop may already have retired it before this lookup.
+            return true;
+        }
         return controller.stopAndConfirm(ticket, remaining).groupExited();
     }
 
     private ExitEvidence stopGroup(Group group, long deadline) throws IOException, InterruptedException {
+        var confirmed = group.exitEvidence;
+        if (confirmed != null) {
+            return confirmed;
+        }
         if (!group.stopLock.tryLock(remaining(deadline).toNanos(), TimeUnit.NANOSECONDS)) {
             return new ExitEvidence(false, "Process group stop is still in progress");
         }
@@ -399,14 +474,39 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             }
             if (evidence.groupExited()) {
                 group.exitEvidence = evidence;
-                unconfirmedGroups.remove(group.ticket.launchId(), group);
+                liveGroups.remove(group.ticket.launchId(), group);
                 activities.confirmProcessExit(group.ticket.runId(), group.ticket.launchId());
+                log.debug("process_task_exit_confirmed task_id={} activity_id={} launch_id={} worker_id={} incarnation_id={}",
+                        group.taskId, group.ticket.runId(), group.ticket.launchId(), worker.workerId(), worker.incarnationId());
             } else {
                 holdForExit(group);
             }
             return evidence;
         } finally {
             group.stopLock.unlock();
+        }
+    }
+
+    private ExitEvidence stopGroupWithInterruptRetry(Group group, long deadline) throws IOException, InterruptedException {
+        boolean interrupted = Thread.interrupted();
+        try {
+            while (true) {
+                try {
+                    return stopGroup(group, deadline);
+                } catch (InterruptedException | java.nio.channels.ClosedByInterruptException stopped) {
+                    // Stop can interrupt an admitted Java writer while its supervisor
+                    // is confirming exit. Keep the same deadline and the shared evidence.
+                    interrupted = true;
+                    Thread.interrupted();
+                    if (remaining(deadline).isZero()) {
+                        throw stopped;
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -433,11 +533,88 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
 
     private static final class Group {
         private final LaunchTicket ticket;
+        private final UUID taskId;
         private final ReentrantLock stopLock = new ReentrantLock();
-        private ExitEvidence exitEvidence;
+        private volatile ExitEvidence exitEvidence;
 
-        private Group(LaunchTicket ticket) {
+        private Group(LaunchTicket ticket, UUID taskId) {
             this.ticket = ticket;
+            this.taskId = taskId;
+        }
+    }
+
+    public final class Task implements AutoCloseable {
+        private final UUID id = UUID.randomUUID();
+        private final Duration timeout;
+        private final List<Group> launches = new ArrayList<>();
+        private final Map<Group, Runnable> cleanups = new java.util.IdentityHashMap<>();
+        private boolean closing;
+
+        private Task(Duration timeout) {
+            if (timeout.isZero() || timeout.isNegative()) {
+                throw new IllegalArgumentException("Task stop timeout must be positive");
+            }
+            this.timeout = timeout;
+        }
+
+        @Override
+        public void close() {
+            if (closing) {
+                return;
+            }
+            if (currentTask.get() != this) {
+                throw new IllegalStateException("Process task must close on its owner thread");
+            }
+            closing = true;
+            long deadline = deadline(timeout);
+            boolean interrupted = Thread.interrupted();
+            RuntimeException failed = null;
+            try {
+                for (var group : launches) {
+                    if (group.exitEvidence == null) {
+                        try {
+                            controller.requestStop(group.ticket);
+                        } catch (RuntimeException failure) {
+                            // The confirmed stop operation below still needs to visit this launch
+                            // and all the other launches, even if an initial signal failed.
+                            log.warn("Initial stop signal failed for launch {}", group.ticket.launchId(), failure);
+                        }
+                    }
+                }
+                for (var group : launches) {
+                    try {
+                        var evidence = stopGroupWithInterruptRetry(group, deadline);
+                        if (!evidence.groupExited()) {
+                            throw new IOException("Task process exit was not confirmed");
+                        }
+                        interrupted |= Thread.interrupted();
+                        var cleanup = cleanups.remove(group);
+                        if (cleanup != null) {
+                            cleanup.run();
+                        }
+                    } catch (IOException | InterruptedException | RuntimeException failure) {
+                        interrupted |= Thread.interrupted() || failure instanceof InterruptedException;
+                        if (group.exitEvidence == null) {
+                            holdForExit(group);
+                            quarantineUnconfirmedStop();
+                        }
+                        if (failed == null) {
+                            failed = new IllegalStateException("Task process cleanup failed", failure);
+                        } else {
+                            failed.addSuppressed(failure);
+                        }
+                    }
+                }
+            } finally {
+                currentTask.remove();
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                log.debug("Process task {} closed on worker {}, failed={}", id, worker.workerId(), failed != null);
+            }
+            if (failed != null) {
+                throw failed;
+            }
         }
     }
 }

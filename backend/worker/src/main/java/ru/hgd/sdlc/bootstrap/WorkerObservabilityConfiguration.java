@@ -9,6 +9,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimeStatusPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.RunExecutionPool;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
@@ -24,7 +25,9 @@ public class WorkerObservabilityConfiguration {
     LocalWorkerObservability localWorkerObservability(WorkerRegistrationSession registration,
             WorkerRegistryRepository registry, ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
             @Qualifier("applicationTaskExecutor") ObjectProvider<ThreadPoolTaskExecutor> executor,
+            ObjectProvider<RunExecutionPool> runPool,
             DiskSpacePort disks, ClockPort clock, JobRegistry jobs) {
-        return new WorkerObservabilityProbe(registration, registry, samples, acp, executor, disks, clock, jobs::schedules);
+        return new WorkerObservabilityProbe(registration, registry, samples, acp, executor, runPool, disks, clock,
+                jobs::schedules);
     }
 }

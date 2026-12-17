@@ -20,6 +20,15 @@ worker. The API forwards workspace operations to that worker, and the standalone
 application hosts the API and worker in one JVM. Worker monitoring reports pool
 usage and applied settings revision per worker. [Backend roles and ownership](run_lifecycle/design.md#роли-backend)
 
+A Run tick can reuse an ACP process for adjacent compatible AI nodes. Before a
+shell attempt, the worker confirms the exit of the ACP tree and checks its Run
+admission again before preparing the checkpoint. Each tick confirms all native
+processes it started before releasing its workspace writer registration.
+Assistant and Gate conversations acquire a process for one request and confirm
+its termination before releasing the turn. Assistant restores conversation
+history from the database, and a Gate request targeting an existing AI session
+uses the saved session identifier with `session/load`.
+
 The shared model catalog is valid for 24 hours by default. Reading an expired
 or missing catalog triggers one worker probe for the agent, shared by concurrent
 readers. The worker publishes the new snapshot after a successful probe.
@@ -64,8 +73,8 @@ have exited before admitting work. See the [operator recovery procedure](../../.
 ## AI clarification turns
 
 When an AI node requests clarification, the runtime finishes the ACP turn under
-the provider's completion contract, then records the question form. The idle ACP
-process can stop during the wait. When the queued answer gets an ACP slot, the
+the provider's completion contract, then records the question form and confirms
+the exit of the ACP process before releasing the tick. When the queued answer gets an ACP slot, the
 runtime loads the original session and sends the answer as the next prompt. Only
 active turns consume the AI timeout budget.
 

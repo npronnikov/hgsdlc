@@ -11,18 +11,25 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 @Component
 public class RuntimeExecutorSizing {
     private final ThreadPoolTaskExecutor executor;
+    private final RunExecutionPool runs;
     private final AcpProcessSettings settings;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RuntimeExecutorSizing(
             @org.springframework.beans.factory.annotation.Qualifier("applicationTaskExecutor")
             org.springframework.beans.factory.ObjectProvider<ThreadPoolTaskExecutor> executor,
+            org.springframework.beans.factory.ObjectProvider<RunExecutionPool> runs,
             AcpProcessSettings settings) {
-        this(executor.getIfAvailable(), settings);
+        this(executor.getIfAvailable(), runs.getIfAvailable(), settings);
     }
 
     public RuntimeExecutorSizing(ThreadPoolTaskExecutor executor, AcpProcessSettings settings) {
+        this(executor, null, settings);
+    }
+
+    private RuntimeExecutorSizing(ThreadPoolTaskExecutor executor, RunExecutionPool runs, AcpProcessSettings settings) {
         this.executor = executor;
+        this.runs = runs;
         this.settings = settings;
     }
 
@@ -37,10 +44,17 @@ public class RuntimeExecutorSizing {
     }
 
     private synchronized void resize(int total) {
+        int size = sizeFor(total);
+        if (runs != null) {
+            runs.resize(size);
+        }
         if (executor == null) return; // A custom executor (e.g. deterministic tests) owns its own sizing.
-        int size = Math.max(8, total + 4);
         if (size > executor.getMaxPoolSize()) executor.setMaxPoolSize(size);
         executor.setCorePoolSize(size);
         executor.setMaxPoolSize(size);
+    }
+
+    public static int sizeFor(int total) {
+        return Math.max(8, total + 4);
     }
 }

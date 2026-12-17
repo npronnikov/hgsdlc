@@ -101,6 +101,8 @@ public class GateAskService {
     private ObjectProvider<WorkerRegistrationSession> registration;
     private AuthorizationService authorizationService;
     private GateAssistantMutationAccess gateReviews;
+    private ObjectProvider<RunActivityRegistry> runActivities;
+    private ObjectProvider<OwnedRunDispatcher> runDispatcher;
 
     @Autowired
     void configureOwnedGateBinding(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean enabled,
@@ -110,6 +112,13 @@ public class GateAskService {
         this.registration = registration;
         this.authorizationService = authorizationService;
         this.gateReviews = gateReviews;
+    }
+
+    @Autowired
+    void configureRunWorkspaceAdmission(ObjectProvider<RunActivityRegistry> activities,
+            ObjectProvider<OwnedRunDispatcher> dispatcher) {
+        this.runActivities = activities;
+        this.runDispatcher = dispatcher;
     }
 
     @Autowired(required = false)
@@ -582,13 +591,33 @@ public class GateAskService {
         if (ownedGateBinding && TextUtil.trimToNull(selectedSessionId) == null) {
             return operation.apply(resolveAskSessionContext(gate, run, null, true));
         }
-        if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
-            throw new ConflictException("The run's ACP process is busy");
-        }
+        var activities = runActivities == null ? null : runActivities.getIfAvailable();
+        RunActivityRegistry.Permit writer;
         try {
-            return operation.apply(resolveAskSessionContext(gate, run, selectedSessionId, false));
+            writer = activities == null ? null : activities.enterWhenIdle(run.getId());
+        } catch (RunActivityRegistry.RunStoppingException busy) {
+            throw new ConflictException("The run's workspace is busy");
+        }
+        try (writer) {
+            if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
+                throw new ConflictException("The run's ACP process is busy");
+            }
+            try {
+                return operation.apply(resolveAskSessionContext(gate, run, selectedSessionId, false));
+            } finally {
+                acpProcesses.releaseGateAskProcess(run.getId());
+            }
         } finally {
-            acpProcesses.releaseGateAskProcess(run.getId());
+            // A gate answer can become queued during this request. Wake after releasing
+            // the workspace writer, including the case where slot release woke a scanner
+            // too early to admit the next tick.
+            if (writer != null && runDispatcher != null) {
+                try {
+                    runDispatcher.ifAvailable(dispatcher -> dispatcher.wake(run.getId()));
+                } catch (RuntimeException failure) {
+                    log.warn("Failed to wake run {} after its Gate Ask request", run.getId(), failure);
+                }
+            }
         }
     }
 

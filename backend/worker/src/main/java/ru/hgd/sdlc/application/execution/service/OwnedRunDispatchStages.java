@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.OwnedExternalGateAction;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
 
 public class OwnedRunDispatchStages {
@@ -19,17 +20,23 @@ public class OwnedRunDispatchStages {
         this.gates = gates;
     }
 
-    public void advance(DispatchableRun next) {
-        switch (next.stage()) {
-            case CREATED -> workspace.prepare(next.fence());
+    public Outcome advance(DispatchableRun next) {
+        return switch (next.stage()) {
+            case CREATED -> workspace.prepare(next.fence()) ? Outcome.ADVANCED : Outcome.UNCHANGED;
             case QUEUED -> steps.process(next.fence());
-            case WAITING_PUBLISH -> publish.publishOwned(next.fence());
-            case WAITING_EXTERNAL_GATE -> gates.process(next.fence());
+            case WAITING_PUBLISH -> {
+                publish.publishOwned(next.fence());
+                yield Outcome.PAUSED;
+            }
+            case WAITING_EXTERNAL_GATE -> {
+                gates.process(next.fence());
+                yield Outcome.PAUSED;
+            }
             case STOPPING -> throw new IllegalStateException("Stop must use the control executor");
-        }
+        };
     }
 
-    public boolean continuesOwnedAiSection(RunWork previous, RunWork next) {
-        return steps.continuesOwnedAiSection(previous, next);
+    public boolean canContinue(RunWork next) {
+        return steps.canContinue(next);
     }
 }

@@ -158,6 +158,30 @@ class ManagedProcessControllerTest {
         verify(platform, never()).spawn(any(), any(), any());
     }
 
+    @Test
+    void retirementDoesNotRestartTheStopDeadlineAndKeepsConfirmedExitForTheRetry() throws Exception {
+        var ticket = ticket();
+        var store = spy(store(ticket));
+        store.persist(ticket);
+        var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+        when(platform.stopAndConfirm(eq(ticket), any(Duration.class))).thenAnswer(call -> {
+            Thread.sleep(25);
+            return ExitEvidence.treeReaped();
+        });
+        org.mockito.Mockito.doThrow(new java.nio.channels.ClosedByInterruptException())
+                .doCallRealMethod().when(store).retire(ticket);
+        var controller = new ManagedProcessController(store, platform);
+
+        assertThrows(java.nio.channels.ClosedByInterruptException.class,
+                () -> controller.stopAndConfirm(ticket, Duration.ofMillis(5)));
+        assertTrue(Thread.interrupted());
+        verify(store).retire(ticket);
+        assertEquals(List.of(ticket), store.readAll());
+        assertTrue(controller.stopAndConfirm(ticket, Duration.ofSeconds(1)).groupExited());
+        verify(platform).stopAndConfirm(eq(ticket), any(Duration.class));
+        assertTrue(store.readAll().isEmpty());
+    }
+
     private LaunchTicket ticket() {
         return new LaunchTicket(UUID.randomUUID(), "worker-0", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 temp, temp.resolve("stdout.log"), null);

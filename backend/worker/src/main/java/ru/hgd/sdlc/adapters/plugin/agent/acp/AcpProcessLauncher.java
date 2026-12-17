@@ -280,8 +280,24 @@ public class AcpProcessLauncher {
         return workerProcesses != null && process != null && workerProcesses.manages(process);
     }
 
+    void afterTaskExit(Process process, Runnable cleanup) {
+        if (hasManagedGroup(process)) {
+            workerProcesses.afterTaskExit(process, cleanup);
+        }
+    }
+
+    public WorkerRunProcesses.Task beginTask() {
+        return workerProcesses == null ? null : workerProcesses.beginTask(MANAGED_PROCESS_TERMINATION_WAIT);
+    }
+
     public void deferCleanup(StartedAcpProcess started, Runnable afterStop) {
-        deferredCleanups.add(new DeferredCleanup(started, afterStop));
+        var pending = new DeferredCleanup(started, afterStop);
+        deferredCleanups.add(pending);
+        afterTaskExit(started.process(), () -> {
+            stopManaged(started);
+            deferredCleanups.remove(pending);
+            pending.complete();
+        });
     }
 
     public void retryDeferredCleanup() {
@@ -297,7 +313,7 @@ public class AcpProcessLauncher {
                 continue;
             }
             try {
-                pending.afterStop().run();
+                pending.complete();
             } catch (RuntimeException failure) {
                 log.warn("ACP post-stop cleanup failed ({})", failure.getClass().getSimpleName());
             }
@@ -415,7 +431,18 @@ public class AcpProcessLauncher {
         return true;
     }
 
-    private record DeferredCleanup(StartedAcpProcess started, Runnable afterStop) {}
+    private record DeferredCleanup(StartedAcpProcess started, Runnable afterStop,
+                                   java.util.concurrent.atomic.AtomicBoolean completed) {
+        private DeferredCleanup(StartedAcpProcess started, Runnable afterStop) {
+            this(started, afterStop, new java.util.concurrent.atomic.AtomicBoolean());
+        }
+
+        private void complete() {
+            if (completed.compareAndSet(false, true)) {
+                afterStop.run();
+            }
+        }
+    }
 
     public static final class ManagedStopUnconfirmed extends AcpRuntimeException {
         private final StartedAcpProcess started;

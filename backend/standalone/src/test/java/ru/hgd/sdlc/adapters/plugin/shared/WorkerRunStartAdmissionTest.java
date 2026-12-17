@@ -174,8 +174,12 @@ class WorkerRunStartAdmissionTest {
             };
             var processes = new WorkerRunProcesses(lease, volumeId, worker, new ManagedProcessController(store, platform));
             processes.recoverPreviousLaunches(Duration.ofSeconds(1));
-            var launch = executor.submit(() -> processes.spawn(new ProcessExecutionRequest(runId,
-                    List.of("/bin/true"), volume, 10, null, null, true)));
+            var launch = executor.submit(() -> {
+                try (var task = processes.beginTask(Duration.ofSeconds(3))) {
+                    return processes.spawn(new ProcessExecutionRequest(runId,
+                            List.of("/bin/true"), volume, 10, null, null, true));
+                }
+            });
             try {
                 assertTrue(helperReady.await(5, TimeUnit.SECONDS));
                 processes.activities().requestStop(runId);
@@ -256,6 +260,214 @@ class WorkerRunStartAdmissionTest {
             assertEquals(2, launches.size());
             assertFalse(processes.stopRun(runId, Duration.ofSeconds(1)));
             assertEquals(launches, new HashSet<>(store.readAll()));
+        }
+    }
+
+    @Test
+    void taskClosesOnlyItsLaunchesAndReusesAlreadyConfirmedExit() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var store = new LaunchTicketStore(lease.launchDirectory(), volumeId, worker.workerId(), new ObjectMapper());
+            var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+            when(platform.spawn(any(), any(), any())).thenReturn(mock(Process.class), mock(Process.class),
+                    mock(Process.class));
+            when(platform.stopAndConfirm(any(), any())).thenReturn(ExitEvidence.treeReaped());
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, new ManagedProcessController(store, platform));
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            var request = new ProcessExecutionRequest(runId, List.of("/bin/true"), volume, 10, null, null, true);
+            Process unrelated = processes.spawn(request);
+            var unrelatedTicket = store.readAll().getFirst();
+            var releases = new java.util.concurrent.atomic.AtomicInteger();
+            try (var writer = processes.activities().enterWriter(runId); var task = processes.beginTask(Duration.ofSeconds(1))) {
+                var shell = processes.spawn(request);
+                var agent = processes.spawn(request);
+                processes.afterTaskExit(agent, releases::incrementAndGet);
+                processes.stopAndConfirm(shell, Duration.ofSeconds(1));
+                assertEquals(2, store.readAll().size());
+            }
+            assertEquals(List.of(unrelatedTicket), store.readAll());
+            assertEquals(1, releases.get());
+            org.mockito.Mockito.verify(platform, org.mockito.Mockito.times(2)).stopAndConfirm(any(), any());
+            processes.stopAndConfirm(unrelated, Duration.ofSeconds(1));
+            assertTrue(store.readAll().isEmpty());
+        }
+    }
+
+    @Test
+    void taskWithUnknownStartRetainsFenceUntilExitConfirmation() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var store = new LaunchTicketStore(lease.launchDirectory(), volumeId, worker.workerId(), new ObjectMapper());
+            var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+            var helper = mock(Process.class);
+            when(platform.spawn(any(), any(), any()))
+                    .thenThrow(new StartUnconfirmedException(helper, new IOException("STARTED missing")));
+            when(platform.stopAndConfirm(any(), any())).thenReturn(new ExitEvidence(false, "exit missing"),
+                    ExitEvidence.treeReaped());
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, new ManagedProcessController(store, platform));
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            var request = new ProcessExecutionRequest(runId, List.of("/bin/true"), volume, 10, null, null, true);
+            try (var writer = processes.activities().enterWriter(runId)) {
+                var task = processes.beginTask(Duration.ofSeconds(1));
+                assertThrows(StartUnconfirmedException.class, () -> processes.spawn(request));
+                assertThrows(IllegalStateException.class, task::close);
+            }
+            assertEquals(1, store.readAll().size());
+            assertThrows(RunStoppingException.class, () -> processes.activities().enterWriter(runId));
+            processes.stopAndConfirm(helper, Duration.ofSeconds(1));
+            assertTrue(store.readAll().isEmpty());
+            try (var writer = processes.activities().enterWriter(runId)) {
+                assertFalse(processes.activities().hasUnconfirmedProcesses(runId));
+            }
+        }
+    }
+
+    @Test
+    void taskRetriesAnInterruptedTicketReadBeforeNativeConfirmation() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var store = org.mockito.Mockito.spy(new LaunchTicketStore(
+                    lease.launchDirectory(), volumeId, worker.workerId(), new ObjectMapper()));
+            var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+            when(platform.spawn(any(), any(), any())).thenReturn(mock(Process.class));
+            when(platform.stopAndConfirm(any(), any())).thenReturn(ExitEvidence.treeReaped());
+            var recycle = new WorkerRecycle(Duration.ofMillis(100), status -> {});
+            var processes = new WorkerRunProcesses(lease, volumeId, worker,
+                    new ManagedProcessController(store, platform), null, recycle);
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            try (var writer = processes.activities().enterWriter(runId); var task = processes.beginTask(Duration.ofSeconds(1))) {
+                processes.spawn(new ProcessExecutionRequest(runId, List.of("/bin/true"), volume,
+                        10, null, null, true));
+                var ticket = store.readAll().getFirst();
+                org.mockito.Mockito.doThrow(new java.nio.channels.ClosedByInterruptException())
+                        .doCallRealMethod().when(store).requireStored(ticket);
+            }
+            assertTrue(Thread.interrupted());
+            assertFalse(recycle.isQuarantined());
+            assertFalse(processes.activities().hasUnconfirmedProcesses(runId));
+            assertTrue(store.readAll().isEmpty());
+            org.mockito.Mockito.verify(platform).stopAndConfirm(any(), any());
+        }
+    }
+
+    @Test
+    void manualStopCanFinishRetirementAfterTheConfirmedTicketFileWasAlreadyDeleted() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var store = org.mockito.Mockito.spy(new LaunchTicketStore(
+                    lease.launchDirectory(), volumeId, worker.workerId(), new ObjectMapper()));
+            var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+            when(platform.spawn(any(), any(), any())).thenReturn(mock(Process.class));
+            when(platform.stopAndConfirm(any(), any())).thenReturn(ExitEvidence.treeReaped());
+            var controller = new ManagedProcessController(store, platform);
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, controller);
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            var process = processes.spawn(new ProcessExecutionRequest(runId, List.of("/bin/true"), volume,
+                    10, null, null, true));
+            var ticket = store.readAll().getFirst();
+            doAnswer(call -> {
+                call.callRealMethod();
+                throw new IOException("Directory sync acknowledgement was lost");
+            }).doCallRealMethod().when(store).retire(ticket);
+
+            assertThrows(IOException.class, () -> processes.stopAndConfirm(process, Duration.ofSeconds(1)));
+            assertTrue(store.readAll().isEmpty());
+            assertEquals(List.of(ticket), controller.findRunLaunches(runId));
+            assertTrue(processes.activities().hasUnconfirmedProcesses(runId));
+
+            assertTrue(processes.stopRun(runId, Duration.ofSeconds(1)));
+            assertTrue(controller.readLaunches().isEmpty());
+            assertFalse(processes.activities().hasUnconfirmedProcesses(runId));
+            org.mockito.Mockito.verify(platform).stopAndConfirm(any(), any());
+        }
+    }
+
+    @Test
+    void manualStopAndTaskCleanupShareExitEvidenceAndLeaveAnotherRunAlone() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID siblingId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId());
+             var executor = Executors.newFixedThreadPool(2)) {
+            var store = new LaunchTicketStore(lease.launchDirectory(), volumeId, worker.workerId(), new ObjectMapper());
+            var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+            when(platform.spawn(any(), any(), any())).thenReturn(mock(Process.class), mock(Process.class));
+            var recycle = new WorkerRecycle(Duration.ofMillis(100), status -> {});
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, new ManagedProcessController(store, platform),
+                    null, recycle);
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            var sibling = processes.spawn(new ProcessExecutionRequest(siblingId, List.of("/bin/true"), volume,
+                    10, null, null, true));
+
+            var stopping = new CountDownLatch(1);
+            var manualSignal = new CountDownLatch(1);
+            var interruptedStop = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var stopSignals = new java.util.concurrent.atomic.AtomicInteger();
+            var cleanupCount = new java.util.concurrent.atomic.AtomicInteger();
+            var confirmedExitCount = new java.util.concurrent.atomic.AtomicInteger();
+            doAnswer(call -> {
+                if (stopSignals.incrementAndGet() >= 2) {
+                    manualSignal.countDown();
+                }
+                return null;
+            }).when(platform).requestStop(any());
+            when(platform.stopAndConfirm(any(), any())).thenAnswer(call -> {
+                var ticket = (LaunchTicket) call.getArgument(0);
+                if (ticket.runId().equals(runId)) {
+                    stopping.countDown();
+                    try {
+                        assertTrue(release.await(3, TimeUnit.SECONDS));
+                    } catch (InterruptedException interrupted) {
+                        interruptedStop.countDown();
+                        throw interrupted;
+                    }
+                }
+                confirmedExitCount.incrementAndGet();
+                return ExitEvidence.treeReaped();
+            });
+            var taskFuture = executor.submit(() -> {
+                try (var writer = processes.activities().enterWriter(runId); var task = processes.beginTask(Duration.ofSeconds(5))) {
+                    var agent = processes.spawn(new ProcessExecutionRequest(runId, List.of("/bin/true"), volume,
+                            10, null, null, true));
+                    processes.afterTaskExit(agent, cleanupCount::incrementAndGet);
+                }
+                return null;
+            });
+            try {
+                assertTrue(stopping.await(3, TimeUnit.SECONDS));
+                var stopFuture = executor.submit(() -> processes.stopRun(runId, Duration.ofSeconds(5)));
+                assertTrue(manualSignal.await(3, TimeUnit.SECONDS));
+                assertTrue(interruptedStop.await(3, TimeUnit.SECONDS));
+                assertFalse(stopFuture.isDone());
+                release.countDown();
+                assertTrue(stopFuture.get(5, TimeUnit.SECONDS));
+                taskFuture.get(5, TimeUnit.SECONDS);
+                assertEquals(1, cleanupCount.get());
+                assertEquals(List.of(siblingId), store.readAll().stream().map(LaunchTicket::runId).toList());
+                assertEquals(1, confirmedExitCount.get());
+                assertFalse(recycle.isQuarantined());
+                try (var writer = processes.activities().enterWriter(siblingId)) {
+                    assertTrue(processes.activities().admitsTaskProgress(siblingId));
+                }
+            } finally {
+                release.countDown();
+                processes.stopAndConfirm(sibling, Duration.ofSeconds(2));
+            }
         }
     }
 }

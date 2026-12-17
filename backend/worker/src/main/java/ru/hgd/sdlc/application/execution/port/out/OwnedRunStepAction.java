@@ -3,7 +3,11 @@ package ru.hgd.sdlc.application.execution.port.out;
 import ru.hgd.sdlc.application.execution.RunWork;
 
 public interface OwnedRunStepAction {
-    void process(RunWork work);
+    enum Outcome {
+        ADVANCED, PAUSED, UNCHANGED, CAPACITY_UNAVAILABLE
+    }
 
-    boolean continuesOwnedAiSection(RunWork previous, RunWork next);
+    Outcome process(RunWork work);
+
+    boolean canContinue(RunWork next);
 }
