@@ -24,12 +24,22 @@
 | Проверка | Фактический результат |
 |---|---|
 | `cd backend && JAVA_HOME=<Java 21> ./gradlew test` | BUILD SUCCESSFUL, 8m 43s; XML: API 38, core 115, Worker 202, Standalone 3909 (23 skipped), 0 ошибок/падений. API/core/Worker актуальны по Gradle cache. В логах завершения были предупреждения Hikari о закрытом тестовом контейнере; итоговые тесты прошли. |
-| `cd frontend && npm test` | 154 файла прошли, 1 пропущен; 2671 тест прошёл, 4 skipped, 1 unhandled `ReferenceError: window is not defined` после teardown `flowEditorHooks.test.tsx`, exit 1. Исправление fixture устраняет статические Ant Design notification timers, утверждения не изменены. Целевой повтор 175/175, exit 0. |
+| `cd frontend && npm test` | Первый прогон: 154 файла прошли, 1 пропущен; 2671 тест прошёл, 4 skipped, 1 unhandled `ReferenceError: window is not defined` после teardown `flowEditorHooks.test.tsx`, exit 1. Исправление fixture устраняет статические Ant Design notification timers, утверждения не изменены (`d9b92dffb`). Целевой повтор 175/175, exit 0; полный повтор 2671 прошёл, 4 skipped, exit 0, необработанных ошибок нет. |
 | `cd frontend && npm run typecheck` | exit 0 |
 | `cd frontend && npm run lint` | 0 ошибок, 19 исходных warnings, exit 0 |
 | `cd frontend && npm run build` | exit 0, предупреждение Vite о размере отдельных чанков |
-| `:standalone:postgresMigrationTest verifyBackendModuleGraph`, состав JAR, isolated E2E | Ожидают окончания проверки реализации жизненного цикла; текущий граф и route map зафиксированы. |
-| Kubernetes (2 API / 2 Worker), Linux supervisor | Предстоит отдельная приёмка на этапе 1. |
+| `:standalone:postgresMigrationTest` | На независимой копии исходной ревизии 20/21 прошли. `ExternalAdapterProjectMigrationPostgresTest.preReleaseRowsAreRemovedBeforeProjectNotNullAndNewConstraintsWork`: EOF при установлении JDBC-соединения в `withPostgres` до выполнения миграции. Вероятная временная ошибка доступа к контейнеру; целевой повтор 1/1 прошёл, исходный сбой сохраняется в журнале. |
+| `verifyBackendModuleGraph`, `:api:bootJar :worker:bootJar :standalone:bootJar`, `deploy/tests/verify-backend-jars.py --standalone-image` | На независимой копии исходной ревизии все проверки exit 0. SPA из результата свежего `npm run build`; JAR отмечены build commit `f0a184ae5`. |
+| E2E `testing/e2e/scripts/run-local.sh --instance 9 --skip-build` | На независимой копии baseline (`f0a184ae5`), свежая H2, 108 прошли, 1 упал, 9.1m. `flow-debug-continuation.spec.ts:38`: после Stop ожидается `cancelled` за 30 с, API продолжал возвращать `stopping`. В backend log Run `2a2fcc05-910b-44a4-938b-17d267ed671f` перешёл из `waiting_gate` в Stop, одновременно owner read `findGateDiff` завершился `RunGitReviewRefs.BranchSyncException`; конечное событие Stop отсутствует. Предварительная классификация: исходная гонка исполнения/остановки, причина уточняется в этапе 1. Повторять целевой сценарий на новой реализации. `cd testing/e2e && npm run typecheck` — exit 0. |
+| Kubernetes (2 API / 2 Worker), Linux supervisor | Исходный стенд `hgsdlc`: 2/2 API, 2/2 Worker, PostgreSQL и frontend READY; образы `local-d9d7d157437a` относятся к прежней ревизии. В отдельном Linux/arm64 Docker с временной PostgreSQL выполнены `LinuxSubreaperProcessLauncherTest` 19/19 и `OwnedLinuxSupervisorStopPostgresTest` 4/4 (skipped=0), supervisor self-check exit 0. Исходная ревизия, native supervisor совпадает с поставляемым исходником. Предстоит кластерная приёмка на новых образах. |
+| Локальная PostgreSQL и standalone JAR | Существующая БД предварительно сохранена в локальный `pg_dump`; запуск с прежним ключом и рабочим каталогом прошёл. Readiness UP, SPA HTTP 200, документированный локальный dev seed успешно авторизовался (предоставленный пароль вернул 401), Worker `worker_solo` READY, `/api/auth/me`, `/api/runs`, `/api/overview`, `/api/system/version` HTTP 200. Сессия закрыта, baseline процесс штатно остановлен. |
+
+## Подготовительная проверка Scheduling
+
+- Утверждённая кандидатура `db-scheduler:17.0.0` проверена в изолированном Java 21/Gradle 8.8/Spring Boot 3.3.0 проекте, JDBC PostgreSQL 42.7.3 и H2 2.2.224. Официальный PostgreSQL DDL работает без корректировки в H2 `MODE=PostgreSQL`.
+- Проверены два движка на одной БД, единственный подбор, `scheduleIfNotExists`, JSON task_data, атомарное перепланирование срока и нового invocationId, fixed delay после завершения, cron/time zone/DST и восстановление task_data после SIGKILL и рестарта JVM. В Spring context lifecycle движок запускается и останавливается до закрытия DataSource. Временный PostgreSQL-контейнер удалён.
+
+Существующий E2E-тест параметров внешнего гейта всегда создавал изображения, несмотря на выключенные screenshots в конфигурации Playwright. Удалены только два вызова сохранения изображений (`f9df0e3aa`), оставлены все UI/API-утверждения, E2E typecheck прошёл.
 
 ## Жизненный цикл тика
 
