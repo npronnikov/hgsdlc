@@ -66,6 +66,33 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void memberDetailsQueryReturnsOnlyFinishedManualRunsForSelectedActorProjectAndPeriod() throws Exception {
+        var first = saveRun(RunStatus.COMPLETED, end.minusSeconds(1), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        var atStart = saveRun(RunStatus.FAILED, end.minusSeconds(7 * 86400L), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        saveRun(project, "bob", RunStatus.COMPLETED, end.minusSeconds(2), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        var otherProject = createProject("https://example.com/other-analytics.git");
+        saveRun(otherProject, "anna", RunStatus.COMPLETED, end.minusSeconds(2), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(3), false, RunLaunchSource.SCHEDULE, "flow@1");
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(4), false, RunLaunchSource.EXTERNAL_API, "flow@1");
+        var oldScheduled = saveRun(RunStatus.COMPLETED, end.minusSeconds(5), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        oldScheduled.setScheduleId(UUID.randomUUID());
+        runRepository.save(oldScheduled);
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(6), true, RunLaunchSource.FLOW_DEBUGGER, "flow@1");
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(7), false, RunLaunchSource.BENCHMARK, "flow@1");
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(8), false, RunLaunchSource.RUN_CONSOLE, "benchmark:test@1");
+        saveRun(RunStatus.RUNNING, end.minusSeconds(9), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(7 * 86400L + 1), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+        saveRun(RunStatus.COMPLETED, end, false, RunLaunchSource.RUN_CONSOLE, "flow@1");
+
+        mockMvc.perform(get("/api/analytics/members/runs").param("period", "7d")
+                        .param("team_id", project.getTeamId().toString()).param("project_id", project.getId().toString())
+                        .param("username", "anna").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runs[*].id").value(org.hamcrest.Matchers.contains(
+                        first.getId().toString(), atStart.getId().toString())));
+    }
+
+    @Test
     void countsReworksAndOnlyCompletedTakeoversForSelectedRuns() throws Exception {
         var current = saveRun(RunStatus.COMPLETED, end.minusSeconds(60), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
         var previous = saveRun(RunStatus.COMPLETED, end.minusSeconds(8 * 86400L), false, RunLaunchSource.RUN_CONSOLE, "flow@1");
@@ -373,9 +400,14 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
     }
 
     private RunEntity saveRun(RunStatus status, Instant finished, boolean debug, RunLaunchSource source, String flow) {
-        return runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId()).targetBranch("main")
+        return saveRun(project, "anna", status, finished, debug, source, flow);
+    }
+
+    private RunEntity saveRun(Project selectedProject, String username, RunStatus status, Instant finished, boolean debug,
+                              RunLaunchSource source, String flow) {
+        return runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(selectedProject.getId()).targetBranch("main")
                 .flowCanonicalName(flow).flowSnapshotJson("{\"nodes\":[]}").status(status).currentNodeId("done")
-                .featureRequest("Analytics test").environmentJson("{}").createdBy("anna")
+                .featureRequest("Analytics test").environmentJson("{}").createdBy(username)
                 .createdAt(finished.minusSeconds(120)).startedAt(finished.minusSeconds(60)).finishedAt(finished)
                 .launchSource(source).debugMode(debug).build());
     }

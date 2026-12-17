@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@shared/api/request';
+import { useRunPolling } from './useRunPolling';
 
 /**
  * Перенос frontend/src/hooks/useRunHooksPolling.js. Опрос outbound-records
@@ -25,37 +26,23 @@ export function useRunHooksPolling<TRecord = unknown>(
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!runId) {
-      setOutboundRecords([]);
-      return undefined;
+    setOutboundRecords([]);
+  }, [runId]);
+  useEffect(() => {
+    if (!runId || !enabled) setLoading(false);
+  }, [runId, enabled]);
+
+  useRunPolling(async (signal) => {
+    if (!runId) return;
+    setLoading(true);
+    try {
+      const data = await apiRequest<TRecord[]>(`/runs/${runId}/outbound-records`, { signal })
+        .catch(() => [] as TRecord[]);
+      if (!signal.aborted) setOutboundRecords(Array.isArray(data) ? data : []);
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
-    if (!enabled) {
-      return undefined;
-    }
-    let active = true;
-    const loadHooks = async (): Promise<void> => {
-      setLoading(true);
-      try {
-        const outboundData = await apiRequest<TRecord[]>(`/runs/${runId}/outbound-records`)
-          .catch(() => [] as TRecord[]);
-        if (!active) return;
-        setOutboundRecords(Array.isArray(outboundData) ? outboundData : []);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    loadHooks();
-    if (!poll) {
-      return () => {
-        active = false;
-      };
-    }
-    const timer = setInterval(loadHooks, intervalMs);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [runId, enabled, poll, intervalMs]);
+  }, [runId, poll], { enabled: enabled && Boolean(runId), repeat: poll, intervalMs });
 
   return { outboundRecords, loading };
 }

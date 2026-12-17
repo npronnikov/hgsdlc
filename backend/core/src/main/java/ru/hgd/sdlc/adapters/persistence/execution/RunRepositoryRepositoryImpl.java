@@ -25,6 +25,14 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
     }
 
     @Override
+    public List<RunRepositoryEntity> findByRunIdInOrderByRunIdAscSelectionOrderAscAliasAsc(Collection<UUID> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByRunIdInOrderByRunIdAscSelectionOrderAscAliasAsc(runIds);
+    }
+
+    @Override
     public Optional<RunRepositoryEntity> findByRunIdAndAlias(UUID runId, String alias) {
         return repository.findByRunIdAndAlias(runId, alias);
     }

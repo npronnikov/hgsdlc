@@ -1,39 +1,34 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { setBenchmarkLiveState } from '@domains/assistant';
 import { useTranslation } from 'react-i18next';
-import { listProjects, type Project } from '@domains/project/projects';
-import { listBenchmarks } from '../api/benchmarkApi';
-import type { BenchmarkDefinition } from '../model/benchmarkTypes';
+import { useRunPolling } from '@shared/lib/useRunPolling';
+import { getBenchmarkRegistry } from '../api/benchmarkApi';
+import type { BenchmarkRegistry } from '../model/benchmarkTypes';
 
 export function useBenchmarkRegistry() {
   const { t } = useTranslation();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [benchmarks, setBenchmarks] = useState<BenchmarkDefinition[]>([]);
+  const [projects, setProjects] = useState<BenchmarkRegistry['projects']>([]);
+  const [benchmarks, setBenchmarks] = useState<BenchmarkRegistry['benchmarks']>([]);
   const [projectId, setProjectId] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (silent = false) => {
+  const load = useRunPolling(async (signal, reason) => {
+    const silent = reason === 'poll';
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const available = await listProjects();
-      setProjects(available);
-      const fetched = await Promise.all(available.map((project) => listBenchmarks(project.id)));
-      setBenchmarks(fetched.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      const registry = await getBenchmarkRegistry(signal);
+      if (signal.aborted) return;
+      setProjects(registry.projects);
+      setBenchmarks(registry.benchmarks);
+      setProjectId((current) => registry.projects.some((project) => project.id === current) ? current : undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
     } finally {
-      if (!silent) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [t]);
-
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    if (!benchmarks.some((benchmark) => benchmark.runs.some((run) => run.status === 'RUNNING'))) return;
-    const timer = window.setInterval(() => void load(true), 5000);
-    return () => window.clearInterval(timer);
-  }, [benchmarks, load]);
+  }, [t], { intervalMs: 5000, repeat: benchmarks.some((benchmark) => benchmark.hasRunningRun) });
 
   useEffect(() => {
     setBenchmarkLiveState({ route: '/benchmark', context: { projectId } });

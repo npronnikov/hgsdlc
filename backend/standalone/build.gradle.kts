@@ -39,9 +39,6 @@ dependencies {
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.1")
     implementation("com.networknt:json-schema-validator:1.0.87")
 
-    // Spring Shell for CLI
-    implementation("org.springframework.shell:spring-shell-starter:3.2.0")
-
     // Lombok
     compileOnly("org.projectlombok:lombok:1.18.42")
     annotationProcessor("org.projectlombok:lombok:1.18.42")
@@ -78,10 +75,15 @@ tasks.withType<Test>().configureEach {
 evaluationDependsOn(":api")
 evaluationDependsOn(":worker")
 
+val postgresMigrationTests = listOf(
+    "ExternalAdapterProjectMigrationPostgresTest",
+    "AiClarificationMigrationPostgresTest",
+    "RunExecutionColumnCleanupPostgresTest",
+    "ClusterConfigurationMigrationPostgresTest",
+)
+
 tasks.named<Test>("test") {
-    exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
-    exclude("**/RunExecutionColumnCleanupPostgresTest.class")
-    exclude("**/ClusterConfigurationMigrationPostgresTest.class")
+    postgresMigrationTests.forEach { exclude("**/$it.class") }
     listOf("api", "worker").forEach { role ->
         val roleTestClasspath = project(":$role").extensions.getByType<SourceSetContainer>()
             .getByName("test").runtimeClasspath
@@ -104,10 +106,7 @@ tasks.register<Test>("postgresMigrationTest") {
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
     filter {
-        includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest")
-        includeTestsMatching("*.AiClarificationMigrationPostgresTest")
-        includeTestsMatching("*.RunExecutionColumnCleanupPostgresTest")
-        includeTestsMatching("*.ClusterConfigurationMigrationPostgresTest")
+        postgresMigrationTests.forEach { includeTestsMatching("*.$it") }
     }
     maxParallelForks = 1
 }

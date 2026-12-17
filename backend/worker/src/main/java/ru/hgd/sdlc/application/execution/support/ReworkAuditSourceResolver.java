@@ -44,11 +44,8 @@ public class ReworkAuditSourceResolver {
         if (source.isEmpty()) {
             return Optional.empty();
         }
-        for (var event : audits.findByRunIdOrderBySequenceNoAsc(runId)) {
-            if (event.getSequenceNo() <= latest.get().getSequenceNo()
-                    || !"node_execution_started".equals(event.getEventType())) {
-                continue;
-            }
+        for (var event : audits.findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySequenceNoAsc(
+                runId, "node_execution_started", latest.get().getSequenceNo())) {
             if (attemptId == null) {
                 return Optional.empty();
             }

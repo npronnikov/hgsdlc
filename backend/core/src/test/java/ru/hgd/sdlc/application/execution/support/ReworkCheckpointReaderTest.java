@@ -50,8 +50,8 @@ class ReworkCheckpointReaderTest {
                     {"alias":"zeta","pre_attempt_sha":"primary","checkpoint_ref":"%s"}
                 ]}
                 """.formatted(secondaryRef, primaryRef);
-        when(auditEvents.findByRunIdOrderBySequenceNoAsc(runId)).thenReturn(List.of(
-                audit("checkpoint_created", UUID.randomUUID(), "{}"),
+        when(auditEvents.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                runId, List.of("checkpoint_created", "checkpoint_loaded"), List.of(executionId))).thenReturn(List.of(
                 audit("checkpoint_created", executionId, payload),
                 audit("checkpoint_loaded", executionId, payload)));
         String oldCheckpointJson = """
@@ -82,7 +82,8 @@ class ReworkCheckpointReaderTest {
         String payload = """
                 {"repositories":[{"alias":"zeta","pre_attempt_sha":"primary","checkpoint_ref":"%s"}]}
                 """.formatted(primaryRef);
-        when(auditEvents.findByRunIdOrderBySequenceNoAsc(runId)).thenReturn(List.of(
+        when(auditEvents.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                runId, List.of("checkpoint_created", "checkpoint_loaded"), List.of(executionId))).thenReturn(List.of(
                 audit("checkpoint_created", executionId, payload),
                 audit("checkpoint_loaded", executionId, payload.replace("\"primary\"", "\"changed\""))));
 

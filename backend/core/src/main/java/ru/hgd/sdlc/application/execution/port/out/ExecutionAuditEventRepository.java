@@ -17,6 +17,20 @@ public interface ExecutionAuditEventRepository {
 
     List<AuditEventEntity> findByRunIdOrderBySequenceNoAsc(UUID runId);
 
+    List<AuditEventEntity> findByRunIdAndEventTypeInOrderBySequenceNoAsc(UUID runId, Collection<String> eventTypes);
+
+    List<AuditEventEntity> findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySequenceNoAsc(
+            UUID runId, String eventType, long sequenceNo);
+
+    List<AuditEventEntity> findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+            UUID runId, Collection<String> eventTypes, Collection<UUID> executionIds);
+
+    Optional<AuditEventEntity> findFirstByRunIdAndEventTypeAndNodeExecutionIdOrderBySequenceNoAsc(
+            UUID runId, String eventType, UUID executionId);
+
+    List<AuditEventEntity> findByRunIdAndGateIdAndEventTypeOrderBySequenceNoAsc(
+            UUID runId, UUID gateId, String eventType);
+
     long countByRunId(UUID runId);
 
     long countByEventTimeGreaterThanEqual(Instant eventTime);

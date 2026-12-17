@@ -144,13 +144,13 @@ export async function cancelRun(runId: string): Promise<void> {
 }
 
 /** GET /runs/:id. */
-export async function getRun(runId: string): Promise<RunRecord> {
-  return apiRequest<RunRecord>(`/runs/${runId}`);
+export async function getRun(runId: string, signal?: AbortSignal): Promise<RunRecord> {
+  return apiRequest<RunRecord>(`/runs/${runId}`, signal ? { signal } : undefined);
 }
 
 /** GET /runs/:id/nodes. */
-export async function getRunNodes(runId: string): Promise<RunNode[]> {
-  const data = await apiRequest<unknown>(`/runs/${runId}/nodes`);
+export async function getRunNodes(runId: string, signal?: AbortSignal): Promise<RunNode[]> {
+  const data = await apiRequest<unknown>(`/runs/${runId}/nodes`, signal ? { signal } : undefined);
   return Array.isArray(data) ? (data as RunNode[]) : [];
 }
 

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +46,12 @@ public class BenchmarkDefinitionService {
                        List<String> envKeys, Map<UUID, RunVerdict> runVerdicts) {}
 
     public record RunVerdict(String systemRecommendation, String userDecision) {}
+
+    public record RegistryRow(UUID id, UUID projectId, Instant updatedAt,
+                              String referenceFlow, String challengerFlow, String gateMode,
+                              long basketCaseCount, long runCount, long completedRunCount,
+                              long runCaseCount, long assistanceRequiredRunCount,
+                              Instant latestHealthCheck, String lastRunStatus, boolean hasRunningRun) {}
 
     private record Row(UUID id, UUID projectId, UUID basketId, String configJson,
                        long resourceVersion, Instant createdAt, Instant updatedAt) {}
@@ -181,6 +189,53 @@ public class BenchmarkDefinitionService {
         List<UUID> ids = jdbc.query("SELECT id FROM benchmarks WHERE project_id=? ORDER BY updated_at DESC",
                 (rs, index) -> rs.getObject(1, UUID.class), projectId);
         return ids.stream().map(this::get).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<RegistryRow> registry(Collection<UUID> projectIds) {
+        if (projectIds.isEmpty()) return List.of();
+        return new NamedParameterJdbcTemplate(jdbc).query("""
+                SELECT b.id, b.project_id, b.updated_at, b.config_json, basket.reference_flow,
+                       (SELECT COUNT(*) FROM benchmark_basket_cases bc WHERE bc.basket_id = b.basket_id) AS basket_case_count,
+                       COALESCE(rc.run_count, 0) AS run_count,
+                       COALESCE(rc.completed_count, 0) AS completed_count,
+                       COALESCE(rc.case_count, 0) AS run_case_count,
+                       COALESCE(rc.assistance_required_count, 0) AS assistance_required_count,
+                       rc.latest_health_check, rc.last_run_status, COALESCE(rc.has_running_run, 0) AS has_running_run
+                FROM benchmarks b JOIN benchmark_baskets basket ON basket.id = b.basket_id
+                LEFT JOIN (
+                    SELECT r.benchmark_id, COUNT(*) AS run_count,
+                           SUM(CASE WHEN r.status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
+                           MAX(CASE WHEN r.status = 'RUNNING' THEN 1 ELSE 0 END) AS has_running_run,
+                           MAX(CASE WHEN r.latest_rank = 1 THEN r.status ELSE NULL END) AS last_run_status,
+                           SUM(r.case_count) AS case_count,
+                           SUM(r.assistance_required) AS assistance_required_count,
+                           MAX(r.latest_health_check) AS latest_health_check
+                    FROM (
+                        SELECT r.benchmark_id, r.status, COUNT(c.benchmark_run_id) AS case_count,
+                               MAX(CASE WHEN c.status = 'ASSISTANCE_REQUIRED' THEN 1 ELSE 0 END) AS assistance_required,
+                               MAX(c.health_checked_at) AS latest_health_check,
+                               ROW_NUMBER() OVER (PARTITION BY r.benchmark_id ORDER BY r.created_at DESC, r.id DESC) AS latest_rank
+                        FROM benchmark_runs r
+                        JOIN benchmarks definition ON definition.id = r.benchmark_id
+                        LEFT JOIN benchmark_run_cases c ON c.benchmark_run_id = r.id
+                        WHERE definition.project_id IN (:projectIds)
+                        GROUP BY r.benchmark_id, r.id, r.status, r.created_at
+                    ) r
+                    GROUP BY r.benchmark_id
+                ) rc ON rc.benchmark_id = b.id
+                WHERE b.project_id IN (:projectIds)
+                ORDER BY b.updated_at DESC, b.id DESC
+                """, Map.of("projectIds", projectIds), (rs, row) -> {
+            var config = decode(rs.getString("config_json"));
+            Timestamp health = rs.getTimestamp("latest_health_check");
+            return new RegistryRow(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
+                    rs.getTimestamp("updated_at").toInstant(), rs.getString("reference_flow"),
+                    config.challengerFlow(), config.gateMode(), rs.getLong("basket_case_count"),
+                    rs.getLong("run_count"), rs.getLong("completed_count"), rs.getLong("run_case_count"),
+                    rs.getLong("assistance_required_count"), health == null ? null : health.toInstant(),
+                    rs.getString("last_run_status"), rs.getInt("has_running_run") != 0);
+        });
     }
 
     private Row row(UUID id, boolean forUpdate) {

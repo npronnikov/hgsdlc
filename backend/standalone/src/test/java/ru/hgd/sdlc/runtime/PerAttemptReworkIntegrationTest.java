@@ -125,7 +125,8 @@ class PerAttemptReworkIntegrationTest {
                                 "checkpoint_ref", ref("main", targetId)),
                         java.util.Map.of("alias", "secondary", "pre_attempt_sha", secondarySha,
                                 "checkpoint_ref", ref("secondary", targetId)))));
-        when(auditEvents.findByRunIdOrderBySequenceNoAsc(run.getId())).thenReturn(List.of(
+        when(auditEvents.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                run.getId(), List.of("checkpoint_created", "checkpoint_loaded"), List.of(targetId))).thenReturn(List.of(
                 AuditEventEntity.builder().runId(run.getId()).nodeExecutionId(targetId)
                         .eventType("checkpoint_created").payloadJson(checkpointPayload).build()));
         when(currentLine.activeSuffixInclusive(run.getId(), target.getId(), sourceId))
@@ -184,7 +185,8 @@ class PerAttemptReworkIntegrationTest {
                                 "checkpoint_ref", ref("main", targetId)),
                         java.util.Map.of("alias", "secondary", "pre_attempt_sha", movedSha,
                                 "checkpoint_ref", ref("secondary", targetId)))));
-        when(auditEvents.findByRunIdOrderBySequenceNoAsc(run.getId())).thenReturn(List.of(
+        when(auditEvents.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                run.getId(), List.of("checkpoint_created", "checkpoint_loaded"), List.of(targetId))).thenReturn(List.of(
                 AuditEventEntity.builder().runId(run.getId()).nodeExecutionId(targetId)
                         .eventType("checkpoint_created").payloadJson(checkpointPayload).build(),
                 AuditEventEntity.builder().runId(run.getId()).nodeExecutionId(targetId)
@@ -218,7 +220,8 @@ class PerAttemptReworkIntegrationTest {
         String payload = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()).toJson(
                 java.util.Map.of("repositories", List.of(java.util.Map.of("alias", "main",
                         "pre_attempt_sha", checkpointSha, "checkpoint_ref", checkpointRef))));
-        when(auditEvents.findByRunIdOrderBySequenceNoAsc(run.getId())).thenReturn(List.of(
+        when(auditEvents.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                run.getId(), List.of("checkpoint_created", "checkpoint_loaded"), List.of(targetId))).thenReturn(List.of(
                 AuditEventEntity.builder().runId(run.getId()).nodeExecutionId(targetId)
                         .eventType("checkpoint_created").payloadJson(payload).build()));
         doAnswer(invocation -> {

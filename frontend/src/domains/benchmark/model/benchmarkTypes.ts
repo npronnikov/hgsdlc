@@ -214,3 +214,25 @@ export interface BenchmarkDefinition {
     userDecision: 'RECOMMEND' | 'NOT_RECOMMEND' | 'DEFER' | null;
   }>;
 }
+
+export interface BenchmarkRegistryRow {
+  id: string;
+  projectId: string;
+  updatedAt: string;
+  referenceFlow: string;
+  challengerFlow: string | null;
+  gateMode: DraftPayload['gateMode'] | null;
+  basketCaseCount: number;
+  runCount: number;
+  completedRunCount: number;
+  runCaseCount: number;
+  assistanceRequiredRunCount: number;
+  latestHealthCheck: string | null;
+  lastRunStatus: string | null;
+  hasRunningRun: boolean;
+}
+
+export interface BenchmarkRegistry {
+  projects: Array<{ id: string; name: string }>;
+  benchmarks: BenchmarkRegistryRow[];
+}

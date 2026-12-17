@@ -56,8 +56,17 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
             UUID runId,
             Collection<GateStatus> statuses
     ) {
-        return repository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, statuses);
+        return repository.findFirstByRunIdAndStatusInOrderByOpenedAtDescIdDesc(runId, statuses);
     }
+
+    @Override
+    public List<GateInstanceEntity> findLatestByRunIdInAndStatusIn(Collection<UUID> runIds, Collection<GateStatus> statuses) {
+        if (runIds == null || runIds.isEmpty() || statuses.isEmpty()) {
+            return List.of();
+        }
+        return repository.findLatestByRunIdInAndStatusIn(runIds, statuses);
+    }
+
     @Override
     public long countByStatusIn(Collection<GateStatus> statuses) {
         return repository.countByStatusIn(statuses);

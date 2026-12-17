@@ -44,6 +44,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -419,16 +420,25 @@ public class RunNodeTransitionTxService {
                 || excluded.stream().anyMatch(execution -> !Boolean.TRUE.equals(execution.getCurrentLine()))) {
             throw new ConflictException("Revisit line changed after workspace preparation");
         }
-        List<AuditEventEntity> events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
-        long sourceStartSequence = events.stream()
-                .filter(event -> "node_execution_started".equals(event.getEventType())
-                        && sourceExecutionId.equals(event.getNodeExecutionId()))
-                .mapToLong(AuditEventEntity::getSequenceNo).findFirst()
+        long sourceStartSequence = auditEventRepository
+                .findFirstByRunIdAndEventTypeAndNodeExecutionIdOrderBySequenceNoAsc(
+                        runId, "node_execution_started", sourceExecutionId)
+                .map(AuditEventEntity::getSequenceNo)
                 .orElseThrow(() -> new ConflictException("Revisit source start event is missing"));
-        for (AuditEventEntity event : events) {
-            if (event.getSequenceNo() <= sourceStartSequence
-                    || !"node_execution_started".equals(event.getEventType())) continue;
-            NodeExecutionEntity later = getNodeExecution(runId, event.getNodeExecutionId());
+        List<AuditEventEntity> laterStarts = auditEventRepository
+                .findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySequenceNoAsc(
+                        runId, "node_execution_started", sourceStartSequence);
+        List<UUID> laterIds = laterStarts.stream().map(AuditEventEntity::getNodeExecutionId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<UUID, NodeExecutionEntity> laterById = laterIds.isEmpty() ? Map.of()
+                : nodeExecutionRepository.findByRunIdAndIdIn(runId, laterIds).stream()
+                        .collect(Collectors.toMap(NodeExecutionEntity::getId, execution -> execution));
+        for (AuditEventEntity event : laterStarts) {
+            UUID executionId = event.getNodeExecutionId();
+            NodeExecutionEntity later = executionId == null ? null : laterById.get(executionId);
+            if (later == null) {
+                throw new NotFoundException("Node execution not found: " + executionId);
+            }
             if (Boolean.TRUE.equals(later.getCurrentLine())) {
                 throw new ConflictException("Current line advanced after revisit preparation");
             }

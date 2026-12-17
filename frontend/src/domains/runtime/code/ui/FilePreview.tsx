@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Alert, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { MarkdownPreview, MermaidBlock } from '@shared/index';
-import { dbmlToMermaid } from '../model/dbmlToMermaid';
+import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
 import type { DataSourceAdapter } from '../model/types';
+
+const DbmlPreview = lazyWithRetry(() => import('./DbmlPreview'));
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
 
@@ -123,32 +125,11 @@ function TextBasedPreview({ path, kind, dataSource, suppliedContent }: TextBased
     return <MermaidBlock chart={content} />;
   }
   if (kind === 'dbml') {
-    try {
-      const { chart, warnings } = dbmlToMermaid(content);
-      return (
-        <div>
-          {warnings.length > 0 && (
-            <Alert
-              type="warning"
-              showIcon
-              style={{ marginBottom: 8 }}
-              message={t('code.dbmlSkipped')}
-              description={warnings.join(' ')}
-            />
-          )}
-          <MermaidBlock chart={chart} />
-        </div>
-      );
-    } catch (err) {
-      return (
-        <Alert
-          type="error"
-          showIcon
-          message={t('code.previewError')}
-          description={(err as Error)?.message || t('code.invalidDbml')}
-        />
-      );
-    }
+    return (
+      <Suspense fallback={<Spin />}>
+        <DbmlPreview content={content} />
+      </Suspense>
+    );
   }
   return null;
 }
@@ -183,5 +164,5 @@ export default function FilePreview({ path, dataSource, content }: FilePreviewPr
   if (kind === 'image') {
     return <ImagePreview path={path} dataSource={dataSource} />;
   }
-  return <TextBasedPreview path={path} kind={kind} dataSource={dataSource} suppliedContent={content} />;
+  return <TextBasedPreview key={path} path={path} kind={kind} dataSource={dataSource} suppliedContent={content} />;
 }

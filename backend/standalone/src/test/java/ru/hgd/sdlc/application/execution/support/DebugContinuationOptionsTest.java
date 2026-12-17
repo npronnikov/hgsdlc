@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -51,7 +52,18 @@ class DebugContinuationOptionsTest {
                 new JsonPayloads(new ObjectMapper()));
         Mockito.when(executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(Mockito.eq(runId), Mockito.anyString()))
                 .thenAnswer(call -> attempts.stream().filter(e -> e.getNodeId().equals(call.getArgument(1))).toList());
-        Mockito.when(audits.findByRunIdOrderBySequenceNoAsc(runId)).thenAnswer(call -> List.copyOf(events));
+        Mockito.when(audits.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                        Mockito.eq(runId), Mockito.eq(List.of("node_execution_started")), Mockito.anyCollection()))
+                .thenAnswer(call -> {
+                    Collection<UUID> ids = call.getArgument(2);
+                    return events.stream().filter(event -> "node_execution_started".equals(event.getEventType()))
+                            .filter(event -> ids.contains(event.getNodeExecutionId())).toList();
+                });
+        Mockito.when(audits.findByRunIdAndEventTypeInOrderBySequenceNoAsc(Mockito.eq(runId), Mockito.anyCollection()))
+                .thenAnswer(call -> {
+                    Collection<String> types = call.getArgument(1);
+                    return events.stream().filter(event -> types.contains(event.getEventType())).toList();
+                });
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -82,6 +94,7 @@ class DebugContinuationOptionsTest {
         assertEquals(List.of(1, 2), options.stream().map(o -> o.attemptNo()).toList());
         Mockito.verify(workspace).verifyCheckpointForOptions(run, a1.getId());
         Mockito.verify(workspace).verifyCheckpointForOptions(run, a2.getId());
+        Mockito.verify(audits, Mockito.never()).findByRunIdOrderBySequenceNoAsc(runId);
     }
 
     @Test
@@ -204,7 +217,8 @@ class DebugContinuationOptionsTest {
         a1.setCheckpointRef(ref);
         String auditJson = "{\"repositories\":[{\"alias\":\"main\",\"pre_attempt_sha\":\"abc123\","
                 + "\"checkpoint_ref\":\"" + ref + "\"}]}";
-        Mockito.when(checkpointAudits.findByRunIdOrderBySequenceNoAsc(runId)).thenReturn(List.of(
+        Mockito.when(checkpointAudits.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                runId, List.of("checkpoint_created", "checkpoint_loaded"), List.of(a1.getId()))).thenReturn(List.of(
                 AuditEventEntity.builder().nodeExecutionId(a1.getId()).eventType("checkpoint_created")
                         .payloadJson(auditJson).build()));
         Mockito.when(executions.findByIdAndRunId(a1.getId(), runId)).thenReturn(java.util.Optional.of(a1));

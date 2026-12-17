@@ -258,6 +258,6 @@ describe('BenchmarkCasePage workbench', () => {
     const candidate = screen.getByRole('region', { name: 'Кандидат' });
     expect(within(candidate).getByText('Не пройдено')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Эталон' })).not.toHaveTextContent('Не пройдено');
-    await waitFor(() => expect(getBenchmarkCase).toHaveBeenCalledWith('run-id', 'case-id'));
+    await waitFor(() => expect(getBenchmarkCase).toHaveBeenCalledWith('run-id', 'case-id', expect.any(AbortSignal)));
   });
 });

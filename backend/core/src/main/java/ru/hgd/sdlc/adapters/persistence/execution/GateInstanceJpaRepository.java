@@ -42,9 +42,28 @@ public interface GateInstanceJpaRepository extends JpaRepository<GateInstanceEnt
             """)
     Optional<GateInstanceEntity> findByIdAndProjectTeamId(@Param("gateId") UUID gateId, @Param("teamId") UUID teamId);
 
-    Optional<GateInstanceEntity> findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
+    Optional<GateInstanceEntity> findFirstByRunIdAndStatusInOrderByOpenedAtDescIdDesc(
             UUID runId,
             Collection<GateStatus> statuses
+    );
+
+    @Query("""
+            select g
+            from GateInstanceEntity g
+            where g.runId in :runIds
+              and g.status in :statuses
+              and not exists (
+                  select 1
+                  from GateInstanceEntity newer
+                  where newer.runId = g.runId
+                    and newer.status in :statuses
+                    and (newer.openedAt > g.openedAt
+                         or (newer.openedAt = g.openedAt and newer.id > g.id))
+              )
+            """)
+    List<GateInstanceEntity> findLatestByRunIdInAndStatusIn(
+            @Param("runIds") Collection<UUID> runIds,
+            @Param("statuses") Collection<GateStatus> statuses
     );
 
     long countByStatusIn(Collection<GateStatus> statuses);

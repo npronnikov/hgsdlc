@@ -15,6 +15,9 @@ public interface AnalyticsRunRepository {
 
     List<AnalyticsRun> findFinished(Collection<UUID> projectIds, Instant from, Instant to);
 
+    List<AnalyticsRun> findFinishedManualByUsername(Collection<UUID> projectIds, Instant from, Instant to,
+                                                    String username);
+
     List<AnalyticsTimingInterval> findAiNodeIntervals(Collection<UUID> runIds);
 
     List<AnalyticsTimingInterval> findHumanWaitIntervals(Collection<UUID> runIds);

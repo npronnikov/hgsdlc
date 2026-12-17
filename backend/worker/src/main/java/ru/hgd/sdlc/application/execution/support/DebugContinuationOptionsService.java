@@ -53,10 +53,8 @@ public class DebugContinuationOptionsService {
             byId.put(attempt.getId(), attempt);
         }
         List<AttemptOption> result = new ArrayList<>();
-        for (var event : audits.findByRunIdOrderBySequenceNoAsc(run.getId())) {
-            if (!"node_execution_started".equals(event.getEventType())) {
-                continue;
-            }
+        for (var event : audits.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                run.getId(), List.of("node_execution_started"), byId.keySet())) {
             NodeExecutionEntity attempt = byId.remove(event.getNodeExecutionId());
             if (attempt != null) {
                 result.add(option(run, attempt, workerQuiescent));
@@ -119,7 +117,9 @@ public class DebugContinuationOptionsService {
         if (run.getStatus() == RunStatus.CANCELLED) {
             String fromStatus = null;
             String requestedFrom = null;
-            for (var event : audits.findByRunIdOrderBySequenceNoAsc(run.getId())) {
+            for (var event : audits.findByRunIdAndEventTypeInOrderBySequenceNoAsc(run.getId(),
+                    List.of("publish_started", "publish_target_push_started",
+                            AuditEvent.RUN_STOP_REQUESTED, AuditEvent.RUN_CANCELLED))) {
                 if ("publish_started".equals(event.getEventType())
                         || "publish_target_push_started".equals(event.getEventType())) {
                     return "PUBLISH_ALREADY_STARTED";

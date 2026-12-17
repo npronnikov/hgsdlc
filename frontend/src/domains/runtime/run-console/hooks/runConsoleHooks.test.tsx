@@ -161,7 +161,7 @@ beforeEach(async () => {
   retryRunMock.mockImplementation((...args) => apiActual.retryRun!(...args));
   isSamePollPayloadMock.mockImplementation((...args) => runtimeLibActual.isSamePollPayload!(...args));
   modalConfirmMock.mockImplementation((...args) => antdActual.Modal!.confirm(...args));
-  useRunPollingMock.mockImplementation(() => undefined);
+  useRunPollingMock.mockImplementation(() => async () => {});
 });
 
 type Deferred<T> = {

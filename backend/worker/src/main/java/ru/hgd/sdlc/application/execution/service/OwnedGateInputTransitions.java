@@ -148,9 +148,8 @@ public class OwnedGateInputTransitions {
         String id = failure.commandId();
         Map<String, Object> metadata = json.mapOf("command_id", id, "code", failure.code(),
                 "supported_schema_versions", List.of(1));
-        boolean recorded = audits.findByRunIdOrderBySequenceNoAsc(work.runId()).stream()
-                .filter(event -> Objects.equals(gateId, event.getGateId())
-                        && "gate_worker_command_blocked".equals(event.getEventType()))
+        boolean recorded = audits.findByRunIdAndGateIdAndEventTypeOrderBySequenceNoAsc(
+                work.runId(), gateId, "gate_worker_command_blocked").stream()
                 .anyMatch(event -> {
                     var previous = json.parseMap(event.getPayloadJson());
                     return Objects.equals(id, previous.get("command_id")) && failure.code().equals(previous.get("code"));

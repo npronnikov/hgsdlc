@@ -142,6 +142,23 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void registryAllowsPlatformOperatorsAndReturnsOnlySummaryFields() throws Exception {
+        for (String token : List.of(member, outsider)) {
+            mockMvc.perform(get("/api/benchmark/benchmarks/registry").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+        for (String token : List.of(admin, configurator)) {
+            mockMvc.perform(get("/api/benchmark/benchmarks/registry").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.benchmarks[?(@.id == '" + definition + "')].runCount")
+                            .value(org.hamcrest.Matchers.hasItem(1)))
+                    .andExpect(jsonPath("$.data.benchmarks[?(@.id == '" + definition + "')].runCaseCount")
+                            .value(org.hamcrest.Matchers.hasItem(1)))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("secret feature"))));
+        }
+    }
+
+    @Test
     void authorizedMutationsActuallyReachTheServices() throws Exception {
         mockMvc.perform(request("cancel", run, caseId, evaluation, recommendation).header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk());

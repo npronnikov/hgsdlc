@@ -55,7 +55,8 @@ class CurrentRunLineServiceTest {
                             .filter(attempt -> ids.contains(attempt.getId()))
                             .toList();
                 });
-        Mockito.when(auditEvents.findByRunIdOrderBySequenceNoAsc(runId)).thenAnswer(ignored -> List.copyOf(events));
+        Mockito.when(auditEvents.findByRunIdAndEventTypeInOrderBySequenceNoAsc(runId, List.of("node_execution_started")))
+                .thenAnswer(ignored -> events.stream().filter(event -> "node_execution_started".equals(event.getEventType())).toList());
     }
 
     @Test
@@ -113,6 +114,7 @@ class CurrentRunLineServiceTest {
         NodeExecutionEntity source = addAttempt("gate", 1, NodeExecutionStatus.WAITING_GATE, true);
         ordered.add(source);
         expected.add(source.getId());
+        events.add(AuditEventEntity.builder().eventType("transition_applied").nodeExecutionId(source.getId()).build());
         addStartedEvents(ordered.toArray(NodeExecutionEntity[]::new));
         java.util.Collections.reverse(attempts); // Batch query order must not decide suffix order.
 
@@ -120,6 +122,7 @@ class CurrentRunLineServiceTest {
         Mockito.verify(executions, Mockito.never()).findByIdAndRunId(Mockito.any(), Mockito.any());
         Mockito.verify(executions, Mockito.times(1))
                 .findByRunIdAndIdIn(Mockito.eq(runId), Mockito.anyCollection());
+        Mockito.verify(auditEvents, Mockito.never()).findByRunIdOrderBySequenceNoAsc(runId);
     }
 
     @Test

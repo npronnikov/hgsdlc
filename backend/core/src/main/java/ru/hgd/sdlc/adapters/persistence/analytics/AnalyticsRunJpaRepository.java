@@ -82,8 +82,7 @@ public interface AnalyticsRunJpaRepository extends Repository<RunEntity, UUID>, 
             """)
     List<AnalyticsInterventionCounts> findInterventionCounts(@Param("runIds") Collection<UUID> runIds);
 
-    @Override
-    @Query("""
+    String FINISHED_RUNS_QUERY = """
             select new ru.hgd.sdlc.application.analytics.result.AnalyticsRun(
                 r.id, r.projectId, r.createdBy, r.flowCanonicalName, r.status,
                 r.startedAt, r.finishedAt, r.tokenUsageJson, r.errorCode, r.launchSource, r.scheduleId)
@@ -97,10 +96,26 @@ public interface AnalyticsRunJpaRepository extends Repository<RunEntity, UUID>, 
                                ru.hgd.sdlc.domain.execution.RunStatus.CRASHED,
                                ru.hgd.sdlc.domain.execution.RunStatus.CANCELLED)
               and r.finishedAt >= :from and r.finishedAt < :to
+            """;
+
+    @Override
+    @Query(FINISHED_RUNS_QUERY + """
             order by r.finishedAt desc, r.id
             """)
     List<AnalyticsRun> findFinished(@Param("projectIds") Collection<UUID> projectIds,
                                    @Param("from") Instant from, @Param("to") Instant to);
+
+    @Override
+    @Query(FINISHED_RUNS_QUERY + """
+              and r.createdBy = :username
+              and r.scheduleId is null
+              and r.launchSource not in (ru.hgd.sdlc.domain.execution.RunLaunchSource.SCHEDULE,
+                                         ru.hgd.sdlc.domain.execution.RunLaunchSource.EXTERNAL_API)
+            order by r.finishedAt desc, r.id
+            """)
+    List<AnalyticsRun> findFinishedManualByUsername(@Param("projectIds") Collection<UUID> projectIds,
+                                                    @Param("from") Instant from, @Param("to") Instant to,
+                                                    @Param("username") String username);
 
     @Override
     @Query("""

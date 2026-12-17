@@ -6,7 +6,7 @@ import { BenchmarkRegistryPage } from './BenchmarkRegistryPage';
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => children }));
 vi.mock('../hooks/useBenchmarkRegistry', () => ({ useBenchmarkRegistry: () => ({
   projects: [], projectId: null, setProjectId: vi.fn(), loading: false, error: null, load: vi.fn(),
-  benchmarks: [{ id: 'benchmark-1', updatedAt: '2026-11-26', runs: [], basket: { cases: [], referenceFlow: 'reference@1' }, config: { challengerFlow: 'challenger@1', gateMode: 'AUTOMATIC' } }],
+  benchmarks: [{ id: 'benchmark-1', updatedAt: '2026-11-26', referenceFlow: 'reference@1', challengerFlow: 'challenger@1', gateMode: 'AUTOMATIC', basketCaseCount: 0, runCount: 0, completedRunCount: 0, runCaseCount: 0, assistanceRequiredRunCount: 0, latestHealthCheck: null, lastRunStatus: null, hasRunningRun: false }],
 }) }));
 function Location() { const l = useLocation(); return <output>{l.pathname}</output>; }
 afterEach(() => vi.restoreAllMocks());

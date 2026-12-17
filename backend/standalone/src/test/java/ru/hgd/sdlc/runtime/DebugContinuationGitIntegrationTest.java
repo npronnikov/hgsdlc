@@ -60,7 +60,8 @@ class DebugContinuationGitIntegrationTest {
                 Map.of("alias", "main", "pre_attempt_sha", mainSha, "checkpoint_ref", mainRef),
                 Map.of("alias", "other", "pre_attempt_sha", otherSha, "checkpoint_ref", otherRef))));
         ExecutionAuditEventRepository audits = mock(ExecutionAuditEventRepository.class);
-        when(audits.findByRunIdOrderBySequenceNoAsc(runId)).thenReturn(List.of(AuditEventEntity.builder()
+        when(audits.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                runId, List.of("checkpoint_created", "checkpoint_loaded"), List.of(executionId))).thenReturn(List.of(AuditEventEntity.builder()
                 .runId(runId).nodeExecutionId(executionId).eventType("checkpoint_created")
                 .payloadJson(auditPayload).build()));
         AtomicBoolean failSecondRestore = new AtomicBoolean(true);

@@ -1,7 +1,8 @@
 /// <reference types="vitest" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 // Dev/preview стенды на кастомных портах (можно переопределить через env).
 const apiTarget = process.env.VITE_API_TARGET || 'http://127.0.0.1:8080';
@@ -16,9 +17,41 @@ const src = (p: string) => fileURLToPath(new URL(`./src/${p}`, import.meta.url))
 // (см. src/shared/api/request.ts) браузер резолвит от адреса страницы.
 const base = './';
 
+function entryBudget(): Plugin {
+  return {
+    name: 'entry-budget',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const visited = new Set<string>();
+      let rawBytes = 0;
+      let gzipBytes = 0;
+      const visit = (name: string): void => {
+        if (visited.has(name)) return;
+        const chunk = bundle[name];
+        if (!chunk || chunk.type !== 'chunk') return;
+        visited.add(name);
+        rawBytes += Buffer.byteLength(chunk.code);
+        gzipBytes += gzipSync(chunk.code).length;
+        if (Object.keys(chunk.modules).some((id) => id.includes('/node_modules/@dbml/core/'))) {
+          this.error(`DBML parser is present in the initial JS graph: ${name}`);
+        }
+        chunk.imports.forEach(visit);
+      };
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === 'chunk' && chunk.isEntry) visit(chunk.fileName);
+      }
+      // The lazy DBML/assistant/setup build measured ~1.70 MB raw and ~0.52 MB gzip.
+      this.info(`Initial JS: ${rawBytes} bytes, gzip: ${gzipBytes} bytes (${visited.size} chunks)`);
+      if (rawBytes > 2_100_000 || gzipBytes > 650_000) {
+        this.error('Initial JS exceeds the 2.1 MB raw / 0.65 MB gzip budget');
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base,
-  plugins: [react()],
+  plugins: [react(), entryBudget()],
   optimizeDeps: {
     include: [
       // yaml-воркер monaco-yaml тянет CJS-транзитивы (path-browserify): без

@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { apiRequest } from '@shared/index';
 import { formatDateTimeRu } from '@shared/lib/format';
 import { TESTIDS } from '@shared/testids/testids';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 
 export interface StepSummaryFailure {
   class_name?: string;
@@ -102,31 +103,24 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
   const [retrying, setRetrying] = useState(false);
   const [selectedBody, setSelectedBody] = useState<{ kind: 'request' | 'response'; body: string } | null>(null);
 
-  const reload = useCallback(async (): Promise<void> => {
-    if (!runId || !nodeExecutionId) {
-      setExecution(null);
-      return;
-    }
+  useEffect(() => {
+    setExecution(null);
+    setExchanges([]);
+    setSelectedBody(null);
+  }, [runId, nodeExecutionId]);
+
+  const reload = useRunPolling(async (signal): Promise<void> => {
+    if (!runId || !nodeExecutionId) return;
     try {
       const data = await apiRequest<ExternalGateExecutionView[]>(
         `/runs/${runId}/external-gates?nodeExecutionId=${encodeURIComponent(nodeExecutionId)}`,
+        { signal },
       );
-      setExecution(Array.isArray(data) ? data[0] ?? null : null);
+      if (!signal.aborted) setExecution(Array.isArray(data) ? data[0] ?? null : null);
     } catch {
-      setExecution(null);
+      if (!signal.aborted) setExecution(null);
     }
-  }, [runId, nodeExecutionId]);
-
-  useEffect(() => {
-    // Начальная загрузка — всегда, в том числе на завершённом ране.
-    // Живой поллинг — только активного рана.
-    void reload();
-    if (!active) {
-      return;
-    }
-    const timer = window.setInterval(() => void reload(), 5000);
-    return () => window.clearInterval(timer);
-  }, [active, reload]);
+  }, [runId, nodeExecutionId, active], { intervalMs: 5000, enabled: Boolean(runId && nodeExecutionId), repeat: active });
 
   const retryDispatch = useCallback(async (executionId: string): Promise<void> => {
     setRetrying(true);
@@ -158,21 +152,19 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
       setExchanges([]);
       return;
     }
-    let cancelled = false;
-    void apiRequest<ExternalGateExchangeView[]>(`/external-gates/executions/${execution.id}/exchanges`)
+    const controller = new AbortController();
+    void apiRequest<ExternalGateExchangeView[]>(`/external-gates/executions/${execution.id}/exchanges`, { signal: controller.signal })
       .then((data) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setExchanges(Array.isArray(data) ? data : []);
         }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setExchanges([]);
         }
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [execution]);
 
   if (!execution) {

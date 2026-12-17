@@ -111,7 +111,7 @@ describe('BenchmarkRunPage', () => {
     expect(screen.getByText(gateLabel)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^1 / }));
     expect(screen.getByText(comparison)).toBeInTheDocument();
-    expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledWith(runId);
+    expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledWith(runId, expect.any(AbortSignal));
   });
 
   it.each([false, true])('shows evidence errors in the same case table column (legacy=%s)', async (legacy) => {

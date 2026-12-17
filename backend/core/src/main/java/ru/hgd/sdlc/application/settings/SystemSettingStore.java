@@ -253,19 +253,6 @@ public class SystemSettingStore implements ServerMetricSettings {
                 .orElse(null);
     }
 
-    public Optional<SystemSetting> getPromptLanguageSetting() {
-        return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY);
-    }
-
-    /** Пин судейского флоу «canonical@version»; null/пусто = судья не настроен. */
-    public String getBenchJudgeFlow() {
-        return repository.findById(SettingsService.BENCH_JUDGE_FLOW_KEY)
-                .map(SystemSetting::getSettingValue)
-                .map(String::trim)
-                .filter(value -> !value.isBlank())
-                .orElse(null);
-    }
-
     public SystemSetting updateBenchJudgeFlow(String benchJudgeFlow, String actorId) {
         String normalized = benchJudgeFlow == null ? "" : benchJudgeFlow.trim();
         return upsert(SettingsService.BENCH_JUDGE_FLOW_KEY, normalized, actorId);
@@ -288,19 +275,11 @@ public class SystemSettingStore implements ServerMetricSettings {
         return new WorkerExecutionSettings(repository::findById).catalogRepoUrl();
     }
 
-    public Optional<SystemSetting> getCatalogRepoUrlSetting() {
-        return repository.findById(SettingsService.CATALOG_REPO_URL_KEY);
-    }
-
     public String getCatalogDefaultBranch() {
         return repository.findById(SettingsService.CATALOG_DEFAULT_BRANCH_KEY)
                 .map(SystemSetting::getSettingValue)
                 .filter(value -> !value.isBlank())
                 .orElse(DEFAULT_CATALOG_DEFAULT_BRANCH);
-    }
-
-    public Optional<SystemSetting> getCatalogDefaultBranchSetting() {
-        return repository.findById(SettingsService.CATALOG_DEFAULT_BRANCH_KEY);
     }
 
     public boolean isCatalogVerifyChecksum() {
@@ -312,19 +291,11 @@ public class SystemSettingStore implements ServerMetricSettings {
                 .orElse(DEFAULT_CATALOG_VERIFY_CHECKSUM);
     }
 
-    public Optional<SystemSetting> getCatalogVerifyChecksumSetting() {
-        return repository.findById(SettingsService.CATALOG_VERIFY_CHECKSUM_KEY);
-    }
-
     public String getCatalogPublishMode() {
         return repository.findById(SettingsService.CATALOG_PUBLISH_MODE_KEY)
                 .map(SystemSetting::getSettingValue)
                 .map(normalizer::normalizePublishMode)
                 .orElse("pr");
-    }
-
-    public Optional<SystemSetting> getCatalogPublishModeSetting() {
-        return repository.findById(SettingsService.CATALOG_PUBLISH_MODE_KEY);
     }
 
     public String getLocalGitIdentityName() {

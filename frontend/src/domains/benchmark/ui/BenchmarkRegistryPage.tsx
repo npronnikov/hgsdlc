@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkRegistry } from '../hooks/useBenchmarkRegistry';
-import type { BenchmarkDefinition } from '../model/benchmarkTypes';
+import type { BenchmarkRegistryRow } from '../model/benchmarkTypes';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
@@ -18,13 +18,14 @@ export function BenchmarkRegistryPage(): JSX.Element {
   const { projects, benchmarks, projectId, setProjectId, loading, error, load } = useBenchmarkRegistry();
 
   const filtered = useMemo(() => projectId ? benchmarks.filter((item) => item.projectId === projectId) : benchmarks, [benchmarks, projectId]);
-  const allRuns = filtered.flatMap((benchmark) => benchmark.runs);
-  const complete = allRuns.filter((run) => run.status === 'COMPLETED').length;
-  const waiting = allRuns.filter((run) => run.cases.some((item) => item.status === 'ASSISTANCE_REQUIRED')).length;
-  const latestCheck = allRuns.flatMap((run) => run.cases).map((item) => item.healthCheckedAt)
+  const runCount = filtered.reduce((sum, benchmark) => sum + benchmark.runCount, 0);
+  const complete = filtered.reduce((sum, benchmark) => sum + benchmark.completedRunCount, 0);
+  const waiting = filtered.reduce((sum, benchmark) => sum + benchmark.assistanceRequiredRunCount, 0);
+  const caseCount = filtered.reduce((sum, benchmark) => sum + benchmark.runCaseCount, 0);
+  const latestCheck = filtered.map((benchmark) => benchmark.latestHealthCheck)
     .filter((item): item is string => Boolean(item)).sort().at(-1);
 
-  const columns: ColumnsType<BenchmarkDefinition> = [
+  const columns: ColumnsType<BenchmarkRegistryRow> = [
     {
       title: t('benchRebuild.benchmarkSingular'), dataIndex: 'id', key: 'id', width: 235,
       render: (value: string, benchmark) => <div><Link to={`/benchmark/${benchmark.id}`}><strong>{`BM-${value.slice(0, 8).toUpperCase()}`}</strong></Link>
@@ -32,16 +33,16 @@ export function BenchmarkRegistryPage(): JSX.Element {
     },
     {
       title: t('benchRebuild.referenceChallenger'), key: 'flows',
-      render: (_, benchmark) => <span className="bm-code">{benchmark.basket.referenceFlow}<br />→ {benchmark.config.challengerFlow}</span>,
+      render: (_, benchmark) => <span className="bm-code">{benchmark.referenceFlow}<br />→ {benchmark.challengerFlow}</span>,
     },
-    { title: t('benchRebuild.registryCases'), key: 'basket', render: (_, benchmark) => benchmark.basket.cases.length },
+    { title: t('benchRebuild.registryCases'), key: 'basket', render: (_, benchmark) => benchmark.basketCaseCount },
     {
       title: t('benchRebuild.gateMode'), key: 'mode',
-      render: (_, benchmark) => <BenchmarkBadge value={benchmark.config.gateMode} />,
+      render: (_, benchmark) => <BenchmarkBadge value={benchmark.gateMode} />,
     },
-    { title: t('benchRebuild.registryRuns'), key: 'runs', width: 110, render: (_, benchmark) => benchmark.runs.length },
+    { title: t('benchRebuild.registryRuns'), key: 'runs', width: 110, render: (_, benchmark) => benchmark.runCount },
     { title: t('benchRebuild.lastRunStatus'), key: 'status', width: 190, render: (_, benchmark) =>
-      benchmark.runs[0] ? <BenchmarkBadge value={benchmark.runs[0].status} /> : t('benchRebuild.noBenchmarkRuns') },
+      benchmark.lastRunStatus ? <BenchmarkBadge value={benchmark.lastRunStatus} /> : t('benchRebuild.noBenchmarkRuns') },
   ];
 
   return <div className="bm-page bm-viewport-page">
@@ -56,12 +57,12 @@ export function BenchmarkRegistryPage(): JSX.Element {
         <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.title')}</Typography.Text>
           <span className="overview-metric-icon"><ExperimentOutlined /></span></div>
         <div className="metric-value">{filtered.length}</div>
-        <Typography.Text type="secondary">{allRuns.length} {t('benchRebuild.runsCount')} · {complete} {t('benchRebuild.completed')}</Typography.Text>
+        <Typography.Text type="secondary">{runCount} {t('benchRebuild.runsCount')} · {complete} {t('benchRebuild.completed')}</Typography.Text>
       </Card>
       <Card className="metric-card overview-metric-card" hoverable size="small" loading={loading}>
         <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.casesCount')}</Typography.Text>
           <span className="overview-metric-icon"><CheckCircleOutlined /></span></div>
-        <div className="metric-value">{allRuns.reduce((sum, run) => sum + run.cases.length, 0)}</div>
+        <div className="metric-value">{caseCount}</div>
         <Typography.Text type="secondary">{waiting} {t('benchRebuild.waitingHuman')}</Typography.Text>
       </Card>
       <Card className="metric-card overview-metric-card" hoverable size="small" loading={loading}>

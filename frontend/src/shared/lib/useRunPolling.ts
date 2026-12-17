@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 /**
  * Единый планировщик фонового опроса для frontend.
@@ -15,6 +15,8 @@ import { useEffect, useRef } from 'react';
  *   - pauseWhenHidden: на скрытой вкладке (document.hidden) fetch не выполняется,
  *     тик перепланируется на обычный интервал — убирает «90 запросов/мин» в фоне;
  *   - стартовый немедленный вызов через setTimeout(tick, 0).
+ *   - repeat=false: начальное чтение выполняется, регулярные запросы прекращаются;
+ *     ручное обновление отменяет предыдущий запрос и согласуется с очередным тиком.
  *
  * intervalMs держится в ref (обновляется каждый рендер) и НЕ входит в dep-массив
  * эффекта — иначе при function-valued intervalMs эффект пересоздавался бы каждый
@@ -26,14 +28,17 @@ export interface PollingOptions {
   intervalMs: number | (() => number);
   enabled?: boolean;
   pauseWhenHidden?: boolean;
+  repeat?: boolean;
 }
 
+type PollReason = 'initial' | 'poll' | 'manual';
+
 export function useRunPolling(
-  fetcher: (signal: AbortSignal) => Promise<void>,
+  fetcher: (signal: AbortSignal, reason: PollReason) => Promise<void>,
   deps: ReadonlyArray<unknown>,
   options: PollingOptions,
-): void {
-  const { intervalMs, enabled = true, pauseWhenHidden = true } = options;
+): () => Promise<void> {
+  const { intervalMs, enabled = true, pauseWhenHidden = true, repeat = true } = options;
 
   // Актуальный intervalMs — в ref, чтобы не тащить в dep-массив эффекта
   // (function-valued intervalMs иначе пересоздавало бы эффект на каждом рендере).
@@ -43,6 +48,9 @@ export function useRunPolling(
   // Актуальный fetcher — в ref: стабильная ссылка для эффекта, свежая логика — каждый рендер.
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  const repeatRef = useRef(repeat);
+  repeatRef.current = repeat;
+  const controlRef = useRef<{ refresh: () => Promise<void>; syncRepeat: () => void } | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -50,40 +58,72 @@ export function useRunPolling(
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
+    let started = false;
+    let inFlight = false;
 
     const computeDelay = (): number => {
       const value = intervalMsRef.current;
       return typeof value === 'function' ? value() : value;
     };
 
-    const tick = async (): Promise<void> => {
-      if (stopped) return;
-      // На скрытой вкладке не fetch'им — перепланируем тик на обычный интервал.
-      if (pauseWhenHidden && typeof document !== 'undefined' && document.hidden) {
-        timer = setTimeout(tick, computeDelay());
-        return;
-      }
-      // Отмена висящего запроса: его поздний ответ не перезапишет свежие данные.
-      controller?.abort();
-      controller = new AbortController();
-      try {
-        await fetcherRef.current(controller.signal);
-      } catch {
-        // обработку ошибок оставляем подписчику
-      }
-      if (stopped) return;
-      // Адаптивный интервал: задержка пересчитывается перед каждым тиком.
-      timer = setTimeout(tick, computeDelay());
+    const clearTimer = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
     };
 
-    // Стартовый немедленный вызов.
-    timer = setTimeout(tick, 0);
+    const schedule = (reason: PollReason, delay: number): void => {
+      if (stopped || timer !== null || inFlight) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void tick(reason);
+      }, delay);
+    };
+
+    const tick = async (reason: PollReason): Promise<void> => {
+      if (stopped) return;
+      clearTimer();
+      if (reason === 'poll' && !repeatRef.current) return;
+      if (reason !== 'manual' && pauseWhenHidden && typeof document !== 'undefined' && document.hidden) {
+        schedule(reason, computeDelay());
+        return;
+      }
+      started = true;
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      inFlight = true;
+      try {
+        await fetcherRef.current(request.signal, reason);
+      } catch {
+        // обработку ошибок оставляем подписчику
+      } finally {
+        if (!stopped && controller === request) {
+          inFlight = false;
+          if (repeatRef.current) schedule('poll', computeDelay());
+        }
+      }
+    };
+
+    controlRef.current = {
+      refresh: () => tick('manual'),
+      syncRepeat: () => {
+        if (!started) return;
+        if (repeatRef.current) schedule('poll', computeDelay());
+        else clearTimer();
+      },
+    };
+    schedule('initial', 0);
 
     return () => {
       stopped = true;
-      if (timer) clearTimeout(timer);
+      clearTimer();
       controller?.abort();
+      controlRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, pauseWhenHidden, ...deps]);
+
+  useEffect(() => controlRef.current?.syncRepeat(), [repeat]);
+
+  return useCallback(() => controlRef.current?.refresh() ?? Promise.resolve(), []);
 }

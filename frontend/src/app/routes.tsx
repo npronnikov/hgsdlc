@@ -1,5 +1,5 @@
-import { lazy, type ComponentType } from 'react';
 import { Navigate, Route, Routes, useMatch, useParams } from 'react-router-dom';
+import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
 import {
   RequireAuth,
   RequirePermission,
@@ -10,42 +10,7 @@ import {
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
-import { FirstRunSetupEntry } from '@domains/platform/settings';
-
-// После редеплоя устаревшая вкладка может ссылаться на уже удалённый чанк
-// (assets/index-<hash>.js); lazy import() тогда падает с "Failed to fetch
-// dynamically imported module", и рендер всего приложения уходит в корневой
-// ErrorBoundary. Обёртка ловит отказ и один раз принудительно перезагружает
-// страницу (тащит свежий index.html со свежими ссылками на чанки); HashRouter
-// восстанавливает текущий роут после перезагрузки. sessionStorage-флаг страхует
-// от петли, если чанк действительно недоступен.
-const FORCE_REFRESH_KEY = 'hg-lazy-force-refreshed';
-
-function lazyWithRetry<T extends ComponentType<unknown>>(
-  factory: () => Promise<{ default: T }>,
-) {
-  return lazy<T>(async () => {
-    const forceRefreshed =
-      typeof window !== 'undefined' &&
-      window.sessionStorage.getItem(FORCE_REFRESH_KEY) === '1';
-    try {
-      const module = await factory();
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem(FORCE_REFRESH_KEY);
-      }
-      return module;
-    } catch (error) {
-      if (typeof window !== 'undefined' && !forceRefreshed) {
-        window.sessionStorage.setItem(FORCE_REFRESH_KEY, '1');
-        window.location.reload();
-        // Перезагрузка в полёте — возвращаем пустышку, чтобы обещание не
-        // реджектилось и React не уходил в ErrorBoundary до выгрузки страницы.
-        return { default: (() => null) as unknown as T };
-      }
-      throw error;
-    }
-  });
-}
+import { FirstRunSetupEntry } from '@domains/platform/first-run';
 
 // Code-splitting: каждая страница в свой чанк (Monaco/Mermaid/ReactFlow едут
 // только в чанки тех страниц, которые их используют). Паритет с v1, где все

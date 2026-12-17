@@ -1,7 +1,7 @@
 import { apiRequest, withIdempotencyKey } from '@shared/index';
 import type {
   SourceRun, Basket, BenchmarkRun, JudgeLogChunk, Decision, Report, JudgeDefaults, CaseDetail, BenchmarkTokenUsage,
-  DraftPayload, BenchmarkDefinition,
+  DraftPayload, BenchmarkDefinition, BenchmarkRegistry,
 } from '../model/benchmarkTypes';
 
 export type {
@@ -36,10 +36,6 @@ export function createBasket(projectId: string, referenceFlow: string, aliases: 
   });
 }
 
-export function getBasket(id: string): Promise<Basket> {
-  return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}`);
-}
-
 export function copyBasket(id: string): Promise<Basket> {
   return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}/copy`, {
     method: 'POST', headers: withIdempotencyKey(),
@@ -56,20 +52,12 @@ export function removeBasketCase(id: string, caseId: string): Promise<Basket> {
   return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`, { method: 'DELETE' });
 }
 
-export function listBenchmarkRuns(projectId: string): Promise<BenchmarkRun[]> {
-  return apiRequest<BenchmarkRun[]>(`${root}/runs?projectId=${encodeURIComponent(projectId)}`);
+export function getBenchmarkRegistry(signal: AbortSignal): Promise<BenchmarkRegistry> {
+  return apiRequest<BenchmarkRegistry>(`${root}/benchmarks/registry`, { signal });
 }
 
-export function getBenchmarkRun(id: string): Promise<BenchmarkRun> {
-  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}`);
-}
-
-export function listBenchmarks(projectId: string): Promise<BenchmarkDefinition[]> {
-  return apiRequest<BenchmarkDefinition[]>(`${root}/benchmarks?projectId=${encodeURIComponent(projectId)}`);
-}
-
-export function getBenchmark(id: string): Promise<BenchmarkDefinition> {
-  return apiRequest<BenchmarkDefinition>(`${root}/benchmarks/${encodeURIComponent(id)}`);
+export function getBenchmark(id: string, signal?: AbortSignal): Promise<BenchmarkDefinition> {
+  return apiRequest<BenchmarkDefinition>(`${root}/benchmarks/${encodeURIComponent(id)}`, signal ? { signal } : undefined);
 }
 
 export function createBenchmark(payload: DraftPayload): Promise<BenchmarkDefinition> {
@@ -96,18 +84,20 @@ export function cancelBenchmarkCase(id: string, caseId: string): Promise<Benchma
   });
 }
 
-export function getBenchmarkReport(id: string): Promise<Report> {
-  return apiRequest<Report>(`${root}/runs/${encodeURIComponent(id)}/report`);
+export function getBenchmarkReport(id: string, signal?: AbortSignal): Promise<Report> {
+  return apiRequest<Report>(`${root}/runs/${encodeURIComponent(id)}/report`, signal ? { signal } : undefined);
 }
 
-export async function getBenchmarkCase(id: string, caseId: string): Promise<CaseDetail> {
-  const detail = await apiRequest<CaseDetail>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`);
+export async function getBenchmarkCase(id: string, caseId: string, signal?: AbortSignal): Promise<CaseDetail> {
+  const options = signal ? { signal } : undefined;
+  const detail = await apiRequest<CaseDetail>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`, options);
+  signal?.throwIfAborted();
   if (detail.tokenUsage) return detail;
 
   // Older running servers do not include token usage in the case response yet.
   const runUsage = (runId: string | null, available: boolean): Promise<BenchmarkTokenUsage | null> => (
     runId && available
-      ? apiRequest<{ token_usage?: BenchmarkTokenUsage | null }>(`/runs/${encodeURIComponent(runId)}`)
+      ? apiRequest<{ token_usage?: BenchmarkTokenUsage | null }>(`/runs/${encodeURIComponent(runId)}`, options)
         .then((run) => run.token_usage ?? null)
       : Promise.resolve(null)
   );
@@ -115,6 +105,7 @@ export async function getBenchmarkCase(id: string, caseId: string): Promise<Case
     runUsage(detail.data.sourceRunUuid, detail.data.sourceRunAvailable),
     runUsage(detail.data.candidateRunUuid, detail.data.candidateRunAvailable),
   ]);
+  signal?.throwIfAborted();
   return { ...detail, tokenUsage: {
     reference: reference.status === 'fulfilled' ? reference.value : null,
     challenger: challenger.status === 'fulfilled' ? challenger.value : null,

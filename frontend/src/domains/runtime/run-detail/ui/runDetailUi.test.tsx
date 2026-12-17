@@ -21,9 +21,7 @@ import { NodeLogJumpControl } from './NodeLogJumpControl';
 import { NodeExecDuration } from './NodeExecDuration';
 import { RunCodeEditor } from './RunCodeEditor';
 import { RunInfoTab } from './RunInfoTab';
-import { AdapterSummary } from './AdapterSummary';
 import { ExternalGatePanel } from './ExternalGatePanel';
-import type { StepSummary } from './ExternalGatePanel';
 
 // ХАРНЕСС слияния run-detail/ui: канонические моки по рецепту gate-домена.
 // Каждый модуль, который мокал хотя бы один исходник, получает здесь единственную
@@ -1846,6 +1844,7 @@ describe('NodeDetailPanel external gate summary', () => {
     await waitFor(() => expect(apiRequest).toHaveBeenCalled());
     expect(apiRequest).toHaveBeenCalledWith(
       '/runs/run-1/external-gates?nodeExecutionId=attempt-2',
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1884,6 +1883,27 @@ describe('NodeDetailPanel external gate summary', () => {
 });
 
 describe('ExternalGatePanel exchange responses', () => {
+  it('reads the final gate status and exchanges after the run becomes inactive', async () => {
+    let status = 'polling';
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/external-gates?nodeExecutionId=attempt-2') {
+        return [{ id: 'gate-execution-2', adapter_id: 'jenkins@test', provider_type: 'jenkins', completion_mode: 'polling',
+          status, deadline_at: '2026-10-30T12:00:00Z', poll_count: 1 }];
+      }
+      if (path === '/external-gates/executions/gate-execution-2/exchanges') {
+        return status === 'resolved' ? [{ id: 'exchange-1', sequence_no: 1, direction: 'INBOUND',
+          exchange_type: 'CALLBACK', observation: 'ACCEPTED', request_url: 'https://example.test/callback', created_at: '2026-10-30T11:00:00Z' }] : [];
+      }
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+    const { rerender } = render(<App><ExternalGatePanel runId="run-1" nodeExecutionId="attempt-2" active /></App>);
+    await screen.findByText('jenkins@test');
+    status = 'resolved';
+    rerender(<App><ExternalGatePanel runId="run-1" nodeExecutionId="attempt-2" active={false} /></App>);
+    await screen.findByText('resolved');
+    await screen.findByText('ACCEPTED');
+  });
+
   it('opens the stored response from its exchange row in a modal', async () => {
     const rawResponse = '{"ok":true,"nested":{"count":2}}';
     vi.mocked(apiRequest).mockImplementation(async (path) => {
@@ -2693,90 +2713,6 @@ describe('RunInfoTab attached files', () => {
     renderTab({ status: 'completed' });
 
     expect(screen.queryByText('Attached files')).not.toBeInTheDocument();
-  });
-});
-});
-
-describe('AdapterSummary.test', () => {
-/**
- * Сводка ответа адаптера в панели узла: результат билда, тесты и упавшие
- * кейсы, console-выдержка, ссылки и сырой JSON под <details>.
- */
-describe('AdapterSummary', () => {
-  const summary: StepSummary = {
-    step_id: 'e2e-gate',
-    status: 'done',
-    route: 'on_rework',
-    actions: ['Jenkins build #1924 completed with FAILURE', '3 of 128 tests failed'],
-    reason: {
-      code: 'JENKINS_TEST_FAILURE',
-      message: '3 of 128 tests failed',
-      resolution_source: 'POLL',
-      jenkins_result: 'FAILURE',
-      build_number: 1924,
-      build_url: 'https://jenkins.local/job/1924/',
-      report_url: 'https://jenkins.local/job/1924/testReport/',
-      tests: {
-        passed: 125,
-        failed: 3,
-        skipped: 0,
-        failures: [
-          { class_name: 'CheckoutContractTest', test_name: 'rejectsExpiredCard', message: 'expected 422 but was 500' },
-        ],
-        failures_truncated: true,
-      },
-      console_excerpt: '[ERROR] 3 tests failed',
-      console_truncated: true,
-    },
-  };
-
-  it('renders failure reason with tests, build link and console', () => {
-    render(<AdapterSummary reason={summary.reason!} tests={summary.reason!.tests!} summary={summary} />);
-    expect(screen.getByTestId('external-gate-summary')).toBeInTheDocument();
-    expect(screen.getAllByText('JENKINS_TEST_FAILURE').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('3 of 128 tests failed').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('FAILURE').length).toBeGreaterThan(0);
-    expect(screen.getByText((_, el) => el?.tagName === 'B' && el.textContent === '#1924')).toBeInTheDocument();
-    expect(screen.getAllByText('passed: 125').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('failed: 3').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('CheckoutContractTest').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('rejectsExpiredCard').length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/expected 422 but was 500/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('[ERROR] 3 tests failed').length).toBeGreaterThan(0);
-    expect(screen.getByText('open build')).toHaveAttribute('href', 'https://jenkins.local/job/1924/');
-  });
-
-  it('success summary has no test failures block', () => {
-    render(
-      <AdapterSummary
-        reason={{ code: 'JENKINS_SUCCESS', message: 'Jenkins build succeeded', resolution_source: 'CALLBACK', build_number: 7 }}
-        tests={null}
-        summary={{ reason: { code: 'JENKINS_SUCCESS' } }}
-      />,
-    );
-    expect(screen.getByText('JENKINS_SUCCESS')).toBeInTheDocument();
-    expect(screen.getByText('callback')).toBeInTheDocument();
-    expect(screen.queryByText(/passed:/)).not.toBeInTheDocument();
-  });
-
-  it('renders non-http build/report urls as plain text, never as href', () => {
-    // build_url приходит из внешней системы: javascript:-схема не должна
-    // становиться href даже при ошибке на бэкенде (defense in depth)
-    render(
-      <AdapterSummary
-        reason={{
-          code: 'JENKINS_BUILD_FAILED',
-          message: 'build failed',
-          build_number: 9,
-          build_url: 'javascript:alert(document.domain)',
-          report_url: 'data:text/html,boom',
-        }}
-        tests={null}
-        summary={null}
-      />,
-    );
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
-    expect(screen.getByText(/javascript:alert/)).toBeInTheDocument();
   });
 });
 });

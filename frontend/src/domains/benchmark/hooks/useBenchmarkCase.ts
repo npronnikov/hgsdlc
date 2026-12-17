@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import { cancelBenchmarkCase, getBenchmarkCase, getJudgeLog, retryFinalJudge, type CaseDetail } from '../api/benchmarkApi';
 
 export function useBenchmarkCase(runId?: string, caseId?: string) {
@@ -8,20 +9,22 @@ export function useBenchmarkCase(runId?: string, caseId?: string) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (): Promise<void> => {
-    if (!runId || !caseId) return;
-    try { setDetail(await getBenchmarkCase(runId, caseId)); setError(null); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); }
-  }, [runId, caseId, t]);
-
-  useEffect(() => { void load(); }, [load]);
-  const polling = detail && ['PENDING', 'PREPARING', 'RUNNING', 'ASSISTANCE_REQUIRED',
-    'EVIDENCE_PENDING', 'EVIDENCE_COLLECTING', 'JUDGING'].includes(detail.data.status);
   useEffect(() => {
-    if (!polling) return;
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
-  }, [polling, load]);
+    setDetail(null);
+    setError(null);
+  }, [runId, caseId]);
+
+  const polling = Boolean(detail && ['PENDING', 'PREPARING', 'RUNNING', 'ASSISTANCE_REQUIRED',
+    'EVIDENCE_PENDING', 'EVIDENCE_COLLECTING', 'JUDGING'].includes(detail.data.status));
+  const load = useRunPolling(async (signal): Promise<void> => {
+    if (!runId || !caseId) return;
+    try {
+      const next = await getBenchmarkCase(runId, caseId, signal);
+      if (!signal.aborted) { setDetail(next); setError(null); }
+    } catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
+    }
+  }, [runId, caseId, t], { intervalMs: 5000, enabled: Boolean(runId && caseId), repeat: polling });
 
   const act = async (operation: () => Promise<unknown>): Promise<void> => {
     setBusy(true); setError(null);

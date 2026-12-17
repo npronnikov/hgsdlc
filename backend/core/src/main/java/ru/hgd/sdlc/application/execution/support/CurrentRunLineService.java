@@ -42,10 +42,8 @@ public class CurrentRunLineService {
         List<UUID> orderedIds = new ArrayList<>();
         boolean inSuffix = false;
         boolean reachedSource = false;
-        for (AuditEventEntity event : auditEvents.findByRunIdOrderBySequenceNoAsc(runId)) {
-            if (!NODE_EXECUTION_STARTED.equals(event.getEventType())) {
-                continue;
-            }
+        for (AuditEventEntity event : auditEvents.findByRunIdAndEventTypeInOrderBySequenceNoAsc(
+                runId, List.of(NODE_EXECUTION_STARTED))) {
             UUID executionId = event.getNodeExecutionId();
             if (sourceExecutionId.equals(executionId) && !inSuffix && !anchorExecutionId.equals(sourceExecutionId)) {
                 throw new ConflictException("Rework source precedes target execution");
@@ -90,10 +88,8 @@ public class CurrentRunLineService {
         requireActive(runId, anchorExecutionId);
         List<UUID> orderedIds = new ArrayList<>();
         boolean inSuffix = false;
-        for (AuditEventEntity event : auditEvents.findByRunIdOrderBySequenceNoAsc(runId)) {
-            if (!NODE_EXECUTION_STARTED.equals(event.getEventType())) {
-                continue;
-            }
+        for (AuditEventEntity event : auditEvents.findByRunIdAndEventTypeInOrderBySequenceNoAsc(
+                runId, List.of(NODE_EXECUTION_STARTED))) {
             UUID executionId = event.getNodeExecutionId();
             if (anchorExecutionId.equals(executionId)) {
                 inSuffix = true;

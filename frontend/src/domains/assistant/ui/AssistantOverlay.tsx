@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { FloatButton, theme } from 'antd';
-import { CommentOutlined, RobotOutlined } from '@ant-design/icons';
+import { CommentOutlined, LoadingOutlined, RobotOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import { AssistantWindow } from './AssistantWindow';
+import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
 import { useAssistantProposalCapability } from '../hooks/useAssistantProposalEvents';
 import { prefetchChatModels, useAssistantProposalEvents } from '../hooks';
 import './assistantOverlay.css';
+
+const AssistantWindow = lazyWithRetry(() => import('./AssistantWindow').then((module) => ({ default: module.AssistantWindow })));
 
 // Global launcher → resizable window; mounted once as a sibling of <AppShell/> inside <RequireAuth/>.
 export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
@@ -51,7 +53,11 @@ export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.
           style={{ border: `1.5px solid ${token.colorPrimary}` }}
         />
       )}
-      {open && <AssistantWindow onClose={() => setOpen(false)} />}
+      {open && (
+        <Suspense fallback={<FloatButton icon={<LoadingOutlined />} tooltip={t('common.loading')} />}>
+          <AssistantWindow onClose={() => setOpen(false)} />
+        </Suspense>
+      )}
     </>
   );
 }

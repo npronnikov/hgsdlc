@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import { deleteBenchmark, deleteBenchmarkRun, getBenchmark, launchBenchmark } from '../api/benchmarkApi';
 import type { BenchmarkDefinition, BenchmarkRun } from '../model/benchmarkTypes';
 
@@ -13,19 +14,25 @@ export function useBenchmarkDefinition(benchmarkId?: string) {
   const [deleteTarget, setDeleteTarget] = useState<BenchmarkRun | 'benchmark' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!benchmarkId) return;
-    try { setBenchmark(await getBenchmark(benchmarkId)); setError(null); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); }
-    finally { setLoading(false); }
-  }, [benchmarkId, t]);
-
-  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (!benchmark?.runs.some((run) => run.status === 'RUNNING')) return;
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
-  }, [benchmark?.runs, load]);
+    setBenchmark(null);
+    setLoading(true);
+    setError(null);
+  }, [benchmarkId]);
+
+  const load = useRunPolling(async (signal) => {
+    if (!benchmarkId) return;
+    try {
+      const next = await getBenchmark(benchmarkId, signal);
+      if (!signal.aborted) { setBenchmark(next); setError(null); }
+    } catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  }, [benchmarkId, t], {
+    intervalMs: 5000, enabled: Boolean(benchmarkId), repeat: Boolean(benchmark?.runs.some((run) => run.status === 'RUNNING')),
+  });
 
   const launch = async (): Promise<void> => {
     if (!benchmark || busy) return;
@@ -47,7 +54,7 @@ export function useBenchmarkDefinition(benchmarkId?: string) {
       } else {
         await deleteBenchmarkRun(deleteTarget.id);
         setDeleteTarget(null);
-        setBenchmark(await getBenchmark(benchmark.id));
+        await load();
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.deleteFailed')); }
     finally { setBusy(false); }

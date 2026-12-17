@@ -29,6 +29,42 @@ public class AuditEventRepositoryImpl implements ExecutionAuditEventRepository {
     public List<AuditEventEntity> findByRunIdOrderBySequenceNoAsc(UUID runId) {
         return repository.findByRunIdOrderBySequenceNoAsc(runId);
     }
+
+    @Override
+    public List<AuditEventEntity> findByRunIdAndEventTypeInOrderBySequenceNoAsc(
+            UUID runId, Collection<String> eventTypes) {
+        return eventTypes.isEmpty() ? List.of()
+                : repository.findByRunIdAndEventTypeInOrderBySequenceNoAsc(runId, eventTypes);
+    }
+
+    @Override
+    public List<AuditEventEntity> findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySequenceNoAsc(
+            UUID runId, String eventType, long sequenceNo) {
+        return repository.findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySequenceNoAsc(
+                runId, eventType, sequenceNo);
+    }
+
+    @Override
+    public List<AuditEventEntity> findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+            UUID runId, Collection<String> eventTypes, Collection<UUID> executionIds) {
+        return eventTypes.isEmpty() || executionIds.isEmpty() ? List.of()
+                : repository.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                        runId, eventTypes, executionIds);
+    }
+
+    @Override
+    public Optional<AuditEventEntity> findFirstByRunIdAndEventTypeAndNodeExecutionIdOrderBySequenceNoAsc(
+            UUID runId, String eventType, UUID executionId) {
+        return repository.findFirstByRunIdAndEventTypeAndNodeExecutionIdOrderBySequenceNoAsc(
+                runId, eventType, executionId);
+    }
+
+    @Override
+    public List<AuditEventEntity> findByRunIdAndGateIdAndEventTypeOrderBySequenceNoAsc(
+            UUID runId, UUID gateId, String eventType) {
+        return repository.findByRunIdAndGateIdAndEventTypeOrderBySequenceNoAsc(runId, gateId, eventType);
+    }
+
     @Override
     public long countByRunId(UUID runId) {
         return repository.countByRunId(runId);

@@ -52,9 +52,7 @@ export {
   normalizePath,
   matchesEditablePath,
   matchesAnyEditablePath,
-  dbmlToMermaid,
   type ChangeStatusMeta,
-  type DbmlToMermaidResult,
 } from './model';
 
 export type { CodeRevisionContext, CodeSelectionContext, CodeDiffContext, ArtifactContext, FileSelectionContext, FileRevisionContext, FileDiffContext } from './model/types';

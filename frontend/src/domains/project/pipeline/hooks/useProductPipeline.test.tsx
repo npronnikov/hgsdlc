@@ -163,8 +163,8 @@ describe('useProductPipeline — characterization', () => {
     expect(result.current.state).toBe('RUN_STARTED');
     expect(result.current.launching).toBe(false);
     // run-runtime подгружен после старта.
-    expect(pipelineApi.getRun).toHaveBeenCalledWith('run-1');
-    expect(pipelineApi.getRunNodes).toHaveBeenCalledWith('run-1');
+    expect(pipelineApi.getRun).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
+    expect(pipelineApi.getRunNodes).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
   });
 
   it('openLaunchConfirmation requires an opened configuration', async () => {

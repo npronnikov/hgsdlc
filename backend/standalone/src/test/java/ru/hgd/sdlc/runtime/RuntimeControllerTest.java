@@ -1949,14 +1949,21 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         RunEntity ownRun = persistRun(ownProject, "scope-own-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false, "scope-own-creator");
         RunEntity foreignRun = persistRun(project, "scope-foreign-flow@1.0", Instant.now().minusSeconds(200), RunStatus.RUNNING, false, "scope-foreign-creator");
+        bindSnapshotRepository(ownRun, "api", "https://example.com/own-api.git");
+        bindSnapshotRepository(ownRun, "docs", "https://example.com/own-docs.git");
+        bindSnapshotRepository(foreignRun, "private", "https://example.com/foreign-private.git");
 
         MvcResult listResult = mockMvc.perform(get("/api/runs")
                         .header("Authorization", "Bearer " + teamToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].run_id").value(ownRun.getId().toString()))
+                .andExpect(jsonPath("$.data[0].repositories.length()").value(2))
+                .andExpect(jsonPath("$.data[0].repositories[0].alias").value("api"))
+                .andExpect(jsonPath("$.data[0].repositories[1].alias").value("docs"))
                 .andReturn();
         assertFalse(readBody(listResult).contains(foreignRun.getId().toString()));
+        assertFalse(readBody(listResult).contains("foreign-private.git"));
 
         mockMvc.perform(get("/api/runs")
                         .param("search", "scope-foreign-flow")

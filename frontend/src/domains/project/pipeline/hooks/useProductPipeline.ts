@@ -38,6 +38,7 @@ import {
 } from '../api';
 import { fetchProjectLaunchProfiles, type ProjectLaunchProfile } from '@domains/runtime/run-launch';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import {
   buildFlowNodeMeta,
   encodeBase64Utf8,
@@ -165,7 +166,10 @@ export function useProductPipeline(): ProductPipelineState {
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const runtimeSelectionRef = useRef<{ runId: string | null }>({ runId: null });
+  const runtimeRequestRef = useRef<AbortController | null>(null);
   const selectRun = useCallback((runId: string | null) => {
+    runtimeRequestRef.current?.abort();
+    runtimeRequestRef.current = null;
     // A new selection invalidates pending responses, even when returning to the same run.
     runtimeSelectionRef.current = { runId };
     setActiveRunId(runId);
@@ -298,6 +302,7 @@ export function useProductPipeline(): ProductPipelineState {
   useEffect(
     () => () => {
       runtimeSelectionRef.current = { runId: null };
+      runtimeRequestRef.current?.abort();
       clearTimers();
     },
     [clearTimers],
@@ -324,17 +329,23 @@ export function useProductPipeline(): ProductPipelineState {
   }, [activeRunId, clearTimers, runIdFromQuery, selectRun, stopping]);
 
   const loadRunRuntime = useCallback(
-    async (runId: string | null, opts: { silent?: boolean } = {}): Promise<void> => {
+    async (runId: string | null, opts: { silent?: boolean; signal?: AbortSignal } = {}): Promise<void> => {
       const selection = runtimeSelectionRef.current;
-      if (!runId || runId !== selection.runId) {
+      if (!runId || runId !== selection.runId || opts.signal?.aborted) {
         return;
       }
+      if (opts.signal && runtimeRequestRef.current && !runtimeRequestRef.current.signal.aborted) return;
+      runtimeRequestRef.current?.abort();
+      const request = new AbortController();
+      runtimeRequestRef.current = request;
+      const abort = () => request.abort();
+      opts.signal?.addEventListener('abort', abort, { once: true });
       try {
         const [runResult, nodeResult] = await Promise.allSettled([
-          getRun(runId),
-          getRunNodes(runId),
+          getRun(runId, request.signal),
+          getRunNodes(runId, request.signal),
         ]);
-        if (runtimeSelectionRef.current !== selection) return;
+        if (runtimeSelectionRef.current !== selection || request.signal.aborted) return;
         const errors: unknown[] = [];
         if (runResult.status === 'fulfilled') {
           setActiveRun(runResult.value || null);
@@ -350,36 +361,22 @@ export function useProductPipeline(): ProductPipelineState {
           message.errorFrom(errors[0] as Error, t('pipeline.failedLoadRunData'));
         }
       } catch (err) {
-        if (runtimeSelectionRef.current === selection && !opts.silent) {
+        if (runtimeSelectionRef.current === selection && !request.signal.aborted && !opts.silent) {
           message.errorFrom(err as Error, t('pipeline.failedLoadRunData'));
         }
+      } finally {
+        opts.signal?.removeEventListener('abort', abort);
+        if (runtimeRequestRef.current === request) runtimeRequestRef.current = null;
       }
     },
     [t],
   );
 
-  useEffect(() => {
-    if (!activeRunId || !isRunningFlow) {
-      return undefined;
-    }
-    let cancelled = false;
-    const poll = async () => {
-      if (cancelled) return;
-      await loadRunRuntime(activeRunId, { silent: true });
-    };
-    poll();
-    const shouldPoll = activeRun?.status === undefined || isRunActive(activeRun?.status);
-    if (!shouldPoll) {
-      return () => {
-        cancelled = true;
-      };
-    }
-    const timerId = window.setInterval(poll, 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timerId);
-    };
-  }, [activeRunId, activeRun?.status, isRunningFlow, loadRunRuntime]);
+  useRunPolling((signal) => loadRunRuntime(activeRunId, { silent: true, signal }), [activeRunId, t], {
+    enabled: Boolean(activeRunId && isRunningFlow),
+    intervalMs: 2000,
+    repeat: activeRun?.status === undefined || isRunActive(activeRun?.status),
+  });
 
   useEffect(() => {
     if (!activeRunId || !isStageVisible) {

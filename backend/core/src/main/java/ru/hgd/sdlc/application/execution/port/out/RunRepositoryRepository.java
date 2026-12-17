@@ -13,6 +13,8 @@ public interface RunRepositoryRepository {
 
     List<RunRepositoryEntity> findByRunIdOrderBySelectionOrderAscAliasAsc(UUID runId);
 
+    List<RunRepositoryEntity> findByRunIdInOrderByRunIdAscSelectionOrderAscAliasAsc(Collection<UUID> runIds);
+
     Optional<RunRepositoryEntity> findByRunIdAndAlias(UUID runId, String alias);
 
     List<RunRepositoryEntity> saveAll(List<RunRepositoryEntity> repositories);

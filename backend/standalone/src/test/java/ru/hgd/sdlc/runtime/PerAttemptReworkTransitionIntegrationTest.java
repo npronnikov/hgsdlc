@@ -36,7 +36,9 @@ import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -49,6 +51,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
 @ActiveProfiles("test")
@@ -138,6 +141,26 @@ class PerAttemptReworkTransitionIntegrationTest {
                 target.getPreAttemptSha(), target.getCheckpointRef(), selection, Map.of()));
         assertTrue(Boolean.TRUE.equals(executions.findById(late.getId()).orElseThrow().getCurrentLine()));
         assertTrue(Boolean.TRUE.equals(executions.findById(target.getId()).orElseThrow().getCurrentLine()));
+    }
+
+    @Test
+    void directTransitionRejectsMissingLaterExecutionAndLeavesCurrentLineIntact() {
+        RunEntity run = newRun("2");
+        NodeExecutionEntity target = successful(run, "2", 1, "checkpoint");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
+        var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
+                List.of(target.getId(), source.getId()));
+        UUID missingId = UUID.randomUUID();
+        audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeExecutionId(missingId)
+                .eventType("node_execution_started").eventTime(Instant.now())
+                .actorType(ActorType.SYSTEM).actorId("runtime").payloadJson("{}").build());
+
+        var failure = assertThrows(NotFoundException.class, () -> state.applyPerAttemptRevisitTransition(
+                run.getId(), run.getResourceVersion(), source.getId(), null, "2", "on_rework", true,
+                target.getPreAttemptSha(), target.getCheckpointRef(), selection, Map.of()));
+        assertEquals("Node execution not found: " + missingId, failure.getMessage());
+        assertTrue(Boolean.TRUE.equals(executions.findById(target.getId()).orElseThrow().getCurrentLine()));
+        assertTrue(Boolean.TRUE.equals(executions.findById(source.getId()).orElseThrow().getCurrentLine()));
     }
 
     @Test

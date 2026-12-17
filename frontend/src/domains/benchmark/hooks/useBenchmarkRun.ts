@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import { deleteBenchmarkRun, getBenchmarkReport, recordDecision } from '../api/benchmarkApi';
 import type { Decision, Report } from '../model/benchmarkTypes';
 
@@ -19,18 +20,23 @@ export function useBenchmarkRun(id?: string) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!id) return;
-    try { setReport(await getBenchmarkReport(id)); setError(null); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); }
-  }, [id, t]);
-
-  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (report?.run.status !== 'RUNNING' && !(report?.run.status === 'COMPLETED' && !report.summary)) return;
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
-  }, [report?.run.status, report?.summary, load]);
+    setReport(null);
+    setError(null);
+  }, [id]);
+
+  const load = useRunPolling(async (signal) => {
+    if (!id) return;
+    try {
+      const next = await getBenchmarkReport(id, signal);
+      if (!signal.aborted) { setReport(next); setError(null); }
+    } catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
+    }
+  }, [id, t], {
+    intervalMs: 5000, enabled: Boolean(id),
+    repeat: report?.run.status === 'RUNNING' || (report?.run.status === 'COMPLETED' && !report.summary),
+  });
 
   const act = async (operation: () => Promise<unknown>): Promise<void> => {
     setBusy(true); setError(null);

@@ -30,6 +30,8 @@ public interface ExecutionGateInstanceRepository {
             Collection<GateStatus> statuses
     );
 
+    List<GateInstanceEntity> findLatestByRunIdInAndStatusIn(Collection<UUID> runIds, Collection<GateStatus> statuses);
+
     long countByStatusIn(Collection<GateStatus> statuses);
 
     List<GateInstanceEntity> findByStatusInOrderByOpenedAtAsc(Collection<GateStatus> statuses);

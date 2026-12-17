@@ -1572,7 +1572,7 @@ cd frontend && npm ci && npm run dev
 | `./gradlew test` | Тесты всех проектов |
 | `./gradlew :standalone:test --tests '*ArchitectureTest'` | Выборка тестов по модулю. Для других модулей используйте `:api:test`, `:worker:test` или `:core:test` |
 | `./gradlew :verifyBackendModuleGraph` | Проверка зависимостей core, API, worker и standalone |
-| `./gradlew :standalone:postgresMigrationTest` | Миграционные тесты на PostgreSQL через Docker |
+| `./gradlew :standalone:postgresMigrationTest` | Миграционные тесты на PostgreSQL через Docker (адаптеры, AI clarification, очистка колонок Run, конфигурация кластера) |
 | `./gradlew :api:test --tests '*.ApiRolePostgresTest' :worker:test --tests '*.WorkerRolePostgresTest'` | Запуск обоих ролевых entrypoint на отдельных PostgreSQL через Docker |
 | `./gradlew :standalone:bootJar` | Standalone JAR со SPA для хоста и CLI |
 | `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |

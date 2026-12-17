@@ -142,7 +142,9 @@ export async function apiRequest<T = unknown>(
   } as RequestInit);
 
   let response = await send(headers);
+  options.signal?.throwIfAborted();
   response = await withOidcTokenRefresh(response, headers, explicitAuthorization, send);
+  options.signal?.throwIfAborted();
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);

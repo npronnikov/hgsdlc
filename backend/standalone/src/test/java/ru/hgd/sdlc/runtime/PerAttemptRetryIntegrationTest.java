@@ -210,7 +210,8 @@ class PerAttemptRetryIntegrationTest {
         String checkpointPayload = payloads.toJson(Map.of("repositories", List.of(
                 Map.of("alias", "main", "pre_attempt_sha", failedMainSha, "checkpoint_ref", ref(runId, "main", failedId)),
                 Map.of("alias", "other", "pre_attempt_sha", failedOtherSha, "checkpoint_ref", ref(runId, "other", failedId)))));
-        when(audits.findByRunIdOrderBySequenceNoAsc(runId)).thenReturn(List.of(
+        when(audits.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                runId, List.of("checkpoint_created", "checkpoint_loaded"), List.of(failedId))).thenReturn(List.of(
                 AuditEventEntity.builder().runId(runId).nodeExecutionId(failedId)
                         .eventType("checkpoint_created").payloadJson(checkpointPayload).build()));
         RunGitCommandRunner runner = mock(RunGitCommandRunner.class);

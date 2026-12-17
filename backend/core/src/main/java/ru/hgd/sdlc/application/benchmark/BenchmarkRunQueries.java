@@ -63,7 +63,7 @@ public class BenchmarkRunQueries {
     }
 
     public List<RunView> listForBenchmark(UUID benchmarkId) {
-        List<UUID> ids = jdbc.query("SELECT id FROM benchmark_runs WHERE benchmark_id=? ORDER BY created_at DESC",
+        List<UUID> ids = jdbc.query("SELECT id FROM benchmark_runs WHERE benchmark_id=? ORDER BY created_at DESC, id DESC",
                 (rs, row) -> rs.getObject(1, UUID.class), benchmarkId);
         return ids.stream().map(this::get).toList();
     }

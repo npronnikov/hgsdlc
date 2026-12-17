@@ -2409,6 +2409,18 @@ describe('FilePreview', () => {
     expect(screen.getByTestId('mermaid-block')).toHaveTextContent('erDiagram');
   });
 
+  it('updates the DBML preview with the latest supplied content and stops parsing when switching to Markdown', async () => {
+    vi.mocked(dbmlToMermaid).mockImplementation((content) => ({ chart: content, warnings: [] }));
+    const ds = makeDataSource();
+    const { rerender } = render(<FilePreview path="schema.dbml" dataSource={ds} content="before" />);
+    rerender(<FilePreview path="schema.dbml" dataSource={ds} content="after" />);
+    await waitFor(() => expect(screen.getByTestId('mermaid-block')).toHaveTextContent('after'));
+    rerender(<FilePreview path="README.md" dataSource={ds} content="markdown" />);
+    expect(screen.getByTestId('markdown-preview')).toHaveTextContent('markdown');
+    expect(ds.loadFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('mermaid-block')).not.toBeInTheDocument();
+  });
+
   it('рендерит img с blob src для изображений через loadRaw', async () => {
     const ds = makeDataSource();
     render(<FilePreview path="assets/logo.png" dataSource={ds} />);

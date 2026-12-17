@@ -55,6 +55,24 @@ afterEach(() => {
 });
 
 describe('apiRequest OIDC refresh-retry', () => {
+  it('ignores a 401 from a cancelled request without signing the user out', async () => {
+    localStorage.setItem('authToken', 'local-session-token');
+    const controller = new AbortController();
+    const unauthorized = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, unauthorized);
+    try {
+      fetchMock.mockImplementationOnce(async () => {
+        controller.abort();
+        return apiResponse(401);
+      });
+      await expect(apiRequest('/things', { signal: controller.signal })).rejects.toHaveProperty('name', 'AbortError');
+      expect(unauthorized).not.toHaveBeenCalled();
+      expect(localStorage.getItem('authToken')).toBe('local-session-token');
+    } finally {
+      window.removeEventListener(UNAUTHORIZED_EVENT, unauthorized);
+    }
+  });
+
   it('refreshes the session once on 401 and retries with the new Bearer', async () => {
     seedOidcSession();
     fetchMock

@@ -30,11 +30,11 @@ import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -100,6 +100,16 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public Map<UUID, List<RunRepositoryEntity>> findRunRepositoriesByRunIds(Collection<UUID> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return Map.of();
+        }
+        return runRepositoryRepository.findByRunIdInOrderByRunIdAscSelectionOrderAscAliasAsc(runIds).stream()
+                .collect(Collectors.groupingBy(RunRepositoryEntity::getRunId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Optional<GateInstanceEntity> findCurrentGate(UUID runId) {
         getRunEntity(runId);
         return gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
@@ -114,13 +124,8 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
         if (runIds == null || runIds.isEmpty()) {
             return Map.of();
         }
-        Map<UUID, GateInstanceEntity> currentByRunId = new HashMap<>();
-        for (GateInstanceEntity gate : gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds)) {
-            if (OPEN_GATE_STATUSES.contains(gate.getStatus())) {
-                currentByRunId.putIfAbsent(gate.getRunId(), gate);
-            }
-        }
-        return currentByRunId;
+        return gateInstanceRepository.findLatestByRunIdInAndStatusIn(runIds, OPEN_GATE_STATUSES).stream()
+                .collect(Collectors.toMap(GateInstanceEntity::getRunId, gate -> gate));
     }
 
     @Override

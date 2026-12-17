@@ -49,11 +49,22 @@ public class BenchmarkDefinitionController {
     public record UpdateRequest(long resourceVersion, BenchmarkRunService.DraftRequest config) {}
     public record LaunchRequest(long resourceVersion, long basketVersion) {}
 
+    public record RegistryProject(UUID id, String name) {}
+
+    public record RegistryResponse(List<RegistryProject> projects, List<BenchmarkDefinitionService.RegistryRow> benchmarks) {}
+
     @GetMapping
     public List<BenchmarkDefinitionService.View> list(@RequestParam UUID projectId,
                                                        @AuthenticationPrincipal User user) {
         authorization.requireProjectView(projectId, user);
         return definitions.list(projectId);
+    }
+
+    @GetMapping("/registry")
+    public RegistryResponse registry(@AuthenticationPrincipal User user) {
+        List<RegistryProject> projects = authorization.listAccessibleProjects(user).stream()
+                .map(project -> new RegistryProject(project.getId(), project.getName())).toList();
+        return new RegistryResponse(projects, definitions.registry(projects.stream().map(RegistryProject::id).toList()));
     }
 
     @PostMapping

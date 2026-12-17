@@ -1554,14 +1554,6 @@ public class AiNodeExecutionService {
         return normalized;
     }
 
-    private String capitalize(String value) {
-        String normalized = TextUtil.trimToNull(value);
-        if (normalized == null) {
-            return "Agent";
-        }
-        return Character.toUpperCase(normalized.charAt(0)) + normalized.substring(1);
-    }
-
     private ReworkSessionPolicy resolveReworkSessionPolicy(HandlerConfig handler, String nodeId, String handlerName) {
         String rawPolicy = TextUtil.trimToNull(handler.getSessionPolicy());
         if (rawPolicy == null) {

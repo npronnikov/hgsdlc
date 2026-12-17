@@ -2455,6 +2455,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     .put("schema_version", 99);
             jdbcTemplate.update("UPDATE gate_instances SET payload_json = ? WHERE id = ?", payload.toString(), gateId);
             assertFalse(steps.processOwnedExecutionStep(work, null, null));
+            assertFalse(steps.processOwnedExecutionStep(work, null, null));
             assertEquals("draft one", Files.readString(fixture.first()));
             assertEquals("draft two", Files.readString(fixture.second()));
             assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?",

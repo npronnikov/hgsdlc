@@ -1,0 +1,12 @@
+{
+  "entry": ["src/app/main.tsx!", "src/shared/workers/yamlWorker.ts!"],
+  "project": [
+    "src/**/*.{ts,tsx}!",
+    "!src/**/*.{test,spec}.{ts,tsx}!",
+    "!src/**/testing/**!",
+    "!src/test-setup.ts!",
+    "src/**/*.{test,spec}.{ts,tsx}",
+    "src/**/testing/**/*.{ts,tsx}"
+  ],
+  "ignoreExportsUsedInFile": true
+}

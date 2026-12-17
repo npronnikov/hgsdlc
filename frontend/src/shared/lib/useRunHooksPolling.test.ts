@@ -31,6 +31,7 @@ function hookCallCount(): number {
 async function flush(): Promise<void> {
   // Дать отработать микротаскам внутри act (promise + setState).
   await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     await Promise.resolve();
   });
@@ -101,5 +102,38 @@ describe('useRunHooksPolling', () => {
     rerender({ enabled: true });
     await flush();
     expect(hookCallCount()).toBe(1);
+  });
+
+  it('does not overlap slow requests and ignores the result of an abandoned run', async () => {
+    let resolveOld!: (value: string[]) => void;
+    vi.mocked(apiRequest).mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }));
+    const { result, rerender } = renderHook(({ runId }) => useRunHooksPolling<string>(runId), {
+      initialProps: { runId: 'old-run' },
+    });
+    await flush();
+    const oldSignal = vi.mocked(apiRequest).mock.calls[0]?.[1]?.signal;
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(hookCallCount()).toBe(1);
+    vi.mocked(apiRequest).mockResolvedValue(['new']);
+    rerender({ runId: 'new-run' });
+    await flush();
+    expect(oldSignal?.aborted).toBe(true);
+    expect(result.current.outboundRecords).toEqual(['new']);
+    await act(async () => { resolveOld(['old']); });
+    expect(result.current.outboundRecords).toEqual(['new']);
+  });
+
+  it('reads the final outbound state once when polling stops', async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(['pending']).mockResolvedValueOnce(['delivered']);
+    const { result, rerender } = renderHook(({ poll }) => useRunHooksPolling<string>('run-1', { poll }), {
+      initialProps: { poll: true },
+    });
+    await flush();
+    expect(result.current.outboundRecords).toEqual(['pending']);
+    rerender({ poll: false });
+    await flush();
+    expect(result.current.outboundRecords).toEqual(['delivered']);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(hookCallCount()).toBe(2);
   });
 });

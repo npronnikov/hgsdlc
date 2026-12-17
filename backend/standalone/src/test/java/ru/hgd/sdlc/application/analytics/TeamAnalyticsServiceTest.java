@@ -32,6 +32,7 @@ class TeamAnalyticsServiceTest {
     private final ProjectRepository projects = mock(ProjectRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final AnalyticsRunRepository runs = mock(AnalyticsRunRepository.class);
+    private final ObjectMapper mapper = spy(new ObjectMapper());
     private final UUID teamId = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
     private final Instant end = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -39,7 +40,7 @@ class TeamAnalyticsServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TeamAnalyticsService(teams, projects, users, runs, new ObjectMapper(), new AnalyticsErrorProperties());
+        service = new TeamAnalyticsService(teams, projects, users, runs, mapper, new AnalyticsErrorProperties());
         when(teams.findAllByOrderByNameAsc()).thenReturn(List.of(Team.builder().id(teamId).name("Platform").build()));
         when(projects.findAllByOrderByUpdatedAtDesc()).thenReturn(List.of(
                 Project.builder().id(projectId).teamId(teamId).name("API").build()));
@@ -78,6 +79,8 @@ class TeamAnalyticsServiceTest {
         AnalyticsRun completeRun = run(completeRunId, "anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
         AnalyticsRun partialRun = run(partialRunId, "anna", RunStatus.CANCELLED, end.minusSeconds(120), 600, null);
         when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(completeRun, partialRun));
+        when(runs.findFinishedManualByUsername(anyCollection(), any(), any(), eq("anna")))
+                .thenReturn(List.of(completeRun, partialRun));
         when(runs.findAiNodeIntervals(anyCollection())).thenReturn(List.of(
                 interval(completeRunId, 180, 120),
                 interval(completeRunId, 120, 0),
@@ -114,8 +117,9 @@ class TeamAnalyticsServiceTest {
     @org.junit.jupiter.params.provider.ValueSource(ints = {2, 169, 171})
     void preservesSecondsInTimingDetailsAndAggregates(int seconds) {
         UUID runId = UUID.randomUUID();
-        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
-                run(runId, "anna", RunStatus.COMPLETED, end.minusSeconds(60), seconds, null)));
+        AnalyticsRun finished = run(runId, "anna", RunStatus.COMPLETED, end.minusSeconds(60), seconds, null);
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(finished));
+        when(runs.findFinishedManualByUsername(anyCollection(), any(), any(), eq("anna"))).thenReturn(List.of(finished));
         var timing = new AnalyticsTimingInterval(runId, end.minusSeconds(60 + seconds), end.minusSeconds(60));
         when(runs.findAiNodeIntervals(anyCollection())).thenReturn(List.of(timing));
         when(runs.findHumanWaitIntervals(anyCollection())).thenReturn(List.of(timing));
@@ -193,6 +197,39 @@ class TeamAnalyticsServiceTest {
     }
 
     @Test
+    void parsesEachCurrentRunOnceAndPreservesLegacyTotalAndComponentValidationAcrossScopes() throws Exception {
+        String fractional = "{\"known\":true,\"total_tokens\":12.9,\"input_tokens\":2.5,\"output_tokens\":0}";
+        String partial = "{\"known\":true,\"total_tokens\":-1,\"input_tokens\":3,\"output_tokens\":2}";
+        String outOfRange = "{\"known\":true,\"total_tokens\":9223372036854775808,\"input_tokens\":9223372036854775808}";
+        String missing = "{\"known\":true,\"missing_node_executions\":1,\"total_tokens\":100,\"input_tokens\":90}";
+        String invalid = "invalid token JSON";
+        String previous = "{\"known\":true,\"total_tokens\":300}";
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600, fractional),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(120), 600, partial),
+                run("anna", RunStatus.FAILED, end.minusSeconds(180), 600, outOfRange),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(240), 600, missing),
+                run("anna", RunStatus.FAILED, end.minusSeconds(300), 600, invalid),
+                run("anna", RunStatus.COMPLETED, end.minusSeconds(8 * 86400L), 600, previous)));
+
+        var result = service.teams("7d", teamId, projectId);
+        var team = result.teams().getFirst();
+        var member = team.members().stream().filter(m -> m.username().equals("anna")).findFirst().orElseThrow();
+        for (var metrics : List.of(result.summary(), team.metrics(), member.metrics())) {
+            assertThat(metrics.knownTokens()).isEqualTo(12);
+            assertThat(metrics.tokenCoverage()).isEqualTo(1);
+            assertThat(metrics.inputTokens().value()).isEqualTo(3);
+            assertThat(metrics.inputTokens().coverage()).isEqualTo(1);
+            assertThat(metrics.outputTokens().value()).isEqualTo(2);
+            assertThat(metrics.outputTokens().coverage()).isEqualTo(2);
+        }
+        for (String json : List.of(fractional, partial, outOfRange, missing, invalid)) {
+            verify(mapper).readTree(json);
+        }
+        verify(mapper, never()).readTree(previous);
+    }
+
+    @Test
     void sumsCacheReadsAcrossExecutionsAfterDeduplicatingAliases() {
         var mixed = run("anna", RunStatus.COMPLETED, end.minusSeconds(60), 600,
                 "{\"known\":true,\"cached_input_tokens\":100,\"cache_read_input_tokens\":80}");
@@ -233,8 +270,9 @@ class TeamAnalyticsServiceTest {
 
     @Test
     void includesInitiatorsOutsideCurrentRosterAndKeepsTeamScopeForDetails() {
-        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(
-                run("former", RunStatus.COMPLETED, end.minusSeconds(60), 600, null)));
+        AnalyticsRun former = run("former", RunStatus.COMPLETED, end.minusSeconds(60), 600, null);
+        when(runs.findFinished(anyCollection(), any(), any())).thenReturn(List.of(former));
+        when(runs.findFinishedManualByUsername(anyCollection(), any(), any(), eq("former"))).thenReturn(List.of(former));
         var result = service.teams("7d", teamId, projectId);
         assertThat(result.teams().getFirst().members()).anySatisfy(member -> {
             assertThat(member.username()).isEqualTo("former");
@@ -244,6 +282,10 @@ class TeamAnalyticsServiceTest {
         assertThat(service.memberRuns("7d", teamId, projectId, "idle").runs()).isEmpty();
         assertThatThrownBy(() -> service.memberRuns("7d", UUID.randomUUID(), null, "former"))
                 .isInstanceOf(NotFoundException.class);
+        verify(runs).findFinishedManualByUsername(argThat(ids -> ids.size() == 1 && ids.contains(projectId)),
+                eq(end.minusSeconds(7 * 86400L)), eq(end), eq("former"));
+        verify(runs).findFinishedManualByUsername(anyCollection(), any(), any(), eq("idle"));
+        verify(runs, times(1)).findFinished(anyCollection(), any(), any());
     }
 
     @Test

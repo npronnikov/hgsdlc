@@ -9,7 +9,6 @@ export {
   matchesAnyEditablePath,
   type ChangeStatusMeta,
 } from './codeReview';
-export { dbmlToMermaid, type DbmlToMermaidResult } from './dbmlToMermaid';
 export type {
   CodeChange,
   CodeChangesData,

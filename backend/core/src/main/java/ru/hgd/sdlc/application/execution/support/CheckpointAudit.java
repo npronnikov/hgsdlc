@@ -17,10 +17,8 @@ final class CheckpointAudit {
             throw new ConflictException("Checkpoint audit repository is unavailable");
         }
         Map<String, RepositoryEvidence> evidence = null;
-        for (var event : auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId)) {
-            if (!executionId.equals(event.getNodeExecutionId())
-                    || !("checkpoint_created".equals(event.getEventType())
-                            || "checkpoint_loaded".equals(event.getEventType()))) continue;
+        for (var event : auditEventRepository.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
+                runId, List.of("checkpoint_created", "checkpoint_loaded"), List.of(executionId))) {
             var payload = jsonPayloads.parseMap(event.getPayloadJson());
             Object raw = payload.get("repositories");
             if (!(raw instanceof List<?> repositories)) {

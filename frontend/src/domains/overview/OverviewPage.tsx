@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Card, Col, List, Row, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
@@ -22,6 +22,7 @@ import {
 } from '@shared/index';
 import { formatDateTimeShortRu } from '@shared/lib/format';
 import { getGateDetailPath } from '@shared/lib/runRoutes';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 
 const { Text } = Typography;
 const numberFormat = new Intl.NumberFormat('ru-RU');
@@ -169,12 +170,14 @@ export function OverviewPage(): JSX.Element {
     health: { status: 'degraded', reason: t('overview.healthLoading'), observed_at: null },
   }));
 
-  const load = useCallback(async ({ silent = false } = {}): Promise<void> => {
+  useRunPolling(async (signal, reason): Promise<void> => {
+    const silent = reason === 'poll';
     if (!silent) {
       setLoading(true);
     }
     try {
-      const data = await apiRequest<Partial<OverviewData>>('/overview');
+      const data = await apiRequest<Partial<OverviewData>>('/overview', { signal });
+      if (signal.aborted) return;
       setOverview({
         metrics: data?.metrics || {},
         health: data?.health || { status: 'degraded', reason: t('overview.healthSignalUnavailable'), observed_at: null },
@@ -183,31 +186,15 @@ export function OverviewPage(): JSX.Element {
       });
       setLastUpdatedAt(new Date().toISOString());
     } catch (err) {
-      if (!silent) {
+      if (!silent && !signal.aborted) {
         message.errorFrom(err, t('overview.loadFailed'));
       }
     } finally {
-      if (!silent) {
+      if (!signal.aborted) {
         setLoading(false);
       }
     }
-  }, [t]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void load({ silent: true });
-      }
-    }, REFRESH_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [load]);
+  }, [t], { intervalMs: REFRESH_INTERVAL_MS });
 
   const metrics = useMemo<Metric[]>(() => {
     const waitingDecision = Number(overview.metrics.awaiting_decision_gates || 0);

@@ -208,17 +208,17 @@ public class RuntimeController {
     }
 
     private List<RunResponse> toRunResponses(List<RunEntity> runs, User user) {
+        List<UUID> runIds = runs.stream().map(RunEntity::getId).toList();
         Map<UUID, AuthorizationService.ProjectTeamRef> teamRefsByProjectId = authorizationService.resolveProjectTeamRefs(
                 runs.stream().map(RunEntity::getProjectId).toList()
         );
-        Map<UUID, GateInstanceEntity> currentGateByRunId = executionQueryUseCase.findCurrentGates(
-                runs.stream().map(RunEntity::getId).toList()
-        );
+        Map<UUID, GateInstanceEntity> currentGateByRunId = executionQueryUseCase.findCurrentGates(runIds);
+        Map<UUID, List<RunRepositoryEntity>> repositoriesByRunId = executionQueryUseCase.findRunRepositoriesByRunIds(runIds);
         boolean includeAcpProcessMetadata = authorizationService.isPlatformOperator(user);
         return runs.stream()
                 .map((run) -> {
                     var team = teamRefsByProjectId.getOrDefault(run.getProjectId(), AuthorizationService.ProjectTeamRef.empty());
-                    List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(run.getId());
+                    List<RunRepositoryEntity> repositories = repositoriesByRunId.getOrDefault(run.getId(), List.of());
                     return mapper.toRunResponse(
                             run,
                             currentGateByRunId.get(run.getId()),

@@ -289,7 +289,7 @@ jobs:
           PY
 
   frontend-checks:
-    name: Frontend (typecheck + lint)
+    name: Frontend (typecheck + lint + unused code)
     runs-on: ui
     defaults:
       run:
@@ -306,6 +306,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Check unused code
+        run: npm run check:unused
 
   # Сьюты слиты по фичам в ~25 файлов (рецепт merge-suites): collect-оверхед
   # модульных графов (52% CPU сьюта при 200 файлах) срезан, шардить больше не нужно —

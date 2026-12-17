@@ -45,7 +45,7 @@
 ## Testing Guidelines
 
 - Backend uses JUnit 5, Spring Boot Test, Mockito, and ArchUnit. Most database integration tests use H2; PostgreSQL tests also use Testcontainers.
-- PostgreSQL tests marked `disabledWithoutDocker = true` skip when Docker is unavailable. `ExternalAdapterProjectMigrationPostgresTest`, `RunExecutionColumnCleanupPostgresTest`, and `ClusterConfigurationMigrationPostgresTest` run separately via `:standalone:postgresMigrationTest`.
+- PostgreSQL tests marked `disabledWithoutDocker = true` skip when Docker is unavailable. `ExternalAdapterProjectMigrationPostgresTest`, `AiClarificationMigrationPostgresTest`, `RunExecutionColumnCleanupPostgresTest`, and `ClusterConfigurationMigrationPostgresTest` run separately via `:standalone:postgresMigrationTest`.
 - Name tests `*Test.java`; use descriptive method names (`scenarioExpectedOutcome`).
 - Prefer unit tests for services and focused integration tests for REST/controllers.
 - Run full backend suite before PR: `cd backend && ./gradlew test`.

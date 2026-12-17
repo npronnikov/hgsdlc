@@ -195,6 +195,28 @@ class WorkerBenchmarkPostgresTest {
     }
 
     @Test
+    void registrySelectsOnlyAuthorizedProjectAndAggregatesActualRuns() {
+        var runService = service();
+        var definitionService = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runService);
+        assertThat(definitionService.registry(List.of(project))).singleElement().satisfies(row -> {
+            assertThat(row.id()).isEqualTo(benchmark);
+            assertThat(row.basketCaseCount()).isEqualTo(1);
+            assertThat(row.runCount()).isZero();
+            assertThat(row.lastRunStatus()).isNull();
+        });
+        var created = launch(runService);
+        jdbc.update("UPDATE benchmark_run_cases SET status='ASSISTANCE_REQUIRED', health_checked_at=now() WHERE benchmark_run_id=?", created.id());
+        assertThat(definitionService.registry(List.of(project))).singleElement().satisfies(row -> {
+            assertThat(row.runCount()).isEqualTo(1);
+            assertThat(row.runCaseCount()).isEqualTo(1);
+            assertThat(row.assistanceRequiredRunCount()).isEqualTo(1);
+            assertThat(row.latestHealthCheck()).isNotNull();
+            assertThat(row.lastRunStatus()).isEqualTo(created.status());
+        });
+        assertThat(definitionService.registry(List.of(UUID.randomUUID()))).isEmpty();
+    }
+
+    @Test
     void anUnavailableSecondOwnerPreventsAnyCaseAdmission() {
         var foreign = UUID.randomUUID();
         var foreignOwner = "other-" + incarnation;

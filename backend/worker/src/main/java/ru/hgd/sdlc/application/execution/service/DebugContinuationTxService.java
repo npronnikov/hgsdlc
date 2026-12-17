@@ -264,7 +264,9 @@ public class DebugContinuationTxService {
     @Transactional(readOnly = true)
     public boolean hasWorkerProgress(UUID runId, UUID operationId) {
         boolean afterCommit = false;
-        for (AuditEventEntity event : audits.findByRunIdOrderBySequenceNoAsc(runId)) {
+        for (AuditEventEntity event : audits.findByRunIdAndEventTypeInOrderBySequenceNoAsc(runId,
+                List.of("debug_continuation_committed", "node_execution_started", "transition_applied",
+                        "publish_started", AuditEvent.RUN_COMPLETED, AuditEvent.RUN_FAILED))) {
             if ("debug_continuation_committed".equals(event.getEventType())
                     && operationId.toString().equals(json.parseMap(event.getPayloadJson()).get("operation_id"))) {
                 afterCommit = true;

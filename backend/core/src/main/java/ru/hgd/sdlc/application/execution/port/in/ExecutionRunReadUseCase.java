@@ -5,6 +5,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 
 import java.util.Collection;
 import java.util.List;
@@ -16,6 +17,9 @@ public interface ExecutionRunReadUseCase extends RunContextReadUseCase {
     RunEntity findRun(UUID runId);
 
     List<RunEntity> findDebugRuns(String canonicalName, int limit, User user);
+
+    // The caller supplies the IDs from an authorized run page.
+    Map<UUID, List<RunRepositoryEntity>> findRunRepositoriesByRunIds(Collection<UUID> runIds);
 
     Map<UUID, GateInstanceEntity> findCurrentGates(Collection<UUID> runIds);
 
