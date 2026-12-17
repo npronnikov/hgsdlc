@@ -468,6 +468,7 @@ export class World {
     flow = this.flowCanonicalName ?? undefined,
     featureRequest = 'e2e_v2 run',
     debugMode = true,
+    publishMode = 'local',
     repositoryAliases,
     flowRepositoryAlias,
     externalGateBindings,
@@ -476,6 +477,7 @@ export class World {
     flow?: string;
     featureRequest?: string;
     debugMode?: boolean;
+    publishMode?: 'local' | 'branch';
     repositoryAliases?: string[];
     flowRepositoryAlias?: string;
     /** Явный выбор адаптеров внешних гейтов: node_id → adapter_id (late binding). */
@@ -489,7 +491,7 @@ export class World {
       data: {
         flow_canonical_name: flow,
         feature_request: featureRequest,
-        publish_mode: 'local',
+        publish_mode: publishMode,
         ai_session_mode: 'isolated_attempt_sessions',
         debug_mode: debugMode,
         ...(repositoryAliases ? { repository_aliases: repositoryAliases } : {}),

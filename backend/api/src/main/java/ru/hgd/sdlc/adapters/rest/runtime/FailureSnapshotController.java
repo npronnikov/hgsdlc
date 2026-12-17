@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
@@ -34,10 +35,11 @@ public class FailureSnapshotController {
 
     @PostMapping("/api/runs/{runId}/failure-snapshots")
     public CaptureFailureSnapshotResponse createFailureSnapshot(@PathVariable UUID runId,
+            @RequestParam(required = false) String branch,
             @RequestHeader("Idempotency-Key") String requestKey, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         authorizationService.requireRunOperate(runId, user);
-        var result = snapshots.capture(runId, requestKey, actorId(user), authorization);
+        var result = snapshots.capture(runId, requestKey, branch, actorId(user), authorization);
         return new CaptureFailureSnapshotResponse(result.kind().name().toLowerCase(java.util.Locale.ROOT),
                 result.snapshot() == null ? null : FailureSnapshotResponse.from(result.snapshot()));
     }

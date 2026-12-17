@@ -90,7 +90,7 @@ class WorkerOwnerFailureSnapshotRoutingTest {
         var workerAuthorization = mock(AuthorizationService.class);
         var workerSnapshots = mock(FailureSnapshotService.class);
         when(workerSnapshots.availabilityOwned(runId)).thenReturn(true);
-        when(workerSnapshots.captureOwned(owner, requestKey, "operator")).thenReturn(CaptureFailureSnapshotOutcome.processed(outcome));
+        when(workerSnapshots.captureOwned(owner, requestKey, null, "operator")).thenReturn(CaptureFailureSnapshotOutcome.processed(outcome));
         when(workerSnapshots.retryPushOwned(owner, operationId, "operator")).thenReturn(outcome);
         var worker = mvc(new WorkerFailureSnapshotController(access, workerAuthorization, workerSnapshots,
                 workers.getBeanProvider(RunActivityRegistry.class)));
@@ -153,6 +153,13 @@ class WorkerOwnerFailureSnapshotRoutingTest {
                     .andExpect(jsonPath("$.data.failure_snapshot_available").value(true));
             api.perform(post(PUBLIC_SNAPSHOT, runId).header("Authorization", AUTHORIZATION).header("Idempotency-Key", requestKey))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.snapshot.operation_id").value(operationId.toString()));
+            String customKey = UUID.randomUUID().toString();
+            when(workerSnapshots.captureOwned(owner, customKey, "feature/71", "operator"))
+                    .thenReturn(CaptureFailureSnapshotOutcome.processed(
+                            new FailureSnapshotResult(UUID.randomUUID(), "feature/71", FailureSnapshotStatus.SUCCEEDED, List.of())));
+            api.perform(post(PUBLIC_SNAPSHOT, runId).param("branch", "feature/71")
+                            .header("Authorization", AUTHORIZATION).header("Idempotency-Key", customKey))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.snapshot.branch").value("feature/71"));
             api.perform(post(PUBLIC_SNAPSHOT + "/{operationId}/retry-push", runId, operationId).header("Authorization", AUTHORIZATION))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
             doThrow(new ForbiddenException("Run access revoked")).when(workerAuthorization).requireRunOperate(runId, actor);
@@ -166,7 +173,7 @@ class WorkerOwnerFailureSnapshotRoutingTest {
                     .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
             api.perform(get(PUBLIC_SNAPSHOT + "/by-request/{key}", runId, requestKey).header("Authorization", AUTHORIZATION))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
-            verify(workerSnapshots).captureOwned(owner, requestKey, "operator");
+            verify(workerSnapshots).captureOwned(owner, requestKey, null, "operator");
             verify(workerSnapshots).retryPushOwned(owner, operationId, "operator");
             var completed = FailureSnapshotOperationEntity.builder().id(operationId).runId(runId).requestKey(requestKey)
                     .branchName(outcome.branch()).status(FailureSnapshotStatus.SUCCEEDED).repositoryStatesJson("{}").build();
@@ -176,6 +183,9 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             api.perform(post(PUBLIC_SNAPSHOT, runId).header("Authorization", AUTHORIZATION)
                             .header("Idempotency-Key", requestKey))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.snapshot.status").value("succeeded"));
+            api.perform(post(PUBLIC_SNAPSHOT, runId).param("branch", "other")
+                            .header("Authorization", AUTHORIZATION).header("Idempotency-Key", requestKey))
+                    .andExpect(status().isConflict());
             when(operations.findByIdAndRunId(operationId, runId))
                     .thenReturn(Optional.of(operation))
                     .thenReturn(Optional.of(completed));

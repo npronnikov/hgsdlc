@@ -16,7 +16,7 @@ public interface RunFailureSnapshotUseCase {
 
     Optional<FailureSnapshotResult> findByRequest(UUID runId, String requestKey);
 
-    CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String actorId, String authorization);
+    CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String branch, String actorId, String authorization);
 
     FailureSnapshotResult retryPush(UUID runId, UUID operationId, String actorId, String authorization);
 }

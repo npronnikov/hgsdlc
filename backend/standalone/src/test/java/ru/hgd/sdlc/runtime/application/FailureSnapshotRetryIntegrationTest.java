@@ -7,6 +7,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
@@ -174,6 +175,93 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
                 repeated.kind());
         assertEquals(captured.operationId(), repeated.snapshot().operationId());
         assertEquals(snapshotSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    @Test
+    void unchangedDefaultSnapshotKeepsItsReceiptAfterRemoteBranchDeletion() throws Exception {
+        var run = failedAiRun("snapshot-unchanged-default");
+        Files.writeString(Path.of(run.getWorkspaceRoot(), "main", "draft.txt"), "draft");
+        var first = snapshots.capture(run.getId(), UUID.randomUUID().toString(), "tester").snapshot();
+        git(remote, "branch", "-D", first.branch());
+
+        var repeated = snapshots.capture(run.getId(), UUID.randomUUID().toString(), "tester");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, repeated.kind());
+        assertEquals(first.operationId(), repeated.snapshot().operationId());
+        assertEquals("", git(remote, "branch", "--list", first.branch()));
+    }
+
+    @Test
+    void switchingBranchesKeepsIndependentSnapshotChains() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-branch-chain");
+        UUID id = failed.getId();
+        Path draft = Path.of(failed.getWorkspaceRoot(), "main", "draft.txt");
+        Files.writeString(draft, "draft");
+        String a = "feature/a";
+        String b = "feature/b";
+        Path checkout = draft.getParent();
+        git(checkout, "branch", a, "HEAD");
+        String local = git(checkout, "rev-parse", a);
+        git(checkout, "push", "origin", a);
+        var standard = snapshots.capture(id, UUID.randomUUID().toString(), "tester").snapshot();
+        var firstA = snapshots.capture(id, UUID.randomUUID().toString(), a, "tester", null).snapshot();
+        var firstB = snapshots.capture(id, UUID.randomUUID().toString(), b, "tester", null).snapshot();
+        var againA = snapshots.capture(id, UUID.randomUUID().toString(), a, "tester", null);
+        assertNotEquals(firstA.operationId(), firstB.operationId());
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, againA.kind());
+        assertEquals(firstA.operationId(), againA.snapshot().operationId());
+        var againDefault = snapshots.capture(id, UUID.randomUUID().toString(), "tester");
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, againDefault.kind());
+        assertEquals(standard.operationId(), againDefault.snapshot().operationId());
+        Files.writeString(draft, "updated");
+        snapshots.capture(id, UUID.randomUUID().toString(), a, "tester", null);
+        assertEquals(firstA.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "refs/heads/feature/a^"));
+        assertEquals(firstB.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "refs/heads/feature/b"));
+        assertEquals("updated", git(remote, "show", "feature/a:draft.txt"));
+        assertEquals("draft", git(remote, "show", "feature/b:draft.txt"));
+        assertEquals(local, git(checkout, "rev-parse", a));
+        assertEquals(standard.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", standard.branch()));
+    }
+
+    @Test
+    void rejectedNestedBranchDoesNotBreakLaterSnapshotsToItsParent() throws Exception {
+        var run = failedAiRun("snapshot-branch-correction");
+        UUID id = run.getId();
+        Path draft = Path.of(run.getWorkspaceRoot(), "main", "draft.txt");
+        Files.writeString(draft, "first");
+        git(remote, "branch", "topic", "HEAD");
+
+        var rejected = snapshots.capture(id, UUID.randomUUID().toString(), "topic/sub", "tester", null).snapshot();
+        assertEquals(FailureSnapshotStatus.FAILED, rejected.status());
+        var first = snapshots.capture(id, UUID.randomUUID().toString(), "topic", "tester", null).snapshot();
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, first.status());
+
+        Files.writeString(draft, "updated");
+        var second = snapshots.capture(id, UUID.randomUUID().toString(), "topic", "tester", null).snapshot();
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, second.status());
+        assertEquals(first.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "topic^"));
+        assertEquals("updated", git(remote, "show", "topic:draft.txt"));
+    }
+
+    @Test
+    void retryUsesOriginalBranchAndShaOnlyWhenRequested() throws Exception {
+        var run = failedAiRun("snapshot-retry-branch");
+        Path draft = Path.of(run.getWorkspaceRoot(), "main", "draft.txt");
+        Files.writeString(draft, "original");
+        Path hook = remote.resolve("hooks/pre-receive");
+        Files.writeString(hook, "#!/bin/sh\nexit 1\n");
+        hook.toFile().setExecutable(true);
+        var failed = snapshots.capture(run.getId(), UUID.randomUUID().toString(), "draft/one", "tester", null).snapshot();
+        Files.delete(hook);
+        assertEquals(FailureSnapshotStatus.FAILED, failed.status());
+
+        Files.writeString(draft, "updated");
+        snapshots.capture(run.getId(), UUID.randomUUID().toString(), "tester");
+        assertEquals("", git(remote, "branch", "--list", "draft/one"));
+
+        snapshots.retryPush(run.getId(), failed.operationId(), "tester");
+        assertEquals(failed.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "draft/one"));
+        assertEquals("original", git(remote, "show", "draft/one:draft.txt"));
     }
 
     @Test

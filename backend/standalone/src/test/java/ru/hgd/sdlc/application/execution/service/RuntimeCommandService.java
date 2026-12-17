@@ -410,7 +410,7 @@ public class RuntimeCommandService implements
 
     @Override
     public CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user, String authorization) {
-        return failureSnapshotService.capture(runId, requestKey, user == null ? "system" : user.getUsername(), authorization);
+        return failureSnapshotService.capture(runId, requestKey, null, user == null ? "system" : user.getUsername(), authorization);
     }
 
     @Override

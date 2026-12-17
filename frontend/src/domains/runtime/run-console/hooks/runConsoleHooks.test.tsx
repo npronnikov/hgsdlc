@@ -761,7 +761,7 @@ describe('useRunDetailActions.test', () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
-      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+      return { destroy: vi.fn(), update: vi.fn() };
     });
     const snapshot = {
       operation_id: 'operation-a', branch: 'failure/run-a', status: 'succeeded' as const,
@@ -803,7 +803,7 @@ describe('useRunDetailActions.test', () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
-      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+      return { destroy: vi.fn(), update: vi.fn() };
     });
     createFailureSnapshotMock.mockResolvedValue({
       outcome: 'processed',
@@ -825,7 +825,7 @@ describe('useRunDetailActions.test', () => {
       let options: { onOk?: () => Promise<void> } | undefined;
       modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
         options = next;
-        return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+        return { destroy: vi.fn(), update: vi.fn() };
       });
       createFailureSnapshotMock.mockResolvedValue({
         outcome: 'processed',
@@ -851,7 +851,7 @@ describe('useRunDetailActions.test', () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
-      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+      return { destroy: vi.fn(), update: vi.fn() };
     });
     createFailureSnapshotMock.mockResolvedValue({ outcome, snapshot: null });
     const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation: vi.fn() }));
@@ -867,7 +867,7 @@ describe('useRunDetailActions.test', () => {
       let options: { onOk?: () => Promise<void> } | undefined;
       modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
         options = next;
-        return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+        return { destroy: vi.fn(), update: vi.fn() };
       });
       createFailureSnapshotMock.mockRejectedValue(error);
       const { result } = renderHook(() => useRunDetailActions({ runId: 'run-a', onAfterMutation: vi.fn() }));
@@ -883,7 +883,7 @@ describe('useRunDetailActions.test', () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
-      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+      return { destroy: vi.fn(), update: vi.fn() };
     });
     const pending = deferred<{ outcome: 'nothing_to_save'; snapshot: null }>();
     createFailureSnapshotMock.mockReturnValue(pending.promise);
@@ -902,7 +902,7 @@ describe('useRunDetailActions.test', () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
-      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+      return { destroy: vi.fn(), update: vi.fn() };
     });
     const pending = deferred<{ outcome: 'already_pushed'; snapshot: null }>();
     createFailureSnapshotMock.mockReturnValue(pending.promise);
@@ -924,7 +924,7 @@ describe('useRunDetailActions.test', () => {
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
       options = next;
-      return { destroy: vi.fn() } as unknown as ReturnType<typeof Modal.confirm>;
+      return { destroy: vi.fn(), update: vi.fn() };
     });
     createFailureSnapshotMock.mockRejectedValue(new ApiRequestError('cleaned', 'CONFLICT', [], 409));
     const onAfterMutation = vi.fn().mockResolvedValue(undefined);

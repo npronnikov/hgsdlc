@@ -35,6 +35,22 @@ class FailureSnapshotGitServiceTest {
     @TempDir Path tempDir;
 
     @Test
+    void customPushDoesNotOverwriteDivergedHistoryOrFallBackToDefault() throws Exception {
+        var fixture = fixtureWithCommittedChanges("diverged");
+        Path repo = fixture.repository.root();
+        String branch = "feature/draft";
+        String other = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other");
+        git(repo, "push", "origin", other + ":refs/heads/" + branch);
+
+        var snapshot = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), branch);
+        var outcome = fixture.service.pushAndVerify(fixture.run, fixture.repository, snapshot.snapshotSha(), branch);
+
+        assertEquals("FAILURE_SNAPSHOT_REMOTE_DIVERGED", outcome.errorCode());
+        assertEquals(other, git(fixture.remote, "rev-parse", branch));
+        assertEquals("", git(fixture.remote, "branch", "--list", fixture.branch()));
+    }
+
+    @Test
     void customTemplateControlsEntireVisibleMessageAndStillAllowsPinRecovery() throws Exception {
         Fixture fixture = fixture("custom-message");
         Path repo = fixture.repository.root();
@@ -43,13 +59,13 @@ class FailureSnapshotGitServiceTest {
         FailureSnapshotGitService service = service(fixture.process, template);
         UUID operationId = UUID.randomUUID();
 
-        var captured = service.capture(fixture.run, fixture.repository, operationId);
+        var captured = service.capture(fixture.run, fixture.repository, operationId, fixture.branch());
 
         assertEquals("Failed " + fixture.run.getId() + "\n\nRepository custom-message; node node-a",
                 git(repo, "show", "-s", "--format=%B", captured.snapshotSha()));
-        assertEquals(captured, service.findPinnedSnapshot(fixture.run, fixture.repository, operationId).orElseThrow());
+        assertEquals(captured, service.findPinnedSnapshot(fixture.run, fixture.repository, operationId, fixture.branch()).orElseThrow());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
-                service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha()).status());
+                service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha(), fixture.branch()).status());
     }
 
     @Test
@@ -60,7 +76,7 @@ class FailureSnapshotGitServiceTest {
         FailureSnapshotGitService service = service(fixture.process,
                 "Snapshot ${env[\"RELEASE_LABEL\"]}; optional=${env[\"MISSING\"]!''}");
 
-        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
 
         assertEquals("Snapshot release-42; optional=",
                 git(fixture.repository.root(), "show", "-s", "--format=%B", captured.snapshotSha()));
@@ -72,7 +88,7 @@ class FailureSnapshotGitServiceTest {
         Files.writeString(fixture.repository.root().resolve("file.txt"), "work");
         FailureSnapshotGitService service = service(fixture.process, "\n  Failed ${run.id}  \n\n");
 
-        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
         String message = gitRaw(fixture.repository.root(), "show", "-s", "--format=%B", captured.snapshotSha());
 
         assertTrue(message.startsWith("\n  Failed " + fixture.run.getId() + "  \n\n"), message);
@@ -85,7 +101,7 @@ class FailureSnapshotGitServiceTest {
         String message = "Failure details: " + "x".repeat(1_200_000);
         FailureSnapshotGitService service = service(fixture.process, message);
 
-        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
 
         assertTrue(gitRaw(fixture.repository.root(), "show", "-s", "--format=%B", captured.snapshotSha())
                 .startsWith(message));
@@ -132,7 +148,7 @@ class FailureSnapshotGitServiceTest {
 
         assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, false),
                 fixture.service.compareCurrentTree(fixture.run, fixture.repository, null));
-        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
         assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, true),
                 fixture.service.compareCurrentTree(fixture.run, fixture.repository, captured.snapshotSha()));
         assertEquals(head, git(repo, "rev-parse", "HEAD"));
@@ -158,7 +174,7 @@ class FailureSnapshotGitServiceTest {
         Fixture unborn = fixture("comparison-unborn");
         Files.writeString(unborn.repository.root().resolve("file.txt"), "first");
         assertFalse(unborn.service.compareCurrentTree(unborn.run, unborn.repository, null).sameAsHead());
-        var captured = unborn.service.capture(unborn.run, unborn.repository, UUID.randomUUID());
+        var captured = unborn.service.capture(unborn.run, unborn.repository, UUID.randomUUID(), unborn.branch());
         assertTrue(unborn.service.compareCurrentTree(unborn.run, unborn.repository, captured.snapshotSha())
                 .sameAsSnapshot());
 
@@ -210,19 +226,19 @@ class FailureSnapshotGitServiceTest {
         });
 
         var comparison = service.compareCurrentTree(fixture.run, fixture.repository, null);
-        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
 
         assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, false, true), comparison);
         assertEquals(0, baselineReads.get());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
-                service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha()).status());
+                service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha(), fixture.branch()).status());
         assertEquals("uncommitted work", git(fixture.remote, "show", captured.snapshotSha() + ":file.txt"));
     }
 
     @Test
     void previousSnapshotComparisonSkipsBaselineLookupEvenForCleanChangedHead() throws Exception {
         Fixture fixture = fixtureWithCommittedChanges("comparison-saved-baseline-outage");
-        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
         AtomicInteger baselineReads = new AtomicInteger();
         FailureSnapshotGitService service = service(request -> {
             if (request.command().contains(fixture.repository.baseHeadSha() + "^{tree}")) {
@@ -352,7 +368,7 @@ class FailureSnapshotGitServiceTest {
         byte[] indexBefore = Files.readAllBytes(repo.resolve(".git/index"));
 
         UUID operationId = UUID.randomUUID();
-        FailureSnapshotGitService.CaptureResult result = fixture.service.capture(fixture.run, fixture.repository, operationId);
+        FailureSnapshotGitService.CaptureResult result = fixture.service.capture(fixture.run, fixture.repository, operationId, fixture.branch());
 
         assertEquals(headBefore, result.sourceHeadSha());
         assertEquals("new", git(repo, "show", result.snapshotSha() + ":edited.txt"));
@@ -368,7 +384,7 @@ class FailureSnapshotGitServiceTest {
         assertTrue(git(repo, "show", "-s", "--format=%B", result.snapshotSha()).contains(operationId.toString()));
 
         Files.writeString(repo.resolve("edited.txt"), "later change");
-        assertEquals(result, fixture.service.capture(fixture.run, fixture.repository, operationId));
+        assertEquals(result, fixture.service.capture(fixture.run, fixture.repository, operationId, fixture.branch()));
 
         Fixture racing = fixture("head-race");
         Path racingRepo = racing.repository.root();
@@ -398,7 +414,7 @@ class FailureSnapshotGitServiceTest {
         UUID racingOperation = UUID.randomUUID();
         FailureSnapshotGitService.SnapshotException moved = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> racingService.capture(racing.run, racing.repository, racingOperation));
+                () -> racingService.capture(racing.run, racing.repository, racingOperation, racing.branch()));
         assertEquals("FAILURE_SNAPSHOT_HEAD_CHANGED", moved.errorCode());
         assertFalse(Files.exists(racingRepo.resolve(".git/refs/hgdlc/failure-snapshots/").resolve(racingOperation.toString())));
     }
@@ -412,18 +428,18 @@ class FailureSnapshotGitServiceTest {
         git(repo, "commit", "-m", "base");
 
         UUID firstOperation = UUID.randomUUID();
-        var first = fixture.service.capture(fixture.run, fixture.repository, firstOperation);
+        var first = fixture.service.capture(fixture.run, fixture.repository, firstOperation, fixture.branch());
         String failureRef = "refs/heads/failure/" + fixture.run.getId();
         git(repo, "update-ref", "-d", failureRef);
-        assertEquals(first, fixture.service.findPinnedSnapshot(fixture.run, fixture.repository, firstOperation).orElseThrow());
+        assertEquals(first, fixture.service.findPinnedSnapshot(fixture.run, fixture.repository, firstOperation, fixture.branch()).orElseThrow());
         assertEquals(first.snapshotSha(), git(repo, "rev-parse", failureRef));
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
-                fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha()).status());
+                fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch()).status());
         git(repo, "update-ref", "-d", failureRef);
-        assertEquals(first, fixture.service.findPinnedSnapshot(fixture.run, fixture.repository, firstOperation).orElseThrow());
+        assertEquals(first, fixture.service.findPinnedSnapshot(fixture.run, fixture.repository, firstOperation, fixture.branch()).orElseThrow());
         assertEquals(first.snapshotSha(), git(repo, "rev-parse", failureRef));
         git(repo, "update-ref", "-d", failureRef);
-        var second = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var second = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
 
         assertNotEquals(first.snapshotSha(), second.snapshotSha());
         assertEquals(first.snapshotSha(), git(repo, "rev-parse", second.snapshotSha() + "^"));
@@ -433,7 +449,7 @@ class FailureSnapshotGitServiceTest {
         assertTrue(fixture.service.compareCurrentTree(fixture.run, fixture.repository, second.snapshotSha())
                 .sameAsSnapshot());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
-                fixture.service.pushAndVerify(fixture.run, fixture.repository, second.snapshotSha()).status());
+                fixture.service.pushAndVerify(fixture.run, fixture.repository, second.snapshotSha(), fixture.branch()).status());
         assertEquals(second.snapshotSha(), git(fixture.remote, "rev-parse", failureRef));
         git(fixture.remote, "merge-base", "--is-ancestor", first.snapshotSha(), second.snapshotSha());
     }
@@ -447,14 +463,14 @@ class FailureSnapshotGitServiceTest {
         String base = git(detached.repository.root(), "rev-parse", "HEAD");
         git(detached.repository.root(), "checkout", "--detach", base);
         Files.writeString(detached.repository.root().resolve("file.txt"), "changed");
-        var detachedResult = detached.service.capture(detached.run, detached.repository, UUID.randomUUID());
+        var detachedResult = detached.service.capture(detached.run, detached.repository, UUID.randomUUID(), detached.branch());
         assertEquals(base, detachedResult.sourceHeadSha());
         assertEquals(base, git(detached.repository.root(), "rev-parse", detachedResult.snapshotSha() + "^"));
         assertEquals(base, git(detached.repository.root(), "rev-parse", "HEAD"));
 
         Fixture unborn = fixture("unborn");
         Files.writeString(unborn.repository.root().resolve("file.txt"), "first");
-        var unbornResult = unborn.service.capture(unborn.run, unborn.repository, UUID.randomUUID());
+        var unbornResult = unborn.service.capture(unborn.run, unborn.repository, UUID.randomUUID(), unborn.branch());
         assertNull(unbornResult.sourceHeadSha());
         assertEquals("first", git(unborn.repository.root(), "show", unbornResult.snapshotSha() + ":file.txt"));
         assertEquals("", git(unborn.repository.root(), "rev-list", "--parents", "-n", "1", unbornResult.snapshotSha()).replace(unbornResult.snapshotSha(), "").trim());
@@ -477,8 +493,8 @@ class FailureSnapshotGitServiceTest {
         Files.writeString(otherRoot.resolve("other.txt"), "other");
 
         UUID operation = UUID.randomUUID();
-        var first = main.service.capture(main.run, main.repository, operation);
-        var second = main.service.capture(main.run, other, operation);
+        var first = main.service.capture(main.run, main.repository, operation, main.branch());
+        var second = main.service.capture(main.run, other, operation, main.branch());
 
         assertEquals(List.of("main.txt"), git(main.repository.root(), "ls-tree", "-r", "--name-only", first.snapshotSha()).lines().toList());
         assertEquals(List.of("other.txt"), git(otherRoot, "ls-tree", "-r", "--name-only", second.snapshotSha()).lines().toList());
@@ -489,7 +505,7 @@ class FailureSnapshotGitServiceTest {
         RunRepositoryWorkspace wrongRoot = new RunRepositoryWorkspace(main.run.getId(), "nested",
                 nestedWithoutCheckout, main.repository.repoUrl(), "main", "work", null);
         var rejected = assertThrows(FailureSnapshotGitService.SnapshotException.class,
-                () -> main.service.capture(main.run, wrongRoot, UUID.randomUUID()));
+                () -> main.service.capture(main.run, wrongRoot, UUID.randomUUID(), main.branch()));
         assertEquals("FAILURE_SNAPSHOT_CHECKOUT_INVALID", rejected.errorCode());
         assertEquals(first.snapshotSha(), git(main.repository.root(), "rev-parse", "refs/heads/failure/" + main.run.getId()));
     }
@@ -499,7 +515,7 @@ class FailureSnapshotGitServiceTest {
         Fixture fixture = fixture("main");
         Path repo = fixture.repository.root();
         Files.writeString(repo.resolve("file.txt"), "snapshot");
-        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
         FailureSnapshotGitService service = service(request -> {
             var result = fixture.process.execute(request);
             if (request.command().contains("push")) {
@@ -508,7 +524,7 @@ class FailureSnapshotGitServiceTest {
             return result;
         });
 
-        var outcome = service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha());
+        var outcome = service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha(), fixture.branch());
 
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED, outcome.status());
         assertEquals(captured.snapshotSha(), outcome.remoteSha());
@@ -537,7 +553,7 @@ class FailureSnapshotGitServiceTest {
             }
             return fixture.process.execute(request);
         }, auth);
-        var mismatch = guarded.pushAndVerify(fixture.run, trustedRepository, captured.snapshotSha());
+        var mismatch = guarded.pushAndVerify(fixture.run, trustedRepository, captured.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED, mismatch.status());
         List<List<String>> authenticatedCommands = issued.stream()
                 .filter(command -> command.stream().anyMatch(arg -> arg.contains(".extraHeader=")))
@@ -552,7 +568,7 @@ class FailureSnapshotGitServiceTest {
 
         git(repo, "config", "url." + fixture.remote + ".insteadOf", trustedUrl);
         issued.clear();
-        var rewritten = guarded.pushAndVerify(fixture.run, trustedRepository, captured.snapshotSha());
+        var rewritten = guarded.pushAndVerify(fixture.run, trustedRepository, captured.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.UNVERIFIED, rewritten.status());
         assertTrue(issued.stream().noneMatch(command -> command.stream().anyMatch(arg -> arg.contains(".extraHeader="))));
 
@@ -569,7 +585,7 @@ class FailureSnapshotGitServiceTest {
             }
             return fixture.process.execute(request);
         }, auth);
-        pushGuarded.pushAndVerify(fixture.run, trustedRepository, captured.snapshotSha());
+        pushGuarded.pushAndVerify(fixture.run, trustedRepository, captured.snapshotSha(), fixture.branch());
         assertTrue(pushIssued.stream().noneMatch(command -> command.contains("push")
                 && command.stream().anyMatch(arg -> arg.contains(".extraHeader="))));
     }
@@ -582,21 +598,21 @@ class FailureSnapshotGitServiceTest {
         git(repo, "add", "-A");
         git(repo, "commit", "-m", "base");
         UUID firstOperation = UUID.randomUUID();
-        var first = fixture.service.capture(fixture.run, fixture.repository, firstOperation);
+        var first = fixture.service.capture(fixture.run, fixture.repository, firstOperation, fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
-                fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha()).status());
+                fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch()).status());
         String remoteBranch = "refs/heads/failure/" + fixture.run.getId();
         String sourceHead = git(repo, "rev-parse", "HEAD");
         git(repo, "push", "--force", "origin", sourceHead + ":" + remoteBranch);
         FailureSnapshotGitService.SnapshotException resetRemote = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID()));
+                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch()));
         assertEquals("FAILURE_SNAPSHOT_REMOTE_UNKNOWN", resetRemote.errorCode());
         FailureSnapshotGitService.SnapshotException pinnedRemoteReset = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> fixture.service.capture(fixture.run, fixture.repository, firstOperation));
+                () -> fixture.service.capture(fixture.run, fixture.repository, firstOperation, fixture.branch()));
         assertEquals("FAILURE_SNAPSHOT_REMOTE_UNKNOWN", pinnedRemoteReset.errorCode());
-        var unsafePush = fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha());
+        var unsafePush = fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.FAILED, unsafePush.status());
         assertEquals("FAILURE_SNAPSHOT_REMOTE_UNKNOWN", unsafePush.errorCode());
         assertEquals(first.snapshotSha(), git(repo, "rev-parse", remoteBranch));
@@ -605,13 +621,13 @@ class FailureSnapshotGitServiceTest {
         String nextTree = git(repo, "rev-parse", "HEAD^{tree}");
         String descendant = git(repo, "commit-tree", nextTree, "-p", first.snapshotSha(), "-m", "concurrent descendant");
         git(repo, "push", "origin", descendant + ":" + remoteBranch);
-        var accepted = fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha());
+        var accepted = fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.PUSHED, accepted.status());
         assertEquals(descendant, accepted.remoteSha());
 
         String divergent = git(repo, "commit-tree", nextTree, "-m", "unrelated");
         git(repo, "push", "--force", "origin", divergent + ":" + remoteBranch);
-        var rejected = fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha());
+        var rejected = fixture.service.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.FAILED, rejected.status());
         assertEquals("FAILURE_SNAPSHOT_REMOTE_DIVERGED", rejected.errorCode());
         assertEquals(divergent, rejected.remoteSha());
@@ -622,7 +638,7 @@ class FailureSnapshotGitServiceTest {
             }
             return fixture.process.execute(request);
         });
-        var uncertain = uncertainService.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha());
+        var uncertain = uncertainService.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.UNVERIFIED, uncertain.status());
         assertEquals(divergent, uncertain.remoteSha());
         FailureSnapshotGitService timeoutService = service(request -> {
@@ -631,14 +647,14 @@ class FailureSnapshotGitServiceTest {
             }
             return fixture.process.execute(request);
         });
-        var timedOut = timeoutService.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha());
+        var timedOut = timeoutService.pushAndVerify(fixture.run, fixture.repository, first.snapshotSha(), fixture.branch());
         assertEquals(FailureSnapshotGitService.PushStatus.UNVERIFIED, timedOut.status());
         assertEquals(divergent, timedOut.remoteSha());
 
         git(repo, "update-ref", remoteBranch, divergent);
         FailureSnapshotGitService.SnapshotException unknownLocal = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID()));
+                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch()));
         assertEquals("FAILURE_SNAPSHOT_LOCAL_UNKNOWN", unknownLocal.errorCode());
         assertEquals(divergent, git(repo, "rev-parse", remoteBranch));
         git(repo, "update-ref", "-d", remoteBranch);
@@ -652,7 +668,7 @@ class FailureSnapshotGitServiceTest {
         git(repo, "push", "--force", "origin", spoofed + ":" + remoteBranch);
         FailureSnapshotGitService.SnapshotException unknownRemote = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID()));
+                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch()));
         assertEquals("FAILURE_SNAPSHOT_REMOTE_UNKNOWN", unknownRemote.errorCode());
         String invalidOperation = git(repo, "commit-tree", nextTree, "-m",
                 "hgdlc(failure-snapshot): run=" + fixture.run.getId() + " operation=invalid\n\n"
@@ -663,19 +679,19 @@ class FailureSnapshotGitServiceTest {
         git(repo, "push", "--force", "origin", invalidOperation + ":" + remoteBranch);
         FailureSnapshotGitService.SnapshotException invalidRemote = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID()));
+                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch()));
         assertEquals("FAILURE_SNAPSHOT_REMOTE_UNKNOWN", invalidRemote.errorCode());
 
         UUID remoteOperation = UUID.randomUUID();
         String validRemote = snapshotCommit(repo, nextTree, first.snapshotSha(),
                 fixture.run.getId(), remoteOperation, sourceHead);
         git(repo, "push", "--force", "origin", validRemote + ":" + remoteBranch);
-        var advanced = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var advanced = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
         assertEquals(validRemote, git(repo, "rev-parse", advanced.snapshotSha() + "^"));
         assertEquals(advanced.snapshotSha(), git(repo, "rev-parse", remoteBranch));
 
         git(repo, "push", "--force", "origin", first.snapshotSha() + ":" + remoteBranch);
-        var retained = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        var retained = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
         assertEquals(advanced.snapshotSha(), git(repo, "rev-parse", retained.snapshotSha() + "^"));
 
         String validDivergence = snapshotCommit(repo, nextTree, first.snapshotSha(),
@@ -683,7 +699,7 @@ class FailureSnapshotGitServiceTest {
         git(repo, "push", "--force", "origin", validDivergence + ":" + remoteBranch);
         FailureSnapshotGitService.SnapshotException divergedRemote = assertThrows(
                 FailureSnapshotGitService.SnapshotException.class,
-                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID()));
+                () -> fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch()));
         assertEquals("FAILURE_SNAPSHOT_REMOTE_DIVERGED", divergedRemote.errorCode());
     }
 
@@ -783,6 +799,7 @@ class FailureSnapshotGitServiceTest {
 
     private record Fixture(RunEntity run, RunRepositoryWorkspace repository, Path remote,
                            ProcessExecutionPort process, FailureSnapshotGitService service) {
+        String branch() { return "failure/" + run.getId(); }
     }
 
     private static GitOperationProperties gitProperties(int timeoutSeconds) {

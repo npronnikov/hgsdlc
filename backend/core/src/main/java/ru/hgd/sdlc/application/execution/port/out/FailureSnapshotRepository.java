@@ -12,6 +12,8 @@ public interface FailureSnapshotRepository {
 
     Optional<FailureSnapshotOperationEntity> findLatestByRunId(UUID runId);
 
+    Optional<FailureSnapshotOperationEntity> findLatestByRunIdAndBranchName(UUID runId, String branchName);
+
     Optional<FailureSnapshotOperationEntity> findByIdAndRunId(UUID id, UUID runId);
 
     /**

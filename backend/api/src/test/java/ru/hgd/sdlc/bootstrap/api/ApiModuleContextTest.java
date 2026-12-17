@@ -513,7 +513,7 @@ class ApiModuleContextTest {
         String requestKey = UUID.randomUUID().toString();
         Instant now = Instant.now();
         context.getBean(FailureSnapshotRepository.class).createIfAbsent(FailureSnapshotOperationEntity.builder()
-                .id(operationId).runId(runId).requestKey(requestKey).branchName("failure/test")
+                .id(operationId).runId(runId).requestKey(requestKey).branchName("failure/" + runId)
                 .requestedBy("role_test_admin").status(FailureSnapshotStatus.SUCCEEDED)
                 .repositoryStatesJson("""
                         {"main":{"status":"PUSHED","snapshot_sha":"snapshot","push_status":"PUSHED"}}

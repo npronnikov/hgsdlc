@@ -986,7 +986,7 @@ describe('RunDetailView cleared run', () => {
 
     await openRunActions();
     expect(await screen.findByRole('menuitem', { name: /retry from failed node/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /save to failure\/run-1/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /push to git/i })).toBeInTheDocument();
     expect(screen.queryByTestId('run-cleared-tag')).not.toBeInTheDocument();
   });
 });
@@ -1056,12 +1056,22 @@ describe('RunDetailView cleared run actions', () => {
     renderView();
 
     await openRunActions();
-    const snapshot = await screen.findByRole('menuitem', { name: /save to failure\/run-1/i });
+    const snapshot = await screen.findByRole('menuitem', { name: /push to git/i });
     fireEvent.click(snapshot);
 
     expect((await screen.findAllByText('Save failed run files to the remote?')).length).toBeGreaterThan(0);
     expect(screen.getByText('main → failure/run-1')).toBeInTheDocument();
     expect(screen.getByText('api → failure/run-1')).toBeInTheDocument();
+    const field = screen.getByRole('textbox', { name: /branch .*optional/i });
+    expect(field).toHaveAccessibleDescription(/leave this field empty to push to the default branch/i);
+    expect(screen.getByText('Default')).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'feature/71' } });
+    expect(screen.queryByText('Default')).not.toBeInTheDocument();
+    expect(screen.getByText('main → feature/71')).toBeInTheDocument();
+    expect(screen.getByText('api → feature/71')).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '  ' } });
+    expect(screen.getByText('Default')).toBeInTheDocument();
+    expect(screen.getByText('main → failure/run-1')).toBeInTheDocument();
     expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
@@ -1089,7 +1099,7 @@ describe('RunDetailView cleared run actions', () => {
     renderView();
 
     await openRunActions();
-    expect(screen.queryByRole('menuitem', { name: /save to failure/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /push to git/i })).not.toBeInTheDocument();
 
     expect(postedPathsContaining('/publish/force')).toHaveLength(0);
   });
@@ -1104,7 +1114,7 @@ describe('RunDetailView cleared run actions', () => {
     renderView();
 
     await openRunActions();
-    expect(screen.queryByRole('menuitem', { name: /save to failure/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /push to git/i })).not.toBeInTheDocument();
     expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
   });
 
@@ -1118,7 +1128,7 @@ describe('RunDetailView cleared run actions', () => {
     renderView();
 
     await openRunActions();
-    expect(screen.getByRole('menuitem', { name: /save to failure\/run-1/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /push to git/i })).toBeInTheDocument();
     expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
   });
 

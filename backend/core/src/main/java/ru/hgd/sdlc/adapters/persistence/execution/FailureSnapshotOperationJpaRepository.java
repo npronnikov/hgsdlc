@@ -12,6 +12,8 @@ public interface FailureSnapshotOperationJpaRepository extends JpaRepository<Fai
 
     Optional<FailureSnapshotOperationEntity> findFirstByRunIdOrderByCreatedAtDescIdDesc(UUID runId);
 
+    Optional<FailureSnapshotOperationEntity> findFirstByRunIdAndBranchNameOrderByCreatedAtDescIdDesc(UUID runId, String branchName);
+
     Optional<FailureSnapshotOperationEntity> findByIdAndRunId(UUID id, UUID runId);
 
     List<FailureSnapshotOperationEntity> findByRunIdAndHasUnresolvedLocalSnapshotTrueOrderByCreatedAtDescIdDesc(

@@ -1,0 +1,24 @@
+id: failure-snapshot
+version: "0.1"
+canonical_name: failure-snapshot@0.1
+title: Preserve the working tree after a command fails
+start_node_id: write-draft
+failure_node_id: fail
+nodes:
+  - id: write-draft
+    title: Write an unpublished draft
+    type: command
+    execution_context: []
+    instruction: |
+      printf 'draft from failed run\n' > draft.txt
+      exit 1
+    on_success:
+      transition: done
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+  - id: fail
+    title: Fail
+    type: terminal
+    execution_context: []

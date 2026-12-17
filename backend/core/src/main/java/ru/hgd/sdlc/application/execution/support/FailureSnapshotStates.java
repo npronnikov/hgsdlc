@@ -20,6 +20,20 @@ public final class FailureSnapshotStates {
     private FailureSnapshotStates() {
     }
 
+    public static String defaultBranch(UUID runId) {
+        return "failure/" + runId;
+    }
+
+    public static String targetBranch(UUID runId, String branch) {
+        return branch == null || branch.isBlank() ? defaultBranch(runId) : branch;
+    }
+
+    public static void requireSameBranch(FailureSnapshotOperationEntity operation, String branch) {
+        if (!operation.getBranchName().equals(branch)) {
+            throw new ConflictException("Idempotency-Key already used for a different snapshot branch");
+        }
+    }
+
     public static boolean eligible(RunEntity run, List<RunRepositoryEntity> repositories) {
         return run != null && run.getStatus() == RunStatus.FAILED
                 && run.getPublishMode() != null && run.getPublishMode() != RunPublishMode.LOCAL

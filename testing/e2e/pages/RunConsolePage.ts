@@ -22,6 +22,15 @@ export class RunConsolePage {
     return this.page.getByTestId(TESTIDS.run.status);
   }
 
+  async openFailureSnapshot(branch?: string) {
+    await this.page.getByRole('button', { name: /Actions|Действия/ }).click();
+    await this.page.getByRole('menuitem', { name: /Push to Git|Отправить в Git/ }).click();
+    const field = this.page.getByTestId(TESTIDS.run.snapshotBranch);
+    await field.waitFor();
+    if (branch) await field.fill(branch);
+    return field;
+  }
+
   async openAtGate(runId: string): Promise<this> {
     await this.open(runId);
     await this.waitForGate();

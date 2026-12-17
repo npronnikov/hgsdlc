@@ -25,9 +25,9 @@ import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -98,20 +98,23 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
     }
 
     public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String actorId) {
-        validateRequestKey(requestKey);
-        return locks.withLock(runId, () -> captureLocked(runId, requestKey, actorId, null));
+        return captureLocal(runId, requestKey, null, actorId, null);
     }
 
     @Override
-    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String actorId, String authorization) {
-        return ownerRouting == null ? capture(runId, requestKey, actorId)
-                : ownerRouting.capture(runId, requestKey, actorId, authorization);
+    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String branch, String actorId, String authorization) {
+        return ownerRouting == null ? captureLocal(runId, requestKey, branch, actorId, null)
+                : ownerRouting.capture(runId, requestKey, branch, actorId, authorization);
     }
 
-    public CaptureFailureSnapshotOutcome captureOwned(OwnedRun owner, String requestKey, String actorId) {
+    public CaptureFailureSnapshotOutcome captureOwned(OwnedRun owner, String requestKey, String branch, String actorId) {
+        return captureLocal(owner.fence().runId(), requestKey, branch, actorId, owner);
+    }
+
+    private CaptureFailureSnapshotOutcome captureLocal(UUID runId, String requestKey, String branch, String actorId, OwnedRun owner) {
         validateRequestKey(requestKey);
-        UUID runId = owner.fence().runId();
-        return locks.withLock(runId, () -> captureLocked(runId, requestKey, actorId, owner));
+        String target = FailureSnapshotStates.targetBranch(runId, branch);
+        return locks.withLock(runId, () -> captureLocked(runId, requestKey, target, actorId, owner));
     }
 
     public FailureSnapshotResult retryPush(UUID runId, UUID operationId, String actorId) {
@@ -160,7 +163,8 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
                 .map(operation -> result(operation, parse(operation.getRepositoryStatesJson())));
     }
 
-    private CaptureFailureSnapshotOutcome captureLocked(UUID runId, String requestKey, String actorId, OwnedRun owner) {
+    private CaptureFailureSnapshotOutcome captureLocked(UUID runId, String requestKey, String branch,
+                                                         String actorId, OwnedRun owner) {
         verifyOwner(owner);
         if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
         RunEntity run = getRun(runId);
@@ -169,31 +173,39 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
         Optional<FailureSnapshotOperationEntity> existing = operations.findByRunIdAndRequestKey(runId, requestKey);
         if (existing.isPresent()) {
             return CaptureFailureSnapshotOutcome.processed(
-                    resumeConfirmedRequest(run, existing.get(), repositories, actorId, owner));
+                    resumeConfirmedRequest(run, existing.get(), repositories, branch, actorId, owner));
         }
         if (!isAvailable(run, selected)) {
             throw new ConflictException("Failure snapshot is unavailable for this run");
         }
-        Optional<FailureSnapshotOperationEntity> latest = operations.findLatestByRunId(runId);
+        if (!branch.equals(FailureSnapshotStates.defaultBranch(runId))) {
+            git.validateBranchName(runId, branch);
+            for (var repo : repositories.values()) {
+                if (branch.equals(repo.workBranch()) || branch.equals(repo.targetBranch())) {
+                    throw new ValidationException("Snapshot branch conflicts with a publication branch of " + repo.alias());
+                }
+            }
+        }
+        var latest = operations.findLatestByRunIdAndBranchName(runId, branch);
         CaptureFailureSnapshotOutcome unchanged = unchangedOutcome(run, repositories, latest);
         if (unchanged != null) {
             return unchanged;
         }
-        reconcileOlderOperations(run, repositories, actorId, null, owner);
+        reconcileOlderOperations(run, repositories, branch, actorId, null, owner);
         Map<String, RepositoryState> states = new LinkedHashMap<>();
         for (String alias : repositories.keySet()) {
             states.put(alias, RepositoryState.pending());
         }
         FailureSnapshotOperationEntity proposed = FailureSnapshotOperationEntity.builder()
                 .id(UUID.randomUUID()).runId(runId).requestKey(requestKey)
-                .branchName("failure/" + runId).requestedBy(actorId == null ? "system" : actorId)
+                .branchName(branch).requestedBy(actorId == null ? "system" : actorId)
                 .status(FailureSnapshotStatus.PENDING).repositoryStatesJson(serialize(states))
                 .hasUnresolvedLocalSnapshot(true).createdAt(Instant.now()).updatedAt(Instant.now()).build();
         FailureSnapshotOperationEntity operation = owner == null
                 ? operations.createIfAbsent(proposed) : transactions.reserve(owner, proposed);
         if (!operation.getId().equals(proposed.getId())) {
             return CaptureFailureSnapshotOutcome.processed(
-                    resumeConfirmedRequest(run, operation, repositories, actorId, owner));
+                    resumeConfirmedRequest(run, operation, repositories, branch, actorId, owner));
         }
 
         // Capture every repository before the first remote push. A partial checkout remains visible in the result.
@@ -205,10 +217,10 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
             FailureSnapshotGitService.CaptureResult captured;
             try {
                 validateCheckout(run, repository);
-                captured = git.capture(run, repository, operation.getId());
+                captured = git.capture(run, repository, operation.getId(), branch);
             } catch (RuntimeException ex) {
                 verifyOwner(owner);
-                var pin = findPin(run, repository, operation.getId());
+                var pin = findPin(run, repository, operation);
                 if (pin.isEmpty()) {
                     states.put(alias, RepositoryState.failed(null, safeCode(ex)));
                     operation = save(owner, operation, states);
@@ -224,7 +236,7 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
         FailureSnapshotResult result = pushCaptured(run, operation, repositories, states, actorId, false, owner);
         if (result.status() == FailureSnapshotStatus.SUCCEEDED || result.status() == FailureSnapshotStatus.PARTIAL) {
             // A newer verified remote tip may contain an older SHA whose earlier push was ambiguous.
-            reconcileOlderOperations(run, repositories, actorId, operation.getId(), owner);
+            reconcileOlderOperations(run, repositories, branch, actorId, operation.getId(), owner);
         }
         return CaptureFailureSnapshotOutcome.processed(result);
     }
@@ -289,7 +301,8 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
 
     private FailureSnapshotResult resumeConfirmedRequest(RunEntity run, FailureSnapshotOperationEntity operation,
                                                          Map<String, RunRepositoryWorkspace> repositories,
-                                                         String actorId, OwnedRun owner) {
+                                                         String branch, String actorId, OwnedRun owner) {
+        FailureSnapshotStates.requireSameBranch(operation, branch);
         ensureLocalSnapshotRetained(json, operation);
         FailureSnapshotResult resumed = resumePushes(run, operation, repositories, actorId, true, owner);
         if (resumed.repositories().stream().noneMatch(repository -> repository.snapshotSha() != null)
@@ -311,7 +324,7 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
             if (state.mayHaveInterruptedCapture()) {
                 verifyOwner(owner);
                 Optional<FailureSnapshotGitService.CaptureResult> pin = repository == null
-                        ? Optional.empty() : findPin(run, repository, operation.getId());
+                        ? Optional.empty() : findPin(run, repository, operation);
                 if (pin.isPresent()) {
                     operation = saveCaptured(owner, operation, states, alias, actorId, pin.get());
                 } else {
@@ -335,7 +348,7 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
             }
             verifyOwner(owner);
             RunRepositoryWorkspace repository = repositories.get(alias);
-            if (repository == null || verifyPins && !pinMatches(run, repository, operation.getId(), state.snapshotSha())) {
+            if (repository == null || verifyPins && !pinMatches(run, repository, operation, state.snapshotSha())) {
                 RepositoryState missing = state.withPush("FAILED", state.remoteSha(), "LOCAL_SNAPSHOT_MISSING");
                 if (!missing.equals(state)) {
                     states.put(alias, missing);
@@ -346,7 +359,7 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
             verifyOwner(owner);
             FailureSnapshotGitService.PushOutcome outcome;
             try {
-                outcome = git.pushAndVerify(run, repository, state.snapshotSha());
+                outcome = git.pushAndVerify(run, repository, state.snapshotSha(), operation.getBranchName());
             } catch (RuntimeException ex) {
                 outcome = new FailureSnapshotGitService.PushOutcome(
                         FailureSnapshotGitService.PushStatus.UNVERIFIED, null, safeCode(ex));
@@ -362,11 +375,11 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
     }
 
     private void reconcileOlderOperations(RunEntity run, Map<String, RunRepositoryWorkspace> repositories,
-                                          String actorId, UUID excludeOperationId, OwnedRun owner) {
+                                          String branch, String actorId, UUID excludeOperationId, OwnedRun owner) {
         List<FailureSnapshotOperationEntity> pending = new ArrayList<>(operations.findUnresolvedByRunId(run.getId()));
         Collections.reverse(pending); // The repository returns newest first; push ancestors before descendants.
         for (FailureSnapshotOperationEntity older : pending) {
-            if (older.getId().equals(excludeOperationId)) {
+            if (older.getId().equals(excludeOperationId) || !branch.equals(older.getBranchName())) {
                 continue;
             }
             resumePushes(run, older, repositories, actorId, true, owner);
@@ -392,22 +405,22 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
                 alias, actorId, capture.sourceHeadSha(), capture.snapshotSha());
     }
 
-    private boolean pinMatches(RunEntity run, RunRepositoryWorkspace repository, UUID operationId, String sha) {
-        return findPin(run, repository, operationId)
+    private boolean pinMatches(RunEntity run, RunRepositoryWorkspace repository, FailureSnapshotOperationEntity operation, String sha) {
+        return findPin(run, repository, operation)
                 .map(pin -> sha.equals(pin.snapshotSha())).orElse(false);
     }
 
     private Optional<FailureSnapshotGitService.CaptureResult> findPin(RunEntity run,
                                                                         RunRepositoryWorkspace repository,
-                                                                        UUID operationId) {
+                                                                        FailureSnapshotOperationEntity operation) {
         if (!workspace.isDirectory(repository.root())) {
             return Optional.empty();
         }
         try {
-            return git.findPinnedSnapshot(run, repository, operationId);
+            return git.findPinnedSnapshot(run, repository, operation.getId(), operation.getBranchName());
         } catch (RuntimeException ex) {
             try {
-                return git.findPinnedSnapshotLocally(run, repository, operationId);
+                return git.findPinnedSnapshotLocally(run, repository, operation.getId());
             } catch (RuntimeException ignored) {
                 return Optional.empty();
             }

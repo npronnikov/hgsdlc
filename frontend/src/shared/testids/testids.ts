@@ -90,6 +90,7 @@ export const TESTIDS = {
    *  центральные вкладки Graph/Code/Gate (key — 'graph' | 'code' | 'gate'). */
   run: {
     status: 'run-status',
+    snapshotBranch: 'run-snapshot-branch',
     codeEditor: 'run-code-editor',
     centerTab: (key: string) => `run-center-tab-${key}`,
     panel: (side: string) => `run-panel-${side}`,
