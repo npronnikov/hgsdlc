@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessTrees;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -12,12 +13,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 @Component
 public class AcpProcessLauncher {
@@ -112,7 +110,7 @@ public class AcpProcessLauncher {
         if (process == null) {
             return;
         }
-        terminateCapturedProcessTree(captureProcessTree(process.toHandle()));
+        terminateProcessTree(process.toHandle());
     }
 
     // The failed spawn never enters the manager's `processes`, so nothing else would reap it:
@@ -122,13 +120,13 @@ public class AcpProcessLauncher {
     private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
         List<ProcessHandle> processTree = process == null
                 ? List.of()
-                : captureProcessTree(process.toHandle());
+                : ProcessTrees.captureTree(process.toHandle());
         try {
             if (connection != null) {
                 AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
             }
         } finally {
-            terminateCapturedProcessTree(processTree);
+            terminateProcessTree(processTree);
             if (connection != null) {
                 connection.close();
             }
@@ -138,13 +136,13 @@ public class AcpProcessLauncher {
     private void closeAndStop(Process process, AcpClientSideConnection connection) {
         List<ProcessHandle> processTree = process == null
                 ? List.of()
-                : captureProcessTree(process.toHandle());
+                : ProcessTrees.captureTree(process.toHandle());
         try {
             if (connection != null) {
                 connection.close();
             }
         } finally {
-            terminateCapturedProcessTree(processTree);
+            terminateProcessTree(processTree);
         }
     }
 
@@ -186,72 +184,16 @@ public class AcpProcessLauncher {
         return Path.of(System.getProperty("user.home")).resolve(".codex");
     }
 
-    private List<ProcessHandle> captureProcessTree(ProcessHandle handle) {
-        List<ProcessHandle> processTree = new ArrayList<>(handle.descendants()
-                .sorted(Comparator.comparing(ProcessHandle::pid).reversed())
-                .toList());
-        processTree.add(handle);
-        return processTree;
-    }
-
-    private void terminateCapturedProcessTree(List<ProcessHandle> processTree) {
-        for (ProcessHandle handle : processTree) {
-            if (handle.isAlive()) {
-                handle.destroy();
-            }
-        }
-        if (waitForExit(processTree, PROCESS_TERMINATION_WAIT)) {
-            return;
-        }
-        for (ProcessHandle handle : processTree) {
-            if (handle.isAlive()) {
-                handle.destroyForcibly();
-            }
-        }
-        if (!waitForExit(processTree, PROCESS_TERMINATION_WAIT)) {
+    private void terminateProcessTree(ProcessHandle handle) {
+        if (!ProcessTrees.terminateAndWait(ProcessTrees.captureTree(handle), PROCESS_TERMINATION_WAIT)) {
             throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "ACP process tree did not stop");
         }
     }
 
-    private boolean waitForExit(List<ProcessHandle> processTree, Duration timeout) {
-        long deadline = System.nanoTime() + timeout.toNanos();
-        while (processTree.stream().anyMatch(AcpProcessLauncher::isBlockingExit)) {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
-                return false;
-            }
-            try {
-                TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(50)));
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
+    private void terminateProcessTree(List<ProcessHandle> processTree) {
+        if (!ProcessTrees.terminateAndWait(processTree, PROCESS_TERMINATION_WAIT)) {
+            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "ACP process tree did not stop");
         }
-        return true;
-    }
-
-    // A defunct (zombie) child is already dead: only its parent can reap it, and
-    // SIGKILL cannot remove it. Waiting for it would always end in
-    // ACP_COMPLETION_STOP_UNCONFIRMED, leaking the capacity slot (sber/hgsdlc#117).
-    private static boolean isBlockingExit(ProcessHandle handle) {
-        return handle.isAlive() && !isZombie(handle);
-    }
-
-    private static boolean isZombie(ProcessHandle handle) {
-        try {
-            return statStateIsZombie(Files.readString(Path.of("/proc/" + handle.pid() + "/stat")));
-        } catch (IOException | RuntimeException ex) {
-            // No /proc (non-Linux) or the process vanished between checks: fall back
-            // to isAlive() so a genuinely live process still blocks the exit wait.
-            return false;
-        }
-    }
-
-    // /proc/<pid>/stat: "pid (comm) state ..." — comm may contain spaces and
-    // parentheses, so the state field is taken after the LAST closing paren.
-    static boolean statStateIsZombie(String stat) {
-        int commEnd = stat == null ? -1 : stat.lastIndexOf(')');
-        return commEnd >= 0 && stat.length() > commEnd + 2 && stat.charAt(commEnd + 2) == 'Z';
     }
 
     public record StartedAcpProcess(

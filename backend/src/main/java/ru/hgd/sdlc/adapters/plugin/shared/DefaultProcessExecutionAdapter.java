@@ -185,7 +185,8 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
     private void waitForDescendants(List<ProcessHandle> descendants) throws InterruptedException {
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         for (ProcessHandle descendant : descendants) {
-            while (descendant.isAlive()) {
+            // isBlockingExit: a zombie is already dead and would burn the whole deadline.
+            while (ProcessTrees.isBlockingExit(descendant)) {
                 descendant.destroyForcibly();
                 long remainingNanos = deadlineNanos - System.nanoTime();
                 if (remainingNanos <= 0) {

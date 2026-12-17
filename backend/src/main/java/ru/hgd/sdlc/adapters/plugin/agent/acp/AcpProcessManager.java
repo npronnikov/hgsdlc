@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.dao.OptimisticLockingFailureException;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessTrees;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
@@ -27,14 +28,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
@@ -700,48 +699,9 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private void terminateProcessTree(ProcessHandle handle) {
-        terminateCapturedProcessTree(captureProcessTree(handle));
-    }
-
-    private List<ProcessHandle> captureProcessTree(ProcessHandle handle) {
-        List<ProcessHandle> processTree = new ArrayList<>(handle.descendants()
-                .sorted(Comparator.comparing(ProcessHandle::pid).reversed())
-                .toList());
-        processTree.add(handle);
-        return processTree;
-    }
-
-    private void terminateCapturedProcessTree(List<ProcessHandle> processTree) {
-        for (ProcessHandle handle : processTree) {
-            if (handle.isAlive()) {
-                handle.destroy();
-            }
-        }
-        if (waitForExit(processTree, processTerminationWait)) {
-            return;
-        }
-        for (ProcessHandle handle : processTree) {
-            if (handle.isAlive()) {
-                handle.destroyForcibly();
-            }
-        }
-    }
-
-    private boolean waitForExit(List<ProcessHandle> processTree, Duration timeout) {
-        long deadline = System.nanoTime() + timeout.toNanos();
-        while (processTree.stream().anyMatch(ProcessHandle::isAlive)) {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
-                return false;
-            }
-            try {
-                TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(50)));
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return true;
+        // Orphan cleanup is best-effort: an unconfirmed kill is logged by the caller's
+        // resultStatus, no capacity slot depends on it here.
+        ProcessTrees.terminateAndWait(ProcessTrees.captureTree(handle), processTerminationWait);
     }
 
     @PreDestroy
