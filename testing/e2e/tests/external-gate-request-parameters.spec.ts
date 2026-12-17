@@ -157,7 +157,7 @@ test('preserves explicitly empty adapter env and resolves optional fallbacks', a
 });
 
 for (const locale of ['en', 'ru']) {
-test(`adapter YAML edits parameters and shows examples with existing run/env (${locale})`, async ({ page, request }, testInfo) => {
+test(`adapter YAML edits parameters and shows examples with existing run/env (${locale})`, async ({ page, request }) => {
   await page.addInitScript(language => window.localStorage.setItem('hg-i18n-lang', language), locale);
   const world = new World(request);
   await world.withProject();
@@ -177,7 +177,6 @@ test(`adapter YAML edits parameters and shows examples with existing run/env (${
   await expect(tooltip).toContainText(/No parameters are sent automatically|Автоматической передачи параметров нет/);
   await expect(tooltip).toContainText('repositories');
   await expect(page.locator('.ant-tooltip')).not.toHaveClass(/zoom/);
-  await page.screenshot({ path: testInfo.outputPath(`request-parameters-tooltip-${locale}.png`), animations: 'disabled' });
   await page.mouse.move(5, 5);
   await expect(tooltip).not.toBeVisible();
   const help = page.getByTestId('external-gate-parameters-help');
@@ -193,7 +192,6 @@ test(`adapter YAML edits parameters and shows examples with existing run/env (${
   await expect(help.locator('details')).toContainText('${run.created_by}');
   await expect(help.locator('details')).toContainText('${env.NAME}');
   await expect(help).not.toContainText('run.repositories');
-  await page.getByRole('dialog').screenshot({ path: testInfo.outputPath(`jenkins-parameters-${locale}.png`) });
   const yaml = config('http://127.0.0.1:9999', [
     { name: 'MY_OWN_NAME', value: 'release-${run.id}-${env.ENVIRONMENT!"dev"}', in: 'body' },
     { name: 'X-Run', value: '${run.id}', in: 'header' },
