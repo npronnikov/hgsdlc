@@ -6,7 +6,7 @@
 
 | Этап | Состояние | Результат / следующий шаг |
 |---|---|---|
-| 1. Исходный эталон и жизненный цикл тика | В работе | Инвентаризация и baseline suite, далее scope процесса, непрерывный тик, ограничение очереди, Assistant и проверка supervisor |
+| 1. Исходный эталон и жизненный цикл тика | Реализация зафиксирована, идёт приёмка | `de2f3928c` — scope процесса, непрерывный тик, ограниченная очередь, Assistant и Gate Ask; целевые, Linux, локальные проверки прошли, full backend/E2E и Kubernetes P0 в работе |
 | 1.1. Event Stream и SSE | Ожидает 1 | Инвентаризация writer, транспорт, projection, авторизация, frontend cutover, нагрузка |
 | 2. Scheduling | Ожидает 1 | Проверка движка, журнал и адресные обработчики, отдельный cutover каждого задания |
 | 3. Доменные контракты и разбиение core | Ожидает 1.1 и 2 | Перенос вертикалей и владения данными |
@@ -43,4 +43,10 @@
 
 ## Жизненный цикл тика
 
-В работе. Инварианты исходного Stop/recovery, owner fencing, per-Run допуск и подтверждение выхода дерева процессов сохраняются. Следующий этап требует завершения регрессии тика.
+- `de2f3928c feat(runtime): execute bounded mixed run ticks with confirmed task cleanup`: Run tick проходит AI/AI/shell/AI до паузы Gate или отсутствия ресурса в одной задаче. Отдельный Run pool с зарезервированной ёмкостью и общим асинхронным обходом сохраняет порядок очереди и отдельный контрольный путь Stop. Сохранена динамическая настройка MVC executor. Выполняется подтверждение дерева ACP до checkpoint shell. Длительный permit удерживается через подтверждение выхода. Assistant и Gate Ask получили scope одного запроса и подтверждённое завершение, LRU не вытесняет ACP активного запроса.
+- Независимое spec/code review выявило и проверило исправления гонок Stop/retirement/interrupt, вытеснения ACP до prompt, Gate Ask с быстрым Gate reply, общего timeout, размера MVC, пропуска wake и повторного завершения pending retirement. Добавлены регрессионные тесты, в том числе смешанная цепочка с последней записью дочернего ACP при TERM и проверкой содержимого Git checkpoint.
+- `:worker:test`, `:standalone:test` целевые v2 — 149/149, PostgreSQL целевой прогон 136/136. Дополнительные v3 regression tests (dispatcher, sizing, start admission, controller) — 33/33. Linux v3 — 35/35 применимых (`LinuxSubreaperProcessLauncherTest` 19, `OwnedLinuxSupervisorStopPostgresTest` 4, `WorkerRunStartAdmissionTest` 12), 6 тестов `ManagedWorkerExecutionTest` пропущены на Linux по условию ОС.
+- `verifyBackendModuleGraph`, все три role JAR и `verify-backend-jars.py --standalone-image` — exit 0. Кандидат, соответствующий исходникам коммита, проверен локально на существующей PostgreSQL: readiness UP, SPA, auth, Run list, Overview и Worker API HTTP 200, `worker_solo` READY. Использован документированный dev seed, предоставленный пароль не прошёл исходную проверку.
+- E2E целевой повтор исходного сбоя `tests/flow-debug-continuation.spec.ts` — 1/1, сценарий полностью завершился за 15.1 с. Полный isolated E2E на финальном кандидате в работе.
+- Кластерный кандидат `42702f90e-tick-v3` с актуальными JAR и native supervisor развернут в отдельном namespace `hgsdlc-tick-accept-42702f90e-v3`: свежая БД, 2/2 API, 2/2 Worker, отдельные grants. P0 harness выполняется. Исходные namespace не изменены.
+- Full backend v2 после основных изменений и дополнительная регрессия v3 находятся в проверке. После завершения P0 и регрессии перейти к событийной доставке.
