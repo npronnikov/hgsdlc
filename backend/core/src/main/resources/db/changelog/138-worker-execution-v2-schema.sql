@@ -47,7 +47,7 @@ ALTER TABLE run_repositories ADD COLUMN push_expected_remote_sha varchar(64);
 --changeset hgd:138-bind-worker-workspace-postgresql dbms:postgresql
 ALTER TABLE run_workers ADD COLUMN workspace_binding_id uuid;
 
---changeset hgd:138-create-run-worker-registry-h2 dbms:h2 context:@worker-v2-schema
+--changeset hgd:138-create-run-worker-registry-h2 dbms:h2 context:!legacy-fixture
 CREATE TABLE run_workers (
     worker_id varchar(160) PRIMARY KEY,
     incarnation_id uuid NOT NULL,
@@ -67,10 +67,10 @@ CREATE TABLE run_workers (
 CREATE UNIQUE INDEX uq_worker_schedule_leader ON run_workers(schedule_leader_key);
 CREATE UNIQUE INDEX uq_worker_catalog_owner ON run_workers(catalog_owner_key);
 
---changeset hgd:138-bind-worker-workspace-h2 dbms:h2 context:@worker-v2-schema
+--changeset hgd:138-bind-worker-workspace-h2 dbms:h2 context:!legacy-fixture
 ALTER TABLE run_workers ADD COLUMN workspace_binding_id uuid;
 
---changeset hgd:138-register-legacy-history-owner dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-register-legacy-history-owner dbms:postgresql,h2 context:!legacy-fixture
 -- The archive can own foreign keys but has no workspace, capacity, or live endpoint.
 INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at, capacity,
     workspace_root, execution_profile_key)
@@ -87,17 +87,17 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS worker_id varchar(160) DEFAULT '_inter
 ALTER TABLE runs ALTER COLUMN worker_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
 
---changeset hgd:138-add-run-worker-h2 dbms:h2 context:@worker-v2-schema
+--changeset hgd:138-add-run-worker-h2 dbms:h2 context:!legacy-fixture
 --validCheckSum: 9:787f1f5a3f366b4d7df08e233faa332c
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS worker_id varchar(160) DEFAULT '_internal.worker_v1_history'
     NOT NULL REFERENCES run_workers(worker_id);
 ALTER TABLE runs ALTER COLUMN worker_id DROP DEFAULT;
 CREATE INDEX IF NOT EXISTS idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
 
---changeset hgd:138-run-input-file-lob-h2 dbms:h2 context:@worker-v2-schema
+--changeset hgd:138-run-input-file-lob-h2 dbms:h2 context:!legacy-fixture
 ALTER TABLE run_input_files ALTER COLUMN content BINARY LARGE OBJECT;
 
---changeset hgd:138-create-workspace-cleanup-jobs dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-create-workspace-cleanup-jobs dbms:postgresql,h2 context:!legacy-fixture
 CREATE TABLE workspace_cleanup_jobs (
     worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id),
     target_kind varchar(32) NOT NULL CHECK (target_kind IN
@@ -108,7 +108,7 @@ CREATE TABLE workspace_cleanup_jobs (
     PRIMARY KEY (worker_id, target_kind, target_key)
 );
 
---changeset hgd:138-create-agent-model-catalog dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-create-agent-model-catalog dbms:postgresql,h2 context:!legacy-fixture
 CREATE TABLE agent_model_catalog (
     profile_key varchar(255) PRIMARY KEY,
     catalog_revision bigint NOT NULL DEFAULT 0 CHECK (catalog_revision >= 0),
@@ -116,25 +116,25 @@ CREATE TABLE agent_model_catalog (
     refresh_json text
 );
 
---changeset hgd:138-add-assistant-owner dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-add-assistant-owner dbms:postgresql,h2 context:!legacy-fixture
 ALTER TABLE assistant_conversations ADD COLUMN worker_id varchar(160) REFERENCES run_workers(worker_id);
 ALTER TABLE assistant_conversations ADD COLUMN bound_run_id uuid;
 ALTER TABLE assistant_conversations ADD CONSTRAINT chk_assistant_bound_run_owner
     CHECK (bound_run_id IS NULL OR worker_id IS NOT NULL);
 
---changeset hgd:138-add-benchmark-case-owner dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-add-benchmark-case-owner dbms:postgresql,h2 context:!legacy-fixture
 --validCheckSum: 9:9c9f047c97d6be3b82960899dad029be
 ALTER TABLE benchmark_run_cases ADD COLUMN IF NOT EXISTS worker_id varchar(160) DEFAULT '_internal.worker_v1_history'
     NOT NULL REFERENCES run_workers(worker_id);
 ALTER TABLE benchmark_run_cases ALTER COLUMN worker_id DROP DEFAULT;
 
---changeset hgd:138-add-external-gate-callback-result dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-add-external-gate-callback-result dbms:postgresql,h2 context:!legacy-fixture
 ALTER TABLE external_gate_execution ADD COLUMN callback_result_json text;
 
---changeset hgd:138-add-schedule-pending-fire dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-add-schedule-pending-fire dbms:postgresql,h2 context:!legacy-fixture
 ALTER TABLE run_schedules ADD COLUMN pending_fire_at timestamp with time zone;
 
---changeset hgd:138-rename-worker-metrics dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-rename-worker-metrics dbms:postgresql,h2 context:!legacy-fixture
 --validCheckSum: 9:b850044f55d04e7fadde1c354e65aa25
 ALTER TABLE IF EXISTS server_metric_samples RENAME TO worker_metric_samples;
 ALTER TABLE worker_metric_samples ADD COLUMN IF NOT EXISTS worker_id varchar(160)
@@ -146,10 +146,10 @@ ALTER TABLE worker_metric_samples ALTER COLUMN incarnation_id DROP DEFAULT;
 DROP INDEX IF EXISTS idx_server_metric_samples_captured_at;
 CREATE INDEX IF NOT EXISTS idx_worker_metrics_worker_time ON worker_metric_samples(worker_id, captured_at);
 
---changeset hgd:138-mark-worker-execution-v2-schema dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-mark-worker-execution-v2-schema dbms:postgresql,h2 context:!legacy-fixture
 INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
 VALUES ('_internal.worker_execution_v2_schema', '1', CURRENT_TIMESTAMP, 'system');
 
---changeset hgd:138-mark-worker-execution-v2-compatibility dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:138-mark-worker-execution-v2-compatibility dbms:postgresql,h2 context:!legacy-fixture
 INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
 VALUES ('_internal.worker_execution_v2_compatibility', '1', CURRENT_TIMESTAMP, 'system');

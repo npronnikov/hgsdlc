@@ -58,7 +58,8 @@ class WorkerSchemaBootstrapTest {
                 .run("--server.port=0", "--hgsdlc.application.role=api",
                         "--spring.datasource.url=" + newDatabase())) {
             assertThat(context.getBean(SpringLiquibase.class).getChangeLog())
-                    .isEqualTo("classpath:db/changelog/db.changelog-worker-execution-v2-runtime.yaml");
+                    .isEqualTo("classpath:db/changelog/db.changelog-master.yaml");
+            assertThat(context.getBean(SpringLiquibase.class).getContexts()).isNullOrEmpty();
             assertThat(context.getBeanFactory().getBeanDefinition("liquibase").getFactoryBeanName())
                     .startsWith(LiquibaseAutoConfiguration.class.getName());
             assertThat(WorkerSchemaMarkers.schemaComplete(context.getBean(DataSource.class))).isTrue();
@@ -76,7 +77,7 @@ class WorkerSchemaBootstrapTest {
         var dataSource = new DriverManagerDataSource(url, "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
         try {
-            WorkerSchemaTestDatabase.apply(dataSource, "db.changelog-master.yaml", null);
+            WorkerSchemaTestDatabase.apply(dataSource, "test-legacy-schema.yaml", null);
             assertThat(WorkerSchemaMarkers.migrationStarted(dataSource)).isFalse();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM server_metric_samples", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("""

@@ -79,7 +79,7 @@ class OwnedRunQueuePostgresTest {
         try (var connection = source.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase("db/changelog/test-worker-execution-v2-schema.yaml", resources, database)
-                    .update(new Contexts("worker-v2-schema"));
+                    .update(new Contexts());
         }
     }
 

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.liquibase.enabled=true",
-        "spring.liquibase.change-log=classpath:db/changelog/db.changelog-master.yaml",
+        "spring.liquibase.change-log=classpath:db/changelog/test-legacy-schema.yaml",
         "auth.initialization.mode=seed",
         "auth.seed-users[0].username=test",
         "auth.seed-users[0].display-name=Test User",

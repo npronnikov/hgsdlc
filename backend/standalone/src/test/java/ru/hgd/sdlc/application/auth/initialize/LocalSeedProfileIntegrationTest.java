@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
                 "hgsdlc.test.worker-fixture=legacy",
                 "spring.datasource.url=jdbc:h2:mem:auth_local_seed;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
                 "spring.liquibase.enabled=true",
-                "spring.liquibase.change-log=classpath:db/changelog/db.changelog-master.yaml",
+                "spring.liquibase.change-log=classpath:db/changelog/test-legacy-schema.yaml",
                 "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         }
 )

@@ -1,6 +1,6 @@
 --liquibase formatted sql
 
---changeset hgd:143-worker-execution-v2-preserve-history dbms:postgresql,h2 context:@worker-v2-schema
+--changeset hgd:143-worker-execution-v2-preserve-history dbms:postgresql,h2 context:!legacy-fixture
 --preconditions onFail:MARK_RAN onError:HALT
 --precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM system_settings WHERE setting_key = '_internal.worker_execution_v2_cutover'
 -- Old execution workspaces and processes have no registered owner. Close in-flight work and retain its records.

@@ -47,10 +47,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers(disabledWithoutDocker = true)
 class ClusterConfigurationMigrationPostgresTest {
     private static final String BEFORE_CLUSTER = "db/changelog/db.changelog-before-cluster.yaml";
+    private static final String LEGACY = "db/changelog/test-legacy-schema.yaml";
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
-    private static final String RUNTIME = "db/changelog/db.changelog-worker-execution-v2-runtime.yaml";
     private static final String PREVIEW_SCHEMA = "db/changelog/test-worker-preserved-history-schema.yaml";
-    private static final String SCHEMA_CONTEXT = "worker-v2-schema";
     private static final String CUTOVER_SETTING = "_internal.worker_execution_v2_cutover";
     private static final String SCHEMA_SETTING = "_internal.worker_execution_v2_schema";
     private static final String COMPATIBILITY_SETTING = "_internal.worker_execution_v2_compatibility";
@@ -205,11 +204,11 @@ class ClusterConfigurationMigrationPostgresTest {
     @Test
     void normalBootKeepsExistingRunsOnPreviewSchemaThatPreservedHistory() throws Exception {
         var ds = database("preview_history");
-        migrate(ds, MASTER, new Contexts());
+        migrate(ds, LEGACY, new Contexts());
         var jdbc = new JdbcTemplate(ds);
         seed(ds, jdbc);
         jdbc.update("UPDATE runs SET status='COMPLETED' WHERE status='SUCCEEDED'");
-        migrate(ds, PREVIEW_SCHEMA, new Contexts(SCHEMA_CONTEXT));
+        migrate(ds, PREVIEW_SCHEMA, new Contexts());
         assertThat(jdbc.queryForList("SELECT DISTINCT worker_id FROM runs", String.class))
                 .containsExactly(WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
         assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class)).isEmpty();
@@ -499,7 +498,7 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     private void migrateRuntime(DriverManagerDataSource ds) throws Exception {
-        migrate(ds, RUNTIME, new Contexts(SCHEMA_CONTEXT));
+        migrate(ds, MASTER, new Contexts());
     }
 
     private void migrate(DriverManagerDataSource ds, String changelog, Contexts contexts) throws Exception {

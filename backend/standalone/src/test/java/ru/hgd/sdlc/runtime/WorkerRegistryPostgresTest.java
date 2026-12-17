@@ -89,7 +89,7 @@ class WorkerRegistryPostgresTest {
         try (var connection = dataSource.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
-            new Liquibase(SCHEMA, resources, database).update(new Contexts(),
+            new Liquibase(SCHEMA, resources, database).update(new Contexts("legacy-fixture"),
                     new LabelExpression("!run-owner and !run-input-files and !run-pending-gate and !run-push-intent"));
             new Liquibase("db/changelog/144-worker-operator-shutdown.sql", resources, database).update(new Contexts());
             new Liquibase("db/changelog/146-worker-operator-recovery.sql", resources, database).update(new Contexts());

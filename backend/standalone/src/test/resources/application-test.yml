@@ -69,14 +69,15 @@ hgsdlc:
     termination-grace: 300ms
 
 ---
-# Legacy fixtures use the historical schema. Add test-v2 to inherit the runtime Liquibase settings.
+# Legacy fixtures use the historical schema and exclude cluster-only changesets in partial worker fixtures.
+# Add test-v2 to inherit the runtime Liquibase settings.
 spring:
   config:
     activate:
       on-profile: "!test-v2"
   liquibase:
-    change-log: classpath:db/changelog/db.changelog-master.yaml
-    contexts: ""
+    change-log: classpath:db/changelog/test-legacy-schema.yaml
+    contexts: legacy-fixture
 
 hgsdlc:
   test:

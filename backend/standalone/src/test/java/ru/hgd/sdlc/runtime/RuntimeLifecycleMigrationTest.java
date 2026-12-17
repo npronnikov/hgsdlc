@@ -100,7 +100,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     /**
-     * Проверка против РЕАЛЬНОЙ схемы, которую подняла Liquibase из db.changelog-master.yaml:
+     * Проверка против РЕАЛЬНОЙ схемы, которую подняла Liquibase из test-legacy-schema.yaml:
      * strategyRemovalMigrationKeepsPopulatedRunsAndSchedules применяет 107 вручную и остался бы
      * зелёным, если бы include в master-чейнджлоге забыли (Hibernate в режиме validate лишнюю
      * колонку не замечает, приложение стартует как ни в чём не бывало).
@@ -211,7 +211,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                     insert.setObject(8, java.time.OffsetDateTime.now());
                     insert.executeUpdate();
                 }
-                new liquibase.Liquibase("db/changelog/db.changelog-master.yaml", resources, database)
+                new liquibase.Liquibase("db/changelog/test-legacy-schema.yaml", resources, database)
                         .update(new liquibase.Contexts(), new liquibase.LabelExpression());
                 try (var statement = connection.createStatement()) {
                     for (String table : java.util.List.of("gate_review_cycles", "gate_review_slots", "gate_review_comments", "gate_review_replies")) {
@@ -268,7 +268,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                             values(random_uuid(),'00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',
                             random_uuid(),'reply-author','SA','legacy reply',current_timestamp,random_uuid())
                             """);
-                    new liquibase.Liquibase("db/changelog/db.changelog-master.yaml", resources, database)
+                    new liquibase.Liquibase("db/changelog/test-legacy-schema.yaml", resources, database)
                             .update(new liquibase.Contexts(), new liquibase.LabelExpression());
                     try (var row = statement.executeQuery("select repository_alias,file_path,selected_text,body from gate_review_comments")) {
                         assertTrue(row.next()); assertEquals("api", row.getString(1)); assertEquals("main.java", row.getString(2));

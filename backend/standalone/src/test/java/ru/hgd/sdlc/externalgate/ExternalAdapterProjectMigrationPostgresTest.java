@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ExternalAdapterProjectMigrationPostgresTest {
-    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
+    private static final String MASTER = "db/changelog/test-legacy-schema.yaml";
     private static final String BEFORE = "db/changelog/external-gate-pre115-master.yaml";
     @TempDir Path tempDir;
 
