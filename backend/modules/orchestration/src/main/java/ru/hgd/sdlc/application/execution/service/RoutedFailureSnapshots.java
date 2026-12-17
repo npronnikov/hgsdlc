@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerFailureSnapshot;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
+import ru.hgd.sdlc.application.execution.support.FailureSnapshotStates;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
@@ -40,16 +41,17 @@ public class RoutedFailureSnapshots implements RunFailureSnapshotUseCase {
     }
 
     @Override
-    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String actorId, String authorization) {
+    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String branch, String actorId, String authorization) {
         validateRequestKey(requestKey);
-        var receipt = completedCapture(runId, requestKey);
+        String target = FailureSnapshotStates.targetBranch(runId, branch);
+        var receipt = completedCapture(runId, requestKey, target);
         if (receipt.isPresent()) {
             return receipt.get();
         }
         try {
-            return ownerRouting.capture(runId, requestKey, authorization);
+            return ownerRouting.capture(runId, requestKey, branch, authorization);
         } catch (RunWorkerUnavailableException unknown) {
-            return completedCapture(runId, requestKey).orElseThrow(() -> unknown);
+            return completedCapture(runId, requestKey, target).orElseThrow(() -> unknown);
         }
     }
 
@@ -73,9 +75,11 @@ public class RoutedFailureSnapshots implements RunFailureSnapshotUseCase {
                 .orElseThrow(() -> new NotFoundException("Failure snapshot operation not found"));
     }
 
-    private Optional<CaptureFailureSnapshotOutcome> completedCapture(UUID runId, String requestKey) {
-        return operations.findByRunIdAndRequestKey(runId, requestKey).flatMap(this::completed)
-                .map(CaptureFailureSnapshotOutcome::processed);
+    private Optional<CaptureFailureSnapshotOutcome> completedCapture(UUID runId, String requestKey, String target) {
+        return operations.findByRunIdAndRequestKey(runId, requestKey).flatMap(operation -> {
+            FailureSnapshotStates.requireSameBranch(operation, target);
+            return completed(operation).map(CaptureFailureSnapshotOutcome::processed);
+        });
     }
 
     private Optional<FailureSnapshotResult> completed(FailureSnapshotOperationEntity operation) {

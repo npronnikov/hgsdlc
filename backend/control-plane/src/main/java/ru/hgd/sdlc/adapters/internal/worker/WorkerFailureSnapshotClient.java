@@ -20,20 +20,20 @@ public class WorkerFailureSnapshotClient implements RunOwnerFailureSnapshot {
     @Override
     public boolean isAvailable(UUID runId, String authorization) {
         return worker.exchange(runId, WorkerFailureSnapshotRequest.OPERATION_PATH + "availability",
-                authorization, null, Boolean.class, identity -> new WorkerFailureSnapshotRequest(identity, null));
+                authorization, null, Boolean.class, identity -> new WorkerFailureSnapshotRequest(identity, null, null));
     }
 
     @Override
-    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String authorization) {
+    public CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String branch, String authorization) {
         return worker.exchange(runId, WorkerFailureSnapshotRequest.OPERATION_PATH + "capture",
                 authorization, requestKey, CaptureFailureSnapshotOutcome.class,
-                identity -> new WorkerFailureSnapshotRequest(identity, null));
+                identity -> new WorkerFailureSnapshotRequest(identity, null, branch));
     }
 
     @Override
     public FailureSnapshotResult retryPush(UUID runId, UUID operationId, String authorization) {
         return worker.exchange(runId, WorkerFailureSnapshotRequest.OPERATION_PATH + "retry-push",
                 authorization, null, FailureSnapshotResult.class,
-                identity -> new WorkerFailureSnapshotRequest(identity, operationId));
+                identity -> new WorkerFailureSnapshotRequest(identity, operationId, null));
     }
 }

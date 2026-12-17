@@ -8,7 +8,7 @@ import java.util.UUID;
 public interface RunOwnerFailureSnapshot {
     boolean isAvailable(UUID runId, String authorization);
 
-    CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String authorization);
+    CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String branch, String authorization);
 
     FailureSnapshotResult retryPush(UUID runId, UUID operationId, String authorization);
 }

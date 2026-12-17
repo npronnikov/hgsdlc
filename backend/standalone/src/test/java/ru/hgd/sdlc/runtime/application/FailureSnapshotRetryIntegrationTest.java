@@ -16,6 +16,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
@@ -198,7 +199,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         var captured = outcome.snapshot();
         String snapshotSha = captured.repositories().getFirst().snapshotSha();
 
-        assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.PROCESSED,
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED,
                 outcome.kind());
         assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
         assertEquals(approvalSha, git(checkout, "rev-parse", snapshotSha + "^"));
@@ -207,10 +208,97 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
 
         var repeated = capture(failed.getId(), UUID.randomUUID().toString());
 
-        assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED,
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED,
                 repeated.kind());
         assertEquals(captured.operationId(), repeated.snapshot().operationId());
         assertEquals(snapshotSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    @Test
+    void unchangedDefaultSnapshotKeepsItsReceiptAfterRemoteBranchDeletion() throws Exception {
+        var run = failedAiRun("snapshot-unchanged-default");
+        Files.writeString(Path.of(run.getWorkspaceRoot(), "main", "draft.txt"), "draft");
+        var first = capture(run.getId(), UUID.randomUUID().toString()).snapshot();
+        git(remote, "branch", "-D", first.branch());
+
+        var repeated = capture(run.getId(), UUID.randomUUID().toString());
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, repeated.kind());
+        assertEquals(first.operationId(), repeated.snapshot().operationId());
+        assertEquals("", git(remote, "branch", "--list", first.branch()));
+    }
+
+    @Test
+    void switchingBranchesKeepsIndependentSnapshotChains() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-branch-chain");
+        UUID id = failed.getId();
+        Path draft = Path.of(failed.getWorkspaceRoot(), "main", "draft.txt");
+        Files.writeString(draft, "draft");
+        String a = "feature/a";
+        String b = "feature/b";
+        Path checkout = draft.getParent();
+        git(checkout, "branch", a, "HEAD");
+        String local = git(checkout, "rev-parse", a);
+        git(checkout, "push", "origin", a);
+        var standard = capture(id, UUID.randomUUID().toString()).snapshot();
+        var firstA = capture(id, UUID.randomUUID().toString(), a).snapshot();
+        var firstB = capture(id, UUID.randomUUID().toString(), b).snapshot();
+        var againA = capture(id, UUID.randomUUID().toString(), a);
+        assertNotEquals(firstA.operationId(), firstB.operationId());
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, againA.kind());
+        assertEquals(firstA.operationId(), againA.snapshot().operationId());
+        var againDefault = capture(id, UUID.randomUUID().toString());
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED, againDefault.kind());
+        assertEquals(standard.operationId(), againDefault.snapshot().operationId());
+        Files.writeString(draft, "updated");
+        capture(id, UUID.randomUUID().toString(), a);
+        assertEquals(firstA.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "refs/heads/feature/a^"));
+        assertEquals(firstB.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "refs/heads/feature/b"));
+        assertEquals("updated", git(remote, "show", "feature/a:draft.txt"));
+        assertEquals("draft", git(remote, "show", "feature/b:draft.txt"));
+        assertEquals(local, git(checkout, "rev-parse", a));
+        assertEquals(standard.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", standard.branch()));
+    }
+
+    @Test
+    void rejectedNestedBranchDoesNotBreakLaterSnapshotsToItsParent() throws Exception {
+        var run = failedAiRun("snapshot-branch-correction");
+        UUID id = run.getId();
+        Path draft = Path.of(run.getWorkspaceRoot(), "main", "draft.txt");
+        Files.writeString(draft, "first");
+        git(remote, "branch", "topic", "HEAD");
+
+        var rejected = capture(id, UUID.randomUUID().toString(), "topic/sub").snapshot();
+        assertEquals(FailureSnapshotStatus.FAILED, rejected.status());
+        var first = capture(id, UUID.randomUUID().toString(), "topic").snapshot();
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, first.status());
+
+        Files.writeString(draft, "updated");
+        var second = capture(id, UUID.randomUUID().toString(), "topic").snapshot();
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, second.status());
+        assertEquals(first.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "topic^"));
+        assertEquals("updated", git(remote, "show", "topic:draft.txt"));
+    }
+
+    @Test
+    void retryUsesOriginalBranchAndShaOnlyWhenRequested() throws Exception {
+        var run = failedAiRun("snapshot-retry-branch");
+        Path draft = Path.of(run.getWorkspaceRoot(), "main", "draft.txt");
+        Files.writeString(draft, "original");
+        Path hook = remote.resolve("hooks/pre-receive");
+        Files.writeString(hook, "#!/bin/sh\nexit 1\n");
+        hook.toFile().setExecutable(true);
+        var failed = capture(run.getId(), UUID.randomUUID().toString(), "draft/one").snapshot();
+        Files.delete(hook);
+        assertEquals(FailureSnapshotStatus.FAILED, failed.status());
+
+        Files.writeString(draft, "updated");
+        capture(run.getId(), UUID.randomUUID().toString());
+        assertEquals("", git(remote, "branch", "--list", "draft/one"));
+
+        snapshots.retryPushOwned(queue.findOwnedRun(worker.identity(), run.getId()).orElseThrow(), failed.operationId(), "tester");
+        assertEquals(failed.repositories().getFirst().snapshotSha(), git(remote, "rev-parse", "draft/one"));
+        assertEquals("original", git(remote, "show", "draft/one:draft.txt"));
     }
 
     @Test
@@ -241,7 +329,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         var retryOutcome = capture(failed.getId(), secondKey);
         var second = retryOutcome.snapshot();
 
-        assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.PROCESSED,
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED,
                 retryOutcome.kind());
         assertNotEquals(partial.operationId(), second.operationId());
         assertEquals(FailureSnapshotStatus.SUCCEEDED, second.status());
@@ -284,8 +372,12 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
     }
 
-    private ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey) {
-        return snapshots.captureOwned(queue.findOwnedRun(worker.identity(), runId).orElseThrow(), requestKey, "tester");
+    private CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey) {
+        return capture(runId, requestKey, null);
+    }
+
+    private CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey, String branch) {
+        return snapshots.captureOwned(queue.findOwnedRun(worker.identity(), runId).orElseThrow(), requestKey, branch, "tester");
     }
 
     private RunEntity failedAiRun(String flowId) throws Exception {

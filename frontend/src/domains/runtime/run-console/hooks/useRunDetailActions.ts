@@ -2,6 +2,7 @@ import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { createElement, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiRequestError, idempotencyHeader, message } from '@shared/index';
+import { FailureSnapshotForm } from '../ui/FailureSnapshotForm';
 import type { CaptureFailureSnapshotResponse } from '@domains/runtime/lib';
 import {
   cancelRun, createFailureSnapshot, recoverRun, retryPublish, retryRun,
@@ -135,12 +136,13 @@ export function useRunDetailActions({
 
   const sendSnapshot = async (
     action: { owns: () => boolean; owner: string },
+    branch?: string,
   ): Promise<void> => {
     if (!action.owns() || snapshotBusyRef.current === action.owner) return;
     snapshotBusyRef.current = action.owner;
     setSnapshotBusyOwner(action.owner);
     try {
-      const result = await createFailureSnapshot(action.owner, idempotencyHeader());
+      const result = await createFailureSnapshot(action.owner, idempotencyHeader(), branch);
       if (!action.owns()) return;
       showSnapshotResult(result);
       try { await onAfterMutation(); } catch { /* The command result is already shown. */ }
@@ -162,17 +164,18 @@ export function useRunDetailActions({
     if (snapshotConfirmationOpenRef.current || snapshotBusyRef.current === runId) return;
     const action = startAction();
     if (!action) return;
-    const branch = `failure/${action.owner}`;
-    const repositoryRows = repositories.map((repository) => createElement('li',
-      { key: repository.alias ?? '' }, `${repository.alias ?? '?'} → ${branch}`));
+    let branch: string | undefined;
+    const content = (disabled: boolean) => createElement(FailureSnapshotForm, {
+      repositories, defaultBranch: `failure/${action.owner}`, disabled,
+      onChange: value => { branch = value; },
+    });
     let submitted = false;
     snapshotConfirmationOpenRef.current = true;
     retryConfirmationRef.current?.destroy?.();
-    retryConfirmationRef.current = modal.confirm({
+    const dialog = modal.confirm({
+      width: 540,
       title: t('runConsole.failureSnapshotTitle'),
-      content: createElement('div', null,
-        createElement('p', null, t('runConsole.failureSnapshotContent')),
-        createElement('ul', { style: { listStyleType: 'none', paddingInlineStart: 0 } }, repositoryRows)),
+      content: content(false),
       okText: t('runConsole.failureSnapshotConfirm'),
       cancelText: t('common.cancel'),
       onCancel: () => { snapshotConfirmationOpenRef.current = false; },
@@ -181,9 +184,11 @@ export function useRunDetailActions({
         submitted = true;
         snapshotConfirmationOpenRef.current = false;
         if (!action.owns()) return;
-        await sendSnapshot(action);
+        dialog.update({ content: content(true) });
+        await sendSnapshot(action, branch);
       },
     });
+    retryConfirmationRef.current = dialog;
   };
 
   const recoverRunAction = async (): Promise<void> => {

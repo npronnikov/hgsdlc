@@ -489,7 +489,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       icon: <ArrowUpOutlined />,
       label: run.failure_snapshot_available === null
         ? t('runConsole.failureSnapshotWorkerUnavailable')
-        : t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
+        : t('runConsole.failureSnapshotAction'),
       disabled: failureSnapshotBusy || run.failure_snapshot_available === null,
     }] : []),
     ...(run.status === 'crashed' && !isRunCleared && !hasRunStartFailure(run) ? [{

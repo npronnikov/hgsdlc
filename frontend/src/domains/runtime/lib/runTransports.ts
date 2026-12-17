@@ -42,8 +42,11 @@ export interface CaptureFailureSnapshotResponse {
   snapshot: FailureSnapshotResult | null;
 }
 
-export function createFailureSnapshot(runId: string, requestKey: string): Promise<CaptureFailureSnapshotResponse> {
-  return apiRequest<CaptureFailureSnapshotResponse>(`/runs/${runId}/failure-snapshots`, {
+export function createFailureSnapshot(
+  runId: string, requestKey: string, branch?: string,
+): Promise<CaptureFailureSnapshotResponse> {
+  const query = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+  return apiRequest<CaptureFailureSnapshotResponse>(`/runs/${runId}/failure-snapshots${query}`, {
     method: 'POST',
     headers: { 'Idempotency-Key': requestKey },
   });

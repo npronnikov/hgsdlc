@@ -1530,6 +1530,60 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void failureSnapshotInvalidBranchDoesNotReserveOperation() throws Exception {
+        RunEntity run = failedSnapshotRun();
+        String path = "/api/runs/" + run.getId() + "/failure-snapshots";
+        for (String invalid : List.of("x..y", "-bad", "@{-1}", "refs/heads/dev", "a:b", "a".repeat(256),
+                "main", "HEAD", "dev\n", "a.lock", "foo/.bar", "failure", "failure/" + UUID.randomUUID(),
+                "failure/" + run.getId() + "/draft")) {
+            snapshotPost(path, UUID.randomUUID().toString(), invalid)
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get(path + "/latest").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        snapshotPost(path, UUID.randomUUID().toString(), "  ")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.snapshot.branch").value("failure/" + run.getId()));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions snapshotPost(String path, String key, String branch) throws Exception {
+        return mockMvc.perform(post(path).header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", key).queryParam("branch", branch));
+    }
+
+    @Test
+    void failureSnapshotUsesSelectedBranchAndRejectsChangedRequest() throws Exception {
+        RunEntity run = failedSnapshotRun();
+        String key = UUID.randomUUID().toString();
+        String path = "/api/runs/" + run.getId() + "/failure-snapshots";
+        for (int attempt = 0; attempt < 2; attempt++) {
+            snapshotPost(path, key, "feature/71")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.snapshot.branch").value("feature/71"))
+                    .andExpect(jsonPath("$.data.snapshot.status").value("succeeded"));
+        }
+        for (String endpoint : List.of("latest", "by-request/" + key)) {
+            mockMvc.perform(get(path + "/" + endpoint)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.branch").value("feature/71"));
+        }
+        mockMvc.perform(post("/api/runs/{runId}/failure-snapshots", run.getId())
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", key))
+                .andExpect(status().isConflict());
+    }
+
+    private RunEntity failedSnapshotRun() throws Exception {
+        RunEntity run = persistRun(project, "snapshot-branch@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
+        run.setPublishMode(RunPublishMode.BRANCH);
+        runRepository.save(run);
+        bindSnapshotRepository(run, "main", projectRepoUrl(project));
+        Path repository = Path.of(run.getWorkspaceRoot()).resolve("main");
+        Files.createDirectories(repository.getParent());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), repository.toString());
+        Files.writeString(repository.resolve("draft.txt"), "snapshot\n");
+        return run;
+    }
+
+    @Test
     void failureSnapshotRoutesPersistResultAndReuseRequestKey() throws Exception {
         RunEntity run = persistRun(project, "snapshot-full@1.0", Instant.now().minusSeconds(120), RunStatus.FAILED, false);
         run.setPublishMode(RunPublishMode.DIRECT_PUSH);
