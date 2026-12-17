@@ -222,7 +222,7 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void concurrentReadyTransitionsClaimOnePermanentCatalogOwner() throws Exception {
+    void concurrentReadyTransitionsSucceedWithoutCatalogOwnership() throws Exception {
         var first = registration("catalog-first", 1);
         var second = registration("catalog-second", 1);
         for (var candidate : List.of(first, second)) {
@@ -235,7 +235,6 @@ class WorkerRegistryPostgresTest {
             var results = List.of(first, second).stream().map(candidate -> executor.submit(() -> {
                 start.await();
                 boolean ready = registry.markReady(candidate.identity(), 7);
-                registry.claimCatalogOwner(candidate.identity());
                 return ready;
             })).toList();
             start.countDown();
@@ -244,29 +243,16 @@ class WorkerRegistryPostgresTest {
             }
         }
 
-        var owners = List.of(entry(first.identity()), entry(second.identity())).stream().filter(Entry::catalogOwner).toList();
-        assertThat(owners).hasSize(1);
-        var owner = owners.getFirst().registration().identity();
-        var heartbeat = entry(owner).lastHeartbeatAt();
-        ageHeartbeat(owner);
-        var stale = entry(owner).lastHeartbeatAt();
-        assertThat(stale).isBefore(heartbeat);
-        assertThat(entry(owner).state()).isEqualTo(State.UNREACHABLE);
-        assertThat(entry(owner).catalogOwner()).isTrue();
-        var third = readyWorker("catalog-third", 1, "qwen", 7);
-        registry.claimCatalogOwner(third);
-        assertThat(entry(third).catalogOwner()).isFalse();
-        assertThat(registry.findReadyCatalogOwner(Duration.ofMinutes(1))).isEmpty();
+        assertThat(entry(first.identity()).state()).isEqualTo(State.READY);
+        assertThat(entry(second.identity()).state()).isEqualTo(State.READY);
     }
 
     @Test
-    void scheduledLeadershipAndCatalogOwnershipAreIndependentlyUnique() {
+    void scheduledLeadershipRemainsUnique() {
         insert("first", "READY", 1);
         insert("second", "STARTING", 2);
-        jdbc.update("UPDATE run_workers SET schedule_leader = true, catalog_owner = true WHERE worker_id = 'first'");
+        jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = 'first'");
         assertThatThrownBy(() -> jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = 'second'"))
-                .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> jdbc.update("UPDATE run_workers SET catalog_owner = true WHERE worker_id = 'second'"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
@@ -284,7 +270,7 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.markReady(first.identity(), 7)).isFalse();
         jdbc.update("""
                 UPDATE run_workers SET settings_applied_revision = 7, settings_apply_json = '{}',
-                    schedule_leader = true, catalog_owner = true WHERE worker_id = ?
+                    schedule_leader = true WHERE worker_id = ?
                 """, first.identity().workerId());
         assertThat(registry.markReady(first.identity(), 7)).isTrue();
         assertThat(registry.replaceStarting(first, first.identity().incarnationId())).isFalse();
@@ -295,7 +281,6 @@ class WorkerRegistryPostgresTest {
         assertThat(transferred.registration()).isEqualTo(replacement);
         assertThat(transferred.state()).isEqualTo(State.STARTING);
         assertThat(transferred.scheduleLeader()).isFalse();
-        assertThat(transferred.catalogOwner()).isTrue();
         assertThat(transferred.settingsAppliedRevision()).isEqualTo(-1);
         assertThat(transferred.settingsApplyJson()).isNull();
         assertThat(registry.heartbeat(first.identity(), 9)).isFalse();

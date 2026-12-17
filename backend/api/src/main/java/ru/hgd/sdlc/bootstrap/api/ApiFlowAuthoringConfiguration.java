@@ -2,8 +2,6 @@ package ru.hgd.sdlc.bootstrap.api;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import ru.hgd.sdlc.adapters.internal.worker.CatalogOwnerHttp;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationClient;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowController;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowValidationController;
 import ru.hgd.sdlc.adapters.rest.publication.FlowPublicationApprovalController;
@@ -29,6 +27,6 @@ import ru.hgd.sdlc.bootstrap.PublicationPersistenceConfiguration;
         PublicationRequestService.class, DirectFlowPublicationService.class,
         PublicationQueryService.class, PublicationReadController.class, FlowPublicationApprovalController.class,
         PublicationModerationService.class, PublicationModerationController.class, PublicationRestMapper.class,
-        ApiAgentCatalogAuthoringConfiguration.class, CatalogOwnerHttp.class, WorkerCatalogPublicationClient.class})
+        ApiAgentCatalogAuthoringConfiguration.class})
 public class ApiFlowAuthoringConfiguration {
 }

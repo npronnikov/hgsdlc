@@ -101,7 +101,7 @@ class OwnedBenchmarkCheckoutTest {
         var registration = new Registration(owner, URI.create("http://localhost:5348"),
                 workspace.toString(), "profile", 1);
         when(registry.findByWorkerId(owner.workerId()))
-                .thenReturn(Optional.of(new Entry(registration, State.READY, Instant.now(), 1, false, false, null)));
+                .thenReturn(Optional.of(new Entry(registration, State.READY, Instant.now(), 1, false, null)));
         var local = mock(WorkerRegistrationSession.class);
         when(local.acceptsWork()).thenReturn(true);
         when(local.identity()).thenReturn(owner);

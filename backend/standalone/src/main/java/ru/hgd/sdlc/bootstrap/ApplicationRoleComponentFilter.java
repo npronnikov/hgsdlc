@@ -47,7 +47,6 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             OwnedExternalGateWork.class.getName(),
             OwnedExternalGateWorker.class.getName(),
             OwnedRunStartupRecovery.class.getName(),
-            PublicationPrPollService.class.getName(),
             RunScheduleDispatchJob.class.getName(),
             RuntimeExecutorSizing.class.getName(),
             "ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer",
@@ -60,6 +59,16 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             "ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker",
             "ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker",
             RunScheduleDispatchJob.class.getName());
+
+    private static final Set<String> API_CATALOG_COMPONENTS = Set.of(
+            PublicationPrPollService.class.getName(),
+            "ru.hgd.sdlc.application.publication.PublicationPipeline",
+            "ru.hgd.sdlc.application.publication.CatalogGitClient",
+            "ru.hgd.sdlc.application.publication.CatalogYamlWriter",
+            "ru.hgd.sdlc.application.settings.CatalogService",
+            "ru.hgd.sdlc.application.settings.CatalogGitCommands",
+            "ru.hgd.sdlc.application.settings.CatalogUpsertService",
+            "ru.hgd.sdlc.application.settings.CatalogValidationService");
 
     private ApplicationRole role;
     private boolean ownedRuntime;
@@ -91,7 +100,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             return RUNTIME_BACKGROUND_COMPONENTS.contains(name)
                     || (workerSchema && name.equals(DebugContinuationService.class.getName()));
         }
-        return GLOBAL_RUN_JOBS.contains(name) || PUBLIC_INITIALIZERS.contains(name)
+        return GLOBAL_RUN_JOBS.contains(name) || PUBLIC_INITIALIZERS.contains(name) || API_CATALOG_COMPONENTS.contains(name)
                 || (name.startsWith(PUBLIC_REST_PACKAGE)
                         && reader.getAnnotationMetadata().isAnnotated(Controller.class.getName()));
     }

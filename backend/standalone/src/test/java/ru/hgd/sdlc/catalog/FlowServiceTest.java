@@ -70,7 +70,8 @@ class FlowServiceTest {
                 new FlowValidationService(mockFlowYamlParser, mockFlowValidator),
                 mockPublicationRequests,
                 mockDirectPublisher,
-                mockClock
+                mockClock,
+                Mockito.mock(ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.class)
         );
     }
 

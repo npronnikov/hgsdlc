@@ -17,6 +17,7 @@ import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JS
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.parseRepoCoordinates;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.nestedStringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.urlEncode;
 
 import java.io.IOException;
 import java.net.URI;
@@ -26,6 +27,8 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -152,6 +155,46 @@ public class SourceControlScmApiClient implements ScmApiClient {
     }
 
     @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                       String apiBaseUrl, String token, String gitUsername,
+                                                       String sourceBranch) throws InterruptedException {
+        RepoCoordinates repo = parseRepoCoordinates(repoUrl);
+        String base = resolveApiBaseUrl(apiBaseUrl);
+        String endpoint = base + SC_API_PATH + REPOS_PATH + resolveTenantId(base) + "/" + repo.owner() + "/" + repo.repo() + PULLS_PATH;
+        try {
+            PrResult match = null;
+            for (int page = 1; page <= 100; page++) {
+                String query = "state=all&head=" + urlEncode(sourceBranch) + "&base=" + urlEncode(targetBranch)
+                        + "&per_page=100&page=" + page;
+                HttpRequest request = HttpRequest.newBuilder().uri(URI.create(endpoint + "?" + query))
+                        .timeout(requestTimeout).header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).GET().build();
+                HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) throw new IOException("Pull request lookup failed");
+                List<?> candidates = JSON.readValue(response.body(), List.class);
+                if (candidates == null) throw new IOException("Invalid PR lookup response");
+                for (Object value : candidates) {
+                    if (!(value instanceof Map<?, ?> candidate)) throw new IOException("Invalid PR lookup receipt");
+                    String head = nestedStringValue(candidate, "head", "ref");
+                    String target = nestedStringValue(candidate, "base", "ref");
+                    if (head == null || target == null) throw new IOException("Incomplete PR lookup receipt");
+                    if (!sourceBranch.equals(head) || !targetBranch.equals(target)) continue;
+                    String repository = nestedStringValue(candidate, "head", "repo", "full_name");
+                    if (repository == null) throw new IOException("PR source repository could not be verified");
+                    if (!(repo.owner() + "/" + repo.repo()).equalsIgnoreCase(repository)) continue;
+                    if (match != null) throw new IOException("Multiple matching pull requests");
+                    match = parsePrResult(JSON.writeValueAsString(candidate), null, base);
+                    if (match.url() == null || match.number() == null) throw new IOException("Incomplete PR lookup receipt");
+                }
+                if (candidates.size() < 100) return Optional.ofNullable(match);
+            }
+            throw new IOException("Pull request lookup was incomplete");
+        } catch (IOException ex) {
+            throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup could not be confirmed");
+        }
+    }
+
+    @Override
     public PrState fetchPrState(
             PrCoordinates pr,
             String token,
@@ -183,7 +226,7 @@ public class SourceControlScmApiClient implements ScmApiClient {
         boolean closed = merged || "closed".equalsIgnoreCase(state);
         String mergeCommitSha = stringValue(parsed.get("merge_commit_sha"));
         return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha,
-                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"));
+                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"), nestedStringValue(parsed, "head", "sha"));
     }
 
     private PrResult parsePrResult(String body, String location, String apiBaseUrl) throws IOException {

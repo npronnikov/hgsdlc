@@ -7,6 +7,7 @@ import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 
@@ -28,6 +29,8 @@ class BenchmarkLegacyTimersTest {
             var jdbc = mock(JdbcTemplate.class);
             context.registerBean(PlatformTransactionManager.class,
                     () -> mock(PlatformTransactionManager.class));
+            context.registerBean(CatalogExecutionSnapshots.class,
+                    () -> mock(CatalogExecutionSnapshots.class));
             context.registerBean(RuntimeStartupAdmission.class, () -> {
                 var startup = new RuntimeStartupAdmission();
                 startup.applicationReady();

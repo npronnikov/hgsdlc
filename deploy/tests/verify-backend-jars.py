@@ -13,6 +13,9 @@ CHANGELOGS = {
     "140-worker-execution-v2-cutover.sql",
     "143-worker-execution-v2-preserve-history.sql",
     "144-worker-operator-shutdown.sql",
+    "149-catalog-execution-snapshots.sql",
+    "150-catalog-operation-lease.sql",
+    "151-remove-worker-catalog-owner.sql",
 }
 WORKER_IMPLEMENTATION = {
     "application/execution/service/RunStepService.class",
@@ -125,6 +128,9 @@ api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
 require(PACKAGE + "domain/execution/RunEntity.class" in core_classes, "core: RunEntity")
 require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes, "api: RuntimeController")
+require(PACKAGE + "application/settings/CatalogService.class" in api_classes, "api: catalog import")
+require(PACKAGE + "application/publication/PublicationPipeline.class" in api_classes, "api: catalog publication")
+require(PACKAGE + "application/publication/PublicationPrPollService.class" in api_classes, "api: catalog PR polling")
 require({PACKAGE + name for name in WORKER_IMPLEMENTATION} <= worker_classes, "worker: implementation classes")
 
 for path, launcher, title, own_classes, foreign_classes in (

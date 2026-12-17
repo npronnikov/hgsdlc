@@ -60,7 +60,7 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
     @Override
     public DebugContinuationOptionsResult options(RunEntity run, String nodeId) {
         Long draftVersion = workflows.findFirstByCanonicalName(run.getFlowCanonicalName())
-                .map(flow -> flow.getResourceVersion()).orElse(null);
+                .map(flow -> flow.getResourceVersion()).orElse(run.getCatalogSnapshotJson() == null ? null : 0L);
         boolean compatible = true;
         String reason = null;
         List<String> changedPaths = List.of();

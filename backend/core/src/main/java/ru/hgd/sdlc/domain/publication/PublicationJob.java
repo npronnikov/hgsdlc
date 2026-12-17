@@ -15,10 +15,10 @@ import java.util.UUID;
 @Table(name = "publication_jobs")
 public class PublicationJob {
     public static final String DB_SOURCE_REF = "db";
-    public static final String CATALOG_MIRROR_BINDING_PREFIX = "mirror-key:";
     public static final String CATALOG_PR_TARGET_PREFIX = "catalog-pr-target-v1:";
 
     public static final String PR_CLOSED_STEP = "pr_closed";
+    public static final String PR_COMMIT_MISMATCH_STEP = "pr_commit_mismatch";
     public static final String PR_CLOSED_ERROR = "PR closed without merge";
 
     @Id
@@ -59,6 +59,9 @@ public class PublicationJob {
 
     @Column(name = "commit_sha", length = 64)
     private String commitSha;
+
+    @Column(name = "git_preparation_json", columnDefinition = "TEXT")
+    private String gitPreparationJson;
 
     @Column(name = "log_excerpt", columnDefinition = "TEXT")
     private String logExcerpt;

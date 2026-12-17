@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -27,7 +27,7 @@ class AcpCapacitySettingsTest {
         var templates = new AgentTemplateLoader();
         var store = new SystemSettingStore(repository, normalizer, templates,
                 new AgentWorkspaceSettings(repository, normalizer, templates), new SettingsWriteOperations(repository, event -> {}));
-        var catalogGuard = new CatalogDestinationChangeGuard(mock(CatalogMirrorCleanupStore.class));
+        var catalogGuard = new CatalogDestinationChangeGuard(mock(CatalogPublicationStateStore.class));
         service = new SettingsService(store, new RuntimeSettingsAssembler(store, normalizer, templates, null, null, catalogGuard),
                 mock(PublishModeAvailabilityService.class));
     }

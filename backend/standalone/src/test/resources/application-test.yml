@@ -76,7 +76,7 @@ spring:
     activate:
       on-profile: "!test-v2"
   liquibase:
-    change-log: classpath:db/changelog/test-legacy-schema.yaml
+    change-log: classpath:db/changelog/test-legacy-runtime-schema.yaml
     contexts: legacy-fixture
 
 hgsdlc:

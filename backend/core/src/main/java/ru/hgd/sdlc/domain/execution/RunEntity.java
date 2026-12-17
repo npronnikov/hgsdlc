@@ -30,6 +30,9 @@ public class RunEntity {
     @Column(name = "flow_snapshot_json", nullable = false, columnDefinition = "TEXT")
     private String flowSnapshotJson;
 
+    @Column(name = "catalog_snapshot_json", updatable = false, columnDefinition = "TEXT")
+    private String catalogSnapshotJson;
+
     @Column(name = "debug_flow_baseline_json", columnDefinition = "TEXT")
     private String debugFlowBaselineJson;
 

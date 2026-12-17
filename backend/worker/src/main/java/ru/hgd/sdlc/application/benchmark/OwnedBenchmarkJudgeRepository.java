@@ -62,7 +62,7 @@ public class OwnedBenchmarkJudgeRepository {
                 SELECT c.ordinal, CASE WHEN c.source_run_id=c.source_run_uuid THEN c.source_run_id END AS source_run_id,
                     CASE WHEN c.candidate_run_id=c.candidate_run_uuid THEN c.candidate_run_id END AS candidate_run_id,
                     c.feature_request, c.source_manifest_json,
-                    b.project_id, b.config_json, e.root_path, e.manifest_json, e.manifest_sha256,
+                    b.project_id, b.config_json, b.catalog_snapshot_json, e.root_path, e.manifest_json, e.manifest_sha256,
                     j.id AS config_id, j.model, j.instruction, j.skills_json, j.subagents_json, j.schema_json, j.schema_hash
                 FROM benchmark_run_cases c JOIN benchmark_runs b ON b.id=c.benchmark_run_id
                 JOIN benchmark_judge_configs j ON j.id=b.judge_config_id
@@ -75,7 +75,8 @@ public class OwnedBenchmarkJudgeRepository {
                 new Evidence(rs.getString("root_path"), rs.getString("manifest_json"), rs.getString("manifest_sha256")),
                 new BenchmarkJudgeExecution.Configuration(rs.getObject("config_id", UUID.class), rs.getString("model"),
                         rs.getString("instruction"), rs.getString("skills_json"), rs.getString("subagents_json"),
-                        rs.getString("schema_json"), rs.getString("schema_hash"))),
+                        rs.getString("schema_json"), rs.getString("schema_hash"), requested.benchmarkId(),
+                        rs.getString("catalog_snapshot_json"))),
                 requested.caseId(), requested.benchmarkId(), owner.workerId());
         if (rows.isEmpty()) {
             return Optional.empty();

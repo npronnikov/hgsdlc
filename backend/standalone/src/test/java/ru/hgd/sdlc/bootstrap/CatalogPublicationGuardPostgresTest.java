@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -20,17 +19,8 @@ import ru.hgd.sdlc.application.catalog.skill.SkillService;
 import ru.hgd.sdlc.application.catalog.skill.command.SaveSkillCommand;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.publication.PublicationTxService;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
-import ru.hgd.sdlc.application.settings.CatalogMirrorCleanup;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -47,7 +37,6 @@ import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -61,8 +50,6 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles({"test", "test-v2"})
@@ -70,11 +57,9 @@ import static org.mockito.Mockito.when;
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=cleanup-test"
 })
-class CatalogMirrorCleanupProducerPostgresTest {
+class CatalogPublicationGuardPostgresTest {
     private static final String OLD_REPO = "https://example.test/team/old-repo.git";
     private static final String REPLACEMENT = "https://example.test/team/replacement.git";
-    private static final String OWNER = "mirror-owner";
-    private static final String ROOT = "/disposable/f9/catalog";
 
     @Container
     static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -89,102 +74,21 @@ class CatalogMirrorCleanupProducerPostgresTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired SettingsService settings;
-    @Autowired WorkspaceCleanupQueue queue;
     @Autowired PlatformTransactionManager transactions;
-    @Autowired WorkerRegistryRepository registry;
-    @Autowired CatalogMirrorCleanup cleanup;
-    @Autowired SystemSettingStore systemSettings;
     @Autowired ScmProviderConfigService providers;
     @Autowired PublicationTxService publications;
     @Autowired PublicationRepository publicationRecords;
     @Autowired SkillRepository skills;
     @Autowired SkillService skillService;
-    private Identity owner;
+    @Autowired ru.hgd.sdlc.application.settings.CatalogOperations operations;
 
     @BeforeEach
-    void seedOwner() {
+    void resetCatalog() {
         jdbc.update("DELETE FROM publication_jobs");
         jdbc.update("DELETE FROM publication_requests");
-        jdbc.update("DELETE FROM workspace_cleanup_jobs");
-        jdbc.update("DELETE FROM run_workers");
         jdbc.update("UPDATE system_settings SET setting_value = '' WHERE setting_key = ?",
                 SettingsService.CATALOG_SCM_PROVIDER_ID_KEY);
         setRepo(OLD_REPO);
-        owner = new Identity(OWNER, UUID.randomUUID());
-        jdbc.update("""
-                INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
-                    capacity, workspace_root, execution_profile_key, catalog_owner)
-                VALUES (?, ?, 'http://127.0.0.1:9', 'UNREACHABLE', now(), 0, ?, 'cleanup-test', true)
-                """, OWNER, owner.incarnationId(), ROOT);
-    }
-
-    @Test
-    void retiringAMirrorEnqueuesOnTheOfflineOwnerAndBlocksReuseUntilAcknowledgment() {
-        var old = job(OLD_REPO);
-        var replacement = job(REPLACEMENT);
-        var transaction = new TransactionTemplate(transactions);
-        transaction.executeWithoutResult(status -> {
-            setRepo(REPLACEMENT);
-            assertThat(queue.find(old)).contains(old);
-            status.setRollbackOnly();
-        });
-        assertThat(settings.getCatalogRepoUrl()).isEqualTo(OLD_REPO);
-        assertThat(queue.find(old)).isEmpty();
-
-        setRepo(REPLACEMENT);
-        assertThat(queue.find(old)).contains(old);
-        assertThat(queue.find(replacement)).isEmpty();
-        assertThatThrownBy(() -> setRepo(OLD_REPO)).isInstanceOf(ConflictException.class);
-        assertThat(settings.getCatalogRepoUrl()).isEqualTo(REPLACEMENT);
-        assertThat(queue.find(replacement)).isEmpty();
-
-        transaction.executeWithoutResult(status -> queue.complete(old));
-        setRepo(OLD_REPO);
-        assertThat(settings.getCatalogRepoUrl()).isEqualTo(OLD_REPO);
-        assertThat(queue.find(old)).isEmpty();
-        assertThat(queue.find(replacement)).contains(replacement);
-    }
-
-    @Test
-    void cleanupWaitsForPublicationAndSharesTheMirrorWriterLock() throws Exception {
-        var access = localMirrorAccess();
-        jdbc.update("UPDATE run_workers SET state = 'READY', last_heartbeat_at = now() WHERE worker_id = ?", OWNER);
-        var old = job(OLD_REPO);
-        var replacement = job(REPLACEMENT);
-        assertThat(access.tryAcquireCleanup(owner, old.path())).isEmpty();
-
-        setRepo(REPLACEMENT);
-        assertThat(queue.find(old)).contains(old);
-        UUID publication = outstandingPublication(old);
-        assertThat(access.tryAcquireCleanup(owner, old.path())).isEmpty();
-        assertThat(queue.find(old)).contains(old);
-
-        jdbc.update("UPDATE publication_requests SET status = 'PUBLISHED' WHERE id = ?", publication);
-        outstandingPublication(replacement);
-        assertThat(access.tryAcquireCleanup(new Identity(OWNER, UUID.randomUUID()), old.path())).isEmpty();
-        assertThat(access.tryAcquireCleanup(owner, old.path().resolve("nested"))).isEmpty();
-
-        try (var writer = access.tryAcquire(owner).orElseThrow();
-             var executor = Executors.newSingleThreadExecutor()) {
-            assertThat(executor.submit(() -> access.tryAcquireCleanup(owner, old.path())).get(5, TimeUnit.SECONDS)).isEmpty();
-        }
-
-        jdbc.update("UPDATE run_workers SET state = 'DRAINING' WHERE worker_id = ?", OWNER);
-        try (var lease = access.tryAcquireCleanup(owner, old.path()).orElseThrow()) {
-            assertThat(lease.workspaceRoot()).isEqualTo(ROOT);
-        }
-        assertThat(access.tryAcquireCleanup(owner, replacement.path())).isEmpty();
-    }
-
-    @Test
-    void pendingMirrorBlocksLocalWriteBeforeOpeningTheWorkspace() {
-        var access = localMirrorAccess();
-        jdbc.update("UPDATE run_workers SET state = 'READY', last_heartbeat_at = now() WHERE worker_id = ?", OWNER);
-        var current = job(OLD_REPO);
-        new TransactionTemplate(transactions).executeWithoutResult(status ->
-                queue.enqueue(OWNER, current.kind(), current.targetKey(), current.path()));
-
-        assertThatThrownBy(() -> access.tryAcquire(owner)).isInstanceOf(ConflictException.class);
     }
 
     @ParameterizedTest
@@ -197,12 +101,11 @@ class CatalogMirrorCleanupProducerPostgresTest {
         assertThatThrownBy(() -> setRepo(REPLACEMENT)).isInstanceOf(ConflictException.class);
         assertThat(settings.getCatalogRepoUrl()).isEqualTo(OLD_REPO);
         assertThat(revision()).isEqualTo(revision);
-        assertThat(queue.find(job(OLD_REPO))).isEmpty();
 
         if (merged) {
-            publications.completePrMerge(request, "main", "merged-sha");
+            publications.completePrMerge(request, publicationRecords.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).getFirst(), "main", "merged-sha");
         } else {
-            publications.failPrMerge(request, publicationRecords.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).getFirst());
+            publications.failPrMerge(request, publicationRecords.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).getFirst(), PublicationJob.PR_CLOSED_STEP, PublicationJob.PR_CLOSED_ERROR);
             assertThat(publicationRecords.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).getFirst().getStep())
                     .isEqualTo(PublicationJob.PR_CLOSED_STEP);
         }
@@ -210,7 +113,6 @@ class CatalogMirrorCleanupProducerPostgresTest {
                 .isEqualTo(merged ? "PUBLISHED" : "FAILED");
         setRepo(REPLACEMENT);
         assertThat(settings.getCatalogRepoUrl()).isEqualTo(REPLACEMENT);
-        assertThat(queue.find(job(OLD_REPO))).contains(job(OLD_REPO));
     }
 
     @Test
@@ -259,13 +161,12 @@ class CatalogMirrorCleanupProducerPostgresTest {
     }
 
     @Test
-    void failedPushBeforePrIntentAllowsCatalogSettingsToChange() {
+    void uncertainPushPreventsCatalogSettingsChange() {
         var request = request(PublicationStatus.FAILED);
         addJob(request, "FAILED", "push_branch", 1, "publish/push", null, "catalog-destination-v1:fixture");
 
-        setRepo(REPLACEMENT);
-
-        assertThat(settings.getCatalogRepoUrl()).isEqualTo(REPLACEMENT);
+        assertThatThrownBy(() -> setRepo(REPLACEMENT)).isInstanceOf(ConflictException.class);
+        assertThat(settings.getCatalogRepoUrl()).isEqualTo(OLD_REPO);
     }
 
     @ParameterizedTest
@@ -314,7 +215,7 @@ class CatalogMirrorCleanupProducerPostgresTest {
         var request = request(PublicationStatus.PUBLISHING);
         String target = "catalog-pr-target-v1:" + original + ":" + ChecksumUtil.sha256("github\n" + oldEndpoint) + ":main";
         String metadata = "catalog-destination-v1:fixture\n"
-                + CatalogMirrorAccess.publicationMirrorBinding(job(OLD_REPO).targetKey()) + "\n" + target;
+                + "mirror-key:abcd1234" + "\n" + target;
         addJob(request, "COMPLETED", "completed", 1, "publish/saved", "https://example.test/team/old-repo/pull/42", metadata);
 
         providers.update(original, "Former " + original, "github", oldEndpoint, "new-bot", "rotated");
@@ -342,12 +243,12 @@ class CatalogMirrorCleanupProducerPostgresTest {
     void aPublicationThatFailsBeforeSendingAPrRequestReleasesTheReservation() {
         var request = request(PublicationStatus.APPROVED);
         var skill = skill(request, "organization");
-        var job = publications.startSkillPublish(skill, request, "test");
-
-        assertThat(job.getStep()).isEqualTo("catalog_prepare");
-        assertThatThrownBy(() -> setRepo(REPLACEMENT)).isInstanceOf(ConflictException.class);
-
-        publications.failSkillPublish(skill, request, job, "Catalog mirror preparation failed");
+        try (var lease = operations.tryAcquire(ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.Kind.PUBLISH).orElseThrow()) {
+            var job = publications.startSkillPublish(skill, request, "test");
+            assertThat(job.getStep()).isEqualTo("catalog_prepare");
+            assertThatThrownBy(() -> setRepo(REPLACEMENT)).isInstanceOf(ConflictException.class);
+            publications.failSkillPublish(skill, request, job, "Catalog preparation failed");
+        }
         setRepo(REPLACEMENT);
         assertThat(settings.getCatalogRepoUrl()).isEqualTo(REPLACEMENT);
     }
@@ -362,9 +263,11 @@ class CatalogMirrorCleanupProducerPostgresTest {
                 int settingsPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
                 setRepo(REPLACEMENT);
                 var pending = executor.submit(() -> {
-                    var reservation = publications.startSkillPublish(skill, request, "test");
-                    assertThat(reservation.getStep()).isEqualTo("catalog_prepare");
-                    return settings.getCatalogRepoUrl();
+                    try (var lease = operations.tryAcquire(ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.Kind.PUBLISH).orElseThrow()) {
+                        var reservation = publications.startSkillPublish(skill, request, "test");
+                        assertThat(reservation.getStep()).isEqualTo("catalog_prepare");
+                        return settings.getCatalogRepoUrl();
+                    }
                 });
                 await().atMost(Duration.ofSeconds(5)).until(() -> blockedBy(settingsPid).isPresent());
                 return pending;
@@ -384,7 +287,11 @@ class CatalogMirrorCleanupProducerPostgresTest {
             var pendingSettings = transaction.execute(status -> {
                 int requestPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
                 jdbc.queryForObject("SELECT id FROM publication_requests WHERE id = ? FOR UPDATE", UUID.class, request.getId());
-                var admission = executor.submit(() -> publications.startSkillPublish(skill, request, "test"));
+                var admission = executor.submit(() -> {
+                    try (var lease = operations.tryAcquire(ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.Kind.PUBLISH).orElseThrow()) {
+                        return publications.startSkillPublish(skill, request, "test");
+                    }
+                });
                 int publicationPid = await().atMost(Duration.ofSeconds(5)).until(() -> blockedBy(requestPid), Optional::isPresent)
                         .orElseThrow();
                 var mutation = executor.submit(() -> transaction.executeWithoutResult(inner -> {
@@ -402,7 +309,6 @@ class CatalogMirrorCleanupProducerPostgresTest {
                     .hasCauseInstanceOf(ConflictException.class);
         }
         assertThat(revision()).isEqualTo(revision);
-        assertThat(queue.find(job(OLD_REPO))).isEmpty();
         assertThat(settings.getCatalogRepoUrl()).isEqualTo(OLD_REPO);
     }
 
@@ -419,25 +325,6 @@ class CatalogMirrorCleanupProducerPostgresTest {
                         .satisfies(job -> assertThat(job.getStep()).isEqualTo("prepare"));
             });
         }
-    }
-
-    private CatalogMirrorAccess localMirrorAccess() {
-        var session = mock(WorkerRegistrationSession.class);
-        when(session.identity()).thenReturn(owner);
-        when(session.acceptsWork()).thenReturn(true);
-        when(session.canAccessOwnedWorkspace()).thenReturn(true);
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("session", session);
-        beans.registerSingleton("activities", new RunActivityRegistry());
-        return new CatalogMirrorAccess(registry, systemSettings, beans.getBeanProvider(WorkerRegistrationSession.class),
-                beans.getBeanProvider(RunActivityRegistry.class), "worker", true, Optional.of(cleanup));
-    }
-
-    private UUID outstandingPublication(Job mirror) {
-        var request = request(PublicationStatus.PUBLISHING);
-        addJob(request, "COMPLETED", "completed", 1, "publish/test", "https://example.test/pr",
-                "catalog-destination-v1:fixture\n" + CatalogMirrorAccess.publicationMirrorBinding(mirror.targetKey()));
-        return request.getId();
     }
 
     private PublicationRequest request(PublicationStatus status) {
@@ -509,8 +396,4 @@ class CatalogMirrorCleanupProducerPostgresTest {
                 null, null, provider, null, null, "test");
     }
 
-    private Job job(String url) {
-        Path path = CatalogMirrorAccess.resolvePath(ROOT, url);
-        return new Job(OWNER, Kind.CATALOG_MIRROR, path.getFileName().toString(), path);
-    }
 }

@@ -22,8 +22,12 @@ public final class SystemJobs {
             "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:30000}}",
             "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}");
 
-    // Сверяет PR для ожидающих Run и публикаций каталога. По умолчанию раз в 30 с, первый вызов через 20 с.
+    // Сверяет PR для ожидающих Run. По умолчанию раз в 30 с, первый вызов через 20 с.
     public static final FixedDelay PR_QUEUE = springDelay("pr-queue",
+            "${runtime.pr-queue.interval-ms:${runtime.pr-state-poll-interval-ms:30000}}",
+            "${runtime.pr-queue.initial-delay-ms:${runtime.pr-state-poll-initial-delay-ms:20000}}");
+
+    public static final FixedDelay CATALOG_PR_QUEUE = springDelay("catalog-pr-queue",
             "${runtime.pr-queue.interval-ms:${runtime.pr-state-poll-interval-ms:30000}}",
             "${runtime.pr-queue.initial-delay-ms:${runtime.pr-state-poll-initial-delay-ms:20000}}");
 

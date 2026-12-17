@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationDispatch;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
@@ -46,6 +47,9 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
     private final ObjectMapper mapper;
     private RoutedDebugContinuation owner;
     private LocalDebugContinuationWorker localWorker;
+
+    @Autowired
+    private CatalogExecutionSnapshots catalogSnapshots;
 
     @Autowired(required = false)
     void configureOwner(RunOwnerDebugContinuation owner, DebugContinuationReceipts receipts) {
@@ -129,10 +133,13 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
             RunEntity run = requireRun(runId);
             if (run.getResourceVersion() != expectedRunVersion) throw new ConflictException("RUN_VERSION_CHANGED");
             requireEligible(run);
+            if (catalogSnapshots != null) catalogSnapshots.ensureRunSnapshot(run);
             var edits = compatibility.check(run, expectedDraftVersion);
             var checkpoint = workspace.verifyCheckpoint(run, checkpointExecutionId);
             String snapshot = overlayAiEdits(mapper, run.getFlowSnapshotJson(), edits.aiEdits());
-            var payload = new FrozenDebugContinuation(checkpoint, snapshot, requestBody);
+            String resources = catalogSnapshots == null ? null
+                    : catalogSnapshots.captureContinuation(snapshot, run.getCatalogSnapshotJson());
+            var payload = new FrozenDebugContinuation(checkpoint, snapshot, requestBody, resources);
             String frozenPayload = json.toJson(payload);
             DebugContinuationEntity operation = work == null
                     ? tx.prepare(runId, requestKey, checkpointExecutionId, expectedDraftVersion, expectedRunVersion, frozenPayload)

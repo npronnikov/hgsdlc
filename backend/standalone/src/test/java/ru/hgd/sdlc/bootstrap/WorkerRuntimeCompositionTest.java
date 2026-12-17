@@ -113,7 +113,7 @@ class WorkerRuntimeCompositionTest {
                         0, lease.workspaceBindingId());
                 assertThat(registration.workspaceBindingId()).isNotNull();
                 when(registry.findByWorkerId("worker_solo")).thenReturn(Optional.of(
-                        new Entry(registration, State.UNREACHABLE, Instant.now(), -1, false, false, null)));
+                        new Entry(registration, State.UNREACHABLE, Instant.now(), -1, false, null)));
             }
         });
         String persistedVolume = Files.readString(marker);
@@ -175,7 +175,7 @@ class WorkerRuntimeCompositionTest {
         var registration = new Registration(identity, ENDPOINT, volume.toRealPath().toString(), PROFILE, 0);
         var applied = new AtomicLong(-1);
         when(registry.findByWorkerId(identity.workerId())).thenAnswer(call -> Optional.of(
-                new Entry(registration, State.STARTING, Instant.now(), applied.get(), false, false, null)));
+                new Entry(registration, State.STARTING, Instant.now(), applied.get(), false, null)));
         var dispatchWiring = new WorkerOwnedDispatchConfiguration();
         try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, identity.workerId());
                 var controls = dispatchWiring.workerControlExecutor()) {

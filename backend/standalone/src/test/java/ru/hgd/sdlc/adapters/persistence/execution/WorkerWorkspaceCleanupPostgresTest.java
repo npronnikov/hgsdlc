@@ -26,7 +26,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 
 import java.io.IOException;
@@ -93,8 +92,8 @@ class WorkerWorkspaceCleanupPostgresTest {
         var secondVolume = shared ? firstVolume : createVolume("second");
         try (var first = startWorker(firstVolume); var second = startWorker(secondVolume)) {
             var benchmark = UUID.randomUUID();
-            var firstJobs = jobs(first, benchmark, 1, "ab12");
-            var secondJobs = jobs(second, benchmark, 2, "ab13");
+            var firstJobs = jobs(first, benchmark, 1);
+            var secondJobs = jobs(second, benchmark, 2);
             var sibling = writeMarker(evidenceRoot(first, benchmark).resolve("case-3"), "unqueued sibling");
             new TransactionTemplate(transactions).executeWithoutResult(status -> {
                 assertThat(queue.lockOwners(List.of(first.workerId(), second.workerId()))).isTrue();
@@ -127,7 +126,7 @@ class WorkerWorkspaceCleanupPostgresTest {
         queue.enqueue(job.workerId(), job.kind(), job.targetKey(), job.path());
     }
 
-    private List<Job> jobs(Worker worker, UUID benchmark, int ordinal, String mirrorKey) throws IOException {
+    private List<Job> jobs(Worker worker, UUID benchmark, int ordinal) throws IOException {
         var run = UUID.randomUUID();
         var evidenceCase = UUID.randomUUID();
         var assistant = UUID.randomUUID();
@@ -136,9 +135,7 @@ class WorkerWorkspaceCleanupPostgresTest {
                 new Job(worker.workerId(), Kind.BENCHMARK_EVIDENCE, benchmark + "/" + evidenceCase + "/" + ordinal,
                         evidenceRoot(worker, benchmark).resolve("case-" + ordinal)),
                 new Job(worker.workerId(), Kind.ASSISTANT_CONVERSATION, assistant.toString(),
-                        worker.volume().resolve("assistant").resolve(assistant.toString())),
-                new Job(worker.workerId(), Kind.CATALOG_MIRROR, mirrorKey,
-                        worker.volume().resolve(".catalog-repo").resolve(mirrorKey)));
+                        worker.volume().resolve("assistant").resolve(assistant.toString())));
         for (Job job : pending) {
             writeMarker(job.path(), job.workerId() + "/" + job.kind());
         }
@@ -167,11 +164,8 @@ class WorkerWorkspaceCleanupPostgresTest {
             new TransactionTemplate(transactions).executeWithoutResult(status ->
                     assertThat(session.publishReady(0, ignored -> true)).isTrue());
 
-            var mirrors = mock(CatalogMirrorAccess.class);
-            when(mirrors.tryAcquireCleanup(eq(identity), any())).thenAnswer(call ->
-                    Optional.of(mock(CatalogMirrorAccess.Lease.class)));
             var executor = new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes,
-                    mirrors, volume, jdbc, transactions);
+                    volume, jdbc, transactions);
             return new Worker(identity, lease, executor, volume, processes.activities());
         } catch (IOException | InterruptedException | RuntimeException | Error failure) {
             try {

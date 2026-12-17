@@ -13,12 +13,13 @@ import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
-import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
-import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
+import ru.hgd.sdlc.application.settings.CatalogOperations;
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.Kind;
+import ru.hgd.sdlc.application.settings.TemporaryCatalogCheckout;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsAssembler;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -44,15 +45,16 @@ import static org.mockito.Mockito.*;
 class PublicationPrPollServiceTest {
     private final SystemSettingStore systemSettings = mock(SystemSettingStore.class);
     private final CatalogScmProviderResolver catalogProvider = mock(CatalogScmProviderResolver.class);
-    private final CatalogMirrorCleanupStore catalogPublications = mock(CatalogMirrorCleanupStore.class);
+    private final CatalogPublicationStateStore catalogPublications = mock(CatalogPublicationStateStore.class);
+    private final CatalogOperations operations = mock(CatalogOperations.class);
+    private final PublicationService publicationService = mock(PublicationService.class);
 
     @org.junit.jupiter.api.Test
     void nonOwnerDoesNotInspectPublicationRequests() {
         var publications = mock(PublicationRepository.class);
-        var mirror = mock(CatalogMirrorAccess.class);
-        when(mirror.tryAcquire(null)).thenThrow(new CatalogOwnerUnavailableException());
+        when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.empty());
 
-        new PublicationPrPollService(publications, null, null, null, null, null, null, mirror).pollPrMergeStatus();
+        new PublicationPrPollService(publications, null, null, null, null, null, operations, publicationService).pollPrMergeStatus();
 
         verifyNoInteractions(publications);
     }
@@ -67,11 +69,7 @@ class PublicationPrPollServiceTest {
         var scm = mock(ScmPrService.class);
         var git = mock(CatalogGitClient.class);
         var tx = mock(PublicationTxService.class);
-        var mirror = mock(CatalogMirrorAccess.class);
-        var lease = mock(CatalogMirrorAccess.Lease.class);
-        when(lease.workspaceRoot()).thenReturn("/tmp/workspace");
-        when(mirror.tryAcquire(null)).thenReturn(Optional.of(lease));
-        when(mirror.managedCleanup()).thenReturn(true);
+        when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.of(mock(CatalogOperations.Lease.class)));
         var registry = new ScmApiClientRouter(List.of(new GitlabScmApiClient(ScmProviderTestProperties.create())));
         var original = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("gitlab")
                 .apiBaseUrl("https://old-scm.example").apiToken("original-secret").username("original-bot").build();
@@ -87,13 +85,24 @@ class PublicationPrPollServiceTest {
                 eq(original.getApiToken()), eq(original.getUsername()), anyString(), anyString(), anyString()))
                 .thenReturn(new PrResult(prUrl, 42));
         when(git.runGitWithOutput(anyList())).thenReturn("saved-sha");
+        when(git.runGitWithOutput(List.of("git", "-C", "/tmp/catalog-test", "ls-tree", "--name-only",
+                "saved-sha", "--", "flows/catalog-item/1.0"))).thenReturn("");
         var flow = new FlowVersion();
         flow.setFlowId("catalog-item");
         flow.setVersion("1.0");
         var request = PublicationRequest.builder().id(UUID.randomUUID()).status(PublicationStatus.PUBLISHING).build();
         var job = PublicationJob.builder().requestId(request.getId()).build();
-        new PublicationPipeline(publications, mock(CatalogYamlWriter.class), git, scm, serviceSettings, resolver, mirror, tx)
-                .publishFlow(flow, job);
+        job.setId(UUID.randomUUID());
+        job.setEntityType(PublicationEntityType.FLOW);
+        job.setEntityId(flow.getFlowId());
+        job.setVersion(flow.getVersion());
+        var checkout = mock(TemporaryCatalogCheckout.class);
+        when(checkout.path()).thenReturn(java.nio.file.Path.of("/tmp/catalog-test"));
+        when(git.checkout(anyString(), anyString(), anyString(), anyString())).thenReturn(checkout);
+        var flows = mock(WorkflowRepository.class);
+        when(flows.findFirstByFlowIdAndVersionOrderBySavedAtDesc(flow.getFlowId(), flow.getVersion())).thenReturn(Optional.of(flow));
+        new PublicationPipeline(publications, mock(CatalogYamlWriter.class), git, scm, serviceSettings, resolver,
+                operations, tx, mock(SkillRepository.class), mock(SubagentRepository.class), flows).publishFlow(flow, job);
         assertFalse(job.getLogExcerpt().contains(original.getApiToken()));
         assertEquals(prUrl, job.getPrUrl());
 
@@ -106,11 +115,11 @@ class PublicationPrPollServiceTest {
         var pr = new PrCoordinates("team", "catalog", 42);
         when(scm.parsePrUrl(prUrl)).thenReturn(pr);
         when(scm.fetchPrState(pr, original.getApiToken(), "gitlab", original.getApiBaseUrl(), original.getUsername()))
-                .thenReturn(new PrState(true, true, "merged-sha"));
+                .thenReturn(new PrState(true, true, "merged-sha", job.getBranchName(), "release", "saved-sha"));
 
-        new PublicationPrPollService(publications, resolver, settings, git, registry, scm, tx, mirror).pollPrMergeStatus();
+        new PublicationPrPollService(publications, resolver, settings, registry, scm, tx, operations, publicationService).pollPrMergeStatus();
 
-        verify(tx).completePrMerge(request, "release", "merged-sha");
+        verify(tx).completePrMerge(request, job, "release", "merged-sha");
         verify(scm, never()).fetchPrState(any(), eq(replacement.getApiToken()), anyString(), anyString(), anyString());
     }
 
@@ -148,7 +157,7 @@ class PublicationPrPollServiceTest {
         when(publications.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING)).thenReturn(requests);
         for (PublicationRequest request : requests) {
             when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()))
-                    .thenReturn(List.of(PublicationJob.builder().prUrl(prUrl).prNumber(42)
+                    .thenReturn(List.of(PublicationJob.builder().id(UUID.randomUUID()).prUrl(prUrl).prNumber(42)
                             .branchName("fixture/catalog").build()));
         }
         SkillVersion skill = new SkillVersion();
@@ -165,19 +174,17 @@ class PublicationPrPollServiceTest {
         when(workflows.findFirstByFlowIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0")).thenReturn(Optional.of(flow));
         // completePrMerge re-reads the request and CAS-transitions PUBLISHING→PUBLISHED.
         for (PublicationRequest request : requests) {
-            when(publications.findRequestByEntityTypeAndEntityIdAndVersion(
+            when(publications.lockRequest(
                     request.getEntityType(), request.getEntityId(), request.getVersion()))
                     .thenReturn(Optional.of(request));
         }
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
 
-        var mirror = mock(CatalogMirrorAccess.class);
-        when(mirror.tryAcquire(null)).thenReturn(Optional.of(mock(CatalogMirrorAccess.Lease.class)));
-        when(mirror.managedCleanup()).thenReturn(true);
+        when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.of(mock(CatalogOperations.Lease.class)));
         new PublicationPrPollService(publications, resolver, settings,
-                mock(CatalogGitClient.class), registry, scm,
+                registry, scm,
                 new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider,
-                        catalogPublications), mirror).pollPrMergeStatus();
+                        catalogPublications, operations), operations, publicationService).pollPrMergeStatus();
 
         assertEquals(expectedSha, skill.getPublishedCommitSha());
         assertEquals(expectedSha, subagent.getPublishedCommitSha());
@@ -195,18 +202,17 @@ class PublicationPrPollServiceTest {
         var publications = mock(PublicationRepository.class);
         var resolver = mock(CatalogScmProviderResolver.class);
         var scm = mock(ScmPrService.class);
-        var mirror = mock(CatalogMirrorAccess.class);
-        when(mirror.tryAcquire(null)).thenReturn(Optional.of(mock(CatalogMirrorAccess.Lease.class)));
+        when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.of(mock(CatalogOperations.Lease.class)));
         var registry = new ScmApiClientRouter(List.of(new GitlabScmApiClient(ScmProviderTestProperties.create())));
         when(resolver.resolveRequired()).thenReturn(ScmProviderConfig.builder().scmProvider("gitlab")
                 .apiBaseUrl("https://gitlab.example").apiToken("secret").username("bot").build());
         var request = PublicationRequest.builder().id(UUID.randomUUID()).entityType(PublicationEntityType.FLOW)
                 .entityId("catalog-item").version("1.0").status(PublicationStatus.PUBLISHING).build();
-        var job = PublicationJob.builder().requestId(request.getId()).prNumber(42).branchName("fixture/catalog")
+        var job = PublicationJob.builder().id(UUID.randomUUID()).requestId(request.getId()).prNumber(42).branchName("fixture/catalog")
                 .prUrl(receiptOrigin + "/team/catalog/-/merge_requests/42").build();
         when(publications.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING)).thenReturn(List.of(request));
         when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
-        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.FLOW, "catalog-item", "1.0"))
+        when(publications.lockRequest(PublicationEntityType.FLOW, "catalog-item", "1.0"))
                 .thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(eq(request.getId()), any(), any(), eq(PublicationStatus.PUBLISHING))).thenReturn(1);
         var pr = new PrCoordinates("team", "catalog", 42);
@@ -215,9 +221,9 @@ class PublicationPrPollServiceTest {
                 .thenReturn(new PrState(true, true, "unverified-sha", remoteBranch, "release"));
 
         var tx = new PublicationTxService(publications, mock(SkillRepository.class), mock(SubagentRepository.class),
-                mock(WorkflowRepository.class), systemSettings, catalogProvider, catalogPublications);
-        new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class), mock(CatalogGitClient.class),
-                registry, scm, tx, mirror).pollPrMergeStatus();
+                mock(WorkflowRepository.class), systemSettings, catalogProvider, catalogPublications, operations);
+        new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class),
+                registry, scm, tx, operations, publicationService).pollPrMergeStatus();
 
         assertEquals(PublicationStatus.PUBLISHING, request.getStatus());
         assertEquals("The saved publication pull request destination could not be verified", request.getLastError());
@@ -226,6 +232,39 @@ class PublicationPrPollServiceTest {
         verify(publications, never()).transitionIfCurrent(any(), any(), any(), eq(PublicationStatus.PUBLISHED));
         if ("https://other.example".equals(receiptOrigin)) {
             verify(scm, never()).fetchPrState(any(), anyString(), anyString(), anyString(), anyString());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"expected, true", "changed, false"})
+    void mergedPrChecksSourceCommitIndependentlyOfMergeCommit(String sourceCommit, boolean expectedPublished) throws Exception {
+        var publications = mock(PublicationRepository.class);
+        var resolver = mock(CatalogScmProviderResolver.class);
+        var scm = mock(ScmPrService.class);
+        var tx = mock(PublicationTxService.class);
+        var provider = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("gitlab")
+                .apiBaseUrl("https://gitlab.example").apiToken("secret").build();
+        when(resolver.resolveRequired(provider.getId())).thenReturn(provider);
+        var registry = new ScmApiClientRouter(List.of(new GitlabScmApiClient(ScmProviderTestProperties.create())));
+        var request = PublicationRequest.builder().id(UUID.randomUUID()).status(PublicationStatus.PUBLISHING).build();
+        var job = PublicationJob.builder().id(UUID.randomUUID()).requestId(request.getId()).commitSha("expected")
+                .branchName("publish/item").prNumber(42).prUrl("https://gitlab.example/team/catalog/-/merge_requests/42")
+                .logExcerpt(CatalogPrTarget.record(provider.getId(), "gitlab", provider.getApiBaseUrl(), "main")).build();
+        when(publications.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING)).thenReturn(List.of(request));
+        when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
+        var coordinates = new PrCoordinates("team", "catalog", 42);
+        when(scm.parsePrUrl(job.getPrUrl())).thenReturn(coordinates);
+        when(scm.fetchPrState(coordinates, "secret", "gitlab", provider.getApiBaseUrl(), null))
+                .thenReturn(new PrState(true, true, "different-merge-commit", "publish/item", "main", sourceCommit));
+        when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.of(mock(CatalogOperations.Lease.class)));
+        new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class), registry, scm,
+                tx, operations, publicationService).pollPrMergeStatus();
+        if (expectedPublished) {
+            verify(tx).completePrMerge(request, job, "main", "different-merge-commit");
+            verify(tx, never()).failPrMerge(any(), any(), anyString(), anyString());
+        } else {
+            verify(tx).failPrMerge(eq(request), eq(job), eq(PublicationJob.PR_COMMIT_MISMATCH_STEP), contains(sourceCommit));
+            verify(tx, never()).completePrMerge(any(), any(), anyString(), anyString());
         }
     }
 
@@ -251,7 +290,7 @@ class PublicationPrPollServiceTest {
                 .version("1.0")
                 .status(PublicationStatus.PUBLISHING)
                 .build();
-        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(
+        when(publications.lockRequest(
                 PublicationEntityType.SKILL, "catalog-item", "1.0")).thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
         SkillVersion skill = new SkillVersion();
@@ -263,13 +302,13 @@ class PublicationPrPollServiceTest {
                 .when(skills).save(any(SkillVersion.class));
 
         PublicationTxService txService = new PublicationTxService(
-                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications);
+                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations);
 
         // Must propagate (not be swallowed): the surrounding REQUIRES_NEW rolls BOTH writes
         // back, and the poll iteration logs it and retries the whole CAS transition next time.
         // (In-memory mutation is irrelevant — the loop always re-reads from the database.)
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-                () -> txService.completePrMerge(request, "main", "merged-sha"));
+                () -> txService.completePrMerge(request, receipt(publications, request), "main", "merged-sha"));
     }
 
     /** CAS loses (0 rows, another scheduler won) → nothing is written at all. */
@@ -286,12 +325,12 @@ class PublicationPrPollServiceTest {
                 .version("1.0")
                 .status(PublicationStatus.PUBLISHING)
                 .build();
-        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(
+        when(publications.lockRequest(
                 PublicationEntityType.SKILL, "catalog-item", "1.0")).thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(0);
 
-        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
-                .completePrMerge(request, "main", "merged-sha");
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations)
+                .completePrMerge(request, receipt(publications, request), "main", "merged-sha");
 
         verify(publications, never()).saveRequest(any());
         verify(skills, never()).save(any());
@@ -317,7 +356,7 @@ class PublicationPrPollServiceTest {
                 .version("1.0")
                 .status(PublicationStatus.PUBLISHING)
                 .build();
-        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(
+        when(publications.lockRequest(
                 PublicationEntityType.SKILL, "catalog-item", "1.0")).thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
         java.time.Instant rejectedAt = java.time.Instant.parse("2026-09-20T10:00:00Z");
@@ -338,8 +377,8 @@ class PublicationPrPollServiceTest {
         when(skills.findFirstBySkillIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0"))
                 .thenReturn(Optional.of(skill));
 
-        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
-                .completePrMerge(request, "main", "merged-sha");
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations)
+                .completePrMerge(request, receipt(publications, request), "main", "merged-sha");
 
         org.junit.jupiter.api.Assertions.assertEquals("approver-admin", skill.getApprovedBy());
         org.junit.jupiter.api.Assertions.assertEquals(approvedAt, skill.getApprovedAt());
@@ -360,7 +399,7 @@ class PublicationPrPollServiceTest {
                 .version("1.0")
                 .status(PublicationStatus.PUBLISHING)
                 .build();
-        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(
+        when(publications.lockRequest(
                 PublicationEntityType.FLOW, "catalog-item", "1.0")).thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
         java.time.Instant rejectedAt = java.time.Instant.parse("2026-09-20T10:00:00Z");
@@ -381,8 +420,8 @@ class PublicationPrPollServiceTest {
         when(workflows.findFirstByFlowIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0"))
                 .thenReturn(Optional.of(flow));
 
-        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
-                .completePrMerge(request, "main", "merged-sha");
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations)
+                .completePrMerge(request, receipt(publications, request), "main", "merged-sha");
 
         org.junit.jupiter.api.Assertions.assertEquals("approver-admin", flow.getApprovedBy());
         org.junit.jupiter.api.Assertions.assertEquals(approvedAt, flow.getApprovedAt());
@@ -406,7 +445,7 @@ class PublicationPrPollServiceTest {
                 .version("1.0")
                 .status(PublicationStatus.PUBLISHING)
                 .build();
-        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(
+        when(publications.lockRequest(
                 PublicationEntityType.SKILL, "catalog-item", "1.0")).thenReturn(Optional.of(request));
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
         when(publications.findApprovalsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of());
@@ -416,8 +455,8 @@ class PublicationPrPollServiceTest {
         when(skills.findFirstBySkillIdAndVersionOrderBySavedAtDesc("catalog-item", "1.0"))
                 .thenReturn(Optional.of(skill));
 
-        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
-                .completePrMerge(request, "main", "merged-sha");
+        new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations)
+                .completePrMerge(request, receipt(publications, request), "main", "merged-sha");
 
         org.junit.jupiter.api.Assertions.assertNull(skill.getApprovedBy());
         org.junit.jupiter.api.Assertions.assertNull(skill.getApprovedAt());
@@ -454,8 +493,10 @@ class PublicationPrPollServiceTest {
                 .thenReturn(Optional.of(flow));
         when(workflows.save(any(FlowVersion.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        when(publications.lockRequest(request.getEntityType(), request.getEntityId(), request.getVersion())).thenReturn(Optional.of(request));
+        when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
         FlowVersion published = new PublicationTxService(
-                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
+                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations)
                 .completeFlowPublish(flow, request, job,
                         new CatalogPublicationExecution.PublishResult(null, null, null, "db", false),
                         "approver-admin");
@@ -498,8 +539,10 @@ class PublicationPrPollServiceTest {
                 .thenReturn(Optional.of(flow));
         when(workflows.save(any(FlowVersion.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        when(publications.lockRequest(request.getEntityType(), request.getEntityId(), request.getVersion())).thenReturn(Optional.of(request));
+        when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
         FlowVersion published = new PublicationTxService(
-                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications)
+                publications, skills, subagents, workflows, systemSettings, catalogProvider, catalogPublications, operations)
                 .completeFlowPublish(flow, request, job,
                         new CatalogPublicationExecution.PublishResult("sha-1", "https://pr/7", 7, "branch-1", true),
                         "approver-admin");
@@ -507,5 +550,10 @@ class PublicationPrPollServiceTest {
         org.junit.jupiter.api.Assertions.assertNull(published.getApprovedBy());
         org.junit.jupiter.api.Assertions.assertNull(published.getApprovedAt());
         org.junit.jupiter.api.Assertions.assertEquals(PublicationStatus.PUBLISHING, request.getStatus());
+    }
+    private PublicationJob receipt(PublicationRepository repository, PublicationRequest request) {
+        var receipt = PublicationJob.builder().id(UUID.randomUUID()).requestId(request.getId()).build();
+        when(repository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(receipt));
+        return receipt;
     }
 }

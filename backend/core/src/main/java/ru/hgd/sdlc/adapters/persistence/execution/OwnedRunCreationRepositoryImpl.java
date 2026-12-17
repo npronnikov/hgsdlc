@@ -27,14 +27,14 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
         // The pre-cutover JPA mapping is shared with databases that have yet to add worker_id.
         jdbc.update("""
                 INSERT INTO runs (
-                    id, project_id, worker_id, target_branch, flow_canonical_name, flow_snapshot_json,
+                    id, project_id, worker_id, target_branch, flow_canonical_name, flow_snapshot_json, catalog_snapshot_json,
                     debug_flow_baseline_json, model_resolution_json, checkpoint_mode, mcp_snapshot_json,
                     launch_source, benchmark_protected, ai_session_mode, run_session_id, publish_mode,
                     work_branch, publish_status, status, current_node_id, feature_request, environment_json,
                     launch_params_json, context_file_manifest_json, workspace_root, schedule_id,
                     scheduled_for, created_by, created_at, gate_mode, debug_mode
                 ) VALUES (
-                    :id, :projectId, :workerId, :targetBranch, :flowName, :flowSnapshot,
+                    :id, :projectId, :workerId, :targetBranch, :flowName, :flowSnapshot, :catalogSnapshot,
                     :debugBaseline, :modelResolution, :checkpointMode, :mcpSnapshot,
                     :launchSource, :benchmarkProtected, :sessionMode, :sessionId, :publishMode,
                     :workBranch, :publishStatus, :status, :nodeId, :featureRequest, :environment,
@@ -48,6 +48,7 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                 .addValue("targetBranch", run.getTargetBranch())
                 .addValue("flowName", run.getFlowCanonicalName())
                 .addValue("flowSnapshot", run.getFlowSnapshotJson())
+                .addValue("catalogSnapshot", run.getCatalogSnapshotJson())
                 .addValue("debugBaseline", run.getDebugFlowBaselineJson())
                 .addValue("modelResolution", run.getModelResolutionJson())
                 .addValue("checkpointMode", run.getCheckpointMode())

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 class SettingsServiceTest {
@@ -21,7 +21,7 @@ class SettingsServiceTest {
         AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
         SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader,
                 new AgentWorkspaceSettings(repository, normalizer, agentTemplateLoader), new SettingsWriteOperations(repository, event -> {}));
-        var catalogGuard = new CatalogDestinationChangeGuard(Mockito.mock(CatalogMirrorCleanupStore.class));
+        var catalogGuard = new CatalogDestinationChangeGuard(Mockito.mock(CatalogPublicationStateStore.class));
         RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer,
                 agentTemplateLoader, null, null, catalogGuard);
         return new SettingsService(

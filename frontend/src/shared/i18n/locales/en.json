@@ -678,6 +678,10 @@
     "requestsLoadFailed": "Failed to load requests",
     "requestApproved": "Request approved",
     "requestApproveFailed": "Failed to approve request",
+    "reconcilePublication": "Reconcile again",
+    "attachPublicationPr": "Attach PR",
+    "resumePublicationPr": "Continue creating PR",
+    "resumePublicationPrConfirm": "Confirm that the previous operation has stopped before resending the pull request creation request for the same branch.",
     "retryStarted": "Retry started",
     "retryFailed": "Failed to retry publication",
     "requestRejected": "Request rejected",
@@ -2737,6 +2741,7 @@
       "locations": {
         "worker": "Worker",
         "leader": "Leader",
+        "api": "API",
         "apiAndWorker": "API and workers",
         "workerAndLeader": "Worker and leader"
       },
@@ -2754,8 +2759,12 @@
           "description": "Requests results for external Gates due for polling."
         },
         "pr-queue": {
-          "name": "Pull request status",
-          "description": "Checks pull requests for waiting Runs and checks publication requests on the catalog worker."
+          "name": "Run pull requests",
+          "description": "Checks pull requests for waiting Runs on their workers."
+        },
+        "catalog-pr-queue": {
+          "name": "Catalog pull requests",
+          "description": "Checks catalog publication pull requests and recovers interrupted attempts."
         },
         "benchmark-dispatch": {
           "name": "Benchmark dispatch",
@@ -2956,8 +2965,8 @@
     "iHaveCopied": "I've copied it",
     "apiKeyRevealWarning": "This is the only time this key will be shown. Copy it now — it cannot be retrieved later.",
     "copyToClipboard": "Copy to clipboard",
-    "repairDescPullRemote": "Pulls latest versions from the remote git repository and merges them into the local catalog index.",
-    "repairDescFullRepair": "Deletes all local catalog items, then rebuilds the index from the remote git mirror. All catalog items with scope = team will be deleted permanently. This is a destructive operation.",
+    "repairDescPullRemote": "Imports missing versions from the Git repository. Existing drafts, versions and publication requests are kept.",
+    "repairDescFullRepair": "Rebuilds the entire catalog from Git, permanently deleting local drafts and team versions. Unfinished publication requests are reset, and their remote pull requests remain open in the SCM. Existing runs continue using their saved content.",
     "runFullRepair": "Run Full Repair",
     "pullRemote": "Pull Remote",
     "fullRepairDestructive": "Full Repair (destructive)",

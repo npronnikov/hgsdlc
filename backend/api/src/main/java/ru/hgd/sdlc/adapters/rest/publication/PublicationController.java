@@ -87,4 +87,14 @@ public class PublicationController {
         FlowVersion updated = publicationCommandUseCase.retryFlowPublication(flowId, version, user);
         return mapper.toFlowResponse(updated, flowYamlParser);
     }
+    @PostMapping("/requests/{requestId}/jobs/{jobId}/recover")
+    public void recover(@PathVariable java.util.UUID requestId, @PathVariable java.util.UUID jobId,
+                        @RequestBody RecoveryRequest request, @AuthenticationPrincipal User user) {
+        authorizationService.requirePublicationAccess(user);
+        publicationCommandUseCase.recoverPublication(requestId, jobId, request.prUrl(), request.resumeCreatePr(), user);
+    }
+
+    public record RecoveryRequest(
+            @com.fasterxml.jackson.annotation.JsonProperty("pr_url") String prUrl,
+            @com.fasterxml.jackson.annotation.JsonProperty("resume_create_pr") boolean resumeCreatePr) {}
 }

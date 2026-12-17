@@ -15,6 +15,7 @@ import {
   listRequests,
   rejectRequest,
   retryRequest,
+  recoverRequest,
   type PublicationRequestRow,
 } from '../api/requestsApi';
 
@@ -42,6 +43,7 @@ export interface UseRequestsResult {
   reload: () => Promise<void>;
   approve: (row: PublicationRequestRow) => Promise<void>;
   retry: (row: PublicationRequestRow) => Promise<void>;
+  recover: (row: PublicationRequestRow, prUrl: string | null, resumeCreatePr: boolean) => Promise<void>;
   // reject modal
   rejectModalOpen: boolean;
   rejectTarget: PublicationRequestRow | null;
@@ -143,6 +145,17 @@ export function useRequests(): UseRequestsResult {
     }
   }, [load, t]);
 
+  const recover = useCallback(async (row: PublicationRequestRow, prUrl: string | null, resumeCreatePr: boolean) => {
+    try {
+      await recoverRequest(row, prUrl, resumeCreatePr);
+      message.success(t('catalog.retryStarted'));
+    } catch (err) {
+      message.errorFrom(err, t('catalog.retryFailed'));
+    } finally {
+      await load();
+    }
+  }, [load, t]);
+
   const openRejectDialog = useCallback((row: PublicationRequestRow): void => {
     setRejectTarget(row);
     setRejectReason('');
@@ -184,6 +197,7 @@ export function useRequests(): UseRequestsResult {
     reload,
     approve,
     retry,
+    recover,
     rejectModalOpen,
     rejectTarget,
     rejectReason,

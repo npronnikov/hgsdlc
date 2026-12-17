@@ -176,9 +176,10 @@ public class BitbucketScmApiClient implements ScmApiClient {
             boolean requireSameRepository
     ) {
         try {
+            PrResult match = null;
             int start = 0;
             while (true) {
-                String query = "state=OPEN&direction=OUTGOING&at=" + urlEncode(branchRef(targetBranch)) + "&limit=100&start=" + start;
+                String query = "state=" + (requireSameRepository ? "ALL&direction=INCOMING&at=" : "OPEN&direction=OUTGOING&at=") + urlEncode(branchRef(targetBranch)) + "&limit=100&start=" + start;
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(apiBaseUrl + "/rest/api/1.0/projects/" + repo.owner() + "/repos/" + repo.repo() + "/pull-requests?" + query))
                         .timeout(requestTimeout)
@@ -188,10 +189,11 @@ public class BitbucketScmApiClient implements ScmApiClient {
                         .build();
                 HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    return Optional.empty();
+                    throw new IOException("SCM pull request lookup failed");
                 }
                 Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
                 Object valuesRaw = parsed.get("values");
+                if (requireSameRepository && !(valuesRaw instanceof java.util.List<?>)) throw new IOException("Invalid PR lookup response");
                 if (valuesRaw instanceof java.util.List<?> values) {
                     for (Object value : values) {
                         if (!(value instanceof Map<?, ?> candidate)) {
@@ -199,21 +201,25 @@ public class BitbucketScmApiClient implements ScmApiClient {
                         }
                         if (matchesBitbucketPullRequest(candidate, targetBranch, workBranch)
                                 && (!requireSameRepository || samePullRequestRepository(candidate.get("fromRef"), candidate.get("toRef"), "repository", "id"))) {
-                            return Optional.of(parsePrResult(candidate));
+                            if (!requireSameRepository) return Optional.of(parsePrResult(candidate));
+                            if (match != null) throw new IOException("Multiple matching pull requests");
+                            match = parsePrResult(candidate);
                         }
                     }
                 }
                 if (Boolean.TRUE.equals(parsed.get("isLastPage"))) {
-                    return Optional.empty();
+                    return Optional.ofNullable(match);
                 }
                 Object nextPageStart = parsed.get("nextPageStart");
-                if (nextPageStart instanceof Number n) {
+                if (nextPageStart instanceof Number n && n.intValue() > start) {
                     start = n.intValue();
                 } else {
-                    return Optional.empty();
+                    throw new IOException("Incomplete PR lookup");
                 }
             }
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (requireSameRepository) throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup could not be confirmed");
             return Optional.empty();
         }
     }
@@ -231,7 +237,7 @@ public class BitbucketScmApiClient implements ScmApiClient {
             mergeCommitSha = stringValue(propertyMap.get("mergeCommit"));
         }
         return new PrState(merged, closed, mergeCommitSha,
-                nestedStringValue(parsed, "fromRef", "displayId"), nestedStringValue(parsed, "toRef", "displayId"));
+                nestedStringValue(parsed, "fromRef", "displayId"), nestedStringValue(parsed, "toRef", "displayId"), nestedStringValue(parsed, "fromRef", "latestCommit"));
     }
 
     private PrResult parsePrResult(String body) throws IOException {

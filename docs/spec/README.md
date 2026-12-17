@@ -35,7 +35,7 @@ last_updated: YYYY-MM-DD
 
 | Возможность | spec.md | design.md | Описание |
 |------------|---------|-----------|---------|
-| [Run Lifecycle](execution/run_lifecycle/spec.md) | [spec](execution/run_lifecycle/spec.md) | [design](execution/run_lifecycle/design.md) | Worker Execution v2: назначение владельца, очередь, состояния Run, маршрутизация workspace, Stop и восстановление. |
+| [Run Lifecycle](execution/run_lifecycle/spec.md) | [spec](execution/run_lifecycle/spec.md) | [design](execution/run_lifecycle/design.md) | Worker Execution v2: слепок ресурсов Run, назначение владельца, очередь, состояния Run, маршрутизация workspace, Stop и восстановление. |
 | [ACP Runtime](execution/acp_runtime.md) | [Поведение ACP](execution/acp_runtime.md) | [Роли backend](execution/run_lifecycle/design.md#роли-backend) | Пул процессов на воркер, сессии, завершение AI-нод и takeover. |
 | [Gate Decision](execution/gate_decision/spec.md) | [spec](execution/gate_decision/spec.md) | [design](execution/gate_decision/design.md) | Гейты согласования и ввода данных: открытие, одобрение, доработка, отправка. Откат рабочего пространства при отклонении. |
 | [Artifacts](execution/artifacts/spec.md) | [spec](execution/artifacts/spec.md) | [design](execution/artifacts/design.md) | Запись артефактов, их область видимости (project/run) и разрешение artifact_ref, включая glob-паттерны. |

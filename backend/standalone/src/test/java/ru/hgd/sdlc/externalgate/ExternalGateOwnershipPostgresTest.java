@@ -19,6 +19,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -75,7 +76,7 @@ class ExternalGateOwnershipPostgresTest {
                     state text NOT NULL, last_heartbeat_at timestamptz NOT NULL, capacity integer NOT NULL,
                     workspace_root text NOT NULL, execution_profile_key text NOT NULL,
                     settings_applied_revision bigint NOT NULL DEFAULT -1, schedule_leader boolean NOT NULL DEFAULT false,
-                    catalog_owner boolean NOT NULL DEFAULT false, settings_apply_json text, workspace_binding_id uuid,
+                    settings_apply_json text, workspace_binding_id uuid,
                     operator_shutdown_requested_at timestamptz, operator_shutdown_requested_by varchar(128),
                     operator_shutdown_completed_at timestamptz, platform_shutdown_started_at timestamptz,
                     recovery_problem_json text, recovery_confirmations_json text
@@ -253,5 +254,6 @@ class ExternalGateOwnershipPostgresTest {
         @Bean PublishPipelineTxService publish() { return mock(PublishPipelineTxService.class); }
         @Bean OwnedRunStopFinalizer stops() { return mock(OwnedRunStopFinalizer.class); }
         @Bean DebugContinuationTxService debugContinuations() { return mock(DebugContinuationTxService.class); }
+        @Bean CatalogExecutionSnapshots catalogSnapshots() { return mock(CatalogExecutionSnapshots.class); }
     }
 }

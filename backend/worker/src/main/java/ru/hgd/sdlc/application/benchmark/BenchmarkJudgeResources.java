@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
@@ -24,6 +25,11 @@ public class BenchmarkJudgeResources {
 
     public void materialize(Path judgeRoot, String codingAgent, List<String> skillRefs,
                             List<String> subagentRefs) throws IOException {
+        materialize(judgeRoot, codingAgent, skillRefs, subagentRefs, null);
+    }
+
+    public void materialize(Path judgeRoot, String codingAgent, List<String> skillRefs,
+                            List<String> subagentRefs, CatalogExecutionSnapshots.Snapshot snapshot) throws IOException {
         Path agentRoot = judgeRoot.resolve("." + codingAgent).normalize();
         if (Files.isSymbolicLink(judgeRoot) || Files.isSymbolicLink(agentRoot)) {
             throw new ValidationException("Final Judge agent workspace contains a symbolic link");
@@ -31,26 +37,31 @@ public class BenchmarkJudgeResources {
         Path skillsRoot = agentRoot.resolve("skills");
         Path subagentsRoot = agentRoot.resolve(SubagentFileTarget.directoryFor(codingAgent));
         for (String ref : skillRefs) {
-            SkillVersion selected = catalog.skill(codingAgent, ref);
+            SkillVersion selected = snapshot == null ? catalog.skill(codingAgent, ref) : snapshot.skill(ref).version();
+            if (!selected.getCodingAgent().name().equalsIgnoreCase(codingAgent)) {
+                throw new ValidationException("Final Judge Skill provider mismatch: " + ref);
+            }
             Path skillRoot = inside(skillsRoot, selected.getCanonicalName());
             Files.createDirectories(skillRoot);
-            var files = skills.findBySkillVersionIdOrderByPathAsc(selected.getId());
-            if (files.isEmpty()) {
-                Files.writeString(skillRoot.resolve("SKILL.md"), content.resolveSkillMarkdown(selected), StandardCharsets.UTF_8);
-            } else {
-                for (var file : files) {
-                    Path target = inside(skillRoot, file.getPath());
-                    Files.createDirectories(target.getParent());
-                    Files.writeString(target, file.getTextContent(), StandardCharsets.UTF_8);
-                    if (file.isExecutable()) target.toFile().setExecutable(true, false);
+            var files = snapshot == null ? skills.findBySkillVersionIdOrderByPathAsc(selected.getId()) : snapshot.skill(ref).files();
+            content.verifyRuntimeSkillPackage(selected, files);
+            for (var file : files) {
+                Path target = inside(skillRoot, file.getPath());
+                Files.createDirectories(target.getParent());
+                Files.writeString(target, file.getTextContent(), StandardCharsets.UTF_8);
+                if (file.isExecutable() && !target.toFile().setExecutable(true, false)) {
+                    throw new IOException("Failed to set executable: " + file.getPath());
                 }
             }
         }
         for (String ref : subagentRefs) {
-            SubagentVersion selected = catalog.subagent(codingAgent, ref);
+            SubagentVersion selected = snapshot == null ? catalog.subagent(codingAgent, ref) : snapshot.subagent(ref);
+            if (!selected.getCodingAgent().name().equalsIgnoreCase(codingAgent)) {
+                throw new ValidationException("Final Judge Subagent provider mismatch: " + ref);
+            }
             Path target = inside(subagentsRoot, SubagentFileTarget.fileNameFor(codingAgent, selected.getSubagentId()));
             Files.createDirectories(target.getParent());
-            Files.writeString(target, content.resolveSubagentDefinition(selected), StandardCharsets.UTF_8);
+            Files.writeString(target, content.resolveRuntimeSubagentDefinition(selected), StandardCharsets.UTF_8);
         }
     }
 

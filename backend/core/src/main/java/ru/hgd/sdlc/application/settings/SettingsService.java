@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
-import ru.hgd.sdlc.application.settings.port.out.CatalogSourceSettings;
 import ru.hgd.sdlc.application.settings.port.out.GateAskSettings;
 import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -31,7 +30,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
         GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings, PromptLanguageSettings, GateAskSettings,
-        AiNodeExecutionSettings, CatalogSourceSettings, AssistantSessionSettings {
+        AiNodeExecutionSettings, AssistantSessionSettings {
 
     public static final String WORKSPACE_ROOT_KEY = WorkerExecutionSettings.WORKSPACE_ROOT_KEY;
     public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
@@ -303,7 +302,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getPromptLanguage();
     }
 
-    @Override
     public String getCatalogRepoUrl() {
         return systemSettingStore.getCatalogRepoUrl();
     }

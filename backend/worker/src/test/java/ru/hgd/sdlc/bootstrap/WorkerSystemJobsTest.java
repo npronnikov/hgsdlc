@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
-import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.worker.WorkerSystemJobs;
 
@@ -29,7 +28,6 @@ class WorkerSystemJobsTest {
         var judge = mock(OwnedBenchmarkJudge.class);
         var reports = mock(WorkerBenchmarkReportTimer.class);
         var runs = mock(RunPrStateService.class);
-        var publications = mock(PublicationPrPollService.class);
         doThrow(new IllegalStateException("test dispatch failure")).when(candidates).tick();
         doThrow(new IllegalStateException("test judge failure")).when(judge).tick();
         doThrow(new IllegalStateException("test Run PR poll failure")).when(runs).pollAwaitingMergeRuns();
@@ -47,7 +45,6 @@ class WorkerSystemJobsTest {
             beans.registerSingleton("judge", judge);
             beans.registerSingleton("reports", reports);
             beans.registerSingleton("runs", runs);
-            beans.registerSingleton("publications", publications);
             context.refresh();
 
             assertThat(context.getBean(JobRegistry.class).registrations())
@@ -56,7 +53,7 @@ class WorkerSystemJobsTest {
             long waitMillis = TimeUnit.SECONDS.toMillis(5);
             verify(gates, timeout(waitMillis).atLeast(2)).tick();
             verify(reports, timeout(waitMillis).atLeast(2)).publish();
-            verify(publications, timeout(waitMillis).atLeast(2)).pollPrMergeStatus();
+            verify(runs, timeout(waitMillis).atLeast(2)).pollAwaitingMergeRuns();
         }
     }
 

@@ -235,6 +235,8 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
                 flowModel,
                 choices,
                 null,
+                null,
+                null,
                 null
         );
     }

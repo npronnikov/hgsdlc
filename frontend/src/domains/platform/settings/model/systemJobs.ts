@@ -25,6 +25,7 @@ export const backgroundJobs = [
   { id: 'worker-run-queue', location: 'worker' },
   { id: 'worker-external-gate-poll', location: 'worker' },
   { id: 'pr-queue', location: 'worker' },
+  { id: 'catalog-pr-queue', location: 'api' },
   { id: 'benchmark-dispatch', location: 'worker' },
   { id: 'benchmark-evidence', location: 'worker' },
   { id: 'benchmark-judge', location: 'workerAndLeader' },

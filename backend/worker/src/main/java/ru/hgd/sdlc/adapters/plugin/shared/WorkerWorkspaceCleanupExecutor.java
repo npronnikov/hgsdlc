@@ -13,7 +13,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
-import ru.hgd.sdlc.application.settings.CatalogMirrorCleanupAccess;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -32,7 +31,6 @@ public final class WorkerWorkspaceCleanupExecutor {
     private final WorkerRegistryRepository registry;
     private final WorkerWorkspaceLease lease;
     private final WorkerRunProcesses processes;
-    private final CatalogMirrorCleanupAccess mirror;
     private final Path volume;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -40,13 +38,12 @@ public final class WorkerWorkspaceCleanupExecutor {
 
     public WorkerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue, WorkerRegistrationSession session,
             WorkerRegistryRepository registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
-            CatalogMirrorCleanupAccess mirror, Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this.queue = queue;
         this.session = session;
         this.registry = registry;
         this.lease = lease;
         this.processes = processes;
-        this.mirror = Objects.requireNonNull(mirror);
         this.volume = volume;
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactions);
@@ -79,17 +76,7 @@ public final class WorkerWorkspaceCleanupExecutor {
         }
         try {
             Target target = target(job);
-            if (job.kind() == Kind.CATALOG_MIRROR) {
-                try (var lock = mirror.tryAcquireCleanup(session.identity(), job.path()).orElse(null)) {
-                    if (lock != null) {
-                        deleteUnderActivityPermit(job, target);
-                    } else {
-                        fail(job, "Catalog mirror is busy or referenced");
-                    }
-                }
-            } else {
-                deleteUnderActivityPermit(job, target);
-            }
+            deleteUnderActivityPermit(job, target);
         } catch (RejectedCleanup failure) {
             fail(job, failure.getMessage());
         } catch (InterruptedException failure) {
@@ -171,7 +158,6 @@ public final class WorkerWorkspaceCleanupExecutor {
             case ASSISTANT_CONVERSATION -> exists("""
                     SELECT EXISTS (SELECT 1 FROM assistant_conversations WHERE id = ? AND deleted_at IS NULL)
                     """, id);
-            case CATALOG_MIRROR -> false;
         };
     }
 
@@ -194,13 +180,7 @@ public final class WorkerWorkspaceCleanupExecutor {
                             volume.resolve("assistant").resolve(key));
                 }
                 case BENCHMARK_EVIDENCE -> benchmarkTarget(key);
-                case CATALOG_MIRROR -> {
-                    if (!key.matches("[0-9a-f]{1,8}")) {
-                        throw new IllegalArgumentException("Invalid mirror key");
-                    }
-                    var activity = CatalogMirrorCleanupAccess.ACTIVITY_ID;
-                    yield new Target(null, activity, volume.resolve(".catalog-repo").resolve(key));
-                }
+
             };
         } catch (IllegalArgumentException invalid) {
             throw new RejectedCleanup("Cleanup target key is invalid");

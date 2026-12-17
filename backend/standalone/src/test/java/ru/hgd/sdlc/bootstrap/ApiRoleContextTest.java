@@ -78,7 +78,8 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(SystemMetricsPort.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricQueryService.class)).hasSize(1);
         assertThat(context.getBeansOfType(RuntimeExecutorSizing.class)).isEmpty();
-        assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+        assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
+                .containsExactlyInAnyOrder("assistant-chat-expiry", "catalog-pr-queue");
         assertThat(context.getBeansOfType(ScheduledTaskHolder.class)).allSatisfy((name, holder) ->
                 assertThat(holder.getScheduledTasks()).isEmpty());
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();

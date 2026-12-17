@@ -175,8 +175,16 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
             boolean requireSameRepository
     ) {
         try {
-            URI next = URI.create(apiBaseUrl + "/repositories/" + repo.owner() + "/" + repo.repo() + "/pullrequests?state=OPEN&pagelen=100");
+            PrResult match = null;
+            URI next = URI.create(apiBaseUrl + "/repositories/" + repo.owner() + "/" + repo.repo() + "/pullrequests?state=" + (requireSameRepository ? "OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED" : "OPEN") + "&pagelen=100");
+            var visited = new java.util.HashSet<URI>();
+            URI origin = URI.create(apiBaseUrl);
             while (next != null) {
+                if (!visited.add(next) || !java.util.Objects.equals(origin.getScheme(), next.getScheme())
+                        || !java.util.Objects.equals(origin.getRawAuthority(), next.getRawAuthority())
+                        || next.getUserInfo() != null || next.getFragment() != null) {
+                    throw new IOException("Invalid pull request pagination URL");
+                }
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(next)
                         .timeout(requestTimeout)
@@ -186,10 +194,11 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
                         .build();
                 HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    return Optional.empty();
+                    throw new IOException("SCM pull request lookup failed");
                 }
                 Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
                 Object valuesRaw = parsed.get("values");
+                if (requireSameRepository && !(valuesRaw instanceof List<?>)) throw new IOException("Invalid PR lookup response");
                 if (valuesRaw instanceof List<?> values) {
                     for (Object value : values) {
                         if (!(value instanceof Map<?, ?> candidate)) {
@@ -197,7 +206,9 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
                         }
                         if (matchesBitbucketCloudPullRequest(candidate, targetBranch, workBranch)
                                 && (!requireSameRepository || samePullRequestRepository(candidate.get("source"), candidate.get("destination"), "repository", "uuid"))) {
-                            return Optional.of(parsePrResult(candidate));
+                            if (!requireSameRepository) return Optional.of(parsePrResult(candidate));
+                            if (match != null) throw new IOException("Multiple matching pull requests");
+                            match = parsePrResult(candidate);
                         }
                     }
                 }
@@ -208,8 +219,10 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
                     next = null;
                 }
             }
-            return Optional.empty();
+            return Optional.ofNullable(match);
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (requireSameRepository) throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup could not be confirmed");
             return Optional.empty();
         }
     }
@@ -280,7 +293,7 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
             }
         }
         return new PrState(merged, closed, mergeCommitSha,
-                nestedStringValue(parsed, "source", "branch", "name"), nestedStringValue(parsed, "destination", "branch", "name"));
+                nestedStringValue(parsed, "source", "branch", "name"), nestedStringValue(parsed, "destination", "branch", "name"), nestedStringValue(parsed, "source", "commit", "hash"));
     }
 
     private Object extractBitbucketPrUrl(Map<?, ?> parsed) {

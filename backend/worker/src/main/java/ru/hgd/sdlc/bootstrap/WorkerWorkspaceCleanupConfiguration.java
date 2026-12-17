@@ -17,8 +17,6 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
-import ru.hgd.sdlc.application.settings.CatalogMirrorCleanup;
 import ru.hgd.sdlc.application.settings.SettingsWriteOperations;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
@@ -27,8 +25,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
-@Import({CatalogMirrorAccess.class, CatalogMirrorCleanup.class, PublicationPersistenceConfiguration.class,
-        SystemSettingStore.class, SettingsWriteOperations.class, WorkerWorkspaceCleanupController.class})
+@Import({SystemSettingStore.class, SettingsWriteOperations.class, WorkerWorkspaceCleanupController.class})
 @Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
 public class WorkerWorkspaceCleanupConfiguration {
     @Bean
@@ -57,8 +54,8 @@ public class WorkerWorkspaceCleanupConfiguration {
     @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)
     WorkerWorkspaceCleanupExecutor workerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue,
             WorkerRegistrationSession session, WorkerRegistryRepository registry, WorkerProcessResources processes,
-            CatalogMirrorAccess mirror, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         return new WorkerWorkspaceCleanupExecutor(queue, session, registry, processes.lease(), processes.processes(),
-                mirror, processes.root(), jdbc, transactions);
+                processes.root(), jdbc, transactions);
     }
 }

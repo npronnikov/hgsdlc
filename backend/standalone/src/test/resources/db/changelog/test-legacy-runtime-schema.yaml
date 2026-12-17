@@ -1,0 +1,8 @@
+# Historical Run execution fixture with the current API catalogue schema.
+databaseChangeLog:
+  - include:
+      file: db/changelog/test-legacy-schema.yaml
+  - include:
+      file: db/changelog/149-catalog-execution-snapshots.sql
+  - include:
+      file: db/changelog/150-catalog-operation-lease.sql

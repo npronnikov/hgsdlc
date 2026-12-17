@@ -27,7 +27,6 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
-import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 
 import java.net.URI;
@@ -67,7 +66,6 @@ class WorkerWorkspaceCleanupExecutorTest {
     private final WorkerRegistrationSession session = mock(WorkerRegistrationSession.class);
     private final WorkerRegistryRepository registry = mock(WorkerRegistryRepository.class);
     private final WorkerRunProcesses processes = mock(WorkerRunProcesses.class);
-    private final CatalogMirrorAccess mirror = mock(CatalogMirrorAccess.class);
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final RunActivityRegistry activities = new RunActivityRegistry();
@@ -90,7 +88,7 @@ class WorkerWorkspaceCleanupExecutorTest {
         when(processes.activities()).thenReturn(activities);
         when(processes.stopCleanupProcesses(any(), any())).thenReturn(true);
         when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
-        executor = new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes, mirror, volume,
+        executor = new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes, volume,
                 jdbc, transactions);
     }
 
@@ -354,24 +352,10 @@ class WorkerWorkspaceCleanupExecutorTest {
         assertThat(run).hasContent("keep");
     }
 
-    @Test
-    void doesNotTouchNewMirrorIfSelectedJobNoLongerExists() throws Exception {
-        var job = pending(Kind.CATALOG_MIRROR, "abcd1234", volume.resolve(".catalog-repo").resolve("abcd1234"));
-        var contents = write(job.path().resolve("HEAD"));
-        var lock = mock(CatalogMirrorAccess.Lease.class);
-        when(mirror.tryAcquireCleanup(worker, job.path())).thenReturn(Optional.of(lock));
-        when(queue.find(job)).thenReturn(Optional.empty());
-
-        executor.poll();
-        verify(lock).close();
-        verify(queue, never()).complete(any());
-        assertThat(contents).hasContent("keep");
-    }
-
     private void register(State state) {
         var registration = new Registration(worker, URI.create("http://localhost:8080"), volume.toString(), "default", 1);
         when(registry.findByWorkerId(worker.workerId())).thenReturn(Optional.of(
-                new Entry(registration, state, Instant.now(), 1, false, false, null)));
+                new Entry(registration, state, Instant.now(), 1, false, null)));
     }
 
     private Job pending(Kind kind, String key, Path path) {

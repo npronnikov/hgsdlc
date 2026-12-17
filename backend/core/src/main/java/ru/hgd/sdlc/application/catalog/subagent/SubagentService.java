@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.catalog.subagent;
 
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.subagent.command.*;
@@ -40,15 +41,18 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     private final SubagentRepository repository;
     private final PublicationService publicationService;
     private final ClockPort clockPort;
+    private final CatalogOperationLeaseStore catalogLease;
 
     public SubagentService(
             SubagentRepository repository,
             PublicationService publicationService,
-            ClockPort clockPort
+            ClockPort clockPort,
+            CatalogOperationLeaseStore catalogLease
     ) {
         this.repository = repository;
         this.publicationService = publicationService;
         this.clockPort = clockPort;
+        this.catalogLease = catalogLease;
     }
 
     @Override
@@ -157,6 +161,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional
     public SubagentResult rejectPublication(RejectSubagentPublicationCommand command) {
+        catalogLease.lockForMutation();
         requireApprover(command.user());
         SubagentVersion entity = repository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(command.subagentId(), command.version())
                 .orElseThrow(() -> new NotFoundException("Subagent version not found: " + command.subagentId() + "@" + command.version()));
@@ -180,6 +185,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional
     public void deleteDraft(DeleteSubagentDraftCommand command) {
+        catalogLease.lockForMutation();
         resolveSavedBy(command.user());
         SubagentVersion entity = repository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(command.subagentId(), command.version())
                 .orElseThrow(() -> new NotFoundException("Subagent version not found: " + command.subagentId() + "@" + command.version()));
@@ -193,6 +199,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional
     public SubagentResult requestDeprecation(RequestSubagentDeprecationCommand command) {
+        catalogLease.lockForMutation();
         SubagentVersion published = repository.findFirstBySubagentIdAndStatusOrderBySavedAtDesc(command.subagentId(), SubagentStatus.PUBLISHED)
                 .orElseThrow(() -> new NotFoundException("Published subagent not found: " + command.subagentId()));
         if (!isActiveLifecycle(published.getLifecycleStatus())) {
@@ -261,6 +268,7 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
     @Override
     @Transactional
     public SubagentResult save(SaveSubagentCommand command) {
+        catalogLease.lockForMutation();
         return doSave(command);
     }
 

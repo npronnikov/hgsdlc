@@ -32,7 +32,7 @@ public class OwnedBenchmarkDispatchRepository {
     private final OwnedRunWorkspaceTxService runState;
 
     record PendingCase(UUID id, UUID benchmarkRunId, UUID sourceRunId, UUID candidateRunId, String manifestJson,
-                       String featureRequest, String challengerFlow, UUID projectId, String configJson) {}
+                       String featureRequest, String challengerFlow, UUID projectId, String configJson, String catalogSnapshotJson) {}
 
     record Claim(UUID caseId, UUID benchmarkRunId, Identity owner, UUID candidateRunId, UUID token) {}
 
@@ -45,7 +45,7 @@ public class OwnedBenchmarkDispatchRepository {
     List<PendingCase> pending(String workerId) {
         return jdbc.query("""
                 SELECT c.id, c.benchmark_run_id, c.source_run_id, c.candidate_run_id, c.source_manifest_json,
-                    c.feature_request, b.challenger_flow, b.project_id, b.config_json
+                    c.feature_request, b.challenger_flow, b.project_id, b.config_json, b.catalog_snapshot_json
                 FROM benchmark_run_cases c JOIN benchmark_runs b ON b.id=c.benchmark_run_id
                 WHERE c.worker_id=? AND b.status='RUNNING' AND c.status IN ('PENDING','PREPARING')
                     AND (c.dispatch_lease_until IS NULL OR c.dispatch_lease_until <= clock_timestamp())
@@ -54,7 +54,7 @@ public class OwnedBenchmarkDispatchRepository {
                 row.getObject("benchmark_run_id", UUID.class), row.getObject("source_run_id", UUID.class),
                 row.getObject("candidate_run_id", UUID.class), row.getString("source_manifest_json"),
                 row.getString("feature_request"), row.getString("challenger_flow"),
-                row.getObject("project_id", UUID.class), row.getString("config_json")), workerId);
+                row.getObject("project_id", UUID.class), row.getString("config_json"), row.getString("catalog_snapshot_json")), workerId);
     }
 
     @Transactional

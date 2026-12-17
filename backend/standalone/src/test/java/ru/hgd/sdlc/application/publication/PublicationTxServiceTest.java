@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -46,7 +46,7 @@ class PublicationTxServiceTest {
         service = new PublicationTxService(
                 publicationRepository, skillRepository, subagentRepository, workflowRepository,
                 Mockito.mock(SystemSettingStore.class), Mockito.mock(CatalogScmProviderResolver.class),
-                Mockito.mock(CatalogMirrorCleanupStore.class));
+                Mockito.mock(CatalogPublicationStateStore.class), Mockito.mock(ru.hgd.sdlc.application.settings.CatalogOperations.class));
     }
 
     @Test
@@ -140,6 +140,8 @@ class PublicationTxServiceTest {
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
+        Mockito.when(publicationRepository.lockRequest(request.getEntityType(), request.getEntityId(), request.getVersion()))
+                .thenReturn(java.util.Optional.of(request));
         Mockito.when(publicationRepository.transitionIfCurrent(
                 Mockito.eq(request.getId()), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(1);
         Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()))

@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
@@ -41,8 +43,16 @@ public class BenchmarkJudgeExecution {
     private final AcpRuntimePort acp;
     private final BenchmarkJudgeResources resources;
 
+    @Autowired
+    private CatalogExecutionSnapshots catalogSnapshots;
+
     record Configuration(UUID id, String model, String instruction, String skillsJson, String subagentsJson,
-                         String schema, String schemaHash) {}
+                         String schema, String schemaHash, UUID benchmarkRunId, String catalogSnapshotJson) {
+        Configuration(UUID id, String model, String instruction, String skillsJson, String subagentsJson,
+                      String schema, String schemaHash) {
+            this(id, model, instruction, skillsJson, subagentsJson, schema, schemaHash, null, null);
+        }
+    }
 
     record Result(String raw, String reference, String candidate, String error) {
         boolean valid() { return error == null; }
@@ -71,7 +81,12 @@ public class BenchmarkJudgeExecution {
                     }
                 }
             }
-            resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
+            CatalogExecutionSnapshots.Snapshot snapshot = config.catalogSnapshotJson() != null
+                    ? json.readValue(config.catalogSnapshotJson(), CatalogExecutionSnapshots.Snapshot.class)
+                    : catalogSnapshots != null && config.benchmarkRunId() != null
+                    ? catalogSnapshots.ensureBenchmarkSnapshot(config.benchmarkRunId()) : null;
+            if (snapshot == null) resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
+            else resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs, snapshot);
             BenchmarkJudgeSchema.requireValidSchema(config.schema());
             SchemaShape shape = schemaShape(config.schema());
             String prompt = config.instruction() + "\n\n"

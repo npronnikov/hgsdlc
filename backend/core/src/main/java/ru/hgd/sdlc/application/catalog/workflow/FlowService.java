@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.catalog.workflow;
 
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.publication.PublicationRequestService;
@@ -50,6 +51,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     private final PublicationRequestService publicationRequests;
     private final DirectFlowPublicationService directPublication;
     private final ClockPort clockPort;
+    private final CatalogOperationLeaseStore catalogLease;
 
     public FlowService(
             WorkflowRepository repository,
@@ -60,7 +62,8 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             FlowValidationService validation,
             PublicationRequestService publicationRequests,
             DirectFlowPublicationService directPublication,
-            ClockPort clockPort
+            ClockPort clockPort,
+            CatalogOperationLeaseStore catalogLease
     ) {
         this.repository = repository;
         this.reads = reads;
@@ -71,6 +74,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         this.publicationRequests = publicationRequests;
         this.directPublication = directPublication;
         this.clockPort = clockPort;
+        this.catalogLease = catalogLease;
     }
 
     @Override
@@ -111,6 +115,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     @Transactional
     @Override
     public void deleteDraft(DeleteFlowDraftCommand command) {
+        catalogLease.lockForMutation();
         String flowId = command.flowId();
         String version = command.version();
         User user = command.user();
@@ -129,6 +134,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     @Transactional
     @Override
     public FlowVersion requestDeprecation(RequestFlowDeprecationCommand command) {
+        catalogLease.lockForMutation();
         String flowId = command.flowId();
         User user = command.user();
         resolveSavedBy(user);
@@ -175,6 +181,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     @Transactional
     @Override
     public FlowVersion save(SaveFlowCommand command) {
+        catalogLease.lockForMutation();
         return doSave(command);
     }
 

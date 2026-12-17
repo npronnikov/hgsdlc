@@ -100,7 +100,6 @@ public class WorkerRegistrationSession implements LocalWorkerRegistration {
                 return false;
             }
         }
-        registry.claimCatalogOwner(identity());
         phase = Phase.ACTIVE;
         return true;
     }

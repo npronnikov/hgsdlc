@@ -50,8 +50,13 @@ public class DebugFlowCompatibilityService {
         if (run.getDebugFlowBaselineJson() == null) {
             throw new ValidationException("DEBUG_FLOW_BASELINE_MISSING");
         }
-        FlowVersion draft = flows.findFirstByCanonicalName(run.getFlowCanonicalName())
-                .orElseThrow(() -> new NotFoundException("Flow not found: " + run.getFlowCanonicalName()));
+        FlowVersion draft = flows.findFirstByCanonicalName(run.getFlowCanonicalName()).orElse(null);
+        if (draft == null) {
+            if (run.getCatalogSnapshotJson() != null && expectedResourceVersion == 0) {
+                return new CompatibilityResult(0, Map.of());
+            }
+            throw new NotFoundException("Flow not found: " + run.getFlowCanonicalName());
+        }
         PublicationStatus publication = draft.getPublicationStatus();
         if (draft.getStatus() != FlowStatus.DRAFT
                 || publication == PublicationStatus.PENDING_APPROVAL
@@ -95,7 +100,19 @@ public class DebugFlowCompatibilityService {
             throw new ValidationException("FLOW_CHANGED_NEW_RUN_REQUIRED", List.copyOf(changed));
         }
         proposedModel.setCodingAgent(draft.getCodingAgent());
-        references.validateAgentReferences(proposedModel, draft.getCodingAgent());
+        var snapshot = content.readSnapshot(run.getCatalogSnapshotJson());
+        if (snapshot == null) {
+            references.validateAgentReferences(proposedModel, draft.getCodingAgent());
+        } else {
+            FlowModel newReferences = new FlowModel();
+            newReferences.setNodes(proposedNodes.stream().map(node -> NodeModel.builder()
+                    .skillRefs(node.getSkillRefs() == null ? List.of() : node.getSkillRefs().stream()
+                            .filter(ref -> !snapshot.skills().containsKey(ref)).toList())
+                    .subagentRefs(node.getSubagentRefs() == null ? List.of() : node.getSubagentRefs().stream()
+                            .filter(ref -> !snapshot.subagents().containsKey(ref)).toList())
+                    .build()).toList());
+            references.validateAgentReferences(newReferences, draft.getCodingAgent());
+        }
         Map<String, AiEdits> edits = new LinkedHashMap<>();
         for (NodeModel node : proposedNodes) {
             if ("ai".equals(node.getType())) {

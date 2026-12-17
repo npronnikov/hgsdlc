@@ -189,7 +189,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
                 || "declined".equalsIgnoreCase(state);
         String mergeCommitSha = stringValue(parsed.get("merge_commit_sha"));
         return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha,
-                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"));
+                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"), nestedStringValue(parsed, "head", "sha"));
     }
 
     /**
@@ -208,6 +208,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
             boolean requireSameRepository
     ) {
         try {
+            PrResult match = null;
             String resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
             // Пагинация: без page список режется DEFAULT_PAGING_NUM (часто 10), а awaiting_merge-раны
             // копят открытые run/*-PR — без полного скана find-or-create деградирует в create-then-fail.
@@ -223,7 +224,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
                                         + repo.owner()
                                         + "/"
                                         + repo.repo()
-                                        + "/pulls?state=open&per_page=" + pageSize + "&page=" + page
+                                        + "/pulls?state=" + (requireSameRepository ? "all" : "open") + "&per_page=" + pageSize + "&page=" + page
                         ))
                         .timeout(requestTimeout)
                         .header("Accept", ACCEPT_HEADER)
@@ -232,7 +233,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
                         .build();
                 HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    return Optional.empty();
+                    throw new IOException("SCM pull request lookup failed");
                 }
                 List<?> pulls = JSON.readValue(response.body(), List.class);
                 for (Object entry : pulls) {
@@ -242,18 +243,20 @@ public class GitVerseScmApiClient implements ScmApiClient {
                     if (targetBranch.equals(branchRef(pull, "base")) && workBranch.equals(branchRef(pull, "head"))
                         && (!requireSameRepository || samePullRequestRepository(pull.get("head"), pull.get("base"), "repo", "id"))) {
                         Object number = pull.get("number");
-                        return Optional.of(new PrResult(
-                                stringValue(pull.get("html_url")),
-                                number instanceof Number parsed ? parsed.intValue() : null
-                        ));
+                        var found = new PrResult(stringValue(pull.get("html_url")), number instanceof Number parsed ? parsed.intValue() : null);
+                        if (!requireSameRepository) return Optional.of(found);
+                        if (match != null) throw new IOException("Multiple matching pull requests");
+                        match = found;
                     }
                 }
                 if (pulls.size() < pageSize) {
-                    return Optional.empty();
+                    return Optional.ofNullable(match);
                 }
             }
-            return Optional.empty();
+            throw new IOException("Incomplete PR lookup");
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (requireSameRepository) throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup could not be confirmed");
             return Optional.empty();
         }
     }

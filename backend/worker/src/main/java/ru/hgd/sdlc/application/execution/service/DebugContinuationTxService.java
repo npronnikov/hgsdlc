@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -34,6 +35,9 @@ public class DebugContinuationTxService {
     private final CurrentRunLineService currentLine;
     private final JsonPayloads json;
     private RunWorkerQueueRepository queue;
+
+    @Autowired
+    private CatalogExecutionSnapshots catalogSnapshots;
 
     @Autowired
     void configureQueue(RunWorkerQueueRepository queue) {
@@ -198,6 +202,10 @@ public class DebugContinuationTxService {
         executions.saveAll(excluded);
         RunStatus oldStatus = run.getStatus();
         run.setFlowSnapshotJson(snapshot);
+        if (payload.catalogSnapshotJson() != null) {
+            catalogSnapshots.saveRunSnapshot(runId, payload.catalogSnapshotJson());
+            run.setCatalogSnapshotJson(payload.catalogSnapshotJson());
+        }
         run.setCurrentNodeId(anchor.getNodeId());
         run.setErrorCode(null);
         run.setErrorMessage(null);

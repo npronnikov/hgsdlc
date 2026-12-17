@@ -31,8 +31,6 @@ public class RuntimeSettingsAssembler {
     @Value(WorkerExecutionMode.MANAGED_EXPRESSION)
     private boolean ownedWorkerEnabled;
     @Autowired(required = false)
-    private CatalogMirrorCleanup catalogCleanup;
-    @Autowired(required = false)
     private WorkerModelCatalogStore modelCatalog;
 
     @Value("${hgsdlc.application.role:standalone}")
@@ -443,9 +441,6 @@ public class RuntimeSettingsAssembler {
                 || !previousCatalogDefaultBranch.trim().equals(resolvedCatalogDefaultBranch.trim())
                 || !Objects.equals(currentCatalogScmProviderId, resolvedCatalogScmProviderId)) {
             catalogDestinationGuard.requireChangeAllowed();
-        }
-        if (catalogCleanup != null) {
-            catalogCleanup.prepareSettingsChange(previousCatalogRepoUrl, resolvedCatalogRepoUrl);
         }
         String resolvedPublishMode = publishMode == null
                 ? systemSettingStore.getCatalogPublishMode()

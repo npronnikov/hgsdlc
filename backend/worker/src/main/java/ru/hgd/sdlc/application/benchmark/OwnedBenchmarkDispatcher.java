@@ -7,12 +7,14 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.Claim;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.PendingCase;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -57,6 +59,9 @@ public class OwnedBenchmarkDispatcher {
     private final OwnedBenchmarkCheckout checkout;
     private final RunWorkspaceBootstrap workspace;
     private final ObjectMapper json;
+
+    @Autowired
+    private CatalogExecutionSnapshots catalogSnapshots;
 
     private record FrozenConfig(List<String> aliases, Map<String, Object> env,
                                 Map<String, String> gateBindings, String runModel) {}
@@ -117,8 +122,12 @@ public class OwnedBenchmarkDispatcher {
             dispatch.failUnstartedPreparation(item, owner, INVALID_CONFIGURATION);
             return;
         }
+        CatalogExecutionSnapshots.Snapshot snapshot = item.candidateRunId() != null ? null
+                : item.catalogSnapshotJson() != null ? json.readValue(item.catalogSnapshotJson(), CatalogExecutionSnapshots.Snapshot.class)
+                : catalogSnapshots != null ? catalogSnapshots.ensureBenchmarkSnapshot(item.benchmarkRunId()) : null;
         try (var creation = item.candidateRunId() == null
-                ? runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner)
+                ? snapshot == null ? runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner)
+                        : runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner, snapshot)
                 : null) {
             var claim = dispatch.claim(item, owner, creation);
             if (claim.isPresent()) {

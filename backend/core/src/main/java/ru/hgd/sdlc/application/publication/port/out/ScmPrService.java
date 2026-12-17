@@ -19,11 +19,11 @@ public interface ScmPrService {
             String body
     );
 
-    /** A read-only lookup. An empty result may also mean that the provider could not confirm a match. */
+    /** A read-only lookup across PR states. Failure is distinct from confirmed absence. */
     default Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
                                                        String apiBaseUrl, String token, String gitUsername,
                                                        String sourceBranch) throws InterruptedException {
-        return Optional.empty();
+        throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup is unavailable");
     }
 
     PrState fetchPrState(

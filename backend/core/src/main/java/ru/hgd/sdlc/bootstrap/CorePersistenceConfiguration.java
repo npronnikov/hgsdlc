@@ -19,6 +19,7 @@ import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.CatalogOperationLeaseStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionRepositoryImpl;
@@ -69,6 +70,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 
@@ -80,6 +82,11 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
 public class CorePersistenceConfiguration {
+    @Bean
+    public CatalogOperationLeaseStore catalogOperationLeaseStore(JdbcTemplate jdbc) {
+        return new CatalogOperationLeaseStoreImpl(jdbc);
+    }
+
     @Bean
     public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {
         return new IdempotencyRepositoryImpl(idempotencyRepository, jdbc);

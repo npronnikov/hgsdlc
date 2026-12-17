@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.service.RunCreationGuard;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -37,6 +38,7 @@ public class RunCreationTxService {
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
+    private final CatalogExecutionSnapshots catalogSnapshots;
 
     @Transactional(propagation = Propagation.REQUIRED,
             noRollbackFor = RunParallelismConflictException.class)
@@ -72,7 +74,9 @@ public class RunCreationTxService {
             FlowModel flowModel,
             Map<String, String> externalGateChoices,
             String debugFlowBaselineJson,
-            Consumer<RunEntity> insertOwnedRun
+            Consumer<RunEntity> insertOwnedRun,
+            FlowVersion preparedFlow,
+            CatalogExecutionSnapshots.Snapshot benchmarkSnapshot
     ) {
         creationGuard.check(projectId, targetBranch, debugMode, launchSource);
         RunEntity entity = RunEntity.builder()
@@ -81,6 +85,7 @@ public class RunCreationTxService {
                 .targetBranch(targetBranch)
                 .flowCanonicalName(flowCanonicalName)
                 .flowSnapshotJson(flowSnapshotJson)
+                .catalogSnapshotJson(catalogSnapshots.captureRun(preparedFlow, flowModel, benchmarkSnapshot))
                 .debugFlowBaselineJson(debugFlowBaselineJson)
                 .modelResolutionJson(modelResolutionJson)
                 .checkpointMode("PER_ATTEMPT")

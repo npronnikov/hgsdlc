@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
@@ -60,6 +61,9 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private final ProjectRepository projects;
 
     private BenchmarkCaseOwnership ownership;
+
+    @Autowired
+    private CatalogExecutionSnapshots catalogSnapshots;
 
     public BenchmarkRunService(JdbcTemplate jdbc, BenchmarkBasketService baskets, ExecutionRunRepository sourceRuns,
             WorkflowRepository flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
@@ -286,7 +290,13 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
                 SELECT schema_hash, model, instruction, skills_json, subagents_json FROM benchmark_judge_configs
                 WHERE id=(SELECT judge_config_id FROM benchmark_runs WHERE id=?)
                 """, id);
+        String catalogSnapshot = catalogSnapshots == null ? null : catalogSnapshots.captureBenchmark(challenger,
+                List.of(readRefs((String) judge.get("skills_json"))), List.of(readRefs((String) judge.get("subagents_json"))));
+        if (catalogSnapshot != null) {
+            jdbc.update("UPDATE benchmark_runs SET catalog_snapshot_json=? WHERE id=?", catalogSnapshot, id);
+        }
         Map<String, Object> frozenConfig = new LinkedHashMap<>();
+        if (catalogSnapshot != null) frozenConfig.put("catalog_snapshot_sha256", hash(catalogSnapshot));
         frozenConfig.put("reference_flow", run.referenceFlow());
         frozenConfig.put("challenger_flow", run.challengerFlow());
         if (run.runModel() != null) frozenConfig.put("run_model", run.runModel());
@@ -305,6 +315,14 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
                 configHash, Timestamp.from(Instant.now()), id, expectedVersion);
         if (updated != 1) throw new ConflictException("Benchmark draft changed before start");
         return get(id);
+    }
+
+    private String[] readRefs(String raw) {
+        try {
+            return json.readValue(raw, String[].class);
+        } catch (JsonProcessingException e) {
+            throw new ValidationException("Stored benchmark Judge references are invalid");
+        }
     }
 
     private void lockPreparedSources(BenchmarkBasketService.Basket basket, PreparedCases prepared) {

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
@@ -23,6 +24,8 @@ import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.settings.CatalogOperations;
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
 
 @Configuration(proxyBeanMethods = false)
@@ -57,4 +60,8 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
         AssistantNdjson.class
 })
 public class CoreModuleConfiguration {
+    @Bean
+    CatalogOperations catalogOperations(CatalogOperationLeaseStore store) {
+        return new CatalogOperations(store);
+    }
 }

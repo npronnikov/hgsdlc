@@ -108,7 +108,7 @@ class GitlabScmApiClientTest {
         assertEquals(42, result.orElseThrow().number());
         assertEquals(1, requests.size());
         assertEquals("GET", requests.getFirst().method());
-        assertEquals("state=opened&scope=all&source_branch=feature%2Fa%2Bb&target_branch=release%2F1&per_page=100",
+        assertEquals("state=all&scope=all&source_branch=feature%2Fa%2Bb&target_branch=release%2F1&per_page=100",
                 requests.getFirst().uri().getRawQuery());
     }
 
@@ -381,7 +381,7 @@ class GitlabScmApiClientTest {
         PrState state = client.fetchPrState(new PrCoordinates("group/sub", "catalog", 42),
                 "secret", "gitlab", baseUrl(), "bot");
         assertEquals(new PrState(true, true, "rebased-head".equals(ancestor) ? "rebased-head" : null,
-                "publish/catalog", "release/a+b"), state);
+                "publish/catalog", "release/a+b", "rebased-head"), state);
         assertEquals(2, requests.size());
         assertEquals("/api/v4/projects/group%2Fsub%2Fcatalog/repository/merge_base", requests.get(1).uri().getRawPath());
         assertEquals("refs%5B%5D=rebased-head&refs%5B%5D=refs%2Fheads%2Frelease%2Fa%2Bb", requests.get(1).uri().getRawQuery());
@@ -399,7 +399,7 @@ class GitlabScmApiClientTest {
             }
         });
         server.start();
-        assertEquals(new PrState(true, true, null, null, "main"), client.fetchPrState(
+        assertEquals(new PrState(true, true, null, null, "main", "old-head"), client.fetchPrState(
                 new PrCoordinates("group", "catalog", 42), "secret", "gitlab", baseUrl(), "bot"));
         assertEquals(2, requests.size());
     }

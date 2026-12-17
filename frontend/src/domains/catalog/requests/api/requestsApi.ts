@@ -37,6 +37,7 @@ export interface PublicationRequestApi {
 
 /** Сырой job публикации. */
 export interface PublicationJobApi {
+  id?: string;
   request_id: string;
   status?: string;
   step?: string;
@@ -65,6 +66,7 @@ export interface PublicationRequestRow {
   updatedAt: string;
   lastError: string | null;
   // Из job:
+  jobId: string | null;
   jobStatus: string | null;
   jobStep: string | null;
   attemptNo: number | null;
@@ -106,6 +108,7 @@ function mapRequestWithJob(req: PublicationRequestApi, job?: PublicationJobApi):
     createdAt: str(req.created_at),
     updatedAt: str(req.updated_at),
     lastError: req.last_error ?? null,
+    jobId: job?.id ?? null,
     jobStatus: job?.status ?? null,
     jobStep: job?.step ?? null,
     attemptNo: numOrNull(job?.attempt_no),
@@ -167,6 +170,13 @@ export async function rejectRequest(params: RejectParams, t: TFunction = i18n.t)
 export async function retryRequest(params: ApproveRejectParams): Promise<void> {
   const { entityType, entityId, version } = params;
   await apiRequest(`/publications/${entityType}s/${entityId}/versions/${version}/retry`, { method: 'POST' });
+}
+
+export async function recoverRequest(row: PublicationRequestRow, prUrl: string | null, resumeCreatePr: boolean): Promise<void> {
+  await apiRequest(`/publications/requests/${row.id}/jobs/${row.jobId}/recover`, {
+    method: 'POST',
+    body: { pr_url: prUrl, resume_create_pr: resumeCreatePr },
+  });
 }
 
 /** Опции для фильтра статуса (порт statusOptions из Requests.jsx); label — i18n-ключ. */

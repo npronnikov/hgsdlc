@@ -11,8 +11,9 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationExecution.PublishResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
+import ru.hgd.sdlc.application.settings.CatalogOperations;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -40,8 +41,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
-import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_ERROR;
-import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_STEP;
 
 @Service
 @RequiredArgsConstructor
@@ -53,7 +52,8 @@ public class PublicationTxService {
     private final WorkflowRepository workflowRepository;
     private final SystemSettingStore systemSettingStore;
     private final CatalogScmProviderResolver catalogScmProviderResolver;
-    private final CatalogMirrorCleanupStore catalogPublications;
+    private final CatalogPublicationStateStore catalogPublications;
+    private final CatalogOperations operations;
 
     /**
      * PR-merge completion as ONE transaction (audit defect H4): the request and the entity
@@ -69,8 +69,8 @@ public class PublicationTxService {
      * that never happened).
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void completePrMerge(PublicationRequest snapshot, String defaultBranch, String mergeCommitSha) {
-        PublicationRequest request = transitionMergedRequest(snapshot, PublicationStatus.PUBLISHED);
+    public void completePrMerge(PublicationRequest snapshot, PublicationJob confirmedReceipt, String defaultBranch, String mergeCommitSha) {
+        PublicationRequest request = transitionMergedRequest(snapshot, confirmedReceipt, PublicationStatus.PUBLISHED);
         if (request == null) {
             return;
         }
@@ -146,11 +146,11 @@ public class PublicationTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordPrPollError(PublicationRequest snapshot, String error) {
+    public void recordPrPollError(PublicationRequest snapshot, PublicationJob confirmedReceipt, String error) {
         if (Objects.equals(snapshot.getLastError(), error)) {
             return;
         }
-        PublicationRequest request = transitionMergedRequest(snapshot, PublicationStatus.PUBLISHING);
+        PublicationRequest request = transitionMergedRequest(snapshot, confirmedReceipt, PublicationStatus.PUBLISHING);
         if (request != null) {
             request.setLastError(error);
             publicationRepository.saveRequest(request);
@@ -159,35 +159,36 @@ public class PublicationTxService {
 
     /** PR-closed failure as ONE transaction — same reasoning as {@link #completePrMerge}. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void failPrMerge(PublicationRequest snapshot, PublicationJob confirmedReceipt) {
-        PublicationRequest request = transitionMergedRequest(snapshot, PublicationStatus.FAILED);
+    public void failPrMerge(PublicationRequest snapshot, PublicationJob confirmedReceipt, String step, String error) {
+        PublicationRequest request = transitionMergedRequest(snapshot, confirmedReceipt, PublicationStatus.FAILED);
         if (request == null) {
             return;
         }
         // The bulk transition does not update the managed entity. Save the verified status with its error.
         request.setStatus(PublicationStatus.FAILED);
         request.setUpdatedAt(Instant.now());
-        request.setLastError(PR_CLOSED_ERROR);
-        confirmedReceipt.setStep(PR_CLOSED_STEP);
+        request.setLastError(error);
+        confirmedReceipt.setStep(step);
+        confirmedReceipt.setError(error);
         publicationRepository.saveJob(confirmedReceipt);
         publicationRepository.saveRequest(request);
         switch (request.getEntityType()) {
             case SKILL -> skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
                     .ifPresent(skill -> {
                         skill.setPublicationStatus(PublicationStatus.FAILED);
-                        skill.setLastPublishError(PR_CLOSED_ERROR);
+                        skill.setLastPublishError(error);
                         skillRepository.save(skill);
                     });
             case SUBAGENT -> subagentRepository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
                     .ifPresent(subagent -> {
                         subagent.setPublicationStatus(PublicationStatus.FAILED);
-                        subagent.setLastPublishError(PR_CLOSED_ERROR);
+                        subagent.setLastPublishError(error);
                         subagentRepository.save(subagent);
                     });
             case FLOW -> workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
                     .ifPresent(flow -> {
                         flow.setPublicationStatus(PublicationStatus.FAILED);
-                        flow.setLastPublishError(PR_CLOSED_ERROR);
+                        flow.setLastPublishError(error);
                         workflowRepository.save(flow);
                     });
         }
@@ -198,11 +199,18 @@ public class PublicationTxService {
      * this transaction, then CAS-transition it away from PUBLISHING. Returns null when the
      * request is gone or somebody else already finalized it (idempotent skip).
      */
-    private PublicationRequest transitionMergedRequest(PublicationRequest snapshot, PublicationStatus target) {
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(snapshot.getEntityType(), snapshot.getEntityId(), snapshot.getVersion())
+    private PublicationRequest transitionMergedRequest(PublicationRequest snapshot, PublicationJob receipt, PublicationStatus target) {
+        operations.lockForMutation();
+        PublicationRequest request = publicationRepository.lockRequest(snapshot.getEntityType(), snapshot.getEntityId(), snapshot.getVersion())
+                .filter(current -> current.getId().equals(snapshot.getId()))
                 .orElse(null);
-        if (request == null) {
+        if (request == null || request.getStatus() != PublicationStatus.PUBLISHING) {
+            return null;
+        }
+        var jobs = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId());
+        if (jobs.isEmpty() || !jobs.getFirst().getId().equals(receipt.getId())
+                || !Objects.equals(jobs.getFirst().getPrUrl(), receipt.getPrUrl())
+                || !Objects.equals(jobs.getFirst().getPrNumber(), receipt.getPrNumber())) {
             return null;
         }
         int transitioned = publicationRepository.transitionIfCurrent(
@@ -216,11 +224,13 @@ public class PublicationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String approveRequest(PublicationRequest request, User approver) {
+        operations.lockForMutation();
         return PublicationRequestService.claimApproval(publicationRepository, catalogPublications, request, approver);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void retryRequest(PublicationRequest request) {
+        operations.lockForMutation();
         PublicationRequest current = lockCurrentRequest(request);
         if (current.getStatus() != PublicationStatus.FAILED && current.getStatus() != PublicationStatus.APPROVED) {
             throw new ValidationException("Retry is allowed only for failed or approved requests");
@@ -241,31 +251,30 @@ public class PublicationTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void reservePrIntentAfterFailedPush(PublicationJob job, UUID verifiedProviderId) {
+    public void saveProgress(PublicationJob job) {
         systemSettingStore.lockExecutionRevision();
-        boolean stillFailedAttempt = publicationRepository.lockRequest(job.getEntityType(), job.getEntityId(), job.getVersion())
-                .filter(request -> request.getId().equals(job.getRequestId()) && request.getStatus() == PublicationStatus.FAILED)
-                .flatMap(request -> publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).stream().findFirst())
-                .filter(latest -> job.getId().equals(latest.getId()) && latest.getStatus() == PublicationJobStatus.FAILED
-                        && job.getStep().equals(latest.getStep()))
-                .isPresent();
-        if (!stillFailedAttempt) {
-            throw new ConflictException("The publication request changed before sending the pull request");
-        }
+        operations.lockCurrent();
+        PublicationRequest request = publicationRepository.lockRequest(job.getEntityType(), job.getEntityId(), job.getVersion())
+                .filter(current -> current.getId().equals(job.getRequestId()))
+                .orElseThrow(() -> new ConflictException("The publication request changed"));
+        guardJob(request, job);
         var provider = catalogScmProviderResolver.resolveRequired();
-        boolean matchesSavedProvider = CatalogPrTarget.read(job.getLogExcerpt())
-                .map(target -> target.providerId().equals(provider.getId()))
-                .orElse(true);
-        if (!verifiedProviderId.equals(provider.getId()) || !matchesSavedProvider
+        if (!CatalogPrTarget.read(job.getLogExcerpt()).map(target -> target.providerId().equals(provider.getId())).orElse(true)
                 || !PublicationProgress.matchesDestination(job.getLogExcerpt(),
-                        systemSettingStore.getCatalogRepoUrl().trim(),
-                        systemSettingStore.getCatalogDefaultBranch().trim(),
-                        provider.getScmProvider().trim().toLowerCase(Locale.ROOT),
-                        provider.getApiBaseUrl().trim())) {
-            throw new ConflictException("The saved publication destination could not be verified before sending the pull request");
+                        systemSettingStore.getCatalogRepoUrl().trim(), systemSettingStore.getCatalogDefaultBranch().trim(),
+                        provider.getScmProvider().trim().toLowerCase(Locale.ROOT), provider.getApiBaseUrl().trim())) {
+            throw new ConflictException("The saved publication destination changed");
         }
-        job.setStep(PublicationProgress.CREATE_PR);
         publicationRepository.saveJob(job);
+    }
+
+    private void guardJob(PublicationRequest request, PublicationJob job) {
+        operations.lockForMutation();
+        var current = lockCurrentRequest(request);
+        var jobs = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(current.getId());
+        if (jobs.isEmpty() || !job.getId().equals(jobs.getFirst().getId())) {
+            throw new ConflictException("The publication attempt changed");
+        }
     }
 
     private PublicationRequest lockCurrentRequest(PublicationRequest snapshot) {
@@ -287,6 +296,7 @@ public class PublicationTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PublicationJob startSkillPublish(SkillVersion skill, PublicationRequest request, String actor) {
         String step = reserveInitialStep(skill.getScope());
+        lockCurrentRequest(request);
         skill.setPublicationStatus(PublicationStatus.PUBLISHING);
         skill.setLastPublishError(null);
         skill.setSavedAt(Instant.now());
@@ -305,6 +315,7 @@ public class PublicationTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PublicationJob startSubagentPublish(SubagentVersion subagent, PublicationRequest request, String actor) {
         String step = reserveInitialStep(subagent.getScope());
+        lockCurrentRequest(request);
         subagent.setPublicationStatus(PublicationStatus.PUBLISHING);
         subagent.setLastPublishError(null);
         subagent.setSavedAt(Instant.now());
@@ -322,8 +333,10 @@ public class PublicationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PublicationJob startFlowPublish(FlowVersion flow, PublicationRequest request, String actor) {
+        String step = reserveInitialStep(flow.getScope());
+        lockCurrentRequest(request);
         return FlowApprovalTransactions.start(publicationRepository, workflowRepository, catalogPublications,
-                flow, request, actor, reserveInitialStep(flow.getScope()));
+                flow, request, actor, step);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -334,6 +347,7 @@ public class PublicationTxService {
             PublishResult result,
             String approverId
     ) {
+        guardJob(request, job);
         SkillVersion persistedSkill = skillRepository
                 .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skill.getSkillId(), skill.getVersion())
                 .orElse(skill);
@@ -364,6 +378,7 @@ public class PublicationTxService {
             PublishResult result,
             String approverId
     ) {
+        guardJob(request, job);
         SubagentVersion persistedSubagent = subagentRepository
                 .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagent.getSubagentId(), subagent.getVersion())
                 .orElse(subagent);
@@ -389,6 +404,7 @@ public class PublicationTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FlowVersion completeFlowPublish(FlowVersion flow, PublicationRequest request, PublicationJob job,
             PublishResult result, String approverId) {
+        guardJob(request, job);
         return FlowApprovalTransactions.complete(publicationRepository, workflowRepository,
                 flow, request, job, outcome(result), approverId);
     }
@@ -400,6 +416,7 @@ public class PublicationTxService {
             PublicationJob job,
             String error
     ) {
+        guardJob(request, job);
         SkillVersion persistedSkill = skillRepository
                 .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skill.getSkillId(), skill.getVersion())
                 .orElse(skill);
@@ -416,6 +433,7 @@ public class PublicationTxService {
             PublicationJob job,
             String error
     ) {
+        guardJob(request, job);
         SubagentVersion persistedSubagent = subagentRepository
                 .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagent.getSubagentId(), subagent.getVersion())
                 .orElse(subagent);
@@ -427,15 +445,18 @@ public class PublicationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public FlowVersion failFlowPublish(FlowVersion flow, PublicationRequest request, PublicationJob job, String error) {
+        guardJob(request, job);
         return FlowApprovalTransactions.fail(publicationRepository, workflowRepository, flow, request, job, error,
                 PublicationProgress.remoteMutationMayHaveStarted(job));
     }
 
     private String reserveInitialStep(String scope) {
         if (PublicationRequestService.isTeamScope(scope)) {
+            operations.lockForMutation();
             return "prepare";
         }
         systemSettingStore.lockExecutionRevision();
+        operations.lockCurrent();
         return "catalog_prepare";
     }
 

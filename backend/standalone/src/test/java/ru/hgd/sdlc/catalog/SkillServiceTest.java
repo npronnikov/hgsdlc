@@ -43,7 +43,8 @@ class SkillServiceTest {
                 Mockito.mock(PublicationService.class),
                 mockSkillPackageService,
                 Mockito.mock(ClockPort.class),
-                CatalogTextLength.CODE_POINTS
+                CatalogTextLength.CODE_POINTS,
+                Mockito.mock(ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.class)
         );
     }
 

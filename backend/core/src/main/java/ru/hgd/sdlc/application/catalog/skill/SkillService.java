@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.catalog.skill;
 
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
@@ -46,6 +47,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private final PublicationService publicationService;
     private final SkillPackageService skillPackageService;
     private final ClockPort clockPort;
+    private final CatalogOperationLeaseStore catalogLease;
     private final CatalogTextLength textLength;
 
     public SkillService(
@@ -54,7 +56,8 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
             PublicationService publicationService,
             SkillPackageService skillPackageService,
             ClockPort clockPort,
-            CatalogTextLength textLength
+            CatalogTextLength textLength,
+            CatalogOperationLeaseStore catalogLease
     ) {
         this.repository = repository;
         this.frontmatterParser = new MarkdownFrontmatterParser();
@@ -62,6 +65,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         this.publicationService = publicationService;
         this.skillPackageService = skillPackageService;
         this.clockPort = clockPort;
+        this.catalogLease = catalogLease;
         this.textLength = textLength;
     }
 
@@ -182,6 +186,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional
     public SkillResult rejectPublication(RejectSkillPublicationCommand command) {
+        catalogLease.lockForMutation();
         String skillId = command.skillId();
         String version = command.version();
         User user = command.user();
@@ -202,6 +207,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional
     public void deleteDraft(DeleteSkillDraftCommand command) {
+        catalogLease.lockForMutation();
         String skillId = command.skillId();
         String version = command.version();
         User user = command.user();
@@ -219,6 +225,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional
     public SkillResult requestDeprecation(RequestSkillDeprecationCommand command) {
+        catalogLease.lockForMutation();
         String skillId = command.skillId();
         User user = command.user();
         resolveSavedBy(user);
@@ -316,6 +323,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
 
     @Transactional
     public SkillResult save(SaveSkillCommand command) {
+        catalogLease.lockForMutation();
         return doSave(command);
     }
 

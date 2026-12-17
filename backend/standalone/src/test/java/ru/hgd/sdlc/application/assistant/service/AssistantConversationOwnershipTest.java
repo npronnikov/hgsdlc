@@ -148,6 +148,6 @@ class AssistantConversationOwnershipTest {
 
     private Entry entry(Identity identity, State state, Instant heartbeat) {
         var registration = new Registration(identity, URI.create("http://worker-0:8080"), "/workspace", "default", 1);
-        return new Entry(registration, state, heartbeat, 1, false, false, null);
+        return new Entry(registration, state, heartbeat, 1, false, null);
     }
 }

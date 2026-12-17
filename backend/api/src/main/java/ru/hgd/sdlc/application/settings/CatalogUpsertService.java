@@ -51,85 +51,102 @@ public class CatalogUpsertService {
         this.validationService = validationService;
     }
 
+    void validate(ParsedMetadata metadata, String actorId) {
+        switch (metadata.entityType()) {
+            case "skill" -> newSkill(metadata, actorId);
+            case "subagent" -> newSubagent(metadata, actorId);
+            case "flow" -> newFlow(metadata, actorId);
+            default -> throw new ValidationException("Unsupported entity_type: " + metadata.entityType());
+        }
+    }
+
     @Transactional
     public UpsertOutcome upsertSkill(ParsedMetadata metadata, String actorId) {
-        validationService.validateSkill(metadata);
-        SkillProvider provider = SkillProvider.from(metadata.require("coding_agent"));
-        Optional<SkillVersion> existingOptional = skillRepository.findFirstByCanonicalName(metadata.canonicalName());
-        if (existingOptional.isPresent()) {
-            SkillVersion existing = existingOptional.get();
-            if (existing.getStatus() == SkillStatus.PUBLISHED) {
-                String incomingChecksum = metadata.checksum();
-                String existingChecksum = normalizeChecksum(existing.getChecksum());
-                if (incomingChecksum.equals(existingChecksum)) {
-                    replaceSkillFilesFromCatalog(existing, metadata.skillPackageFiles());
-                    return UpsertOutcome.skippedOne();
-                }
-                throw new ValidationException("Published skill already exists with different checksum: " + metadata.canonicalName());
+        SkillVersion created = newSkill(metadata, actorId);
+        var existing = skillRepository.findFirstByCanonicalName(metadata.canonicalName());
+        if (existing.isPresent()) {
+            if (existing.get().getStatus() == SkillStatus.PUBLISHED && matchesSkill(existing.get(), metadata)) {
+                return UpsertOutcome.skippedOne();
             }
-            applySkillFields(existing, metadata, provider, actorId);
-            SkillVersion saved = skillRepository.save(existing);
-            replaceSkillFilesFromCatalog(saved, metadata.skillPackageFiles());
-            return UpsertOutcome.updatedOne();
+            throw conflict(metadata);
         }
-        SkillVersion created = SkillVersion.builder().id(UUID.randomUUID()).build();
-        applySkillFields(created, metadata, provider, actorId);
         SkillVersion saved = skillRepository.save(created);
-        replaceSkillFilesFromCatalog(saved, metadata.skillPackageFiles());
+        insertSkillFiles(saved, metadata.skillPackageFiles());
         return UpsertOutcome.insertedOne();
     }
 
     @Transactional
     public UpsertOutcome upsertSubagent(ParsedMetadata metadata, String actorId) {
-        validationService.validateSubagent(metadata);
-        SubagentProvider provider = SubagentProvider.from(metadata.require("coding_agent"));
-        Optional<SubagentVersion> existingOptional = subagentRepository.findFirstByCanonicalName(metadata.canonicalName());
-        if (existingOptional.isPresent()) {
-            SubagentVersion existing = existingOptional.get();
-            if (existing.getStatus() == SubagentStatus.PUBLISHED) {
-                String incomingChecksum = metadata.checksum();
-                String existingChecksum = normalizeChecksum(existing.getChecksum());
-                if (incomingChecksum.equals(existingChecksum)) {
-                    return UpsertOutcome.skippedOne();
-                }
-                throw new ValidationException("Published subagent already exists with different checksum: " + metadata.canonicalName());
+        SubagentVersion created = newSubagent(metadata, actorId);
+        var existing = subagentRepository.findFirstByCanonicalName(metadata.canonicalName());
+        if (existing.isPresent()) {
+            if (existing.get().getStatus() == SubagentStatus.PUBLISHED
+                    && metadata.checksum().equals(normalizeChecksum(existing.get().getChecksum()))
+                    && metadata.content().equals(existing.get().getDefinitionContent())) {
+                return UpsertOutcome.skippedOne();
             }
-            applySubagentFields(existing, metadata, provider, actorId);
-            subagentRepository.save(existing);
-            return UpsertOutcome.updatedOne();
+            throw conflict(metadata);
         }
-        SubagentVersion created = SubagentVersion.builder().id(UUID.randomUUID()).build();
-        applySubagentFields(created, metadata, provider, actorId);
         subagentRepository.save(created);
         return UpsertOutcome.insertedOne();
     }
 
     @Transactional
     public UpsertOutcome upsertFlow(ParsedMetadata metadata, String actorId) {
+        FlowVersion created = newFlow(metadata, actorId);
+        var existing = flowVersionRepository.findFirstByCanonicalName(metadata.canonicalName());
+        if (existing.isPresent()) {
+            if (existing.get().getStatus() == FlowStatus.PUBLISHED
+                    && metadata.checksum().equals(normalizeChecksum(existing.get().getChecksum()))
+                    && metadata.content().equals(existing.get().getFlowYaml())) {
+                return UpsertOutcome.skippedOne();
+            }
+            throw conflict(metadata);
+        }
+        flowVersionRepository.save(created);
+        return UpsertOutcome.insertedOne();
+    }
+
+    private SkillVersion newSkill(ParsedMetadata metadata, String actorId) {
+        validationService.validateSkill(metadata);
+        SkillVersion result = SkillVersion.builder().id(UUID.randomUUID()).build();
+        applySkillFields(result, metadata, SkillProvider.from(metadata.require("coding_agent")), actorId);
+        return result;
+    }
+
+    private SubagentVersion newSubagent(ParsedMetadata metadata, String actorId) {
+        validationService.validateSubagent(metadata);
+        SubagentVersion result = SubagentVersion.builder().id(UUID.randomUUID()).build();
+        applySubagentFields(result, metadata, SubagentProvider.from(metadata.require("coding_agent")), actorId);
+        return result;
+    }
+
+    private FlowVersion newFlow(ParsedMetadata metadata, String actorId) {
         validationService.validateFlow(metadata);
         Map<String, Object> flowDoc = parseYamlMap(metadata.content(), "Flow yaml is not valid");
         String startNodeId = stringValue(flowDoc.get("start_node_id"));
         if (startNodeId == null || startNodeId.isBlank()) {
             throw new ValidationException("Flow yaml missing start_node_id");
         }
-        Optional<FlowVersion> existingOptional = flowVersionRepository.findFirstByCanonicalName(metadata.canonicalName());
-        if (existingOptional.isPresent()) {
-            FlowVersion existing = existingOptional.get();
-            if (existing.getStatus() == FlowStatus.PUBLISHED) {
-                String incomingChecksum = withShaPrefix(metadata.checksum());
-                if (incomingChecksum.equals(existing.getChecksum())) {
-                    return UpsertOutcome.skippedOne();
-                }
-                throw new ValidationException("Published flow already exists with different checksum: " + metadata.canonicalName());
-            }
-            applyFlowFields(existing, metadata, startNodeId.trim(), actorId);
-            flowVersionRepository.save(existing);
-            return UpsertOutcome.updatedOne();
+        FlowVersion result = FlowVersion.builder().id(UUID.randomUUID()).build();
+        applyFlowFields(result, metadata, startNodeId.trim(), actorId);
+        return result;
+    }
+
+    private ValidationException conflict(ParsedMetadata metadata) {
+        return new ValidationException("Catalog version already exists with different content or is locally edited: "
+                + metadata.canonicalName());
+    }
+
+    private boolean matchesSkill(SkillVersion existing, ParsedMetadata metadata) {
+        if (!metadata.checksum().equals(normalizeChecksum(existing.getChecksum()))) {
+            return false;
         }
-        FlowVersion created = FlowVersion.builder().id(UUID.randomUUID()).build();
-        applyFlowFields(created, metadata, startNodeId.trim(), actorId);
-        flowVersionRepository.save(created);
-        return UpsertOutcome.insertedOne();
+        List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(existing.getId());
+        return files.size() == metadata.skillPackageFiles().size() && metadata.skillPackageFiles().stream()
+                .allMatch(incoming -> files.stream().anyMatch(file -> file.getPath().equals(incoming.path())
+                        && file.isExecutable() == incoming.executable()
+                        && file.getTextContent().equals(incoming.content())));
     }
 
     private void applySkillFields(SkillVersion target, ParsedMetadata metadata, SkillProvider provider, String actorId) {
@@ -148,6 +165,7 @@ public class CatalogUpsertService {
         target.setSkillKind(parseSkillKind(metadata.optional("skill_kind")));
         target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
         target.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
+        target.setPublicationStatus(ru.hgd.sdlc.domain.publication.PublicationStatus.PUBLISHED);
         target.setApprovedBy(metadata.optional("approved_by"));
         target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
         target.setPublishedAt(parseInstant(metadata.optional("published_at")));
@@ -206,6 +224,7 @@ public class CatalogUpsertService {
         target.setRiskLevel(metadata.optional("risk_level"));
         target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
         target.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
+        target.setPublicationStatus(ru.hgd.sdlc.domain.publication.PublicationStatus.PUBLISHED);
         target.setApprovedBy(metadata.optional("approved_by"));
         target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
         target.setPublishedAt(parseInstant(metadata.optional("published_at")));
@@ -218,7 +237,7 @@ public class CatalogUpsertService {
         target.setSavedAt(Instant.now());
     }
 
-    private void replaceSkillFilesFromCatalog(SkillVersion skillVersion, List<ParsedSkillPackageFile> files) {
+    private void insertSkillFiles(SkillVersion skillVersion, List<ParsedSkillPackageFile> files) {
         List<ParsedSkillPackageFile> effectiveFiles = files == null ? List.of() : files;
         if (effectiveFiles.isEmpty()) {
             String markdown = skillPackageService.normalizeText(skillVersion.getSkillMarkdown());
@@ -231,7 +250,6 @@ public class CatalogUpsertService {
                     markdown.getBytes(StandardCharsets.UTF_8).length
             ));
         }
-        skillRepository.deleteBySkillVersionId(skillVersion.getId());
         skillRepository.flush();
         Instant now = Instant.now();
         List<SkillFileEntity> entities = effectiveFiles.stream()
@@ -243,7 +261,7 @@ public class CatalogUpsertService {
                         .mediaType(file.mediaType())
                         .executable(file.executable())
                         .textContent(skillPackageService.normalizeText(file.content()))
-                        .sizeBytes(file.sizeBytes())
+                        .sizeBytes(skillPackageService.normalizeText(file.content()).getBytes(StandardCharsets.UTF_8).length)
                         .createdAt(now)
                         .updatedAt(now)
                         .build())

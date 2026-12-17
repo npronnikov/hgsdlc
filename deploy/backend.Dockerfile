@@ -76,6 +76,9 @@ WORKDIR /app
 EXPOSE 8080
 
 FROM backend-base AS api-runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=api-builder /workspace/api/build/libs/hgsdlc-api.jar /app/app.jar
 ENV HGSDLC_APPLICATION_ROLE=api
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"

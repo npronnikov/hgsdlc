@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.publication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationJobStatus;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
@@ -27,10 +27,10 @@ import static ru.hgd.sdlc.domain.publication.PublicationJob.PR_CLOSED_STEP;
 @Service
 public class PublicationRequestService {
     private final PublicationRepository publicationRepository;
-    private final CatalogMirrorCleanupStore catalogPublications;
+    private final CatalogPublicationStateStore catalogPublications;
 
     public PublicationRequestService(PublicationRepository publicationRepository,
-            CatalogMirrorCleanupStore catalogPublications) {
+            CatalogPublicationStateStore catalogPublications) {
         this.publicationRepository = publicationRepository;
         this.catalogPublications = catalogPublications;
     }
@@ -75,15 +75,19 @@ public class PublicationRequestService {
         });
     }
 
-    static void requirePrResolved(CatalogMirrorCleanupStore catalogPublications, UUID requestId) {
+    static void requirePrResolved(CatalogPublicationStateStore catalogPublications, UUID requestId) {
         if (catalogPublications.hasUnresolvedCatalogPublicationForRequest(requestId)) {
             throw new ConflictException("Wait for the catalog publication to finish or reconcile its pull request before submitting this version again");
         }
     }
 
     static void prepareResubmission(PublicationRepository publicationRepository,
-            CatalogMirrorCleanupStore catalogPublications, PublicationRequest request) {
+            CatalogPublicationStateStore catalogPublications, PublicationRequest request) {
         requirePrResolved(catalogPublications, request.getId());
+        if (publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).stream().findFirst()
+                .filter(job -> PublicationJob.PR_COMMIT_MISMATCH_STEP.equals(job.getStep())).isPresent()) {
+            throw new ConflictException("The merged PR contains a different publication commit; create a new version");
+        }
         if (request.getStatus() == PublicationStatus.FAILED && PR_CLOSED_ERROR.equals(request.getLastError())) {
             // Older closures only recorded the outcome on the request. Retain it when the request is reused.
             publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).stream().findFirst()
@@ -103,7 +107,7 @@ public class PublicationRequestService {
                 .orElse(null);
     }
 
-    static String claimApproval(PublicationRepository repository, CatalogMirrorCleanupStore catalogPublications,
+    static String claimApproval(PublicationRepository repository, CatalogPublicationStateStore catalogPublications,
             PublicationRequest request, User approver) {
         requireApprover(approver);
         PublicationRequest current = lockCurrentRequest(repository, request);
@@ -138,7 +142,7 @@ public class PublicationRequestService {
                 .orElseThrow(() -> new ConflictException("The publication request changed"));
     }
 
-    static PublicationJob startJob(PublicationRepository repository, CatalogMirrorCleanupStore catalogPublications,
+    static PublicationJob startJob(PublicationRepository repository, CatalogPublicationStateStore catalogPublications,
             PublicationEntityType type,
             String entityId,
             String version,

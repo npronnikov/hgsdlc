@@ -472,7 +472,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     enum RegistryLock {
-        SCHEDULE_LEADER(0x484753444C43534CL), CATALOG_OWNER(0x484753444C434154L);
+        SCHEDULE_LEADER(0x484753444C43534CL);
 
         private final long postgresId;
 
@@ -497,34 +497,6 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     private record ScheduleCandidate(Identity identity, boolean incumbent) {}
-
-    @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
-    public void claimCatalogOwner(Identity identity) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("Catalog ownership requires a transaction");
-        }
-        // A separate statement observes the preceding claimant's commit after taking this lock.
-        lockRegistry(jdbc, dialect, RegistryLock.CATALOG_OWNER);
-        jdbc.update("""
-                UPDATE run_workers SET catalog_owner = true
-                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
-                    AND NOT EXISTS (SELECT 1 FROM run_workers WHERE catalog_owner)
-                """, parameters(identity));
-    }
-
-    @Override
-    public Optional<Registration> findReadyCatalogOwner(Duration timeout) {
-        return jdbc.query("""
-                SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key, capacity, workspace_binding_id
-                FROM run_workers WHERE catalog_owner AND state = 'READY' AND last_heartbeat_at > %s
-                """.formatted(heartbeatCutoff("clock_timestamp()")),
-                Map.of("timeoutMillis", timeoutMillis(timeout)), (row, index) -> new Registration(
-                new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
-                URI.create(row.getString("endpoint_uri")), row.getString("workspace_root"),
-                row.getString("execution_profile_key"), row.getInt("capacity"),
-                row.getObject("workspace_binding_id", UUID.class))).stream().findFirst();
-    }
 
     @Override
     public List<Route> findReadyModelCatalogWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
@@ -559,7 +531,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return jdbc.query("""
                 SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key,
                     capacity, %s AS state, last_heartbeat_at, settings_applied_revision, schedule_leader,
-                    catalog_owner, settings_apply_json, workspace_binding_id
+                    settings_apply_json, workspace_binding_id
                 FROM run_workers WHERE worker_id = :workerId
                 """.formatted(effectiveState()), Map.of("workerId", workerId, "timeoutMillis", timeoutMillis(heartbeatTimeout.get())),
                 (row, index) -> {
@@ -571,7 +543,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
             return new Entry(registration, state,
                     row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
                     row.getLong("settings_applied_revision"), state == State.READY && row.getBoolean("schedule_leader"),
-                    row.getBoolean("catalog_owner"), row.getString("settings_apply_json"));
+                    row.getString("settings_apply_json"));
         }).stream().findFirst();
     }
 

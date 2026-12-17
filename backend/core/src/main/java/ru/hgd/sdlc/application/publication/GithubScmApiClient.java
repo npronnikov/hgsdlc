@@ -126,7 +126,7 @@ public class GithubScmApiClient implements ScmApiClient {
                 return parsePrResult(response.body());
             }
             if (response.statusCode() == 422 || response.statusCode() == 409) {
-                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, scmApiBaseUrl);
+                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, scmApiBaseUrl, false);
                 if (existingPr.isPresent()) {
                     return existingPr.get();
                 }
@@ -144,7 +144,7 @@ public class GithubScmApiClient implements ScmApiClient {
     public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
                                                      String apiBaseUrl, String token, String gitUsername,
                                                      String sourceBranch) {
-        return findExistingPullRequest(parseRepoCoordinates(repoUrl), targetBranch, sourceBranch, token, apiBaseUrl);
+        return findExistingPullRequest(parseRepoCoordinates(repoUrl), targetBranch, sourceBranch, token, apiBaseUrl, true);
     }
 
     @Override
@@ -181,42 +181,50 @@ public class GithubScmApiClient implements ScmApiClient {
                 || "declined".equalsIgnoreCase(state);
         String mergeCommitSha = stringValue(parsed.get("merge_commit_sha"));
         return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha,
-                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"));
+                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"), nestedStringValue(parsed, "head", "sha"));
     }
 
-    private Optional<PrResult> findExistingPullRequest(
-            RepoCoordinates repo,
-            String targetBranch,
-            String workBranch,
-            String token,
-            String apiBaseUrl
-    ) {
+    private Optional<PrResult> findExistingPullRequest(RepoCoordinates repo, String targetBranch, String workBranch,
+                                                       String token, String apiBaseUrl, boolean recovery) {
         try {
             String head = repo.owner() + ":" + workBranch;
-            String query = "state=open&head=" + urlEncode(head) + "&base=" + urlEncode(targetBranch);
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls?" + query))
-                    .timeout(requestTimeout)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("Authorization", "Bearer " + token)
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                    .GET()
-                    .build();
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                return Optional.empty();
+            String query = "state=" + (recovery ? "all" : "open") + "&head=" + urlEncode(head) + "&base=" + urlEncode(targetBranch);
+            PrResult match = null;
+            for (int page = 1; page <= 100; page++) {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls?" + query + "&per_page=100&page=" + page))
+                        .timeout(requestTimeout)
+                        .header("Accept", "application/vnd.github+json")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-GitHub-Api-Version", "2022-11-28")
+                        .GET().build();
+                HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    throw new IOException("Pull request lookup failed");
+                }
+                List<?> values = JSON.readValue(response.body(), List.class);
+                for (Object value : values) {
+                    if (!(value instanceof Map<?, ?> candidate)) continue;
+                    if (recovery) {
+                        String source = nestedStringValue(candidate, "head", "ref");
+                        String target = nestedStringValue(candidate, "base", "ref");
+                        String repository = nestedStringValue(candidate, "head", "repo", "full_name");
+                        if (source == null || target == null || repository == null) throw new IOException("Incomplete PR lookup receipt");
+                        if (!workBranch.equals(source) || !targetBranch.equals(target)
+                                || !(repo.owner() + "/" + repo.repo()).equalsIgnoreCase(repository)) continue;
+                    }
+                    Object number = candidate.get("number");
+                    var found = new PrResult(stringValue(candidate.get("html_url")), number instanceof Number n ? n.intValue() : null);
+                    if (!recovery) return Optional.of(found);
+                    if (match != null) throw new IOException("Multiple matching pull requests");
+                    match = found;
+                }
+                if (values.size() < 100) return Optional.ofNullable(match);
             }
-            List<?> list = JSON.readValue(response.body(), List.class);
-            if (list == null || list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) {
-                return Optional.empty();
-            }
-            Object url = first.get("html_url");
-            Object number = first.get("number");
-            return Optional.of(new PrResult(
-                    url == null ? null : String.valueOf(url),
-                    number instanceof Number n ? n.intValue() : null
-            ));
+            throw new IOException("Pull request lookup was incomplete");
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (recovery) throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup could not be confirmed");
             return Optional.empty();
         }
     }

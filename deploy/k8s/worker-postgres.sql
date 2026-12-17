@@ -20,23 +20,23 @@ SET LOCAL search_path = public, pg_catalog;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM hgsdlc_worker;
 GRANT USAGE ON SCHEMA public TO hgsdlc_worker;
 
--- Worker-owned execution, scheduling, catalog, and retention records.
+-- Worker-owned execution, scheduling, and retention records.
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   agent_model_catalog, artifact_versions, assistant_chat_messages, assistant_conversations,
   assistant_proposals, audit_events, benchmark_case_evidence, benchmark_comparison_snapshots,
   benchmark_evaluations, benchmark_process_metrics, benchmark_recommendations,
   benchmark_run_cases, benchmark_runs, benchmark_user_decisions, debug_continuations,
   external_adapter_config, external_gate_callback, external_gate_exchange, external_gate_execution,
-  external_gate_secrets, failure_snapshot_operations, flows, gate_conversation_link,
+  external_gate_secrets, failure_snapshot_operations, gate_conversation_link,
   gate_instances, gate_review_comments, gate_review_cycles, gate_review_replies, gate_review_slots,
-  idempotency_keys, node_executions, outbound_hook_record, publication_approvals, publication_jobs,
-  publication_requests, run_external_gate_binding, run_input_files, run_outbound_hook, run_repositories,
-  run_schedules, run_workspace_cleanup_log, runs, skill_files, skills, subagents, tags,
+  idempotency_keys, node_executions, outbound_hook_record, run_external_gate_binding, run_input_files, run_outbound_hook, run_repositories,
+  run_schedules, run_workspace_cleanup_log, runs, tags,
   worker_metric_samples, workspace_cleanup_jobs
 TO hgsdlc_worker;
 
-GRANT TRUNCATE ON flows, publication_approvals, publication_jobs, publication_requests, skill_files,
-  skills, subagents TO hgsdlc_worker;
+GRANT SELECT ON flows, publication_approvals, publication_jobs, publication_requests, skill_files,
+  skills, subagents, catalog_operation_lease TO hgsdlc_worker;
+GRANT UPDATE (catalog_key) ON catalog_operation_lease TO hgsdlc_worker;
 GRANT USAGE ON SEQUENCE audit_event_seq TO hgsdlc_worker;
 
 GRANT SELECT ON api_key_allowed_projects, api_keys, benchmark_basket_cases, benchmark_baskets,
@@ -69,7 +69,7 @@ GRANT SELECT ON run_workers TO hgsdlc_worker;
 GRANT INSERT (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at, capacity,
   workspace_root, execution_profile_key, workspace_binding_id) ON run_workers TO hgsdlc_worker;
 GRANT UPDATE (incarnation_id, endpoint_uri, state, last_heartbeat_at, capacity, execution_profile_key,
-  settings_applied_revision, settings_apply_json, schedule_leader, catalog_owner, recovery_problem_json,
+  settings_applied_revision, settings_apply_json, schedule_leader, recovery_problem_json,
   operator_shutdown_requested_at, operator_shutdown_requested_by, operator_shutdown_completed_at,
   platform_shutdown_started_at) ON run_workers TO hgsdlc_worker;
 

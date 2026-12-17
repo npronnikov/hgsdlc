@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunCreationTxService;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
@@ -111,15 +112,22 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
-        return prepareRun(command, user, null);
+        return prepareRun(command, user, null, null);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PreparedRunCreation prepareBenchmarkRun(CreateRunCommand command, Identity owner) {
-        return prepareRun(command, null, Objects.requireNonNull(owner));
+        return prepareRun(command, null, Objects.requireNonNull(owner), null);
     }
 
-    private PreparedRunCreation prepareRun(CreateRunCommand command, User user, Identity benchmarkOwner) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public PreparedRunCreation prepareBenchmarkRun(CreateRunCommand command, Identity owner,
+            CatalogExecutionSnapshots.Snapshot benchmarkSnapshot) {
+        return prepareRun(command, null, Objects.requireNonNull(owner), benchmarkSnapshot);
+    }
+
+    private PreparedRunCreation prepareRun(CreateRunCommand command, User user, Identity benchmarkOwner,
+            CatalogExecutionSnapshots.Snapshot benchmarkSnapshot) {
         startupAdmission.requireReady();
         createRunValidator.validateCreateRunCommand(command);
         RunLaunchSource launchSource = createRunValidator.resolveLaunchSource(command.launchSource());
@@ -148,8 +156,12 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         if (admission == null && legacy == null) {
             throw new RunWorkerUnavailableException("Run worker admission is unavailable");
         }
-        FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
-                .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
+        FlowVersion flowVersion = benchmarkSnapshot != null ? benchmarkSnapshot.benchmarkFlow()
+                : flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
+                        .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
+        if (flowVersion == null || benchmarkSnapshot != null && !command.flowCanonicalName().equals(flowVersion.getCanonicalName())) {
+            throw new ValidationException("Stored Benchmark Flow is invalid: " + command.flowCanonicalName());
+        }
         boolean debugMode = Boolean.TRUE.equals(command.debugMode());
         if (debugMode && command.expectedDraftResourceVersion() != null
                 && (flowVersion.getStatus() != FlowStatus.DRAFT
@@ -431,7 +443,9 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                         preparedFlow,
                         command.externalGateBindings(),
                         debugFlowBaselineJson,
-                        insertOwnedRun
+                        insertOwnedRun,
+                        flowVersion,
+                        benchmarkSnapshot
                 );
                 if (!preparedUserFiles.isEmpty()) {
                     // Optional audit runs only after the transaction that owns creation commits.

@@ -160,7 +160,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         var registered = new WorkerRegistryRepository.Registration(owner, URI.create("http://worker.test"),
                 workspace.toString(), "test", 2);
         when(registry.findByWorkerId(owner.workerId())).thenReturn(Optional.of(new WorkerRegistryRepository.Entry(
-                registered, WorkerRegistryRepository.State.READY, Instant.now(), 0, false, false, null)));
+                registered, WorkerRegistryRepository.State.READY, Instant.now(), 0, false, null)));
         when(registry.lockReadyIncarnations(any())).thenAnswer(call -> jdbc.queryForObject("""
                 SELECT COUNT(*) FROM run_workers WHERE worker_id=? AND incarnation_id=? AND state='READY'
                 """, Integer.class, owner.workerId(), owner.incarnationId()) == 1);

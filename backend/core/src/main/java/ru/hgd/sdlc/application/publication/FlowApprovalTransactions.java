@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.publication;
 
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -18,7 +18,7 @@ final class FlowApprovalTransactions {
     private FlowApprovalTransactions() {}
 
     static PublicationJob start(PublicationRepository publications, WorkflowRepository workflows,
-            CatalogMirrorCleanupStore catalogPublications, FlowVersion flow, PublicationRequest request,
+            CatalogPublicationStateStore catalogPublications, FlowVersion flow, PublicationRequest request,
             String actor, String step) {
         flow.setPublicationStatus(PublicationStatus.PUBLISHING);
         flow.setLastPublishError(null);

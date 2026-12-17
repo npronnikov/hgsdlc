@@ -8,6 +8,7 @@
  */
 
 import { Alert, Button, Card, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import {
@@ -36,6 +37,8 @@ function formatTs(value: string): string {
 export function RequestsPage(): JSX.Element {
   const vm = useRequests();
   const { t } = useTranslation();
+  const [recoveryTarget, setRecoveryTarget] = useState<PublicationRequestRow | null>(null);
+  const [recoveryUrl, setRecoveryUrl] = useState('');
 
   if (!vm.canModerate) {
     return (
@@ -103,8 +106,20 @@ export function RequestsPage(): JSX.Element {
             </Space>
           );
         }
-        if (row.status === 'failed') {
-          return <Button size="small" onClick={() => { void vm.retry(row); }} icon={<RedoOutlined />}>{t('common.retry')}</Button>;
+        if ((row.status === 'failed' || row.status === 'approved') && row.jobStep !== 'pr_commit_mismatch') {
+          const uncertain = row.jobId && (row.jobStep === 'push_branch' || row.jobStep === 'create_pr');
+          return (
+            <Space direction="vertical">
+              <Button size="small" onClick={() => { void vm.retry(row); }} icon={<RedoOutlined />}>
+                {t(uncertain ? 'catalog.reconcilePublication' : 'common.retry')}
+              </Button>
+              {uncertain && <Button size="small" onClick={() => { setRecoveryUrl(''); setRecoveryTarget(row); }}>{t('catalog.attachPublicationPr')}</Button>}
+              {uncertain && row.jobStep === 'create_pr' && <Button size="small" onClick={() => {
+                Modal.confirm({ title: t('catalog.resumePublicationPr'), content: t('catalog.resumePublicationPrConfirm'),
+                  onOk: () => vm.recover(row, null, true) });
+              }}>{t('catalog.resumePublicationPr')}</Button>}
+            </Space>
+          );
         }
         return <Text type="secondary">—</Text>;
       },
@@ -238,6 +253,15 @@ export function RequestsPage(): JSX.Element {
           }}
         />
       </Card>
+      <Modal open={recoveryTarget !== null} title={t('catalog.attachPublicationPr')}
+        okButtonProps={{ disabled: !recoveryUrl.trim() }} onCancel={() => setRecoveryTarget(null)}
+        onOk={async () => {
+          if (recoveryTarget) await vm.recover(recoveryTarget, recoveryUrl.trim(), false);
+          setRecoveryTarget(null);
+        }}>
+        <Input aria-label={t('catalog.attachPublicationPr')} placeholder="https://…" value={recoveryUrl}
+          onChange={(event) => setRecoveryUrl(event.target.value)} />
+      </Modal>
       <Modal
         title={t('catalog.rejectTitle')}
         open={vm.rejectModalOpen}

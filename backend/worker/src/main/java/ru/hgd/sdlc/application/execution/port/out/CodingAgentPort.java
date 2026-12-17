@@ -110,12 +110,19 @@ public abstract class CodingAgentPort {
             runSkillMaterializer.materializeRunSkills(skillsRoot);
         }
 
-        List<SkillVersion> skills = resolveNodeSkills(flowModel, node);
-        List<SubagentVersion> subagents = resolveNodeSubagents(flowModel, node);
+        CatalogExecutionSnapshots.Snapshot snapshot;
+        try {
+            snapshot = catalogContentResolver.readRunSnapshot(run);
+        } catch (ValidationException ex) {
+            throw new CodingAgentException("CATALOG_SNAPSHOT_INVALID", ex.getMessage());
+        }
+        List<SkillVersion> skills = resolveNodeSkills(flowModel, node, snapshot);
+        List<SubagentVersion> subagents = resolveNodeSubagents(flowModel, node, snapshot);
 
         for (SkillVersion skill : skills) {
-            List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId());
-            if (request.owned()) {
+            List<SkillFileEntity> files = snapshot == null ? skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId())
+                    : snapshot.skill(skill.getCanonicalName()).files();
+            if (request.owned() || snapshot != null) {
                 requireChildName(skill.getCanonicalName());
                 try {
                     catalogContentResolver.verifyRuntimeSkillPackage(skill, files);
@@ -177,7 +184,7 @@ public abstract class CodingAgentPort {
                     throw new CodingAgentException("SUBAGENT_FILE_PATH_INVALID", "Subagent file path escapes agents root: " + fileName);
                 }
                 String definition;
-                if (request.owned()) {
+                if (request.owned() || snapshot != null) {
                     try {
                         definition = catalogContentResolver.resolveRuntimeSubagentDefinition(subagent);
                     } catch (ValidationException ex) {
@@ -219,7 +226,8 @@ public abstract class CodingAgentPort {
         );
     }
 
-    private List<SkillVersion> resolveNodeSkills(FlowModel flowModel, NodeModel node) throws CodingAgentException {
+    private List<SkillVersion> resolveNodeSkills(FlowModel flowModel, NodeModel node,
+            CatalogExecutionSnapshots.Snapshot snapshot) throws CodingAgentException {
         String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
         List<String> refs = node.getSkillRefs() == null ? List.of() : node.getSkillRefs();
         List<SkillVersion> skills = new ArrayList<>();
@@ -227,11 +235,13 @@ public abstract class CodingAgentPort {
             if (ref == null || ref.isBlank()) {
                 continue;
             }
-            SkillVersion skill = skillRepository.findFirstByCanonicalName(ref)
-                .orElseThrow(() -> new CodingAgentException(
-                    "SKILL_NOT_FOUND",
-                    "Skill not found: " + ref
-                ));
+            SkillVersion skill;
+            try {
+                skill = snapshot != null ? snapshot.skill(ref).version() : skillRepository.findFirstByCanonicalName(ref)
+                        .orElseThrow(() -> new CodingAgentException("SKILL_NOT_FOUND", "Skill not found: " + ref));
+            } catch (ValidationException ex) {
+                throw new CodingAgentException("SKILL_NOT_FOUND", ex.getMessage());
+            }
             if (!codingAgent.equals(TextUtil.normalize(skill.getCodingAgent().name()))) {
                 throw new CodingAgentException(
                     "SKILL_PROVIDER_MISMATCH",
@@ -243,7 +253,8 @@ public abstract class CodingAgentPort {
         return skills;
     }
 
-    private List<SubagentVersion> resolveNodeSubagents(FlowModel flowModel, NodeModel node) throws CodingAgentException {
+    private List<SubagentVersion> resolveNodeSubagents(FlowModel flowModel, NodeModel node,
+            CatalogExecutionSnapshots.Snapshot snapshot) throws CodingAgentException {
         String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
         List<String> refs = node.getSubagentRefs() == null ? List.of() : node.getSubagentRefs();
         List<SubagentVersion> subagents = new ArrayList<>();
@@ -251,11 +262,13 @@ public abstract class CodingAgentPort {
             if (ref == null || ref.isBlank()) {
                 continue;
             }
-            SubagentVersion subagent = subagentRepository.findFirstByCanonicalName(ref)
-                .orElseThrow(() -> new CodingAgentException(
-                    "SUBAGENT_NOT_FOUND",
-                    "Subagent not found: " + ref
-                ));
+            SubagentVersion subagent;
+            try {
+                subagent = snapshot != null ? snapshot.subagent(ref) : subagentRepository.findFirstByCanonicalName(ref)
+                        .orElseThrow(() -> new CodingAgentException("SUBAGENT_NOT_FOUND", "Subagent not found: " + ref));
+            } catch (ValidationException ex) {
+                throw new CodingAgentException("SUBAGENT_NOT_FOUND", ex.getMessage());
+            }
             if (!codingAgent.equals(TextUtil.normalize(subagent.getCodingAgent().name()))) {
                 throw new CodingAgentException(
                     "SUBAGENT_PROVIDER_MISMATCH",

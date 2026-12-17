@@ -49,6 +49,8 @@ Runtime settings влияют на все новые запуски. Измен�
 
 Отдельно задаются catalog repo URL, default branch, checksum verification, publication mode, SCM provider, локальные Git name/email и при необходимости SSH certificate/key. Секреты не экспортируйте в документацию или Flow.
 
+API импортирует содержимое каталога из Git в БД и публикует organization-версии через PR. `pull_remote` добавляет версии, а `full_repair` полностью пересоздаёт каталог и сбрасывает незавершённые публикации. Team-версии и черновики при полном восстановлении удаляются. Существующие PR остаются в SCM, а принятые Run и Benchmark продолжают работать со своими слепками ресурсов.
+
 ## Значения по умолчанию агента
 
 | Агент | Launch command |

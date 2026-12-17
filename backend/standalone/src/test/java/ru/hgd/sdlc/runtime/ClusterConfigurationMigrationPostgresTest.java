@@ -73,7 +73,7 @@ class ClusterConfigurationMigrationPostgresTest {
             "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers", "sessions",
             "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
     private static final List<String> ADDED = List.of(
-            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog");
+            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease");
     private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
     private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
     private static final byte[] TEST_KEY = new byte[32];
@@ -118,7 +118,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 CUTOVER_CHANGESET, "137-verify-and-transfer-run-base", "137-drop-run-execution-columns");
         assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).containsAll(oldHistory);
 
-        insertWorker(jdbc, "active-owner", true, true);
+        insertWorker(jdbc, "active-owner", true);
         UUID runId = UUID.randomUUID();
         insertRun(jdbc, runId, "active-owner");
         jdbc.update("""
@@ -212,13 +212,57 @@ class ClusterConfigurationMigrationPostgresTest {
         assertThat(jdbc.queryForList("SELECT DISTINCT worker_id FROM runs", String.class))
                 .containsExactly(WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
         assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class)).isEmpty();
-        insertWorker(jdbc, "active-owner", true, true);
+        insertWorker(jdbc, "active-owner", true);
         insertRun(jdbc, UUID.randomUUID(), "active-owner");
-        var before = snapshot(jdbc, List.of("runs", "audit_events", "run_workers", "run_schedules"));
+        var before = snapshot(jdbc, List.of("audit_events", "run_schedules"));
+        var beforeRuns = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_snapshot_json')::text FROM runs t ORDER BY 1", String.class);
+        var beforeWorkers = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner')::text FROM run_workers t ORDER BY 1", String.class);
 
         bootApi(ds, "active-owner");
 
         assertThat(snapshot(jdbc, List.copyOf(before.keySet()))).isEqualTo(before);
+        assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_snapshot_json')::text FROM runs t ORDER BY 1", String.class))
+                .isEqualTo(beforeRuns);
+        assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner')::text FROM run_workers t ORDER BY 1", String.class))
+                .isEqualTo(beforeWorkers);
+    }
+
+    @Test
+    void catalogOwnerRemovalKeepsOrdinaryCleanupAndPendingPublication() throws Exception {
+        var ds = database("catalog_owner_retirement");
+        migrate(ds, PREVIEW_SCHEMA, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        insertWorker(jdbc, "catalog-owner", true);
+        jdbc.update("UPDATE run_workers SET catalog_owner=true WHERE worker_id='catalog-owner'");
+        jdbc.update("""
+                INSERT INTO workspace_cleanup_jobs(worker_id,target_kind,target_key,path) VALUES
+                ('catalog-owner','CATALOG_MIRROR','a123','/fixture/.catalog-repo/a123'),
+                ('catalog-owner','RUN','run-key','/fixture/runs/run-key')
+                """);
+        UUID request = UUID.randomUUID();
+        UUID job = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO publication_requests(id,entity_type,entity_id,version,canonical_name,author,status,created_at,updated_at)
+                VALUES (?,'SKILL','fixture','1.0','fixture@1.0','operator','PUBLISHING',now(),now())
+                """, request);
+        jdbc.update("""
+                INSERT INTO publication_jobs(id,request_id,entity_type,entity_id,version,status,step,branch_name,pr_url,created_at)
+                VALUES (?,?,'SKILL','fixture','1.0','COMPLETED','completed','fixture-branch','https://example.test/pr/1',now())
+                """, job, request);
+
+        migrateRuntime(ds);
+
+        assertThat(jdbc.queryForList("SELECT target_kind FROM workspace_cleanup_jobs", String.class)).containsExactly("RUN");
+        assertThat(jdbc.queryForObject("SELECT pr_url FROM publication_jobs WHERE id=?", String.class, job))
+                .isEqualTo("https://example.test/pr/1");
+        assertThat(jdbc.queryForObject("SELECT schedule_leader FROM run_workers WHERE worker_id='catalog-owner'", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='run_workers'", String.class))
+                .doesNotContain("catalog_owner");
+        assertThat(jdbc.queryForList("SELECT catalog_key FROM catalog_operation_lease", String.class)).containsExactly("catalog");
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO workspace_cleanup_jobs(worker_id,target_kind,target_key,path)
+                VALUES ('catalog-owner','CATALOG_MIRROR','b123','/fixture/.catalog-repo/b123')
+                """)).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -232,7 +276,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 "9:9c9f047c97d6be3b82960899dad029be");
         jdbc.update("UPDATE databasechangelog SET md5sum=? WHERE id='138-rename-worker-metrics'",
                 "9:b850044f55d04e7fadde1c354e65aa25");
-        insertWorker(jdbc, "worker-one", true, true);
+        insertWorker(jdbc, "worker-one", true);
         var runId = UUID.randomUUID();
         insertRun(jdbc, runId, "worker-one");
         String oldCatalogKey = "v1:" + "0".repeat(64);
@@ -332,14 +376,12 @@ class ClusterConfigurationMigrationPostgresTest {
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("worker_id");
         assertThatThrownBy(() -> insertRun(jdbc, runId, "missing-worker"))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("foreign key");
-        insertWorker(jdbc, "worker-one", true, true);
+        insertWorker(jdbc, "worker-one", true);
         insertRun(jdbc, runId, "worker-one");
-        assertThatThrownBy(() -> insertWorker(jdbc, "duplicate-leader", true, false))
+        assertThatThrownBy(() -> insertWorker(jdbc, "duplicate-leader", true))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("uq_worker_schedule_leader");
-        assertThatThrownBy(() -> insertWorker(jdbc, "duplicate-owner", false, true))
-                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("uq_worker_catalog_owner");
-        insertWorker(jdbc, "worker-two", false, false);
-        insertWorker(jdbc, "worker-three", false, false);
+        insertWorker(jdbc, "worker-two", false);
+        insertWorker(jdbc, "worker-three", false);
         verifyRunRelationships(jdbc, runId);
 
         var freshRun = snapshot(jdbc, List.of("runs", "run_workers"));
@@ -482,7 +524,7 @@ class ClusterConfigurationMigrationPostgresTest {
         oldFlow.setStatus(FlowStatus.PUBLISHED);
         oldFlow.setFlowYaml(yaml);
         oldFlow.setChecksum(checksum);
-        assertThat(new CatalogContentResolver(null, null, null).resolveRuntimeFlowYaml(oldFlow)).isEqualTo(yaml);
+        assertThat(new CatalogContentResolver(null, null).resolveRuntimeFlowYaml(oldFlow)).isEqualTo(yaml);
         assertThat(jdbc.queryForObject("SELECT checksum FROM flows WHERE canonical_name='fixture-flow@2.0'",
                 String.class)).isNull();
         assertThatThrownBy(() -> jdbc.update("UPDATE flows SET flow_yaml='changed' WHERE canonical_name='legacy-fixture@1.0'"))
@@ -595,6 +637,8 @@ class ClusterConfigurationMigrationPostgresTest {
 
     private Map<String, List<String>> keptDefinitions(JdbcTemplate jdbc) {
         var rows = snapshot(jdbc, KEPT);
+        rows.put("publication_jobs", jdbc.queryForList(
+                "SELECT (to_jsonb(t) - 'git_preparation_json')::text FROM publication_jobs t ORDER BY 1", String.class));
         rows.put("external_adapter_config", jdbc.queryForList("""
                 SELECT (to_jsonb(t) - 'poll_interval_seconds')::text
                 FROM external_adapter_config t ORDER BY 1
@@ -697,7 +741,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 "run_workers.last_heartbeat_at:timestamptz:NO", "run_workers.capacity:int4:NO",
                 "run_workers.workspace_root:text:NO", "run_workers.execution_profile_key:varchar:NO:255",
                 "run_workers.settings_applied_revision:int8:NO", "run_workers.schedule_leader:bool:NO",
-                "run_workers.catalog_owner:bool:NO", "run_workers.settings_apply_json:text:YES",
+                "run_workers.settings_apply_json:text:YES",
                 "run_workers.workspace_binding_id:uuid:YES", "run_workers.operator_shutdown_requested_at:timestamptz:YES",
                 "run_workers.operator_shutdown_requested_by:varchar:YES:128",
                 "run_workers.operator_shutdown_completed_at:timestamptz:YES",
@@ -725,7 +769,8 @@ class ClusterConfigurationMigrationPostgresTest {
         assertThat(foreignKeys(jdbc)).noneMatch(fk -> fk.startsWith("worker_metric_samples:")
                 || fk.contains("FOREIGN KEY (bound_run_id)"));
         assertIndex(jdbc, "uq_worker_schedule_leader", "UNIQUE INDEX", "(schedule_leader) WHERE schedule_leader");
-        assertIndex(jdbc, "uq_worker_catalog_owner", "UNIQUE INDEX", "(catalog_owner) WHERE catalog_owner");
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname='public'", String.class))
+                .doesNotContain("uq_worker_catalog_owner");
         assertIndex(jdbc, "idx_runs_worker_dispatch", "INDEX", "(worker_id, status, created_at)");
         assertIndex(jdbc, "idx_worker_metrics_worker_time", "INDEX", "(worker_id, captured_at");
         assertIndex(jdbc, "idx_run_input_files_gate", "INDEX", "(gate_id)");
@@ -744,12 +789,12 @@ class ClusterConfigurationMigrationPostgresTest {
                 String.class, index)).contains(kind).contains(columns);
     }
 
-    private void insertWorker(JdbcTemplate jdbc, String name, boolean leader, boolean owner) {
+    private void insertWorker(JdbcTemplate jdbc, String name, boolean leader) {
         jdbc.update("""
                 INSERT INTO run_workers(worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
-                                        capacity, workspace_root, execution_profile_key, schedule_leader, catalog_owner)
-                VALUES (?, ?, 'http://worker.invalid', 'READY', now(), 3, '/fixture', 'example', ?, ?)
-                """, name, UUID.randomUUID(), leader, owner);
+                                        capacity, workspace_root, execution_profile_key, schedule_leader)
+                VALUES (?, ?, 'http://worker.invalid', 'READY', now(), 3, '/fixture', 'example', ?)
+                """, name, UUID.randomUUID(), leader);
     }
 
     private void insertRun(JdbcTemplate jdbc, UUID id, String worker) {

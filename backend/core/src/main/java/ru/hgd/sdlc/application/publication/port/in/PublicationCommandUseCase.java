@@ -15,4 +15,6 @@ public interface PublicationCommandUseCase extends ApproveFlowPublicationUseCase
     SubagentVersion retrySubagentPublication(String subagentId, String version, User user);
 
     FlowVersion retryFlowPublication(String flowId, String version, User user);
+
+    void recoverPublication(java.util.UUID requestId, java.util.UUID jobId, String prUrl, boolean resumeCreatePr, User user);
 }

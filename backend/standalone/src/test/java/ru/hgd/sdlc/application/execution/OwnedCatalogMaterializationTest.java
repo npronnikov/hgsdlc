@@ -4,7 +4,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
@@ -56,7 +62,8 @@ class OwnedCatalogMaterializationTest {
     private final AgentPromptBuilder prompts = mock(AgentPromptBuilder.class);
     private final SkillPackageService packages = new SkillPackageService(CatalogTextLength.CODE_POINTS);
     private final DefaultWorkspaceAdapter workspace = new DefaultWorkspaceAdapter();
-    private final CatalogContentResolver resolver = new CatalogContentResolver(settings, workspace, packages);
+    private final JsonPayloads json = new JsonPayloads(new ObjectMapper().findAndRegisterModules());
+    private final CatalogContentResolver resolver = new CatalogContentResolver(packages, json);
     private final CodingAgentPort agent = new CodingAgentPort(
             skills, subagents, mock(AuditTxService.class), prompts, resolver, workspace) {
         @Override
@@ -98,6 +105,48 @@ class OwnedCatalogMaterializationTest {
         assertThat(Files.isExecutable(packageRoot.resolve("templates/review.txt"))).isFalse();
         assertThat(Files.readString(root.resolve(".codex/agents/checker.toml"))).isEqualTo(DEFINITION);
         verifyNoInteractions(settings);
+    }
+
+    @Test
+    void capturesAndMaterializesExactResourcesAfterCatalogDeletion() throws Exception {
+        var snapshotter = new CatalogExecutionSnapshots(skills, subagents, mock(WorkflowRepository.class),
+                packages, mock(FlowYamlParser.class), json, mock(JdbcTemplate.class), mock(CatalogOperationLeaseStore.class));
+        var request = request(true);
+        var flow = FlowModel.builder().codingAgent("codex").nodes(List.of(request.node())).build();
+        String snapshot = snapshotter.captureRun(null, flow, null);
+        request.run().setCatalogSnapshotJson(snapshot);
+        org.mockito.Mockito.reset(skills, subagents);
+
+        agent.materializeWorkspace(request);
+
+        assertThat(Files.readString(root.resolve(".codex/skills").resolve(SKILL).resolve("scripts/check.sh"))).isEqualTo(SCRIPT);
+        assertThat(Files.isExecutable(root.resolve(".codex/skills").resolve(SKILL).resolve("scripts/check.sh"))).isTrue();
+        assertThat(Files.readString(root.resolve(".codex/agents/checker.toml"))).isEqualTo(DEFINITION);
+        verifyNoInteractions(skills, subagents);
+    }
+
+    @Test
+    void deferredBenchmarkCandidateCapturesResourcesFromFrozenBenchmark() throws Exception {
+        var flows = mock(WorkflowRepository.class);
+        var parser = mock(FlowYamlParser.class);
+        var catalogLock = mock(CatalogOperationLeaseStore.class);
+        var snapshotter = new CatalogExecutionSnapshots(skills, subagents, flows, packages, parser, json,
+                mock(JdbcTemplate.class), catalogLock);
+        var request = request(true);
+        var model = FlowModel.builder().codingAgent("codex").nodes(List.of(request.node())).build();
+        var flow = FlowVersion.builder().id(UUID.randomUUID()).canonicalName("benchmark@1").codingAgent("codex")
+                .status(FlowStatus.PUBLISHED).flowYaml("id: benchmark\n").checksum(ChecksumUtil.sha256("id: benchmark\n")).build();
+        when(flows.findFirstByCanonicalName(flow.getCanonicalName())).thenReturn(Optional.of(flow));
+        when(parser.parse(flow.getFlowYaml())).thenReturn(model);
+        var frozen = snapshotter.read(snapshotter.captureBenchmark(flow, List.of(SKILL), List.of(SUBAGENT)));
+        org.mockito.Mockito.reset(skills, subagents, flows, catalogLock);
+
+        String candidateSnapshot = snapshotter.captureRun(frozen.benchmarkFlow(), model, frozen);
+        request.run().setCatalogSnapshotJson(candidateSnapshot);
+        agent.materializeWorkspace(request);
+
+        assertThat(Files.readString(root.resolve(".codex/skills").resolve(SKILL).resolve("scripts/check.sh"))).isEqualTo(SCRIPT);
+        verifyNoInteractions(skills, subagents, flows, catalogLock);
     }
 
     @Test

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface WorkspaceCleanupQueue {
-    enum Kind { RUN, BENCHMARK_EVIDENCE, ASSISTANT_CONVERSATION, CATALOG_MIRROR }
+    enum Kind { RUN, BENCHMARK_EVIDENCE, ASSISTANT_CONVERSATION }
 
     record Job(String workerId, Kind kind, String targetKey, Path path) {}
 

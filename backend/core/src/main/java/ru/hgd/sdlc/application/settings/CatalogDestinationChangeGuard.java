@@ -2,14 +2,14 @@ package ru.hgd.sdlc.application.settings;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 
 import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
 public class CatalogDestinationChangeGuard {
-    private final CatalogMirrorCleanupStore state;
+    private final CatalogPublicationStateStore state;
 
     void requireChangeAllowed() {
         if (state.hasUnresolvedCatalogPublication()) {

@@ -122,7 +122,7 @@ public class GitlabScmApiClient implements ScmApiClient {
                 return parseResult(JSON.readValue(response.body(), Map.class));
             }
             if (response.statusCode() == 409) {
-                Optional<PrResult> existing = findExistingMergeRequest(http, response.uri().toString(), defaultBranch, branchName);
+                Optional<PrResult> existing = findExistingMergeRequest(http, response.uri().toString(), defaultBranch, branchName, false);
                 if (existing.isPresent()) {
                     return existing.get();
                 }
@@ -143,7 +143,7 @@ public class GitlabScmApiClient implements ScmApiClient {
                                                      String sourceBranch) throws InterruptedException {
         String endpoint = mergeRequestsUrl(apiBaseUrl, projectPath(repoUrl, apiBaseUrl));
         var http = new GitlabHttpClient(apiUrl(apiBaseUrl), token, requestTimeout);
-        return findExistingMergeRequest(http, endpoint, targetBranch, sourceBranch);
+        return findExistingMergeRequest(http, endpoint, targetBranch, sourceBranch, true);
     }
 
     @Override
@@ -176,7 +176,7 @@ public class GitlabScmApiClient implements ScmApiClient {
                 GitlabHttpClient.Response mergeBase = http.get(projectUrl + "/repository/merge_base?" + query);
                 if (mergeBase.statusCode() == 200
                         && candidate.equals(stringValue(JSON.readValue(mergeBase.body(), Map.class).get("id")))) {
-                    return new PrState(true, true, candidate, state.sourceBranch(), state.targetBranch());
+                    return new PrState(true, true, candidate, state.sourceBranch(), state.targetBranch(), state.sourceCommitSha());
                 }
             }
         }
@@ -196,41 +196,52 @@ public class GitlabScmApiClient implements ScmApiClient {
             sha = stringValue(parsed.get("squash_commit_sha"));
         }
         return new PrState(merged, closed, sha.isBlank() ? null : sha,
-                nestedStringValue(parsed, "source_branch"), nestedStringValue(parsed, "target_branch"));
+                nestedStringValue(parsed, "source_branch"), nestedStringValue(parsed, "target_branch"), nestedStringValue(parsed, "sha"));
     }
 
     private Optional<PrResult> findExistingMergeRequest(
-            GitlabHttpClient http, String endpoint, String targetBranch, String sourceBranch
+            GitlabHttpClient http, String endpoint, String targetBranch, String sourceBranch, boolean recovery
     ) throws InterruptedException {
-        String query = "state=opened&scope=all&source_branch=" + urlEncode(sourceBranch)
+        String query = "state=" + (recovery ? "all" : "opened") + "&scope=all&source_branch=" + urlEncode(sourceBranch)
                 + "&target_branch=" + urlEncode(targetBranch) + "&per_page=100";
         try {
+            PrResult match = null;
             String url = endpoint + "?" + query;
             Set<String> visited = new HashSet<>();
             while (url != null && visited.add(url)) {
                 GitlabHttpClient.Response response = http.get(url);
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    return Optional.empty();
+                    throw new IOException("Pull request lookup failed");
                 }
                 List<?> results = JSON.readValue(response.body(), List.class);
+                if (results == null && recovery) throw new IOException("Invalid PR lookup response");
                 if (results == null || results.isEmpty()) {
-                    return Optional.empty();
+                    return Optional.ofNullable(match);
                 }
                 for (Object result : results) {
                     // Incoming fork MRs may have identical branch names. Publication uses local branches.
+                    if (recovery && (!(result instanceof Map<?, ?> candidate)
+                            || !(candidate.get("source_project_id") instanceof Number)
+                            || !(candidate.get("target_project_id") instanceof Number))) {
+                        throw new IOException("Incomplete PR lookup receipt");
+                    }
                     if (result instanceof Map<?, ?> mr
                             && mr.get("source_project_id") instanceof Number sourceId
                             && mr.get("target_project_id") instanceof Number targetId
                             && sourceId.longValue() == targetId.longValue()) {
-                        return Optional.of(parseResult(mr));
+                        if (!recovery) return Optional.of(parseResult(mr));
+                        if (match != null) throw new IOException("Multiple matching pull requests");
+                        match = parseResult(mr);
                     }
                 }
                 url = http.nextPage(response);
             }
+            if (url != null) throw new IOException("Incomplete PR lookup");
+            return Optional.ofNullable(match);
         } catch (IOException ex) {
+            if (recovery) throw new ru.hgd.sdlc.domain.shared.ConflictException("SCM pull request lookup could not be confirmed");
             return Optional.empty();
         }
-        return Optional.empty();
     }
 
     private PrResult parseResult(Map<?, ?> parsed) {

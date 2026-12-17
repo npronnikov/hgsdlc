@@ -179,6 +179,36 @@ class SourceControlTenantConfigurationTest {
         }
     }
 
+    @Test
+    void recoveryListsAllPullRequestStatesOnConfiguredTenant() throws Exception {
+        SourceControlScmApiClient client = client("""
+                tenants-by-host:
+                  127.0.0.1: custom-tenant
+                """);
+        List<String> queries = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/sc/api/v3/repos/custom-tenant/owner/repo/pulls", exchange -> {
+            queries.add(exchange.getRequestURI().getQuery());
+            byte[] body = """
+                    [{"index":42,"state":"merged","html_url":"https://scm.example.com/sc/owner/repo/pulls/42",
+                      "head":{"ref":"feature","repo":{"full_name":"owner/repo"}},"base":{"ref":"main"}}]
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var result = client.findExistingPullRequest("https://scm.example.com/owner/repo.git", "main",
+                    "source-control", base, "token", "bot", "feature");
+            assertEquals(42, result.orElseThrow().number());
+            assertEquals(List.of("state=all&head=feature&base=main&per_page=100&page=1"), queries);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static SourceControlScmApiClient client(String tenantYaml) throws Exception {
         String yaml = """
                 scm:

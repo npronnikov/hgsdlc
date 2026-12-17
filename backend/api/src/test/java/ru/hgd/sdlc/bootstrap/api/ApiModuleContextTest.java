@@ -111,7 +111,7 @@ class ApiModuleContextTest {
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
-                    .containsExactly("assistant-chat-expiry");
+                    .containsExactlyInAnyOrder("assistant-chat-expiry", "catalog-pr-queue");
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
             assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
@@ -144,9 +144,8 @@ class ApiModuleContextTest {
 
             var repair = http.exchange(base + "/api/settings/catalog/repair", HttpMethod.PUT,
                     new HttpEntity<>("{}", headers), String.class);
-            assertThat(repair.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-            assertThat(mapper.readTree(repair.getBody()).at("/error/code").asText())
-                    .isEqualTo("catalog_owner_unavailable");
+            assertThat(repair.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(repair.getBody()).at("/data/status").asText()).isEqualTo("completed");
             var invalidRepair = http.exchange(base + "/api/settings/catalog/repair", HttpMethod.PUT,
                     new HttpEntity<>("""
                             {"mode":"invalid"}

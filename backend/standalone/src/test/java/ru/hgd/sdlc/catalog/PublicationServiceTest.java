@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.publication.PublicationPipeline;
 import ru.hgd.sdlc.application.publication.DirectFlowPublicationService;
 import ru.hgd.sdlc.application.publication.PublicationRequestService;
 import ru.hgd.sdlc.application.publication.PublicationService;
-import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
+import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.application.publication.PublicationTxService;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -72,9 +72,9 @@ class PublicationServiceTest {
                 Mockito.mock(McpFlowReferenceValidator.class),
                 Optional.of(mockPipeline),
                 Mockito.mock(PublicationTxService.class),
-                new PublicationRequestService(mockPublicationRepository, Mockito.mock(CatalogMirrorCleanupStore.class)),
+                new PublicationRequestService(mockPublicationRepository, Mockito.mock(CatalogPublicationStateStore.class)),
                 new DirectFlowPublicationService(mockPublicationRepository, mockWorkflowRepository, parser),
-                Optional.empty()
+                Mockito.mock(ru.hgd.sdlc.application.settings.CatalogOperations.class)
         );
     }
 

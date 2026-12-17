@@ -33,7 +33,7 @@ public class CatalogYamlWriter {
     }
 
     public void writeSkillFiles(Path repoPath, String sourceDir, SkillVersion skill, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
+        Path dir = safePath(repoPath, sourceDir);
         Files.createDirectories(dir);
         List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId());
         if (files.isEmpty()) {
@@ -52,13 +52,19 @@ public class CatalogYamlWriter {
                     .build());
         }
 
+        if (files.stream().filter(file -> "SKILL.md".equals(file.getPath())).count() != 1) {
+            throw new ValidationException("Skill package must contain exactly one SKILL.md");
+        }
         for (SkillFileEntity file : files) {
-            Path filePath = dir.resolve(file.getPath()).normalize();
+            Path filePath = safePath(dir, file.getPath());
             if (!filePath.startsWith(dir)) {
                 throw new ValidationException("Skill package path escapes source directory: " + file.getPath());
             }
             Files.createDirectories(filePath.getParent());
             Files.writeString(filePath, skillPackageService.normalizeText(file.getTextContent()), StandardCharsets.UTF_8);
+            if (!filePath.toFile().setExecutable(file.isExecutable(), false)) {
+                throw new IOException("Could not set skill file mode: " + file.getPath());
+            }
         }
 
         List<SkillPackageService.PreparedSkillFile> preparedFiles = files.stream()
@@ -71,9 +77,15 @@ public class CatalogYamlWriter {
                         file.getSizeBytes()
                 ))
                 .toList();
-        String checksum = skill.getChecksum();
-        if (checksum == null || checksum.isBlank()) {
-            checksum = skillPackageService.computePackageChecksum(preparedFiles);
+        String checksum = skillPackageService.computePackageChecksum(preparedFiles);
+        String storedChecksum = skill.getChecksum();
+        if (storedChecksum != null && !storedChecksum.isBlank()) {
+            String normalizedChecksum = storedChecksum.toLowerCase(Locale.ROOT).replaceFirst("^sha256:", "");
+            boolean legacySingleFile = files.size() == 1 && "SKILL.md".equals(files.getFirst().getPath())
+                    && ChecksumUtil.sha256(skillPackageService.normalizeText(files.getFirst().getTextContent())).equals(normalizedChecksum);
+            if (!checksum.equals(normalizedChecksum) && !legacySingleFile) {
+                throw new ValidationException("Recorded skill package checksum does not match stored files");
+            }
         }
 
         StringBuilder metadata = new StringBuilder();
@@ -98,15 +110,15 @@ public class CatalogYamlWriter {
         metadata.append("forked_from: ").append(toYamlString(skill.getForkedFrom())).append('\n');
         metadata.append("forked_by: ").append(toYamlString(skill.getForkedBy())).append('\n');
         metadata.append("checksum: ").append(toYamlString(checksum)).append('\n');
-        Files.writeString(dir.resolve("metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
+        Files.writeString(safePath(dir, "metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
     }
 
     public void writeSubagentFiles(Path repoPath, String sourceDir, SubagentVersion subagent, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
+        Path dir = safePath(repoPath, sourceDir);
         Files.createDirectories(dir);
         String fileName = isCodex(subagent) ? subagent.getSubagentId() + ".toml" : subagent.getSubagentId() + ".md";
         String definition = normalizeText(subagent.getDefinitionContent());
-        Files.writeString(dir.resolve(fileName), definition, StandardCharsets.UTF_8);
+        Files.writeString(safePath(dir, fileName), definition, StandardCharsets.UTF_8);
 
         String checksum = subagent.getChecksum();
         if (checksum == null || checksum.isBlank()) {
@@ -135,13 +147,13 @@ public class CatalogYamlWriter {
         metadata.append("forked_from: ").append(toYamlString(subagent.getForkedFrom())).append('\n');
         metadata.append("forked_by: ").append(toYamlString(subagent.getForkedBy())).append('\n');
         metadata.append("checksum: ").append(toYamlString(checksum)).append('\n');
-        Files.writeString(dir.resolve("metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
+        Files.writeString(safePath(dir, "metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
     }
 
     public void writeFlowFiles(Path repoPath, String sourceDir, FlowVersion flow, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
+        Path dir = safePath(repoPath, sourceDir);
         Files.createDirectories(dir);
-        Files.writeString(dir.resolve("FLOW.yaml"), flow.getFlowYaml(), StandardCharsets.UTF_8);
+        Files.writeString(safePath(dir, "FLOW.yaml"), flow.getFlowYaml(), StandardCharsets.UTF_8);
 
         String checksum = ChecksumUtil.sha256(flow.getFlowYaml());
         String metadata = String.join("\n",
@@ -168,7 +180,20 @@ public class CatalogYamlWriter {
                 "forked_by: " + toYamlString(flow.getForkedBy()),
                 "checksum: " + toYamlString(checksum),
                 "");
-        Files.writeString(dir.resolve("metadata.yaml"), metadata, StandardCharsets.UTF_8);
+        Files.writeString(safePath(dir, "metadata.yaml"), metadata, StandardCharsets.UTF_8);
+    }
+
+    private Path safePath(Path root, String relative) throws IOException {
+        Path target = root.resolve(relative).normalize();
+        if (!target.startsWith(root) || target.equals(root)) {
+            throw new ValidationException("Catalog path escapes its source directory");
+        }
+        for (Path path = target; !path.equals(root); path = path.getParent()) {
+            if (Files.isSymbolicLink(path)) {
+                throw new ValidationException("Catalog path contains a symbolic link");
+            }
+        }
+        return target;
     }
 
     private String toYamlString(String value) {

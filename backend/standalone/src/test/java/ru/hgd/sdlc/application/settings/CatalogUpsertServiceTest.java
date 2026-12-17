@@ -62,4 +62,23 @@ class CatalogUpsertServiceTest {
         Assertions.assertEquals(SubagentStatus.PUBLISHED, saved.getStatus());
         Assertions.assertNull(saved.getPlatformCode());
     }
+
+    @Test
+    void pullRemoteCannotOverwriteLocalDraftOfTheSameVersion() {
+        SubagentRepository subagents = Mockito.mock(SubagentRepository.class);
+        var draft = SubagentVersion.builder().canonicalName("reviewer@1.0").status(SubagentStatus.DRAFT)
+                .definitionContent("local edits").checksum("local").build();
+        Mockito.when(subagents.findFirstByCanonicalName("reviewer@1.0")).thenReturn(Optional.of(draft));
+        CatalogUpsertService service = new CatalogUpsertService(Mockito.mock(SkillRepository.class), subagents,
+                Mockito.mock(WorkflowRepository.class), Mockito.mock(SkillPackageService.class),
+                new CatalogValidationService(Mockito.mock(FlowYamlParser.class), Mockito.mock(JsonSchemaValidator.class)));
+        ParsedMetadata metadata = new ParsedMetadata("subagent", "reviewer", "1.0", "reviewer@1.0", "Reviewer",
+                "subagents/reviewer/1.0", "remote content", "remote", List.of(), Map.of("coding_agent", "qwen"));
+
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.upsertSubagent(metadata, "admin"));
+        Assertions.assertEquals("local edits", draft.getDefinitionContent());
+        Mockito.verify(subagents, Mockito.never()).save(Mockito.any());
+    }
+
 }

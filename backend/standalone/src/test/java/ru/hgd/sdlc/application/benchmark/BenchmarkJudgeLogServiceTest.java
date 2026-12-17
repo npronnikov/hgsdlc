@@ -75,7 +75,7 @@ class BenchmarkJudgeLogServiceTest {
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
         var registration = new Registration(owner, URI.create("http://worker.invalid"), volume.toString(), "local", 1);
         when(registry.findByWorkerId("owner")).thenReturn(Optional.of(
-                new Entry(registration, State.READY, Instant.now(), 0, false, false, null)));
+                new Entry(registration, State.READY, Instant.now(), 0, false, null)));
         var lookup = new BenchmarkJudgeLogLookup(jdbc, auth);
         ReflectionTestUtils.setField(lookup, "ownerSchemaEnabled", true);
         var local = new BenchmarkJudgeLogFiles(lookup, workers.getBeanProvider(WorkerRegistrationSession.class), registry);
@@ -91,7 +91,7 @@ class BenchmarkJudgeLogServiceTest {
                 new Identity("owner", UUID.randomUUID()), "stderr", 0));
 
         when(registry.findByWorkerId("owner")).thenReturn(Optional.of(
-                new Entry(registration, State.DRAINING, Instant.now(), 0, false, false, null)));
+                new Entry(registration, State.DRAINING, Instant.now(), 0, false, null)));
         assertEquals("still on the case volume", local.readOwned(runId, location, owner, "stderr", 0).content());
 
         var noRemote = new StaticListableBeanFactory();

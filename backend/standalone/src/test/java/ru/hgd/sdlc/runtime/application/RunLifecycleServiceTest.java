@@ -907,6 +907,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -948,6 +950,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull()
         );
@@ -1030,6 +1034,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull()
         );
@@ -1178,6 +1184,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull()
         );
@@ -1375,6 +1383,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
@@ -1431,6 +1441,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull()
         )).thenThrow(insertFailure);
@@ -1705,6 +1717,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -1747,6 +1761,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
     }
@@ -1778,6 +1794,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.isNull(),
+                Mockito.any(),
                 Mockito.isNull()
         );
     }
@@ -1792,6 +1810,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull()
         )).thenAnswer(invocation -> {
@@ -1979,6 +1999,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
+                Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull()
         )).thenAnswer((invocation) -> RunEntity.builder()

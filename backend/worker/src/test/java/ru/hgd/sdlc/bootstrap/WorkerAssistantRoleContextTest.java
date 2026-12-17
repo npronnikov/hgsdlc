@@ -7,8 +7,6 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationController;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogRepairController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
@@ -72,10 +70,10 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(WorkerGateConversationController.class)).isNotNull();
             assertThat(context.getBean(GateAskService.class)).isNotNull();
             var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
-            assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
-                    handler.getBeanType().equals(WorkerCatalogPublicationController.class));
-            assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
-                    handler.getBeanType().equals(WorkerCatalogRepairController.class));
+            assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
+                    handler.getBeanType().getSimpleName().equals("WorkerCatalogPublicationController"));
+            assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
+                    handler.getBeanType().getSimpleName().equals("WorkerCatalogRepairController"));
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
                     .contains("pr-queue", "acp-process-sweep", "assistant-chat-expiry")
