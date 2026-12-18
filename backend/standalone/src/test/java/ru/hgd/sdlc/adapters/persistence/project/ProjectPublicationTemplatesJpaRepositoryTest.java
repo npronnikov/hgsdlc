@@ -69,7 +69,7 @@ class ProjectPublicationTemplatesJpaRepositoryTest {
         assertEquals(created.plusSeconds(5).toEpochMilli(), templates.findById(id).orElseThrow().getUpdatedAt().toEpochMilli());
         assertTrue(templates.findById(id).orElseThrow().getResourceVersion() > 0);
 
-        Project project = projects.findById(id).orElseThrow();
+        ProjectPersistenceEntity project = projects.findById(id).orElseThrow();
         project.setStatus(ProjectStatus.ARCHIVED);
         projects.saveAndFlush(project);
         assertTrue(templates.existsById(id));
@@ -80,7 +80,7 @@ class ProjectPublicationTemplatesJpaRepositoryTest {
     private UUID createProject() {
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
-        projects.saveAndFlush(Project.builder().id(id).name("template test")
+        projects.saveAndFlush(ProjectPersistenceEntity.builder().id(id).name("template test")
                 .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE)
                 .createdAt(now).updatedAt(now).build());
         return id;

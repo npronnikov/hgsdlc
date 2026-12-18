@@ -16,8 +16,8 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreator;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
+import ru.hgd.sdlc.application.project.port.in.ProjectRepositoryQueries;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -34,14 +34,14 @@ import java.util.UUID;
 public class ExternalRuntimeController {
     private final Optional<RunCreator> legacyCreator;
     private final RunWakeUseCase runWorkers;
-    private final ProjectRepository projectRepository;
-    private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
+    private final ProjectQueries projectRepository;
+    private final ProjectRepositoryQueries projectRepositoryRefRepository;
     private final RunCreationMapper mapper;
 
     private final RunCreationUseCase ownedCreation;
 
     public ExternalRuntimeController(Optional<RunCreator> legacyCreator, RunWakeUseCase runWorkers,
-            ProjectRepository projectRepository, ProjectRepositoryRefRepository projectRepositoryRefRepository,
+            ProjectQueries projectRepository, ProjectRepositoryQueries projectRepositoryRefRepository,
             RunCreationMapper mapper, RunCreationUseCase ownedCreation) {
         this.legacyCreator = legacyCreator;
         this.runWorkers = runWorkers;

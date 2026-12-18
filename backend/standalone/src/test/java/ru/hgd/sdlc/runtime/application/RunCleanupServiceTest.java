@@ -26,7 +26,6 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.project.Project;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -126,13 +125,6 @@ class RunCleanupServiceTest {
                 .lastRunId(oldRunId)
                 .lastRunStatus("completed")
                 .build();
-        Project project = Project.builder()
-                .id(oldRun.getProjectId())
-                .name("Cleanup Project")
-                .lastRunId(oldRunId)
-                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
-                .updatedAt(Instant.parse("2026-04-01T00:00:00Z"))
-                .build();
         GateInstanceEntity gate = GateInstanceEntity.builder()
                 .id(gateId)
                 .runId(oldRunId)
@@ -144,7 +136,6 @@ class RunCleanupServiceTest {
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(oldRun));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(oldRunId))).thenReturn(List.of(gate));
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(oldRunId))).thenReturn(List.of(schedule));
-        Mockito.when(projectRepository.findByLastRunIdIn(List.of(oldRunId))).thenReturn(List.of(project));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(oldRun)).thenReturn(workspacePath);
         Mockito.when(workspacePort.exists(workspacePath)).thenReturn(true);
         Mockito.when(workspacePort.isDirectory(workspacePath)).thenReturn(true);
@@ -171,13 +162,10 @@ class RunCleanupServiceTest {
         Mockito.verify(workspacePort).deleteIfExists(workspacePath.resolve("child.txt"));
         Mockito.verify(workspacePort).deleteIfExists(workspacePath);
 
-        // The TxService loads schedules/projects fresh INSIDE its transaction (review fix #2:
-        // stale snapshots merged from the orchestrator could clobber a concurrently written
-        // last_run_id) and mutates the managed entities in place — pinned via the instances
-        // the mocked findByLastRunIdIn returns.
+        // The purge transaction reloads its schedule and requests the project-owned reference update.
         Assertions.assertNull(schedule.getLastRunId());
         Assertions.assertNull(schedule.getLastRunStatus());
-        Assertions.assertNull(project.getLastRunId());
+        Mockito.verify(projectRepository).clearLastRunReferences(Mockito.eq(List.of(oldRunId)), Mockito.any(Instant.class));
     }
 
     @Test
@@ -200,7 +188,6 @@ class RunCleanupServiceTest {
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(oldRun));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(oldRun.getId()))).thenReturn(List.of());
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(oldRun.getId()))).thenReturn(List.of());
-        Mockito.when(projectRepository.findByLastRunIdIn(List.of(oldRun.getId()))).thenReturn(List.of());
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(oldRun)).thenReturn(workspacePath);
         Mockito.when(workspacePort.exists(workspacePath)).thenReturn(false);
 
@@ -247,7 +234,6 @@ class RunCleanupServiceTest {
                 .thenReturn(List.of(benchRun, plainRun));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(plainRunId))).thenReturn(List.of());
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(plainRunId))).thenReturn(List.of());
-        Mockito.when(projectRepository.findByLastRunIdIn(List.of(plainRunId))).thenReturn(List.of());
 
         PurgeRunsBeforeResult result = service.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "tester"));
 
@@ -285,7 +271,6 @@ class RunCleanupServiceTest {
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(run));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(runId))).thenReturn(List.of());
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
-        Mockito.when(projectRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(workspacePath);
         Mockito.when(workspacePort.exists(workspacePath)).thenReturn(true);
         Mockito.when(workspacePort.isDirectory(workspacePath)).thenReturn(true);
@@ -326,7 +311,6 @@ class RunCleanupServiceTest {
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff)).thenReturn(List.of(run));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(runId))).thenReturn(List.of());
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
-        Mockito.when(projectRepository.findByLastRunIdIn(List.of(runId))).thenReturn(List.of());
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(workspacePath);
         Mockito.when(workspacePort.exists(workspacePath)).thenReturn(true);
         Mockito.when(workspacePort.isDirectory(workspacePath)).thenReturn(true);

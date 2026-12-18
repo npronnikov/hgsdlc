@@ -97,6 +97,38 @@ class ArchitectureTest {
     }
 
     @Test
+    void publicProjectModelsAreIndependentOfJpa() {
+        noClasses().that().haveFullyQualifiedName("ru.hgd.sdlc.domain.project.Project")
+                .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.project.ProjectRepositoryEntity")
+                .should().dependOnClassesThat().resideInAPackage("jakarta.persistence..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void projectRepositoriesArePrivateToProjects() {
+        noClasses().that().resideOutsideOfPackages(
+                        "ru.hgd.sdlc.application.project..",
+                        "ru.hgd.sdlc.adapters.persistence.project..",
+                        "ru.hgd.sdlc.bootstrap.projects..")
+                .should().dependOnClassesThat().haveFullyQualifiedName(
+                        "ru.hgd.sdlc.application.project.port.out.ProjectRepository")
+                .check(CLASSES);
+        noClasses().that().resideOutsideOfPackages(
+                        "ru.hgd.sdlc.application.project..",
+                        "ru.hgd.sdlc.adapters.persistence.project..",
+                        "ru.hgd.sdlc.bootstrap.projects..")
+                .should().dependOnClassesThat().haveFullyQualifiedName(
+                        "ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository")
+                .check(CLASSES);
+        noClasses().that().resideOutsideOfPackages(
+                        "ru.hgd.sdlc.application.project..",
+                        "ru.hgd.sdlc.adapters.persistence.project..",
+                        "ru.hgd.sdlc.bootstrap.projects..")
+                .should().dependOnClassesThat().resideInAPackage("ru.hgd.sdlc.adapters.persistence.project..")
+                .check(CLASSES);
+    }
+
+    @Test
     void publicIdentityModelsAreIndependentOfJpa() {
         noClasses().that().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.User")
                 .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.AuthSession")

@@ -5,7 +5,7 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -18,7 +18,7 @@ import java.util.function.Supplier;
 public class RunCreationService implements RunCreationUseCase {
     private final RunCreationPreparation preparation;
     private final OperationGateway operations;
-    private final ProjectRepository projects;
+    private final ProjectTransactionQueries projects;
 
     @Override
     public <T> T createWithReceipt(OperationGateway.Request<T> receipt, UUID projectId, User actor,

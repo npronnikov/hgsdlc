@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectSettingsCommands;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -22,7 +22,7 @@ public class ScmProviderConfigService {
 
     private final ScmProviderConfigRepository repository;
     private final ScmProviderRegistry scmProviderRegistry;
-    private final ProjectRepository projectRepository;
+    private final ProjectSettingsCommands projectRepository;
     private final SettingsRepository settings;
     private final SettingsWriteOperations writes;
     private final CatalogDestinationChangeGuard catalogDestinationGuard;
@@ -30,7 +30,7 @@ public class ScmProviderConfigService {
     public ScmProviderConfigService(
             ScmProviderConfigRepository repository,
             ScmProviderRegistry scmProviderRegistry,
-            ProjectRepository projectRepository,
+            ProjectSettingsCommands projectRepository,
             SettingsRepository settings,
             SettingsWriteOperations writes,
             CatalogDestinationChangeGuard catalogDestinationGuard

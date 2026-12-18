@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
@@ -33,10 +33,10 @@ public class ApiKeySettingsController {
     private final ApiKeyCommandUseCase apiKeyCommandUseCase;
     private final ApiKeyQueryUseCase apiKeyQueryUseCase;
     private final AuthorizationService authorizationService;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
 
     public ApiKeySettingsController(ApiKeyCommandUseCase apiKeyCommandUseCase, ApiKeyQueryUseCase apiKeyQueryUseCase,
-            AuthorizationService authorizationService, ProjectRepository projectRepository) {
+            AuthorizationService authorizationService, ProjectQueries projectRepository) {
         this.apiKeyCommandUseCase = apiKeyCommandUseCase;
         this.apiKeyQueryUseCase = apiKeyQueryUseCase;
         this.authorizationService = authorizationService;

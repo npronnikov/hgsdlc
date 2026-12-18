@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
@@ -45,7 +45,7 @@ public class FailureSnapshotGitService {
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunGitIdentitySettings gitIdentitySettings;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmGitAuthService scmGitAuthService;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;

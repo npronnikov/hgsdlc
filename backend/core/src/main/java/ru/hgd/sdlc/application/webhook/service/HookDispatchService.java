@@ -6,7 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -33,7 +33,7 @@ public class HookDispatchService {
     private final HookManagementService hookManagementService;
     private final WebhookRepository webhookRepository;
     private final ExecutionRunRepository runs;
-    private final ProjectRepository projects;
+    private final ProjectQueries projects;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
@@ -41,7 +41,7 @@ public class HookDispatchService {
             HookManagementService hookManagementService,
             WebhookRepository webhookRepository,
             ExecutionRunRepository runs,
-            ProjectRepository projects,
+            ProjectQueries projects,
             ObjectMapper objectMapper
     ) {
         this.hookManagementService = hookManagementService;

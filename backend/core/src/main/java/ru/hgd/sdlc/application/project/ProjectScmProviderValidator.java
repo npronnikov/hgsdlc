@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.project;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.project.port.out.ProjectScmRepositoryValidation;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
@@ -17,7 +18,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
-public class ProjectScmProviderValidator {
+public class ProjectScmProviderValidator implements ProjectScmRepositoryValidation {
     private static final Pattern SCP_LIKE_REMOTE = Pattern.compile("^(?:[^@\\s]+@)?([^:/\\s]+):.+$");
 
     private final ScmProviderConfigReader providerConfigs;
@@ -26,6 +27,7 @@ public class ProjectScmProviderValidator {
         this.providerConfigs = providerConfigs;
     }
 
+    @Override
     public void validate(UUID scmProviderId, List<ProjectRepositoryEntity> repositories) {
         if (scmProviderId == null || repositories == null || repositories.isEmpty()) {
             return;

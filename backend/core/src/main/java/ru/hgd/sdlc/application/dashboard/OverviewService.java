@@ -7,7 +7,7 @@ import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.dashboard.port.in.OverviewQueryUseCase;
 import ru.hgd.sdlc.application.dashboard.result.OverviewResult;
 import ru.hgd.sdlc.application.execution.port.in.GateReadUseCase;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -29,13 +29,13 @@ public class OverviewService implements OverviewQueryUseCase {
     private static final long BLOCKED_GATE_WAIT_THRESHOLD_MINUTES = 120;
 
     private final AuthorizationService authorizationService;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final FlowQueryUseCase flowQueryUseCase;
     private final GateReadUseCase gateReads;
 
     public OverviewService(
             AuthorizationService authorizationService,
-            ProjectRepository projectRepository,
+            ProjectQueries projectRepository,
             FlowQueryUseCase flowQueryUseCase,
             GateReadUseCase gateReads
     ) {

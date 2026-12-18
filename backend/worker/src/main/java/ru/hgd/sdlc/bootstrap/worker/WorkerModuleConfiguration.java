@@ -13,7 +13,6 @@ import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConfig;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
@@ -216,7 +215,6 @@ import java.util.stream.Collectors;
         StepContextResolver.class,
         InstructionTemplateRenderer.class,
         ProjectPublicationTemplateService.class,
-        ProjectPublicationTemplatesRepositoryImpl.class,
         WebhookPersistenceConfiguration.class,
         AfterCommitHookDispatcher.class,
         HookDispatchService.class,

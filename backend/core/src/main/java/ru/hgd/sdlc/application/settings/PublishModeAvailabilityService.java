@@ -4,7 +4,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.project.Project;
 
@@ -16,7 +16,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class PublishModeAvailabilityService {
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
 
     @Transactional(readOnly = true)

@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -22,12 +22,12 @@ public class RunGitReviewRefs {
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final Function<UUID, ScmProviderConfig> scmProvider;
     private final ScmGitAuthService scmGitAuthService;
 
     public RunGitReviewRefs(RunGitCommandRunner gitCommandRunner, RunWorkspacePaths runWorkspacePaths,
-            ProjectRepository projectRepository, Function<UUID, ScmProviderConfig> scmProvider,
+            ProjectQueries projectRepository, Function<UUID, ScmProviderConfig> scmProvider,
             ScmGitAuthService scmGitAuthService) {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;

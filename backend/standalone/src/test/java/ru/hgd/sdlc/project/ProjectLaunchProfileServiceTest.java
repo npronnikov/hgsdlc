@@ -79,8 +79,9 @@ class ProjectLaunchProfileServiceTest {
         lenient().when(workflowRepository.findFirstByCanonicalName("flow@1.0"))
                 .thenReturn(Optional.of(publishedFlow()));
         service = new ProjectLaunchProfileService(
-                profiles, projectRepository, workflowRepository, projectRefs, adapterConfigs,
-                authorization, new ObjectMapper(), eligibility, gateBindings);
+                profiles, projectRepository, projectRefs, authorization, new ObjectMapper(),
+                new ru.hgd.sdlc.application.project.service.LaunchProfileDependenciesBridge(
+                        workflowRepository, adapterConfigs, eligibility, gateBindings));
         lenient().when(eligibility.requireLaunchable("flow@1.0")).thenReturn(mock(FlowModel.class));
 
         lenient().when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));

@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -28,7 +28,7 @@ import java.util.UUID;
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkDispatchRepository {
     private final JdbcTemplate jdbc;
-    private final ProjectRepository projects;
+    private final ProjectTransactionQueries projects;
     private final WorkerRegistryRepository registry;
     private final OwnedRunWorkspaceTxService runState;
 

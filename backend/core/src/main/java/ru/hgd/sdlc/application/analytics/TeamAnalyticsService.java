@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.analytics.result.TeamAnalyticsResult;
 import ru.hgd.sdlc.application.analytics.result.TeamAnalyticsResult.*;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
     private final TeamIdentityQueries teamRepository;
-    private final ProjectRepository projects;
+    private final ProjectQueries projects;
     private final UserIdentityQueries users;
     private final AnalyticsRunRepository runs;
     private final ObjectMapper mapper;

@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.RunCreationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 
 @Configuration(proxyBeanMethods = false)
 @Import({CoreIdempotencyConfiguration.class, RunCreationTransactionConfiguration.class,
@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 public class RunCreationConfiguration {
     @Bean
     RunCreationService runCreationService(RunCreationPreparation preparation, OperationGateway operations,
-            ProjectRepository projects) {
+            ProjectTransactionQueries projects) {
         return new RunCreationService(preparation, operations, projects);
     }
 }

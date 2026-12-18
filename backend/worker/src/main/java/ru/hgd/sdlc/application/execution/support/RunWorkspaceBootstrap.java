@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -43,7 +43,7 @@ public class RunWorkspaceBootstrap {
     private final AgentWorkspaceSettings agentSettings;
     private final WorkspaceFs workspaceFs;
     private final WorkspacePort workspacePort;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
@@ -57,7 +57,7 @@ public class RunWorkspaceBootstrap {
             AgentWorkspaceSettings agentSettings,
             WorkspaceFs workspaceFs,
             WorkspacePort workspacePort,
-            ProjectRepository projectRepository,
+            ProjectQueries projectRepository,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,

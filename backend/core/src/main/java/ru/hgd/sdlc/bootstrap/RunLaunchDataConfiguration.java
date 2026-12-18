@@ -5,8 +5,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsRepositoryImpl;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
@@ -18,7 +16,6 @@ import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.FlowSnapshotPathNormalizer;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.support.RunRepositorySelectionService;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
@@ -35,13 +32,6 @@ class RunLaunchDataConfiguration {
             McpServerSettingsJpaRepository mcpServerSettingsRepository
     ) {
         return new McpServerSettingsRepositoryImpl(mcpServerSettingsRepository);
-    }
-
-    @Bean
-    public ProjectRepositoryRefRepository projectRepositoryRefRepository(
-            ProjectRepositoryRefJpaRepository projectRepository
-    ) {
-        return new ProjectRepositoryRefRepositoryImpl(projectRepository);
     }
 
     @Bean

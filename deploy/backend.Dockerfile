@@ -9,6 +9,7 @@ COPY backend/settings.gradle.kts backend/build.gradle.kts backend/gradlew backen
 COPY backend/gradle ./gradle
 COPY backend/shared-kernel/build.gradle.kts ./shared-kernel/
 COPY backend/modules/identity/build.gradle.kts ./modules/identity/
+COPY backend/modules/projects/build.gradle.kts ./modules/projects/
 COPY backend/core/build.gradle.kts ./core/
 COPY backend/event-stream/build.gradle.kts ./event-stream/
 COPY backend/api/build.gradle.kts ./api/
@@ -18,6 +19,7 @@ COPY backend/modules/scheduling/build.gradle.kts ./modules/scheduling/
 COPY backend/app-resources ./app-resources
 COPY backend/shared-kernel/src ./shared-kernel/src
 COPY backend/modules/identity/src ./modules/identity/src
+COPY backend/modules/projects/src ./modules/projects/src
 COPY backend/core/src ./core/src
 COPY backend/event-stream/src ./event-stream/src
 COPY backend/api/src ./api/src

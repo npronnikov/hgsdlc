@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -58,7 +58,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private final RunModelResolutionService modelResolution;
     private final AiInstructionEnvVarScanner envVarScanner;
     private final ExternalGateBindingService externalGateBindingService;
-    private final ProjectRepository projects;
+    private final ProjectTransactionQueries projects;
 
     private BenchmarkCaseOwnership ownership;
 
@@ -69,7 +69,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
             WorkflowRepository flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
             BenchmarkJudgeDefaults judgeDefaults, BenchmarkJudgeCatalog judgeCatalog,
             RunModelResolutionService modelResolution, AiInstructionEnvVarScanner envVarScanner,
-            ExternalGateBindingService externalGateBindingService, ProjectRepository projects) {
+            ExternalGateBindingService externalGateBindingService, ProjectTransactionQueries projects) {
         super(jdbc, json);
         this.jdbc = jdbc;
         this.baskets = baskets;

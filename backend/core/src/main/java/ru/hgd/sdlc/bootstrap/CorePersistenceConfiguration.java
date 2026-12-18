@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import ru.hgd.sdlc.bootstrap.identity.IdentityPersistenceConfiguration;
+import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionJpaRepository;
@@ -36,8 +37,6 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
@@ -53,16 +52,15 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 @Configuration(proxyBeanMethods = false)
 @EntityScan(basePackages = {"ru.hgd.sdlc.domain", "ru.hgd.sdlc.adapters.persistence.auth",
-        "ru.hgd.sdlc.adapters.persistence.team"})
+        "ru.hgd.sdlc.adapters.persistence.team", "ru.hgd.sdlc.adapters.persistence.project"})
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
-@Import({IdentityPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
+@Import({IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
         WorkerRegistryRepositoryImpl.class, RunEventPublicationConfiguration.class,
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
@@ -75,11 +73,6 @@ public class CorePersistenceConfiguration {
     @Bean
     public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {
         return new IdempotencyRepositoryImpl(idempotencyRepository, jdbc);
-    }
-
-    @Bean
-    public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
-        return new ProjectRepositoryImpl(projectRepository);
     }
 
     @Bean

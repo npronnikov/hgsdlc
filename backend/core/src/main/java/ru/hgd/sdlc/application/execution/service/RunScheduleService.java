@@ -30,7 +30,7 @@ import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -86,7 +86,7 @@ public class RunScheduleService {
     private final ObjectMapper objectMapper;
     private final ClockPort clockPort;
     private final IdentityPort identityPort;
-    private final ProjectRepository projectRepository;
+    private final ProjectTransactionQueries projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
     private final org.springframework.transaction.support.TransactionTemplate finalization;
@@ -112,7 +112,7 @@ public class RunScheduleService {
             ObjectMapper objectMapper,
             ClockPort clockPort,
             IdentityPort identityPort,
-            ProjectRepository projectRepository,
+            ProjectTransactionQueries projectRepository,
             ScmProviderUsageService scmProviderUsageService,
             ExternalGateScheduleBindingService externalGateBindings,
             org.springframework.transaction.PlatformTransactionManager transactionManager,

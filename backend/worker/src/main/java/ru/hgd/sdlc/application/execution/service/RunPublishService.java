@@ -25,7 +25,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -57,7 +57,7 @@ public class RunPublishService {
     private static final String DEFAULT_PUSH_USER = "x-access-token";
 
     private final ExecutionRunRepository runRepository;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final PublishPipelineTxService publishPipelineTxService;
     private final ProcessExecutionPort processExecutionPort;
     private final GitOperationProperties gitOperationProperties;
@@ -87,7 +87,7 @@ public class RunPublishService {
 
     public RunPublishService(
             ExecutionRunRepository runRepository,
-            ProjectRepository projectRepository,
+            ProjectQueries projectRepository,
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,

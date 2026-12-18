@@ -371,7 +371,7 @@ class RunEventWriterTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EntityScan("ru.hgd.sdlc.domain")
+    @EntityScan({"ru.hgd.sdlc.domain", "ru.hgd.sdlc.adapters.persistence.project"})
     @EnableJpaRepositories("ru.hgd.sdlc.adapters.persistence.execution")
     @Import({RunEventPublicationConfiguration.class, OwnedRunCreationRepositoryImpl.class, OwnedGateInputRepositoryImpl.class})
     static class Config {

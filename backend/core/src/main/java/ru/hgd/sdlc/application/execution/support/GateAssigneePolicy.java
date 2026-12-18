@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -24,12 +24,12 @@ import java.util.UUID;
 public class GateAssigneePolicy {
     private final AuthorizeUseCase authorization;
     private final BenchGatePolicyService benchmarkPolicy;
-    private final ProjectRepository projects;
+    private final ProjectQueries projects;
     private final TeamIdentityQueries teams;
     private final ObjectMapper objectMapper;
 
     public GateAssigneePolicy(AuthorizeUseCase authorization, BenchGatePolicyService benchmarkPolicy,
-            ProjectRepository projects, TeamIdentityQueries teams, ObjectMapper objectMapper) {
+            ProjectQueries projects, TeamIdentityQueries teams, ObjectMapper objectMapper) {
         this.authorization = authorization;
         this.benchmarkPolicy = benchmarkPolicy;
         this.projects = projects;

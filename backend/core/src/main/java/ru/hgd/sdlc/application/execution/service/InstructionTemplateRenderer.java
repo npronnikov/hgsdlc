@@ -8,6 +8,8 @@ import freemarker.template.Template;
 import freemarker.template.TemplateException;
 import freemarker.template.TemplateExceptionHandler;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.project.port.out.ProjectTemplateValidation;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -15,7 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 @Service
-public class InstructionTemplateRenderer {
+public class InstructionTemplateRenderer implements ProjectTemplateValidation {
     private static final String TEMPLATE_NAME = "instruction";
     private final Configuration configuration;
 
@@ -97,6 +99,15 @@ public class InstructionTemplateRenderer {
                     "Instruction template syntax error: " + simplify(ex.getMessage()),
                     ex
             );
+        }
+    }
+
+    @Override
+    public void validateProjectTemplateSyntax(String fieldName, String template) {
+        try {
+            validateTemplateSyntax(fieldName, template);
+        } catch (TemplateRenderException ex) {
+            throw new ValidationException(fieldName + " is invalid: " + ex.getMessage());
         }
     }
 

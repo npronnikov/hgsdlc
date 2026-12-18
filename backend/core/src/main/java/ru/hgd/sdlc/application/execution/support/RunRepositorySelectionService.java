@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectRepositoryQueries;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -14,9 +14,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class RunRepositorySelectionService {
-    private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
+    private final ProjectRepositoryQueries projectRepositoryRefRepository;
 
-    public RunRepositorySelectionService(ProjectRepositoryRefRepository projectRepositoryRefRepository) {
+    public RunRepositorySelectionService(ProjectRepositoryQueries projectRepositoryRefRepository) {
         this.projectRepositoryRefRepository = projectRepositoryRefRepository;
     }
 

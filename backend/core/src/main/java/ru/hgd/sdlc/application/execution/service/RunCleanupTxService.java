@@ -23,13 +23,12 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGatePurgeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectRuntimeUpdates;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunStartFailure;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.nio.file.InvalidPathException;
@@ -69,7 +68,7 @@ public class RunCleanupTxService {
     private final RunRepositoryRepository runRepositoryRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionRunScheduleRepository runScheduleRepository;
-    private final ProjectRepository projectRepository;
+    private final ProjectRuntimeUpdates projectRepository;
     private final ExternalGatePurgeRepository externalGatePurgeRepository;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
 
@@ -266,9 +265,6 @@ public class RunCleanupTxService {
             schedule.setLastRunStatus(null);
             schedule.setUpdatedAt(now);
         }
-        for (Project project : projectRepository.findByLastRunIdIn(runIds)) {
-            project.setLastRunId(null);
-            project.setUpdatedAt(now);
-        }
+        projectRepository.clearLastRunReferences(runIds, now);
     }
 }

@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
@@ -22,7 +22,7 @@ public class RunBranchSyncService extends RunGitReviewRefs {
     private final RunGitIdentitySettings gitIdentitySettings;
 
     public RunBranchSyncService(RunGitCommandRunner gitCommandRunner, RunWorkspacePaths runWorkspacePaths,
-            RunGitIdentitySettings gitIdentitySettings, ProjectRepository projectRepository,
+            RunGitIdentitySettings gitIdentitySettings, ProjectQueries projectRepository,
             ScmProviderConfigReader scmProviderConfigReader, ScmGitAuthService scmGitAuthService) {
         super(gitCommandRunner, runWorkspacePaths, projectRepository, scmProviderConfigReader::getRequired, scmGitAuthService);
         this.runWorkspacePaths = runWorkspacePaths;

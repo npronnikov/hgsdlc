@@ -2,7 +2,8 @@ package ru.hgd.sdlc.application.webhook.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
+import ru.hgd.sdlc.application.project.port.in.ProjectSettingsCommands;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -19,14 +20,17 @@ import java.util.UUID;
 @Service
 public class HookManagementService {
     private final WebhookRepository webhookRepository;
-    private final ProjectRepository projects;
+    private final ProjectQueries projects;
+    private final ProjectSettingsCommands projectSettings;
 
     public HookManagementService(
             WebhookRepository webhookRepository,
-            ProjectRepository projects
+            ProjectQueries projects,
+            ProjectSettingsCommands projectSettings
     ) {
         this.webhookRepository = webhookRepository;
         this.projects = projects;
+        this.projectSettings = projectSettings;
     }
 
     public List<OutboundHookEntity> listOutbound(UUID projectId) {
@@ -112,13 +116,7 @@ public class HookManagementService {
 
     @Transactional
     public WebhookSettings updateSettings(UUID projectId, boolean outboundEnabled) {
-        Project project = requireProject(projectId);
-        if (project.isOutboundWebhooksEnabled() != outboundEnabled) {
-            project.setOutboundWebhooksEnabled(outboundEnabled);
-            project.setUpdatedAt(Instant.now());
-            projects.save(project);
-        }
-        return new WebhookSettings(project.isOutboundWebhooksEnabled());
+        return new WebhookSettings(projectSettings.setOutboundWebhooksEnabled(projectId, outboundEnabled));
     }
 
     public boolean isOutboundEnabled(UUID projectId) {

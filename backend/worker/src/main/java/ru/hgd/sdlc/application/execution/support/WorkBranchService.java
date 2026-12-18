@@ -6,7 +6,7 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -34,7 +34,7 @@ public class WorkBranchService {
     private final WorkspaceFs workspaceFs;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmGitAuthService scmGitAuthService;
 

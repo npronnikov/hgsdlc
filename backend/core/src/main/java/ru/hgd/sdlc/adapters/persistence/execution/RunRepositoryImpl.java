@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.project.Project;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -387,7 +386,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
             String namePattern
     ) {
         var sub = query.subquery(Long.class);
-        Root<Project> project = sub.from(Project.class);
+        // Shared-database read projection references the owned Projects entity by its stable JPA name.
+        var projectType = entityManager.getMetamodel().getEntities().stream()
+                .filter(entity -> entity.getName().equals("Project")).findFirst().orElseThrow();
+        Root<?> project = sub.from(projectType);
         List<Predicate> conditions = new ArrayList<>();
         conditions.add(cb.equal(project.get("id"), root.get("projectId")));
         if (teamId != null) {

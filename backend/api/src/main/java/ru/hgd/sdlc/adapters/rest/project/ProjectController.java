@@ -102,7 +102,7 @@ public class ProjectController {
         } catch (IllegalArgumentException ex) {
             throw new ValidationException("Unsupported provider: " + provider);
         }
-        return ProjectRulesTemplateResponse.from(projectRulesTemplateService.loadTemplate(parsed));
+        return ProjectRulesTemplateResponse.from(projectRulesTemplateService.loadTemplate(parsed.name()));
     }
 
     @PatchMapping("/{projectId}")

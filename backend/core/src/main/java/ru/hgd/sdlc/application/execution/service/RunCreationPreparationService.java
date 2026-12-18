@@ -40,7 +40,7 @@ import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot;
 import ru.hgd.sdlc.application.execution.support.RunRepositorySelectionService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
@@ -94,7 +94,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     private final JsonPayloads jsonPayloads;
     private final FlowSnapshotPathNormalizer flowSnapshotPathNormalizer;
     private final CreateRunValidator createRunValidator;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
     private final AuthorizationService authorizationService;
     private final ExternalGateBindingService externalGateBindingService;

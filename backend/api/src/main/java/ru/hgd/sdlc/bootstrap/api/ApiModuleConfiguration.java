@@ -10,7 +10,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.external.ExternalRuntimeController;
 import ru.hgd.sdlc.adapters.rest.system.HealthController;
@@ -132,7 +131,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,
         ApiLaunchProfileConfiguration.class,
         ProjectCommitSettingsService.class, ProjectRulesTemplateService.class, ProjectPublicationTemplateService.class,
-        ProjectPublicationTemplatesRepositoryImpl.class, InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
+        InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
         CodingAgentModelsController.class, AgentWorkspaceSettings.class, AgentTemplateLoader.class, SettingsNormalizer.class,
         ApiKeySettingsController.class, McpSettingsController.class, ProjectMcpSettingsController.class,
         McpRendererConfiguration.class, McpSettingsService.class, McpSettingsNormalizer.class,

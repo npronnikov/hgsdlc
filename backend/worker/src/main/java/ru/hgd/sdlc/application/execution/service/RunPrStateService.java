@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
@@ -50,7 +50,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
 
     private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepositoryRepository;
-    private final ProjectRepository projectRepository;
+    private final ProjectQueries projectRepository;
     private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;

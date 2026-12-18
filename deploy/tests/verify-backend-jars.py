@@ -135,13 +135,16 @@ scheduling_name = f"scheduling-{version}.jar"
 scheduler_dependency = "db-scheduler-17.0.0.jar"
 shared_kernel_name = f"shared-kernel-{version}.jar"
 identity_name = f"identity-{version}.jar"
-require({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, shared_kernel_name, identity_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
+projects_name = f"projects-{version}.jar"
+require({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, shared_kernel_name, identity_name, projects_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
 api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
 event_stream_classes = standalone_libraries[event_stream_name]
 shared_kernel_classes = standalone_libraries[shared_kernel_name]
 identity_classes = standalone_libraries[identity_name]
+projects_classes = standalone_libraries[projects_name]
+require(PACKAGE + "domain/project/Project.class" in projects_classes, "projects: Project")
 require(PACKAGE + "domain/shared/ValidationException.class" in shared_kernel_classes, "shared-kernel: ValidationException")
 require(PACKAGE + "domain/auth/User.class" in identity_classes, "identity: User")
 require(PACKAGE + "domain/execution/RunEntity.class" in core_classes, "core: RunEntity")
@@ -167,6 +170,7 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(dependencies[core_name] == core_classes, f"{path}: core classes differ")
     require(dependencies[shared_kernel_name] == shared_kernel_classes, f"{path}: shared kernel classes differ")
     require(dependencies[identity_name] == identity_classes, f"{path}: identity classes differ")
+    require(dependencies[projects_name] == projects_classes, f"{path}: projects classes differ")
     if path == args.api:
         require(dependencies.get(event_stream_name) == event_stream_classes, f"{path}: event stream classes differ")
         require(dependencies[scheduling_name] == standalone_libraries[scheduling_name], f"{path}: scheduling classes differ")
@@ -177,12 +181,12 @@ for path, launcher, title, own_classes, foreign_classes in (
         require(scheduling_name not in dependencies and scheduler_dependency not in dependencies,
                 f"{path}: control-plane scheduler engine present in worker")
     for library, classes in dependencies.items():
-        if library not in {core_name, shared_kernel_name, identity_name, scheduling_name, event_stream_name}:
+        if library not in {core_name, shared_kernel_name, identity_name, projects_name, scheduling_name, event_stream_name}:
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
     full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
-    for name in (core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, shared_kernel_name, identity_name):
+    for name in (core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, shared_kernel_name, identity_name, projects_name):
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

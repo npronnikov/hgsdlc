@@ -6,7 +6,7 @@ import java.util.Set;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.execution.result.GateReviewReadResult.RoleCandidate;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -14,9 +14,9 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 @Component
 public class GateReviewRoleCandidates {
     private final UserIdentityQueries users;
-    private final ProjectRepository projects;
+    private final ProjectQueries projects;
 
-    public GateReviewRoleCandidates(UserIdentityQueries users, ProjectRepository projects) {
+    public GateReviewRoleCandidates(UserIdentityQueries users, ProjectQueries projects) {
         this.users = users;
         this.projects = projects;
     }

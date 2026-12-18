@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunGitReviewRefs;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 
@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
         RunScopeSnapshotService.class, ArtifactPathResolver.class, RunGitCommandRunner.class, ScmGitAuthService.class})
 public class WorkerGateReviewConfiguration {
     @Bean
-    RunGitReviewRefs runGitReviewRefs(RunGitCommandRunner commands, RunWorkspacePaths paths, ProjectRepository projects,
+    RunGitReviewRefs runGitReviewRefs(RunGitCommandRunner commands, RunWorkspacePaths paths, ProjectQueries projects,
             ScmProviderConfigReader providers, ScmGitAuthService gitAuth) {
         return new RunGitReviewRefs(commands, paths, projects, providers::getRequired, gitAuth);
     }
