@@ -69,7 +69,7 @@ class AssistantControllerAppLogsGateTest {
                 mock(ExecutionGateInstanceRepository.class),
                 mock(ExecutionRunScheduleRepository.class),
                 mock(TeamRepository.class));
-        var turns = new AssistantTurnExecution(port, chatService, streamHandler, authorizationService,
+        var turns = new AssistantTurnExecution(port, chatService, streamHandler, authorizationService::canViewAppLogs,
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
         controller = new AssistantController(port, chatService, Optional.of(turns));
         streamController = new AssistantStreamController(Optional.empty(), Optional.empty(), Optional.of(turns), mock(AssistantNdjson.class));

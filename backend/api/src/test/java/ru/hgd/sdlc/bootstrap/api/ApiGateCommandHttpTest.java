@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap.api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -29,12 +28,9 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
-import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
-import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
-import ru.hgd.sdlc.domain.execution.GateConversationLink;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -436,20 +432,9 @@ class ApiGateCommandHttpTest {
     }
 
     private static UUID addChat(ServletWebServerApplicationContext context, UUID gateId) {
-        UUID conversationId = UUID.randomUUID();
         UUID owner = context.getBean(UserRepository.class).findByUsername("gate_test_admin").orElseThrow().getId();
-        var factory = context.getBean(EntityManagerFactory.class);
-        try (var entityManager = factory.createEntityManager()) {
-            var transaction = entityManager.getTransaction();
-            transaction.begin();
-            Instant now = Instant.now();
-            entityManager.persist(AssistantConversationEntity.builder().id(conversationId).ownerUserId(owner)
-                    .title("Gate fixture chat").conversationKind(ConversationKind.GATE).createdAt(now).updatedAt(now).build());
-            entityManager.persist(GateConversationLink.builder().gateId(gateId).conversationId(conversationId)
-                    .createdAt(now).build());
-            transaction.commit();
-        }
-        return conversationId;
+        return context.getBean(GateChatStore.class)
+                .resolveOrCreateConversation(gateId, owner, null, "Gate fixture chat");
     }
 
     private static HttpHeaders login(TestRestTemplate http, ObjectMapper mapper, String base, String username, String key)

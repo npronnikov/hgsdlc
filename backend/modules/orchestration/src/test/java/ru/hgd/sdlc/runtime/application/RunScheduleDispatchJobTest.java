@@ -5,17 +5,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatcher;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
+import ru.hgd.sdlc.application.execution.port.out.ScheduledRunPreparation;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
-import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
@@ -33,14 +33,14 @@ class RunScheduleDispatchJobTest {
 
     private ExecutionRunScheduleRepository scheduleRepository;
     private ExecutionRunRepository runRepository;
-    private ExecutionStartUseCase executionStartUseCase;
+    private ScheduledRunPreparation runPreparation;
     private RunScheduleDispatchJob job;
 
     @BeforeEach
     void setUp() {
         scheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         runRepository = Mockito.mock(ExecutionRunRepository.class);
-        executionStartUseCase = Mockito.mock(ExecutionStartUseCase.class);
+        runPreparation = Mockito.mock(ScheduledRunPreparation.class);
         ClockPort clockPort = Mockito.mock(ClockPort.class);
         CreateRunValidator createRunValidator = Mockito.mock(CreateRunValidator.class);
         IdentityPort identityPort = Mockito.mock(IdentityPort.class);
@@ -52,17 +52,17 @@ class RunScheduleDispatchJobTest {
         RunScheduleService runScheduleService = new RunScheduleService(
                 scheduleRepository,
                 runRepository,
-                executionStartUseCase,
+                runPreparation,
                 createRunValidator,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
                 clockPort,
                 identityPort,
-                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ProjectTransactionQueries.class),
                 Mockito.mock(ScmProviderUsageService.class),
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.class),
                 Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
-                new RunWorkerApplicationService(executionStartUseCase::dispatchStartRun)
+                Mockito.mock(RunWakeUseCase.class)
         );
         job = new RunScheduleDispatchJob(scheduleRepository, runScheduleService, clockPort);
     }
@@ -98,7 +98,7 @@ class RunScheduleDispatchJobTest {
 
         job.dispatchDueSchedules();
 
-        Mockito.verify(executionStartUseCase, Mockito.never()).createRun(Mockito.any(), Mockito.any());
+        Mockito.verify(runPreparation, Mockito.never()).prepareRun(Mockito.any(), Mockito.any());
         Mockito.verify(scheduleRepository).save(Mockito.argThat(hasNextFireAt()));
     }
 

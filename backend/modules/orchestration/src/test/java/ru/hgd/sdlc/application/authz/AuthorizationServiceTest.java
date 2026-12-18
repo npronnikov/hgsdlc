@@ -23,15 +23,15 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
+import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.team.Team;
 
 @ExtendWith(MockitoExtension.class)
 class AuthorizationServiceTest {
     @Mock
-    private ProjectRepository projectRepository;
+    private ProjectQueries projectRepository;
     @Mock
     private ExecutionRunRepository runRepository;
     @Mock
@@ -41,7 +41,7 @@ class AuthorizationServiceTest {
     @Mock
     private ExecutionRunScheduleRepository scheduleRepository;
     @Mock
-    private TeamRepository teamRepository;
+    private TeamIdentityQueries teamRepository;
 
     private AuthorizationService service() {
         return new AuthorizationService(projectRepository, runRepository, auditEventRepository,

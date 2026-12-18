@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization;
+import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.util.Optional;
@@ -24,6 +25,11 @@ import java.util.Optional;
 @Import(WorkerAssistantConversationController.class)
 @Conditional(WorkerAssistantExecutionConfiguration.LocalExecution.class)
 public class WorkerAssistantExecutionConfiguration {
+    @Bean
+    AssistantTurnAuthorization assistantTurnAuthorization() {
+        return IdentityAuthorization::canViewAppLogs;
+    }
+
     @Bean
     AssistantTurnExecution assistantTurnExecution(AssistantAcpPort acp, AssistantTurnHistory history,
             AssistantStreamHandler stream, AssistantTurnAuthorization authorization, Optional<AssistantTurnArtifacts> artifacts) {

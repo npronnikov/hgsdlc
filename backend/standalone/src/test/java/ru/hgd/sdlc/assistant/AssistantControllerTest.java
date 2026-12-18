@@ -24,7 +24,6 @@ import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -94,7 +93,8 @@ class AssistantControllerTest {
         var ndjson = new AssistantNdjson(objectMapper);
         streamHandler = new AssistantStreamHandler(ndjson, chatService, new AssistantProposalService(
                 proposalRepository, conversationRepository, new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper));
-        var turns = new AssistantTurnExecution(adapter, chatService, streamHandler, mock(AuthorizationService.class),
+        var turns = new AssistantTurnExecution(adapter, chatService, streamHandler,
+                mock(ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization.class),
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
         controller = new AssistantController(adapter, chatService, Optional.of(turns));
         streamController = new AssistantStreamController(Optional.empty(), Optional.empty(), Optional.of(turns), ndjson);
