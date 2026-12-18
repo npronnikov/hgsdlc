@@ -20,8 +20,10 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGatePolling;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.OperationalSettingsReader;
+import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
@@ -31,7 +33,12 @@ import java.time.Duration;
 @Conditional(RuntimeRole.class)
 public class WorkerRuntimeTimersConfiguration {
     @Bean
-    AcpProcessSweeper acpProcessSweeper(AcpProcessManager processManager, SystemSettingStore settings) {
+    OperationalSettingsReader operationalSettingsReader(WorkerSettingQueries repository, SettingsNormalizer normalizer) {
+        return new OperationalSettingsReader(repository, normalizer);
+    }
+
+    @Bean
+    AcpProcessSweeper acpProcessSweeper(AcpProcessManager processManager, OperationalSettingsReader settings) {
         return new AcpProcessSweeper(processManager, settings::getAcpGateIdleTimeoutSeconds);
     }
 

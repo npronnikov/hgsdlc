@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.auth;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,11 +21,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+@Conditional(IdentityCommandRoleCondition.class)
 @Service("apiKeyService")
 public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     private static final Logger log = LoggerFactory.getLogger(ApiKeyService.class);
-    private static final String TOKEN_PREFIX = "hgd_";
-    private static final int PREFIX_HEX_LENGTH = 8;
 
     private final ApiKeyRepository repository;
     private final PasswordEncoder passwordEncoder;
@@ -51,8 +51,8 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         byte[] randomBytes = new byte[32];
         secureRandom.nextBytes(randomBytes);
         String hexSecret = HexFormat.of().formatHex(randomBytes);
-        String keyPrefix = hexSecret.substring(0, PREFIX_HEX_LENGTH);
-        String plaintext = TOKEN_PREFIX + hexSecret;
+        String keyPrefix = hexSecret.substring(0, IdentityAuthentication.PREFIX_HEX_LENGTH);
+        String plaintext = IdentityAuthentication.TOKEN_PREFIX + hexSecret;
         String keyHash = passwordEncoder.encode(plaintext);
 
         ApiKeyEntity entity = new ApiKeyEntity(
@@ -116,26 +116,8 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     // gets a short repo TX; last_used_at is telemetry and is touched by a bulk update.
     @Override
     public Optional<ApiKeyEntity> authenticateApiKey(String rawToken) {
-        if (rawToken == null || !rawToken.startsWith(TOKEN_PREFIX)) {
-            return Optional.empty();
-        }
-        String hexPart = rawToken.substring(TOKEN_PREFIX.length());
-        if (hexPart.length() < PREFIX_HEX_LENGTH) {
-            return Optional.empty();
-        }
-        String prefix = hexPart.substring(0, PREFIX_HEX_LENGTH);
-        Optional<ApiKeyEntity> found = repository.findByKeyPrefix(prefix);
-        if (found.isEmpty()) {
-            return Optional.empty();
-        }
-        ApiKeyEntity entity = found.get();
-        if (!entity.isActive(Instant.now())) {
-            return Optional.empty();
-        }
-        if (!passwordEncoder.matches(rawToken, entity.getKeyHash())) {
-            return Optional.empty();
-        }
-        repository.touchLastUsed(entity.getId(), Instant.now());
-        return Optional.of(entity);
+        Optional<ApiKeyEntity> result = IdentityAuthentication.authenticateApiKey(repository, passwordEncoder, rawToken);
+        result.ifPresent(entity -> repository.touchLastUsed(entity.getId(), Instant.now()));
+        return result;
     }
 }

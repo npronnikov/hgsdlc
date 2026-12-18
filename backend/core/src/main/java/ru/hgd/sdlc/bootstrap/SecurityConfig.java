@@ -35,13 +35,13 @@ import ru.hgd.sdlc.domain.auth.User;
 @EnableConfigurationProperties({AuthProperties.class, AuthBootstrapProperties.class})
 public class SecurityConfig {
     @Bean
-    public TokenAuthFilter tokenAuthFilter(AuthQueryUseCase authQueryUseCase, Environment environment,
+    public TokenAuthFilter tokenAuthFilter(ObjectProvider<AuthQueryUseCase> authQueryUseCase, Environment environment,
             ObjectProvider<WorkerSessionQuery> workerSessions) {
         if (ApplicationRole.read(environment) == ApplicationRole.WORKER
                 && environment.getProperty("hgsdlc.worker.operator-recovery-enabled", Boolean.class, false)) {
             return new TokenAuthFilter(workerSessions.getObject()::authenticate);
         }
-        return new TokenAuthFilter(authQueryUseCase);
+        return new TokenAuthFilter(authQueryUseCase.getObject());
     }
 
     @Bean

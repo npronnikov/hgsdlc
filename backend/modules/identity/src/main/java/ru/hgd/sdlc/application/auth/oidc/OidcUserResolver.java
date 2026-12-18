@@ -2,10 +2,13 @@ package ru.hgd.sdlc.application.auth.oidc;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.AuthProperties;
+import ru.hgd.sdlc.application.auth.IdentityCommandRoleCondition;
 import ru.hgd.sdlc.application.auth.exception.AccountDisabledException;
 import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
@@ -44,15 +47,28 @@ public class OidcUserResolver {
     private final UserRepository userRepository;
     private final IdentityLinkRepository identityLinkRepository;
     private final AuthProperties properties;
+    private final boolean allowProvision;
 
     public OidcUserResolver(
             UserRepository userRepository,
             IdentityLinkRepository identityLinkRepository,
             AuthProperties properties
     ) {
+        this(userRepository, identityLinkRepository, properties, true);
+    }
+
+    @Autowired
+    public OidcUserResolver(UserRepository userRepository, IdentityLinkRepository identityLinkRepository,
+                            AuthProperties properties, Environment environment) {
+        this(userRepository, identityLinkRepository, properties, IdentityCommandRoleCondition.commandsAvailable(environment));
+    }
+
+    private OidcUserResolver(UserRepository userRepository, IdentityLinkRepository identityLinkRepository,
+                             AuthProperties properties, boolean allowProvision) {
         this.userRepository = userRepository;
         this.identityLinkRepository = identityLinkRepository;
         this.properties = properties;
+        this.allowProvision = allowProvision;
     }
 
     /**
@@ -73,7 +89,7 @@ public class OidcUserResolver {
 
         User user = userRepository.findByIdentityLink(issuer, subject).orElse(null);
         if (user == null) {
-            if (!oidc.getJitProvision().isEnabled()) {
+            if (!allowProvision || !oidc.getJitProvision().isEnabled()) {
                 log.warn("OIDC login rejected: no identity link for sub={} and JIT provisioning is disabled", subject);
                 return null;
             }

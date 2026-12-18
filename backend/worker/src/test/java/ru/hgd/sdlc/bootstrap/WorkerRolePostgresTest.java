@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
@@ -36,7 +37,6 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -44,8 +44,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
@@ -56,18 +54,13 @@ import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
 import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.application.settings.SettingsWriteOperations;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
-import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
-import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.project.ProjectStatus;
-import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
-import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.net.InetAddress;
@@ -97,6 +90,18 @@ class WorkerRolePostgresTest {
 
     @Test
     void productionRoleRegistersReadyAndLeavesGlobalSchedulingToControlPlane() throws Exception {
+        var controlDataSource = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        var migrate = new SpringLiquibase();
+        migrate.setDataSource(controlDataSource);
+        migrate.setChangeLog("classpath:db/changelog/db.changelog-master.yaml");
+        migrate.afterPropertiesSet();
+        String workerPassword = UUID.randomUUID() + "abcdefgh";
+        String grants = Files.readString(Path.of("..", "..", "deploy", "k8s", "worker-postgres.sql"))
+                .replace(":'worker_password'", "'" + workerPassword + "'");
+        try (var connection = controlDataSource.getConnection(); var statement = connection.createStatement()) {
+            statement.execute(grants);
+        }
+        var controlJdbc = new JdbcTemplate(controlDataSource);
         UUID volume = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
         int port;
@@ -115,8 +120,10 @@ class WorkerRolePostgresTest {
                 "--server.port=" + port,
                 "--hgsdlc.scheduler.internal-port=" + schedulerPort,
                 "--spring.datasource.url=" + DATABASE.getJdbcUrl(),
-                "--spring.datasource.username=" + DATABASE.getUsername(),
-                "--spring.datasource.password=" + DATABASE.getPassword(),
+                "--spring.datasource.username=hgsdlc_worker",
+                "--spring.datasource.password=" + workerPassword,
+                "--spring.liquibase.enabled=false",
+                "--hgsdlc.worker.operator-recovery-enabled=true",
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--runtime.external-gate.secret-store-encryption-key=" + Base64.getEncoder().encodeToString(new byte[32]),
                 "--management.endpoint.health.probes.enabled=true",
@@ -144,6 +151,8 @@ class WorkerRolePostgresTest {
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();
+            assertThat(context.getBeansOfType(SystemSettingStore.class)).isEmpty();
+            assertThat(context.getBeansOfType(SettingsWriteOperations.class)).isEmpty();
             context.getBean(ServerMetricSamplerService.class).tick(7);
             assertThat(context.getBean(JdbcTemplate.class).queryForObject(
                     "SELECT count(*) FROM worker_metric_samples WHERE incarnation_id = ?", Long.class,
@@ -160,14 +169,13 @@ class WorkerRolePostgresTest {
                 assertThat(context.getBean(ObjectMapper.class).readTree(response.body()).path("status").asText())
                         .isEqualTo("UP");
             }
-            verifyBenchmarkWorkerRouting(context, session);
+            verifyBenchmarkWorkerRouting(context, session, controlJdbc);
         }
     }
 
     private static void verifyBenchmarkWorkerRouting(ServletWebServerApplicationContext context,
-            WorkerRegistrationSession session) throws Exception {
+            WorkerRegistrationSession session, JdbcTemplate jdbc) throws Exception {
         String workerId = session.identity().workerId();
-        var jdbc = context.getBean(JdbcTemplate.class);
         UUID project = UUID.randomUUID();
         UUID basket = UUID.randomUUID();
         UUID definition = UUID.randomUUID();
@@ -177,13 +185,16 @@ class WorkerRolePostgresTest {
         UUID dispatchCase = UUID.randomUUID();
         UUID judge = UUID.randomUUID();
         Instant now = Instant.now();
-        UUID provider = context.getBean(ScmProviderConfigRepository.class).saveAndFlush(ScmProviderConfig.builder()
-                .id(UUID.randomUUID()).name("Worker benchmark SCM").scmProvider("github")
-                .createdAt(now).updatedAt(now).build()).getId();
-        context.getBean(ProjectRepository.class).save(Project.builder().id(project).name("Worker benchmark test")
-                .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE).scmProviderId(provider)
-                .createdAt(now).updatedAt(now).build());
-        var source = createBenchmarkSource(context, session, project, now);
+        UUID provider = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO scm_providers(id,name,scm_provider,created_at,updated_at)
+                VALUES (?, 'Worker benchmark SCM', 'github', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, provider);
+        jdbc.update("""
+                INSERT INTO projects(id,name,team_id,status,scm_provider_id,created_at,updated_at)
+                VALUES (?, 'Worker benchmark test', ?, 'ACTIVE', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, project, Project.DEFAULT_TEAM_ID, provider);
+        var source = createBenchmarkSource(context, session, jdbc, project, now);
         jdbc.update("""
                 INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
                     created_by, created_at, updated_at)
@@ -283,6 +294,8 @@ class WorkerRolePostgresTest {
                 """);
 
         assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).isEmpty();
+        assertThat(context.getBeansOfType(BenchmarkReportPublication.class)).isEmpty();
+        assertThat(context.getBeansOfType(BenchmarkReportQueries.class)).hasSize(1);
         assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                 .noneMatch(handler -> handler.job() == SchedulerJobName.BENCHMARK_REPORT);
         // The Control Plane publishes against the same business DB through a fenced global invocation.
@@ -328,10 +341,11 @@ class WorkerRolePostgresTest {
     }
 
     private static UUID createBenchmarkSource(ServletWebServerApplicationContext context, WorkerRegistrationSession session,
-            UUID project, Instant now) {
-        context.getBean(ProjectRepositoryRefRepository.class).saveAll(List.of(ProjectRepositoryEntity.builder()
-                .id(UUID.randomUUID()).projectId(project).alias("main").defaultBranch("main")
-                .repoUrl("file:///nonexistent/benchmark-role.git").createdAt(now).updatedAt(now).build()));
+            JdbcTemplate jdbc, UUID project, Instant now) {
+        jdbc.update("""
+                INSERT INTO project_repositories(id,project_id,alias,default_branch,repo_url,created_at,updated_at)
+                VALUES (?, ?, 'main', 'main', 'file:///nonexistent/benchmark-role.git', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), project);
         String yaml = """
                 id: flow
                 version: "1"
@@ -348,10 +362,12 @@ class WorkerRolePostgresTest {
                     produced_artifacts: []
                     expected_mutations: []
                 """;
-        context.getBean(WorkflowRepository.class).save(FlowVersion.builder()
-                .id(UUID.randomUUID()).flowId("flow").version("1").canonicalName("flow@1").title("Worker benchmark")
-                .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE).codingAgent("qwen")
-                .startNodeId("done").flowYaml(yaml).checksum(ChecksumUtil.sha256(yaml)).savedBy("test").savedAt(now).build());
+        jdbc.update("""
+                INSERT INTO flows(id,flow_id,version,canonical_name,title,status,lifecycle_status,coding_agent,
+                    start_node_id,flow_yaml,checksum,saved_by,saved_at)
+                VALUES (?, 'flow', '1', 'flow@1', 'Worker benchmark', 'PUBLISHED', 'ACTIVE', 'qwen',
+                    'done', ?, ?, 'test', CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), yaml, ChecksumUtil.sha256(yaml));
         UUID source = UUID.randomUUID();
         // Leave the source directory absent so workspace preparation fails after real candidate admission.
         var sourceRun = RunEntity.builder().id(source).projectId(project)

@@ -52,10 +52,18 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
+import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
+import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.postgresql.util.PSQLException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -73,6 +81,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -123,6 +132,9 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired
     WorkerRouteDirectory routes;
 
+    @Autowired
+    ApiKeyCommandUseCase apiKeyCommands;
+
     @SpyBean
     WorkerRegistryRepository registry;
 
@@ -172,6 +184,155 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             var response = http.send(protocol.request(forbidden, "POST", task.invocationId(), target)
                     .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
             assertThat(response.statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
+    void restrictedWorkerRunsGateResumeAndStopWithoutAdministrativeWritePrivileges() throws Exception {
+        String password = UUID.randomUUID().toString().replace("-", "") + "0123456789abcdef";
+        provisionWorkerRole(password);
+        var restricted = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "hgsdlc_worker", password));
+        for (String forbidden : List.of(
+                "UPDATE run_workers SET schedule_leader=true WHERE false",
+                "UPDATE run_schedules SET next_fire_at=CURRENT_TIMESTAMP WHERE false",
+                "UPDATE run_schedules SET pending_fire_at=CURRENT_TIMESTAMP WHERE false",
+                "DELETE FROM worker_metric_samples WHERE false",
+                "DELETE FROM benchmark_comparison_snapshots WHERE false",
+                "UPDATE benchmark_recommendations SET reason='denied' WHERE false",
+                "DELETE FROM benchmark_user_decisions WHERE false",
+                "UPDATE benchmark_run_cases SET worker_id='other-owner' WHERE false",
+                "UPDATE runs SET worker_id='other-owner' WHERE false",
+                "DELETE FROM runs WHERE false",
+                "UPDATE external_adapter_config SET config_yaml='denied' WHERE false",
+                "DELETE FROM external_gate_secrets WHERE false",
+                "UPDATE system_settings SET setting_value='denied' WHERE false",
+                "DELETE FROM assistant_conversations WHERE false",
+                "DELETE FROM audit_events WHERE false",
+                "DELETE FROM tags WHERE false",
+                "DELETE FROM flows WHERE false",
+                "DELETE FROM skills WHERE false",
+                "DELETE FROM subagents WHERE false",
+                "DELETE FROM scheduled_tasks WHERE false",
+                "DELETE FROM users WHERE false",
+                "SELECT token FROM sessions WHERE false")) {
+            assertDenied(restricted, forbidden);
+        }
+        var journal = new JdbcSchedulerInvocationJournal(jdbcTemplate,
+                new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource())),
+                new SchedulerWorkerAdmissionAdapter(registry));
+        var global = SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, Instant.now());
+        journal.createOrRead(global);
+        assertThat(restricted.update("UPDATE scheduler_job_executions SET attempt_generation=999 WHERE invocation_id=?",
+                global.invocationId())).isZero();
+        assertThat(journal.find(global.invocationId()).orElseThrow().attemptGeneration()).isZero();
+
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("restricted-api-workspace"), remote);
+        setting("runtime.worker.queue-poll-interval", "1h");
+        var project = createProject(remote);
+        var flow = createPublishedFlow("restricted-worker-flow",
+                waitingInputFlow().replace("split-http", "restricted-worker-flow"), "prepare");
+        String token = loginOverHttp("admin", "admin");
+        String workerId = "restricted-worker";
+        Path root = Files.createDirectory(tempDir.resolve(workerId)).toRealPath();
+        UUID volume = UUID.randomUUID();
+        Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
+        int internalPort;
+        try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            internalPort = reservation.getLocalPort();
+        }
+        String schedulerKey = Base64.getEncoder().encodeToString(new byte[32]);
+        try (var worker = startLocalOwner(workerId, root, volume, false, "worker",
+                "--spring.datasource.username=hgsdlc_worker", "--spring.datasource.password=" + password,
+                "--hgsdlc.worker.operator-recovery-enabled=true", "--hgsdlc.scheduler.enabled=true",
+                "--hgsdlc.scheduler.legacy-timers=false", "--hgsdlc.scheduler.internal-port=" + internalPort,
+                "--hgsdlc.scheduler.transport-key=" + schedulerKey)) {
+            var owner = worker.identity();
+            assertThat(worker.context().getBeansOfType(AuthCommandUseCase.class)).isEmpty();
+            assertThat(worker.context().getBeansOfType(ApiKeyCommandUseCase.class)).isEmpty();
+            assertThat(worker.context().getBeansOfType(ExternalAdapterConfigService.class)).isEmpty();
+            var apiKey = apiKeyCommands.createApiKey("Worker auth test", Instant.now().plusSeconds(120),
+                    Set.of(project.getId().toString()), "admin");
+            assertThat(worker.context().getBean(ApiKeyQueryUseCase.class).authenticateApiKey(apiKey.plaintext()))
+                    .isPresent();
+            assertThat(jdbcTemplate.queryForMap("SELECT last_used_at FROM api_keys WHERE id=?", apiKey.key().getId())
+                    .get("last_used_at")).isNull();
+            assertThat(worker.context().getBean(WorkerRegistryRepository.class).isCurrentScheduleLeader(owner, Duration.ofMinutes(1))).isFalse();
+            assertThat(worker.context().getBean(JdbcTemplate.class).queryForObject("SELECT current_user", String.class))
+                    .isEqualTo("hgsdlc_worker");
+            assertThat(worker.context().getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name()).doesNotContain("run-schedule-dispatch",
+                            "benchmark-judge", "assistant-chat-expiry", "worker-metric-prune", "catalog-pr-queue");
+            worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
+            UUID run = launch(token, project.getId(), flow.getCanonicalName());
+            waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+            assertThat(jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id=?", String.class, run)).isEqualTo(workerId);
+            var identity = Map.of("worker_id", workerId, "incarnation_id", UUID.randomUUID());
+            assertThat(request(port(worker.context()), "POST", "/internal/worker/runs/" + run + "/wake",
+                    token, identity, null).statusCode()).isEqualTo(409);
+
+            // The calendar is owned by API; the actual Worker transition must retain its last-Run status update.
+            var scheduleRequest = Map.of("project_id", project.getId(), "flow_canonical_name", flow.getCanonicalName(),
+                    "target_branch", "main", "feature_request", "restricted calendar", "publish_mode", "local",
+                    "ai_session_mode", "isolated_attempt_sessions", "gate_mode", "require_all_gates",
+                    "cron_expr", "0 0 * * * *", "timezone", "UTC", "overlap_strategy", "queue_one");
+            var scheduleResponse = data(request("POST", "/api/run-schedules", token, scheduleRequest, null), 201);
+            UUID schedule = UUID.fromString(scheduleResponse.path("id").asText());
+            jdbcTemplate.update("UPDATE run_schedules SET last_run_id=?,last_run_status='WAITING_GATE' WHERE id=?", run, schedule);
+            jdbcTemplate.update("UPDATE runs SET schedule_id=? WHERE id=?", schedule, run);
+
+            var gate = gateSnapshot(run);
+            UUID gateId = (UUID) gate.get("id");
+            JsonNode artifact = objectMapper.readTree(gate.get("payload_json").toString())
+                    .path("human_input_artifacts").get(0);
+            var answer = Map.of("artifact_key", artifact.path("artifact_key").asText(),
+                    "path", artifact.path("path").asText(), "scope", artifact.path("scope").asText(),
+                    "content_base64", "cmVzdHJpY3RlZCBhbnN3ZXI=");
+            var submission = Map.of("expected_gate_version", gate.get("resource_version"), "artifacts", List.of(answer));
+            data(request("POST", "/api/gates/" + gateId + "/submit-input", token,
+                    submission, UUID.randomUUID().toString()), 202);
+            waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.COMPLETED);
+            assertThat(jdbcTemplate.queryForObject("SELECT last_run_status FROM run_schedules WHERE id=?", String.class, schedule))
+                    .isEqualTo("completed");
+            assertThat(jdbcTemplate.queryForObject("SELECT revision FROM run_read_revisions WHERE run_id=?", Long.class, run))
+                    .isPositive();
+
+            UUID cancelled = launch(token, project.getId(), flow.getCanonicalName());
+            waitForRunStatus(cancelled, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+            assertThat(request("POST", "/api/runs/" + cancelled + "/cancel", token, null, null).statusCode()).isEqualTo(202);
+            waitForRunStatus(cancelled, Duration.ofSeconds(15), RunStatus.CANCELLED);
+
+            var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, workerId, Instant.now());
+            var target = SchedulerTarget.worker(workerId, owner.incarnationId());
+            journal.createOrRead(task);
+            journal.bindTarget(task.invocationId(), target);
+            var delivery = new HttpSchedulerWorkerDelivery(routes, new SchedulerHttpProtocol(schedulerKey), internalPort);
+            assertThat(delivery.execute(task, target).httpStatus()).isEqualTo(202);
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                    assertThat(journal.find(task.invocationId()).orElseThrow().state()).isEqualTo(SchedulerExecutionState.SUCCEEDED));
+        }
+    }
+
+    private void provisionWorkerRole(String password) throws Exception {
+        Path grants = Path.of("..", "deploy", "k8s", "worker-postgres.sql");
+        String script = Files.readString(grants).replace(":'worker_password'", "'" + password + "'");
+        try (var connection = Objects.requireNonNull(jdbcTemplate.getDataSource()).getConnection();
+             var statement = connection.createStatement()) {
+            statement.execute(script);
+            // Verify idempotent tightening of old grants, not just clean provisioning.
+            statement.execute("GRANT UPDATE(schedule_leader) ON run_workers TO hgsdlc_worker");
+            statement.execute("GRANT UPDATE,DELETE ON worker_metric_samples TO hgsdlc_worker");
+            statement.execute(script);
+        }
+    }
+
+    private static void assertDenied(JdbcTemplate worker, String sql) {
+        try {
+            worker.execute(sql);
+            throw new AssertionError("Worker unexpectedly accepted forbidden SQL: " + sql);
+        } catch (DataAccessException failure) {
+            assertThat(failure.getMostSpecificCause()).isInstanceOfSatisfying(PSQLException.class,
+                    error -> assertThat(error.getSQLState()).isEqualTo("42501"));
         }
     }
 
@@ -930,7 +1091,14 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--server.forward-headers-strategy=none",
                             "--hgsdlc.worker.execution-profile-key=split-http",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port));
-            arguments.addAll(List.of(extraArgs));
+            for (String extra : extraArgs) {
+                int equals = extra.indexOf('=');
+                if (equals > 0) {
+                    String prefix = extra.substring(0, equals + 1);
+                    arguments.removeIf(existing -> existing.startsWith(prefix));
+                }
+                arguments.add(extra);
+            }
             context = application.run(arguments.toArray(String[]::new));
             var resources = context.getBean(WorkerProcessConfiguration.WorkerProcessResources.class);
             lease = resources.lease();

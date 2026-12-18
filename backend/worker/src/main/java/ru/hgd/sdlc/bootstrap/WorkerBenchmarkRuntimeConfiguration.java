@@ -7,7 +7,6 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeCatalog;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeExecution;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeResources;
-import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
 import ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkCheckout;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
@@ -26,7 +25,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 @Import({BenchmarkJudgeCatalog.class, BenchmarkJudgeExecution.class, BenchmarkJudgeResources.class, BenchmarkWorkDispatcher.class,
         OwnedBenchmarkJudgeRepository.class, OwnedBenchmarkJudge.class, OwnedBenchmarkEvidenceService.class,
         OwnedBenchmarkCheckout.class, OwnedBenchmarkDispatchRepository.class, OwnedBenchmarkDispatcher.class,
-        BenchmarkJudgeDefaults.class, BenchmarkReportPublication.class, WorkerBenchmarkReportConfiguration.class,
+        BenchmarkJudgeDefaults.class, WorkerBenchmarkReportReadsConfiguration.class, WorkerBenchmarkReportConfiguration.class,
         BenchmarkGateOwnership.class, OwnedBenchmarkGateDispatch.class, OwnedGateAdmission.class,
         GateReworkInstructionService.class, GateReviewInstructionBuilder.class, GateReviewDiscussionSnapshot.class})
 public class WorkerBenchmarkRuntimeConfiguration {

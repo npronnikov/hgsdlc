@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +12,7 @@ import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.settings.OperationalSettingsReader;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
@@ -30,6 +32,12 @@ public class WorkerMetricSamplingConfiguration {
     ServerMetricSamplerService serverMetricSamplerService(SystemMetricsPort systemMetrics,
             ServerMetricStore samples, ClockPort clock) {
         return new ServerMetricSamplerService(systemMetrics, samples, clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ServerMetricSettings.class)
+    ServerMetricSettings workerMetricSettings(OperationalSettingsReader settings) {
+        return settings::readMetricSchedule;
     }
 
     @Bean

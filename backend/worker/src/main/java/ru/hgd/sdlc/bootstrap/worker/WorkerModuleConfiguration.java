@@ -5,7 +5,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.externalgate.JdkExternalHttpTransport;
-import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
 import ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabExternalGateProvider;
 import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
@@ -188,7 +187,7 @@ import java.util.stream.Collectors;
         ExternalGateSecretRepositoryImpl.class,
         ExternalGateSecretStoreConfig.class,
         ExternalAdapterRuntimeAccess.class,
-        JdkExternalHttpTransport.class, ExternalAdapterConfigService.class,
+        JdkExternalHttpTransport.class,
         JenkinsExternalGateProvider.class,
         GitLabExternalGateProvider.class,
         OwnedBenchmarkShutdownRepository.class,

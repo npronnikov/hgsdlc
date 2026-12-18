@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.auth;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.time.Instant;
 import java.util.UUID;
 
+@Conditional(IdentityCommandRoleCondition.class)
 @Service("authService")
 public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
@@ -86,17 +88,7 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
 
     @Transactional(readOnly = true)
     public User authenticate(String token) {
-        if (token == null || token.isBlank()) {
-            return null;
-        }
-        AuthSession session = sessionRepository.findByTokenWithUser(token).orElse(null);
-        if (session == null) {
-            return null;
-        }
-        if (session.getExpiresAt().isBefore(Instant.now())) {
-            return null;
-        }
-        return session.getUser();
+        return IdentityAuthentication.authenticateSession(sessionRepository, token);
     }
 
     @Transactional

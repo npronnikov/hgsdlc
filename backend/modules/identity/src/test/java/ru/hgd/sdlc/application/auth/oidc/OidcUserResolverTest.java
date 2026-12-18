@@ -6,6 +6,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.exception.AccountDisabledException;
 import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Гибридная ролевая модель JWT-входа: токен с ролями — источник истины, токен
@@ -78,6 +80,21 @@ class OidcUserResolverTest {
                 .enabled(enabled)
                 .createdAt(Instant.now())
                 .build();
+    }
+
+    @Test
+    void productionWorkerAuthenticatesOnlyLinkedIdentityEvenWhenJitEnabled() {
+        properties.getOidc().getJitProvision().setEnabled(true);
+        var worker = new OidcUserResolver(userRepository, identityLinkRepository, properties,
+                new MockEnvironment().withProperty("hgsdlc.application.role", "worker")
+                        .withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+        var token = jwt(Map.of("iss", ISSUER, "sub", "12205385", "groups", java.util.List.of("ADMIN")));
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.empty());
+        assertNull(worker.resolve(token));
+        verifyNoInteractions(identityLinkRepository);
+        User linked = dbUser(GlobalRole.FLOW_CONFIGURATOR, true);
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+        assertEquals(GlobalRole.ADMIN, worker.resolve(token).getGlobalRole());
     }
 
     @Test

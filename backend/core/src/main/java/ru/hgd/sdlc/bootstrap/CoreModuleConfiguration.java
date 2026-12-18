@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.bootstrap.identity.WorkerIdentityReadConfiguration;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
 import ru.hgd.sdlc.bootstrap.scheduling.CoreSchedulerConfiguration;
 
@@ -38,6 +39,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.CoreSchedulerConfiguration;
         WorkerWriterFenceHealthIndicator.class,
         SecurityConfig.class,
         OidcAuthConfig.class,
+        WorkerIdentityReadConfiguration.class,
         AuthService.class,
         ApiKeyService.class,
         OidcUserResolver.class,

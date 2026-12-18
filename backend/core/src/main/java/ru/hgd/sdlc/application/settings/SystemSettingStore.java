@@ -37,6 +37,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     private final AgentWorkspaceSettings agentWorkspaceSettings;
     private final WorkspaceRetentionSettings workspaceRetention;
     private final SettingsWriteOperations writes;
+    private final OperationalSettingsReader operationalSettings;
 
     public SystemSettingStore(SettingsRepository repository, SettingsNormalizer normalizer,
             AgentTemplateLoader agentTemplateLoader, AgentWorkspaceSettings agentWorkspaceSettings, SettingsWriteOperations writes) {
@@ -45,6 +46,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         this.agentTemplateLoader = agentTemplateLoader;
         this.agentWorkspaceSettings = agentWorkspaceSettings;
         this.writes = writes;
+        this.operationalSettings = new OperationalSettingsReader(repository, normalizer);
         this.workspaceRetention = new WorkspaceRetentionSettings(repository, normalizer);
     }
 
@@ -121,11 +123,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     }
 
     public int getAcpGateIdleTimeoutSeconds() {
-        return normalizer.resolveAcpGateIdleTimeoutSeconds(
-                repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
+        return operationalSettings.getAcpGateIdleTimeoutSeconds();
     }
 
     public Optional<SystemSetting> getAcpGateIdleTimeoutSecondsSetting() {
@@ -158,12 +156,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
 
     @Override
     public Schedule readSchedule() {
-        var values = repository.findAllById(List.of(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY,
-                        SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)).stream()
-                .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue));
-        return new Schedule(
-                normalizer.resolveServerMetricIntervalSeconds(values.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY)),
-                normalizer.resolveServerMetricRetentionDays(values.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY)));
+        return operationalSettings.readMetricSchedule();
     }
 
     public int getServerMetricIntervalSeconds() {

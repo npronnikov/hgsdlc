@@ -31,6 +31,7 @@ dependencies {
     testImplementation("org.testcontainers:postgresql")
     testImplementation("org.mockito:mockito-core")
     testImplementation("org.springframework:spring-test")
+    testImplementation("org.liquibase:liquibase-core")
 
     compileOnly("org.projectlombok:lombok:1.18.42")
     annotationProcessor("org.projectlombok:lombok:1.18.42")
