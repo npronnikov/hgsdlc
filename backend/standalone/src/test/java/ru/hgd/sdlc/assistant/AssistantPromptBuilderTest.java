@@ -13,10 +13,12 @@ import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.assistant.service.PromptAssembler;
 import ru.hgd.sdlc.application.assistant.service.RunContextFetcher;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
-import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
+import ru.hgd.sdlc.application.execution.port.in.AssistantRunWorkspaceContext;
+import ru.hgd.sdlc.application.execution.port.in.RunAttemptContextViews;
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
@@ -58,8 +60,9 @@ import static org.mockito.Mockito.when;
 class AssistantPromptBuilderTest {
 
     private AuthorizationService authorizationService;
-    private RuntimeQueryService runtimeQueryService;
-    private ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private RuntimeReadViews readViews;
+    private AssistantRunWorkspaceContext workspace;
+    private RunAttemptContextViews attemptViews;
     private ObjectMapper objectMapper;
     private PageSkillResolver pageSkillResolver;
     private SettingsService settingsService;
@@ -69,24 +72,17 @@ class AssistantPromptBuilderTest {
     @BeforeEach
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
-        runtimeQueryService = mock(RuntimeQueryService.class);
-        org.mockito.Mockito.doCallRealMethod().when(authorizationService).requireRunViewSnapshot(any(), any());
-        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findCurrentGateView(any());
-        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findAuditPage(any(), any(), any(), any(), any(), anyInt());
-        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findArtifactViews(any());
-        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findRepositoryViews(any());
-        nodeExecutionRepository = mock(ExecutionNodeExecutionRepository.class);
-        org.mockito.Mockito.doCallRealMethod().when(nodeExecutionRepository).findRecentAttemptViews(any(), anyInt());
-        org.mockito.Mockito.doCallRealMethod().when(nodeExecutionRepository).findAttemptView(any(), any());
-        org.mockito.Mockito.doCallRealMethod().when(nodeExecutionRepository).findLatestAttemptView(any(), any());
+        readViews = mock(RuntimeReadViews.class);
+        workspace = mock(AssistantRunWorkspaceContext.class);
+        attemptViews = mock(RunAttemptContextViews.class);
         objectMapper = new ObjectMapper();
         pageSkillResolver = mock(PageSkillResolver.class);
         settingsService = mock(SettingsService.class);
         pageContextService = mock(AssistantPageContextService.class);
         // No global guidance by default -> existing prompt-shape assertions stay valid.
         when(pageSkillResolver.globalGuidance()).thenReturn(Optional.empty());
-        RunContextFetcher fetcher = new RunContextFetcher(authorizationService, runtimeQueryService,
-                nodeExecutionRepository, objectMapper);
+        RunContextFetcher fetcher = new RunContextFetcher(authorizationService, readViews, workspace,
+                attemptViews, objectMapper);
         PromptAssembler assembler = new PromptAssembler(pageSkillResolver, settingsService);
         builder = new AssistantPromptBuilder(fetcher, assembler, pageContextService, authorizationService);
     }
@@ -99,7 +95,7 @@ class AssistantPromptBuilderTest {
         User user = user();
         ChatContext context = runContext(runId);
 
-        when(authorizationService.requireRunView(runId, user))
+        when(authorizationService.requireRunViewSnapshot(runId, user))
                 .thenThrow(new ForbiddenException("not allowed"));
 
         ForbiddenException ex = assertThrows(ForbiddenException.class,
@@ -108,12 +104,12 @@ class AssistantPromptBuilderTest {
         // The denial must surface unchanged.
         assertTrue(ex.getMessage().contains("not allowed"));
         // ... and NO fetch may have happened.
-        verify(runtimeQueryService, never()).findCurrentGate(any());
-        verify(runtimeQueryService, never())
-                .findAuditEvents(any(), any(), any(), any(), any(), anyInt());
-        verify(runtimeQueryService, never()).findNodeLog(any(), any(), anyLong());
-        verify(nodeExecutionRepository, never())
-                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
+        verify(readViews, never()).findCurrentGateView(any());
+        verify(readViews, never())
+                .findAuditPage(any(), any(), any(), any(), any(), anyInt());
+        verify(workspace, never()).findNodeLog(any(), any(), anyLong());
+        verify(attemptViews, never())
+                .findLatestAttemptView(any(), any());
     }
 
     // -------------------- happy path --------------------
@@ -138,15 +134,15 @@ class AssistantPromptBuilderTest {
                 .attemptNo(1).status(NodeExecutionStatus.SUCCEEDED).startedAt(Instant.now())
                 .build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(eq(runId), eq("node-1")))
-                .thenReturn(Optional.of(nodeExec));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(attemptViews.findLatestAttemptView(eq(runId), eq("node-1")))
+                .thenReturn(Optional.of(RuntimeViewMapper.node(nodeExec)));
         // node log carries a secret -> must be redacted in the output.
-        when(runtimeQueryService.findNodeLog(any(), any(), anyLong()))
+        when(workspace.findNodeLog(any(), any(), anyLong()))
                 .thenReturn(new NodeLogResult("token=sk-ant-abcdefghijklmnopqrstuvwxyz", 0L, false));
 
         // a change whose JSON carries a secret -> must be redacted too.
@@ -188,11 +184,11 @@ class AssistantPromptBuilderTest {
 
         String composed = assertDoesNotThrow(() -> builder.build(List.of(), context, user));
 
-        verify(authorizationService, never()).requireRunView(any(), any());
+        verify(authorizationService, never()).requireRunViewSnapshot(any(), any());
         verify(authorizationService, never()).requireProjectView(any(), any());
-        verify(runtimeQueryService, never()).findCurrentGate(any());
-        verify(runtimeQueryService, never())
-                .findAuditEvents(any(), any(), any(), any(), any(), anyInt());
+        verify(readViews, never()).findCurrentGateView(any());
+        verify(readViews, never())
+                .findAuditPage(any(), any(), any(), any(), any(), anyInt());
         // no page_data blocks at all when no RUN/PROJECT was authorized.
         assertEquals(0, countOccurrences(composed, "<page_data"), composed);
     }
@@ -238,11 +234,11 @@ class AssistantPromptBuilderTest {
                     .build());
         }
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(fat, null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(fat, null, false)));
 
         ChatContext context = runContext(runId);
         String composed = builder.build(List.of(), context, user);
@@ -281,11 +277,11 @@ class AssistantPromptBuilderTest {
                 .build();
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -325,13 +321,13 @@ class AssistantPromptBuilderTest {
                 .payloadJson("{\"decision\":\"approve\",\"note\":\"token=sk-ant-auditsecretvalue\"}")
                 .build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(ev), null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(ev), null, false)));
         // no node log for this run -> audit is the focus
-        when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any()))
+        when(attemptViews.findLatestAttemptView(any(), any()))
                 .thenReturn(Optional.empty());
 
         String composed = builder.build(List.of(), runContext(runId), user);
@@ -363,11 +359,11 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder()
                 .id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
         ChatContext context = runContext(runId);
         SimpleDedup dedup = new SimpleDedup();
@@ -413,11 +409,11 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder()
                 .id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
         ChatContext context = runContext(runId);
         SimpleDedup dedup = new SimpleDedup();
@@ -513,12 +509,12 @@ class AssistantPromptBuilderTest {
                 .startedAt(Instant.now()).finishedAt(Instant.now())
                 .errorCode("CMD_FAIL").build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(exec));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(exec)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -552,12 +548,12 @@ class AssistantPromptBuilderTest {
                 .effectiveModel("claude-sonnet-5")
                 .build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(exec));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(exec)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -593,13 +589,13 @@ class AssistantPromptBuilderTest {
                 .startedAt(Instant.now()).finishedAt(Instant.now())
                 .errorCode("COMMAND_EXECUTION_FAILED").build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(aiOk, cmdFailed));
-        when(runtimeQueryService.findNodeLog(runId, failedExecId, 0L))
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(aiOk), RuntimeViewMapper.node(cmdFailed)));
+        when(workspace.findNodeLog(runId, failedExecId, 0L))
                 .thenReturn(new NodeLogResult("checkout: repository not found", 0L, false));
 
         String composed = builder.build(List.of(), runContext(runId), user);
@@ -607,8 +603,8 @@ class AssistantPromptBuilderTest {
         assertTrue(composed.contains("NODE_LOG"), composed);
         assertTrue(composed.contains("repository not found"), "failed node log must be inlined: " + composed);
         // the currentNodeId fallback must not even be consulted
-        verify(nodeExecutionRepository, never())
-                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
+        verify(attemptViews, never())
+                .findLatestAttemptView(any(), any());
         assertWellFormedFences(composed);
     }
 
@@ -621,14 +617,14 @@ class AssistantPromptBuilderTest {
                 .nodeKind("command").currentLine(false).status(NodeExecutionStatus.FAILED).build();
         var current = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId("ai")
                 .nodeKind("ai").currentLine(true).status(NodeExecutionStatus.RUNNING).build();
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
-        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(old, current));
-        when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "ai")).thenReturn(Optional.of(current));
-        when(runtimeQueryService.findNodeLog(runId, current.getId(), 0L)).thenReturn(new NodeLogResult("current progress", 0L, false));
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
+        when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(old), RuntimeViewMapper.node(current)));
+        when(attemptViews.findLatestAttemptView(runId, "ai")).thenReturn(Optional.of(RuntimeViewMapper.node(current)));
+        when(workspace.findNodeLog(runId, current.getId(), 0L)).thenReturn(new NodeLogResult("current progress", 0L, false));
         String composed = builder.build(List.of(), runContext(runId), user);
         assertTrue(composed.contains("current progress"));
         assertTrue(composed.contains("\"currentLine\":false"));
-        verify(runtimeQueryService, never()).findNodeLog(runId, old.getId(), 0L);
+        verify(workspace, never()).findNodeLog(runId, old.getId(), 0L);
     }
 
     private ChatContext debugSelection(UUID runId, UUID executionId) {
@@ -646,11 +642,11 @@ class AssistantPromptBuilderTest {
                 .nodeKind("ai").currentLine(false).attemptNo(1).status(NodeExecutionStatus.FAILED).build();
         var second = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId("ai")
                 .nodeKind("ai").currentLine(true).attemptNo(2).status(NodeExecutionStatus.FAILED).build();
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
-        when(nodeExecutionRepository.findByIdAndRunId(first.getId(), runId)).thenReturn(Optional.of(first));
-        when(nodeExecutionRepository.findByIdAndRunId(second.getId(), runId)).thenReturn(Optional.of(second));
-        when(runtimeQueryService.findNodeLog(runId, first.getId(), 0L)).thenReturn(new NodeLogResult("old selected log", 0L, false));
-        when(runtimeQueryService.findNodeLog(runId, second.getId(), 0L)).thenReturn(new NodeLogResult("new selected log", 0L, false));
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
+        when(attemptViews.findAttemptView(first.getId(), runId)).thenReturn(Optional.of(RuntimeViewMapper.node(first)));
+        when(attemptViews.findAttemptView(second.getId(), runId)).thenReturn(Optional.of(RuntimeViewMapper.node(second)));
+        when(workspace.findNodeLog(runId, first.getId(), 0L)).thenReturn(new NodeLogResult("old selected log", 0L, false));
+        when(workspace.findNodeLog(runId, second.getId(), 0L)).thenReturn(new NodeLogResult("new selected log", 0L, false));
         ContextDedup dedup = new ContextDedup() {
             private final Set<String> seen = new HashSet<>();
             public boolean seen(String hash) { return seen.contains(hash); }
@@ -673,13 +669,13 @@ class AssistantPromptBuilderTest {
         UUID runId = UUID.randomUUID();
         UUID foreign = UUID.randomUUID();
         User user = user();
-        when(authorizationService.requireRunView(runId, user)).thenReturn(
-                RunEntity.builder().id(runId).debugMode(true).status(RunStatus.FAILED).currentNodeId("ai").build());
-        when(nodeExecutionRepository.findByIdAndRunId(foreign, runId)).thenReturn(Optional.empty());
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenReturn(RuntimeViewMapper.run(
+                RunEntity.builder().id(runId).debugMode(true).status(RunStatus.FAILED).currentNodeId("ai").build()));
+        when(attemptViews.findAttemptView(foreign, runId)).thenReturn(Optional.empty());
         String composed = builder.build(List.of(), debugSelection(runId, foreign), user);
         assertTrue(composed.contains("SELECTED_ATTEMPT_UNAVAILABLE"));
-        verify(runtimeQueryService, never()).findNodeLog(any(), any(), anyLong());
-        verify(nodeExecutionRepository, never()).findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
+        verify(workspace, never()).findNodeLog(any(), any(), anyLong());
+        verify(attemptViews, never()).findLatestAttemptView(any(), any());
     }
 
     // -------------------- redact must run BEFORE every cap/tail window --------------------
@@ -702,11 +698,11 @@ class AssistantPromptBuilderTest {
                 .createdAt(Instant.now()).build();
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -734,13 +730,13 @@ class AssistantPromptBuilderTest {
                 .stepSummaryJson("z".repeat(385) + "sk-ant-" + "B".repeat(40))
                 .build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt()))
-                .thenReturn(List.of(exec));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(attemptViews.findRecentAttemptViews(eq(runId), anyInt()))
+                .thenReturn(List.of(RuntimeViewMapper.node(exec)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -780,14 +776,14 @@ class AssistantPromptBuilderTest {
                 .attemptNo(1).status(NodeExecutionStatus.FAILED)
                 .startedAt(Instant.now()).finishedAt(Instant.now()).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt()))
-                .thenReturn(List.of(cmdFailed));
-        when(runtimeQueryService.findNodeLog(runId, failedExecId, 0L))
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(attemptViews.findRecentAttemptViews(eq(runId), anyInt()))
+                .thenReturn(List.of(RuntimeViewMapper.node(cmdFailed)));
+        when(workspace.findNodeLog(runId, failedExecId, 0L))
                 .thenReturn(new NodeLogResult(log, 0L, false));
 
         String composed = builder.build(List.of(), runContext(runId), user);
@@ -809,15 +805,15 @@ class AssistantPromptBuilderTest {
                 .createdAt(Instant.now()).build();
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
-        when(runtimeQueryService.findArtifacts(runId)).thenReturn(List.of(ArtifactVersionEntity.builder()
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
+        when(readViews.findArtifactViews(runId)).thenReturn(List.of(RuntimeViewMapper.artifact(ArtifactVersionEntity.builder()
                 .id(UUID.randomUUID()).runId(runId).artifactKey("report").nodeId("node-1")
                 .path("reports/out.md").sizeBytes(42L).versionNo(1).createdAt(Instant.now())
-                .build()));
+                .build())));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -854,11 +850,11 @@ class AssistantPromptBuilderTest {
                 .actorType(ActorType.SYSTEM).actorId("system")
                 .build());
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(events, null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(events, null, false)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 
@@ -891,11 +887,11 @@ class AssistantPromptBuilderTest {
                 .createdAt(Instant.now()).build();
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
-        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
         when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
-        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
-        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
-                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
+        when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
         String composed = builder.build(List.of(), runContext(runId), user);
 

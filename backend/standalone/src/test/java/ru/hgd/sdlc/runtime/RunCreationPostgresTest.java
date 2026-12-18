@@ -86,7 +86,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @ActiveProfiles(value = {"test", "test-v2"}, inheritProfiles = false)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=run-schedule-dispatch"
+        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=run-schedule-dispatch",
+        "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=3600000"
 })
 class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Container
@@ -612,6 +613,152 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
             assertEquals(pending.getResourceVersion(), result.getResourceVersion());
             assertEquals("completed", result.getLastRunStatus());
         } finally { continueSave.countDown(); }
+    }
+
+    @ParameterizedTest
+    @EnumSource(RunScheduleOverlapStrategy.class)
+    void globalConflictPreservesPreviousRunAndDoesNotRewritePending(RunScheduleOverlapStrategy strategy) {
+        var schedule = createActiveDueSchedule(strategy);
+        var previousTemplate = activeRunForSchedule(schedule);
+        previousTemplate.setStatus(RunStatus.COMPLETED);
+        var previous = persistScheduleBlocker(previousTemplate);
+        var blockerTemplate = activeRunForSchedule(schedule);
+        blockerTemplate.setScheduleId(null);
+        var blocker = persistScheduleBlocker(blockerTemplate);
+        schedule.setLastRunId(previous.getId());
+        schedule.setLastRunStatus("completed");
+        var saved = schedulePort.save(schedule);
+        Instant fire = saved.getNextFireAt();
+        clearInvocations(scheduledWake, workerTransport);
+
+        dispatchScheduleTick();
+
+        var blocked = schedulePort.findById(schedule.getId()).orElseThrow();
+        assertEquals(previous.getId(), blocked.getLastRunId());
+        assertEquals("completed", blocked.getLastRunStatus());
+        assertTrue(blocked.getNextFireAt().isAfter(fire));
+        assertEquals(strategy == RunScheduleOverlapStrategy.QUEUE_ONE, blocked.isQueueOnePending());
+        if (strategy == RunScheduleOverlapStrategy.START_ANYWAY) {
+            assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", blocked.getLastLaunchErrorCode());
+            assertTrue(blocked.getLastLaunchErrorMessage().contains(blocker.getId().toString()));
+        } else {
+            assertNull(blocked.getLastLaunchErrorCode());
+        }
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?", Integer.class, schedule.getId()));
+        verify(scheduledWake, never()).wakeAfterCommit(any(), any());
+        verify(workerTransport, never()).wake(any());
+
+        if (strategy == RunScheduleOverlapStrategy.QUEUE_ONE) {
+            assertEquals(fire, calendar.pendingFire(schedule.getId()));
+            dispatchScheduleTick();
+            var retained = schedulePort.findById(schedule.getId()).orElseThrow();
+            assertEquals(blocked.getResourceVersion(), retained.getResourceVersion());
+            assertEquals(blocked.getNextFireAt(), retained.getNextFireAt());
+            assertTrue(retained.isQueueOnePending());
+            assertEquals(fire, calendar.pendingFire(schedule.getId()));
+            assertEquals(previous.getId(), retained.getLastRunId());
+            assertEquals("completed", retained.getLastRunStatus());
+            assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?", Integer.class, schedule.getId()));
+            verify(scheduledWake, never()).wakeAfterCommit(any(), any());
+
+            var completedBlocker = runRepository.findById(blocker.getId()).orElseThrow();
+            completedBlocker.setStatus(RunStatus.COMPLETED);
+            runRepository.save(completedBlocker);
+            dispatchScheduleTick();
+
+            var launched = schedulePort.findById(schedule.getId()).orElseThrow();
+            assertNotNull(launched.getLastRunId());
+            assertNotEquals(previous.getId(), launched.getLastRunId());
+            assertFalse(launched.isQueueOnePending());
+            assertNull(calendar.pendingFire(schedule.getId()));
+            assertNull(launched.getLastLaunchErrorCode());
+            assertEquals(fire, runRepository.findById(launched.getLastRunId()).orElseThrow().getScheduledFor());
+            assertEquals(2, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?", Integer.class, schedule.getId()));
+            verify(scheduledWake, times(1)).wakeAfterCommit(any(), eq(launched.getLastRunId()));
+        } else {
+            assertNull(calendar.pendingFire(schedule.getId()));
+        }
+    }
+
+    @Test
+    void dueScheduleSkipsOwnActiveRunWithoutPreparing() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var blocker = persistScheduleBlocker(activeRunForSchedule(schedule));
+        clearInvocations(preparation);
+
+        dispatchScheduleTick();
+
+        var updated = schedulePort.findById(schedule.getId()).orElseThrow();
+        assertTrue(updated.getNextFireAt().isAfter(schedule.getNextFireAt()));
+        assertNull(calendar.pendingFire(schedule.getId()));
+        assertFalse(updated.isQueueOnePending());
+        assertNull(updated.getLastLaunchErrorCode());
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?", Integer.class, schedule.getId()));
+        assertNotNull(runRepository.findById(blocker.getId()).orElseThrow());
+        verify(preparation, never()).prepareRun(any(), any());
+    }
+
+    @Test
+    void manualTriggerPreservesCalendarOnGlobalBranchConflict() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var blocker = persistScheduleBlocker(activeRunForSchedule(schedule));
+        var before = schedulePort.findById(schedule.getId()).orElseThrow();
+        clearInvocations(workerTransport);
+
+        var result = trigger(schedule.getId());
+
+        assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", result.getLastLaunchErrorCode());
+        assertTrue(result.getLastLaunchErrorMessage().contains(blocker.getId().toString()));
+        assertEquals(before.getNextFireAt(), result.getNextFireAt());
+        assertEquals(before.getLastRunId(), result.getLastRunId());
+        assertFalse(result.isQueueOnePending());
+        assertNull(calendar.pendingFire(schedule.getId()));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?", Integer.class, schedule.getId()));
+        verify(workerTransport, never()).wake(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void knownCalendarPreparationFailureConsumesPendingAndKeepsLastRun(boolean conflict) {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var template = activeRunForSchedule(schedule);
+        template.setStatus(RunStatus.COMPLETED);
+        var previous = persistScheduleBlocker(template);
+        schedule.setLastRunId(previous.getId());
+        schedule.setLastRunStatus("completed");
+        var fire = schedule.getNextFireAt();
+        schedule.setNextFireAt(Instant.now().plusSeconds(1800).truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+        schedule.setQueueOnePending(true);
+        var saved = schedulePort.save(schedule);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> calendar.setPendingFire(schedule.getId(), fire));
+        RuntimeException failure = conflict ? new ru.hgd.sdlc.domain.shared.ConflictException("unrelated conflict")
+                : new ru.hgd.sdlc.domain.shared.ValidationException("invalid configuration");
+        clearInvocations(preparation, scheduledWake);
+        doThrow(failure).when(preparation).prepareRun(any(), isNull());
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(RunScheduleService.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            dispatchScheduleTick();
+            dispatchScheduleTick();
+            var updated = schedulePort.findById(schedule.getId()).orElseThrow();
+            assertFalse(updated.isQueueOnePending());
+            assertNull(calendar.pendingFire(schedule.getId()));
+            assertEquals(saved.getNextFireAt(), updated.getNextFireAt());
+            assertEquals(previous.getId(), updated.getLastRunId());
+            assertEquals("completed", updated.getLastRunStatus());
+            assertEquals("SCHEDULE_RUN_CREATE_FAILED", updated.getLastLaunchErrorCode());
+            assertEquals(failure.getMessage(), updated.getLastLaunchErrorMessage());
+            assertTrue(appender.list.stream().anyMatch(event -> event.getFormattedMessage().contains(
+                    "schedule_run_create_failed schedule_id=" + schedule.getId()) && event.getThrowableProxy() != null
+                    && failure.getMessage().equals(event.getThrowableProxy().getMessage())));
+            verify(preparation, times(1)).prepareRun(any(), isNull());
+            verify(scheduledWake, never()).wakeAfterCommit(any(), any());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @Test

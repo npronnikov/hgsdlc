@@ -6,7 +6,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
@@ -15,6 +17,7 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestPersistenceEntity;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
@@ -48,7 +51,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * and job stay CONSISTENT on both the happy path and the publish-failure path.
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @AutoConfigureMockMvc
 class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
 

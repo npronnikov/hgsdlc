@@ -15,39 +15,42 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.internal.scheduler.HttpSchedulerWorkerDelivery;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
+import ru.hgd.sdlc.application.scheduling.SchedulerDeliveryAttempt;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
+import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
-import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.bootstrap.CalendarWorkerFixture;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.net.URI;
-import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -60,10 +63,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api",
-        "hgsdlc.scheduler.legacy-timers=true",
+        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.legacy-timers=false",
+        "hgsdlc.scheduler.jobs=run-schedule-dispatch",
+        "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=3600000",
         "hgsdlc.worker.execution-profile-key=calendar-test"
 })
-class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
+class RunScheduleFailoverPostgresTest extends RuntimeIntegrationTestBase {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -77,26 +82,26 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
 
     @Autowired ApplicationContext context;
     @Autowired WorkerRegistryRepository registry;
-    @Autowired PlatformTransactionManager transactions;
-    @Autowired SystemSettingStore settings;
-    @Autowired RunScheduleService schedules;
+    @Autowired SchedulerInvocationJournal journal;
+    @Autowired SchedulerInvocationExecutor executor;
+    @MockBean HttpSchedulerWorkerDelivery schedulerTransport;
     @Autowired OwnedRunScheduleState calendar;
     @Autowired RunWorkerQueueRepository queue;
     @MockBean(name = "apiRunWakeAdapter") RunWorkerAdapter wakeup;
 
     @Test
     void successorRetainsEarliestOccurrenceAndManualReceiptSurvivesPause() throws Exception {
-        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
+        assertThat(context.getBean(JobRegistry.class).registrations()).noneMatch(registration ->
+                registration.job().name().equals("run-schedule-dispatch"));
         String repo = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), repo);
         var project = createProject(repo);
         var flow = createPublishedFlow("calendar-pg", publicationGateFlowYaml("calendar-pg"), "review");
         var firstWorker = register("calendar-0");
-        var secondWorker = register("calendar-1");
-        var first = new WorkerScheduleLeadership(firstWorker, registry, settings::findSetting, transactions);
-        var successor = new WorkerScheduleLeadership(secondWorker, registry, settings::findSetting, transactions);
-        assertThat(first.elect()).isTrue();
-        assertThat(successor.elect()).isFalse();
+        when(schedulerTransport.readyIncarnation(anyString())).thenAnswer(call -> registry.findByWorkerId(call.getArgument(0))
+                .filter(row -> row.state() == WorkerRegistryRepository.State.READY)
+                .map(row -> row.registration().identity().incarnationId()));
         String token = loginFresh("admin", "admin");
         UUID scheduleId = createSchedule(token, project.getId(), flow.getCanonicalName());
 
@@ -119,15 +124,15 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
         setNextFire(scheduleId, firstFire);
         assertThat(calendar.dueIds(calendar.now(), null, 50)).contains(scheduleId);
         assertThat(calendar.dueIds(calendar.now(), scheduleId, 50)).doesNotContain(scheduleId);
-        schedules.dispatchOwnedDueSchedule(scheduleId, first);
+        var firstTick = tick();
         assertThat(calendar.pendingFire(scheduleId)).isEqualTo(firstFire);
 
         assertThat(registry.beginDrain(firstWorker.identity())).isTrue();
-        assertThat(successor.elect()).isTrue();
+        var secondWorker = register("calendar-1");
         setNextFire(scheduleId, laterFire);
-        schedules.dispatchOwnedDueSchedule(scheduleId, first);
+        replay(firstTick);
         assertThat(nextFire(scheduleId)).isEqualTo(laterFire);
-        schedules.dispatchOwnedDueSchedule(scheduleId, successor);
+        tick();
         assertThat(calendar.pendingFire(scheduleId)).isEqualTo(firstFire);
         Instant cursor = nextFire(scheduleId);
         assertThat(cursor).isAfter(laterFire);
@@ -139,12 +144,21 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(calendar.pendingFire(scheduleId)).isEqualTo(firstFire);
         assertThat(nextFire(scheduleId)).isEqualTo(cursor);
         finish(manualRun);
-        schedules.dispatchOwnedDueSchedule(scheduleId, first);
+        replay(firstTick);
         assertThat(calendar.pendingFire(scheduleId)).isEqualTo(firstFire);
-        schedules.dispatchOwnedDueSchedule(scheduleId, successor);
+        doAnswer(call -> {
+            UUID runId = call.getArgument(1);
+            assertThat(committed.queryForObject("SELECT worker_id FROM runs WHERE id=?", String.class, runId))
+                    .isEqualTo(secondWorker.identity().workerId());
+            assertThat(committed.queryForObject("""
+                    SELECT count(*) FROM idempotency_keys WHERE scope=? AND idempotency_key=? AND completed_at IS NOT NULL
+                    """, Integer.class, "run_schedule_cron:" + scheduleId, firstFire.toString())).isOne();
+            return new SchedulerDeliveryAttempt.Result(SchedulerDeliveryAttempt.Outcome.ACCEPTED, 204, null);
+        }).when(schedulerTransport).wake(any(), any(), any());
+        var cronTick = tick();
         assertThat(calendar.pendingFire(scheduleId)).isNull();
         assertThat(calendar.dueIds(calendar.now(), null, 50)).doesNotContain(scheduleId);
-        schedules.dispatchOwnedDueSchedule(scheduleId, successor);
+        replay(cronTick);
 
         var cronRuns = jdbcTemplate.queryForList("""
                 SELECT id FROM runs WHERE schedule_id = ? AND scheduled_for = ?
@@ -155,7 +169,10 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT response_status FROM idempotency_keys WHERE scope = ? AND idempotency_key = ?
                 """, Integer.class, "run_schedule_cron:" + scheduleId, firstFire.toString())).isEqualTo(200);
-        verify(wakeup, times(1)).wake(cronRuns.getFirst());
+        verify(schedulerTransport, times(1)).wake(eq(cronTick.invocationId()), eq(cronRuns.getFirst()),
+                eq(SchedulerTarget.worker(secondWorker.identity().workerId(), secondWorker.identity().incarnationId())));
+        assertThat(journal.countDeliveries(cronTick.invocationId(), SchedulerDeliveryAttempt.Action.WAKE)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM run_workers WHERE schedule_leader", Integer.class)).isZero();
         assertThat(queue.findDueOwned(secondWorker.identity().workerId(), null, 50))
                 .extracting(RunWorkerQueueRepository.DueRun::runId).contains(cronRuns.getFirst());
         verify(wakeup, times(1)).wake(manualRun);
@@ -168,57 +185,19 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
 
     @AfterEach
     void drainTestWorkers() {
-        jdbcTemplate.update("UPDATE run_workers SET state = 'DRAINING', schedule_leader = false WHERE worker_id LIKE 'calendar-%'");
+        jdbcTemplate.update("UPDATE run_workers SET state = 'DRAINING' WHERE worker_id LIKE 'calendar-%'");
     }
 
-    @Test
-    void registeredTimerContinuesThePendingWindowOnTheSuccessor() throws Exception {
-        var repo = initGitRemoteRepoOnce().toUri().toString();
-        configureRuntime(tempDir.resolve("timer-api-workspace"), repo);
-        var project = createProject(repo);
-        var flow = createPublishedFlow("calendar-timer", publicationGateFlowYaml("calendar-timer"), "review");
-        var token = loginFresh("admin", "admin");
-        var scheduleId = createSchedule(token, project.getId(), flow.getCanonicalName());
-        var firstRoot = Files.createDirectory(tempDir.resolve("timer-first"));
-        var secondRoot = Files.createDirectory(tempDir.resolve("timer-successor"));
-        try (var first = CalendarWorkerFixture.start(POSTGRES, firstRoot, "calendar-timer-a", 18091);
-             var second = CalendarWorkerFixture.start(POSTGRES, secondRoot, "calendar-timer-b", 18092)) {
-            var firstWorker = first.getBean(WorkerRegistrationSession.class);
-            var successor = second.getBean(WorkerRegistrationSession.class);
-            assertThat(firstWorker.acceptsWork()).isTrue();
-            assertThat(successor.acceptsWork()).isTrue();
-            for (var worker : List.of(first, second)) {
-                assertThat(worker.getBean(JobRegistry.class).registrations())
-                        .extracting(registration -> registration.job().name()).doesNotContain("workspace-cleanup-queue");
-                assertThat(worker.getBean(JobRegistry.class).registrations())
-                        .filteredOn(registration -> registration.job().name().equals("run-schedule-dispatch"))
-                        .singleElement().satisfies(registration ->
-                                assertThat(registration.effectiveSchedule().get()).isEqualTo("PT0.05S / initial delay PT0S"));
-            }
-            var firstLeader = first.getBean(WorkerScheduleLeadership.class);
-            var successorLeader = second.getBean(WorkerScheduleLeadership.class);
-            await().atMost(Duration.ofSeconds(10)).until(firstLeader::isCurrentLeader);
-            assertThat(successorLeader.isCurrentLeader()).isFalse();
+    private SchedulerTaskData tick() {
+        var task = SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, Instant.now());
+        journal.createOrRead(task);
+        replay(task);
+        return task;
+    }
 
-            var blockingRun = UUID.fromString(trigger(token, scheduleId, "timer-blocker").path("last_run_id").asText());
-            var firstFire = calendar.now().truncatedTo(ChronoUnit.SECONDS).minusSeconds(10);
-            setNextFire(scheduleId, firstFire);
-            await().atMost(Duration.ofSeconds(10)).until(() -> firstFire.equals(calendar.pendingFire(scheduleId)));
-
-            assertThat(registry.beginDrain(firstWorker.identity())).isTrue();
-            await().atMost(Duration.ofSeconds(10)).until(successorLeader::isCurrentLeader);
-            finish(blockingRun);
-            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
-                assertThat(calendar.pendingFire(scheduleId)).isNull();
-                assertThat(jdbcTemplate.queryForList("""
-                        SELECT scheduled_for FROM runs WHERE schedule_id = ? AND id <> ?
-                        """, LocalDateTime.class, scheduleId, blockingRun))
-                        .containsExactly(LocalDateTime.ofInstant(firstFire, ZoneOffset.UTC));
-            });
-            await().during(Duration.ofMillis(300)).atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                    assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id = ?", Integer.class,
-                            scheduleId)).isEqualTo(2));
-        }
+    private void replay(SchedulerTaskData task) {
+        assertThat(executor.execute(task.invocationId(), SchedulerTarget.global()).state())
+                .isEqualTo(SchedulerExecutionState.SUCCEEDED);
     }
 
     private WorkerRegistrationSession register(String workerId) {

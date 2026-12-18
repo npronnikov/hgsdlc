@@ -1,12 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import liquibase.Contexts;
-import liquibase.LabelExpression;
-import liquibase.Liquibase;
-import liquibase.database.DatabaseFactory;
-import liquibase.database.jvm.JdbcConnection;
-import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -33,6 +27,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -67,8 +62,6 @@ import static org.awaitility.Awaitility.await;
 
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerRegistryPostgresTest {
-    private static final String SCHEMA = "db/changelog/138-worker-execution-v2-schema.sql";
-
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -80,25 +73,24 @@ class WorkerRegistryPostgresTest {
     static void migrateRegistry() throws Exception {
         dataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(dataSource);
-        var proxy = new ProxyFactory(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource)));
+        var proxy = new ProxyFactory(currentRegistry(new NamedParameterJdbcTemplate(dataSource)));
         var transactions = new TransactionInterceptor();
         transactions.setTransactionManager(new DataSourceTransactionManager(dataSource));
         transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
         proxy.addAdvice(transactions);
         registry = (WorkerRegistryRepository) proxy.getProxy();
-        try (var connection = dataSource.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
-            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
-            new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
-            new Liquibase(SCHEMA, resources, database).update(new Contexts("legacy-fixture"),
-                    new LabelExpression("!run-owner and !run-input-files and !run-pending-gate and !run-push-intent"));
-            new Liquibase("db/changelog/144-worker-operator-shutdown.sql", resources, database).update(new Contexts());
-            new Liquibase("db/changelog/146-worker-operator-recovery.sql", resources, database).update(new Contexts());
-        }
+        WorkerSchemaTestDatabase.migrate(dataSource);
+    }
+
+    private static WorkerRegistryRepositoryImpl currentRegistry(NamedParameterJdbcTemplate jdbc) {
+        return new WorkerRegistryRepositoryImpl(jdbc,
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class),
+                new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
     }
 
     @AfterEach
     void clearRegistry() {
-        jdbc.execute("TRUNCATE run_workers");
+        jdbc.execute("TRUNCATE run_workers CASCADE");
     }
 
     @Test
@@ -108,11 +100,11 @@ class WorkerRegistryPostgresTest {
                 WHERE table_schema = 'public' AND table_name = 'run_workers'
                 """, String.class)).containsExactlyInAnyOrder("worker_id", "incarnation_id", "endpoint_uri",
                 "state", "last_heartbeat_at", "capacity", "workspace_root", "execution_profile_key",
-                "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json", "workspace_binding_id",
+                "settings_applied_revision", "schedule_leader", "settings_apply_json", "workspace_binding_id",
                 "operator_shutdown_requested_at", "operator_shutdown_requested_by", "operator_shutdown_completed_at",
                 "platform_shutdown_started_at", "recovery_problem_json", "recovery_confirmations_json");
         assertThat(jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", String.class))
-                .containsExactlyInAnyOrder("run_workers", "idempotency_keys", "databasechangelog", "databasechangeloglock");
+                .contains("run_workers", "idempotency_keys", "scheduler_job_executions", "databasechangelog", "databasechangeloglock");
         assertThatThrownBy(() -> insert("wrong-state", "ONLINE", 1)).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> insert("negative-capacity", "STARTING", -1))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -189,7 +181,7 @@ class WorkerRegistryPostgresTest {
         try (var connection = dataSource.getConnection();
              var executor = Executors.newSingleThreadExecutor()) {
             connection.setAutoCommit(false);
-            var uncommitted = new WorkerRegistryRepositoryImpl(
+            var uncommitted = currentRegistry(
                     new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection, true)));
             try {
                 assertThat(uncommitted.replaceStarting(updated, original.incarnationId())).isTrue();
@@ -248,16 +240,7 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void scheduledLeadershipRemainsUnique() {
-        insert("first", "READY", 1);
-        insert("second", "STARTING", 2);
-        jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = 'first'");
-        assertThatThrownBy(() -> jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = 'second'"))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
-
-    @Test
-    void replacementUsesDatabaseClockAndResetsReadinessAndScheduleLeadership() {
+    void replacementUsesDatabaseClockAndResetsReadiness() {
         var first = registration("dc/hgsdlc/worker-0", 3);
         var replacement = registration(first.identity().workerId(), 5);
         Instant before = databaseTime();
@@ -269,8 +252,7 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.insertStarting(replacement)).isFalse();
         assertThat(registry.markReady(first.identity(), 7)).isFalse();
         jdbc.update("""
-                UPDATE run_workers SET settings_applied_revision = 7, settings_apply_json = '{}',
-                    schedule_leader = true WHERE worker_id = ?
+                UPDATE run_workers SET settings_applied_revision = 7, settings_apply_json = '{}' WHERE worker_id = ?
                 """, first.identity().workerId());
         assertThat(registry.markReady(first.identity(), 7)).isTrue();
         assertThat(registry.replaceStarting(first, first.identity().incarnationId())).isFalse();
@@ -287,17 +269,6 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.beginDrain(first.identity())).isFalse();
         assertThat(registry.markReady(first.identity(), 7)).isFalse();
         assertThat(entry(replacement.identity())).isEqualTo(transferred);
-    }
-
-    @Test
-    void drainingReleasesScheduleLeadership() {
-        var current = readyWorker("worker-0", 3, "qwen", 7);
-        jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = ?", current.workerId());
-
-        assertThat(registry.beginDrain(current)).isTrue();
-
-        assertThat(entry(current).state()).isEqualTo(State.DRAINING);
-        assertThat(entry(current).scheduleLeader()).isFalse();
     }
 
     @Test
@@ -449,7 +420,6 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.insertStarting(current)).isTrue();
         applySettings(current.identity(), 5);
         assertThat(registry.markReady(current.identity(), 5)).isTrue();
-        jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = ?", current.identity().workerId());
         ageHeartbeat(current.identity());
         assertThat(entry(current.identity()).state()).isEqualTo(State.UNREACHABLE);
         assertThat(entry(current.identity()).scheduleLeader()).isFalse();
@@ -520,7 +490,7 @@ class WorkerRegistryPostgresTest {
              var executor = Executors.newSingleThreadExecutor()) {
             renewalConnection.setAutoCommit(false);
             var renewalSource = new SingleConnectionDataSource(renewalConnection, true);
-            var renewal = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(renewalSource));
+            var renewal = currentRegistry(new NamedParameterJdbcTemplate(renewalSource));
             try {
                 assertThat(renewal.heartbeat(worker.identity(), 2)).isTrue();
                 var stale = executor.submit(() -> entry(worker.identity()).state());
@@ -601,8 +571,8 @@ class WorkerRegistryPostgresTest {
             replacementConnection.setAutoCommit(false);
             var replacementSource = new SingleConnectionDataSource(replacementConnection, true);
             var writerSource = new SingleConnectionDataSource(writerConnection, true);
-            var replacements = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(replacementSource));
-            var writes = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(writerSource));
+            var replacements = currentRegistry(new NamedParameterJdbcTemplate(replacementSource));
+            var writes = currentRegistry(new NamedParameterJdbcTemplate(writerSource));
             int writerPid = new JdbcTemplate(writerSource).queryForObject("SELECT pg_backend_pid()", Integer.class);
             try {
                 assertThat(replacements.replaceStarting(replacement, original.incarnationId())).isTrue();
@@ -630,7 +600,7 @@ class WorkerRegistryPostgresTest {
              var executor = Executors.newSingleThreadExecutor()) {
             renewalConnection.setAutoCommit(false);
             var renewalSource = new SingleConnectionDataSource(renewalConnection, true);
-            var renewal = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(renewalSource));
+            var renewal = currentRegistry(new NamedParameterJdbcTemplate(renewalSource));
             Duration timeout = Duration.ofSeconds(120);
             try {
                 assertThat(renewal.heartbeat(holder, 2)).isTrue();

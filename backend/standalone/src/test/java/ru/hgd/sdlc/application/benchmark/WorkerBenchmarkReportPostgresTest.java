@@ -13,16 +13,22 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
+import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.*;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.util.ReflectionTestUtils;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
-import ru.hgd.sdlc.domain.settings.SystemSetting;
 
-import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -32,9 +38,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerBenchmarkReportPostgresTest {
@@ -63,7 +69,8 @@ class WorkerBenchmarkReportPostgresTest {
 
     @BeforeEach
     void seed() {
-        jdbc.update("UPDATE run_workers SET last_heartbeat_at = clock_timestamp() - interval '1 day', schedule_leader = false");
+        // Global report invocations only process the disposable scenario for this test.
+        jdbc.update("UPDATE benchmark_runs SET status='CANCELLED' WHERE status='COMPLETED'");
         var teamId = UUID.randomUUID();
         var providerId = UUID.randomUUID();
         var projectId = UUID.randomUUID();
@@ -98,6 +105,7 @@ class WorkerBenchmarkReportPostgresTest {
                     subagents_json,schema_json,schema_hash,created_at)
                 VALUES (?,?,'Judge','model','instruction','[]','[]','{}','schema',now())
                 """, judgeId, runId);
+        jdbc.update("UPDATE benchmark_runs SET judge_config_id=? WHERE id=?", judgeId, runId);
         firstEvaluation = completedCase(1, "READY", 85);
         secondEvaluation = completedCase(2, "UNREACHABLE", 95);
     }
@@ -140,129 +148,105 @@ class WorkerBenchmarkReportPostgresTest {
     }
 
     @Test
-    void electedWorkerPublishesBothOwnersOnceAndFreshSuccessorPublishesTheNextVersion() throws Exception {
-        var first = worker(1, "120s");
-        var second = worker(2, "120s");
-        try (var executor = Executors.newFixedThreadPool(2)) {
+    void globalSchedulerPublishesBothOwnersOnceAndNextInvocationPublishesTheNextVersion() throws Exception {
+        var journal = journal();
+        var handler = reportHandler();
+        var first = scheduledReport(journal);
+        var second = scheduledReport(journal);
+        try (var executor = new SchedulerInvocationExecutor(journal, List.of(handler), Duration.ofSeconds(30), Duration.ofSeconds(5));
+             var pool = Executors.newFixedThreadPool(2)) {
             var start = new CountDownLatch(1);
-            var firstElection = executor.submit(() -> {
-                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
-                return first.leadership().elect();
-            });
-            var secondElection = executor.submit(() -> {
-                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
-                return second.leadership().elect();
-            });
+            List<Future<SchedulerExecution>> tasks = List.of(first, second).stream().map(task -> pool.submit(() -> {
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                return executor.execute(task.invocationId(), SchedulerTarget.global());
+            })).toList();
             start.countDown();
-            assertThat(firstElection.get(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(secondElection.get(10, TimeUnit.SECONDS)).isFalse();
+            for (var task : tasks) assertThat(task.get(20, TimeUnit.SECONDS).state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            assertThat(publishedVersions()).containsExactly(1);
+            assertThat(reports().get(runId).summary().path("coverage").asDouble()).isEqualTo(1.0);
+            addAttempt(secondEvaluation, 2, "INVALID", "schema", 0);
+            var next = scheduledReport(journal);
+            assertThat(executor.execute(next.invocationId(), SchedulerTarget.global()).state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            assertThat(executor.execute(next.invocationId(), SchedulerTarget.global()).state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
         }
-
-        // Once the second case's evaluation is stored, its owner can be offline.
-        ageHeartbeat(second);
-        var reports = reports();
-        reports.compareIfLeader(runId, second.leadership());
-        assertThat(publishedVersions()).isEmpty();
-        try (var executor = Executors.newSingleThreadExecutor()) {
-            Future<?> comparison = transaction.execute(ignored -> {
-                reports.compareIfLeader(runId, first.leadership());
-                return startBlockedComparison(executor,
-                        () -> reports().compareIfLeader(runId, first.leadership()));
-            });
-            comparison.get(10, TimeUnit.SECONDS);
-        }
-        assertThat(publishedVersions()).containsExactly(1);
-        assertThat(reports.get(runId).summary().path("coverage").asDouble()).isEqualTo(1.0);
-
-        jdbc.update("""
-                INSERT INTO benchmark_evaluations(id,run_case_id,judge_config_id,attempt_no,status,schema_hash,
-                    model,instruction_hash,skills_json,subagents_json,created_at)
-                SELECT ?,run_case_id,judge_config_id,attempt_no+1,'INVALID',schema_hash,model,instruction_hash,
-                    skills_json,subagents_json,clock_timestamp()
-                FROM benchmark_evaluations WHERE id=?
-                """, UUID.randomUUID(), secondEvaluation);
-        ageHeartbeat(first);
-        reports.compareIfLeader(runId, first.leadership());
-        assertThat(publishedVersions()).containsExactly(1);
-
-        assertThat(second.session().heartbeat()).isTrue();
-        assertThat(second.leadership().elect()).isTrue();
-        assertThat(first.leadership().elect()).isFalse();
-        assertThat(first.session().heartbeat()).isTrue();
-        assertThat(first.leadership().elect()).isFalse();
-        assertThat(second.leadership().elect()).isTrue();
-        reports.compareIfLeader(runId, first.leadership());
-        reports.compareCompletedAsLeader(second.leadership());
-        reports.compareCompletedAsLeader(second.leadership());
         assertThat(publishedVersions()).containsExactly(1, 2);
-        assertThat(reports.get(runId).summary().path("coverage").asDouble()).isEqualTo(0.5);
+        assertThat(reports().get(runId).summary().path("coverage").asDouble()).isEqualTo(0.5);
     }
 
     @Test
-    void successorAndStaleIncarnationCannotPublishUntilTheSuccessorIsElected() {
-        var first = worker(1, "120s");
-        assertThat(first.leadership().elect()).isTrue();
+    void replacementSchedulerGenerationRejectsTheExpiredPublisher() {
+        var journal = journal();
+        var task = scheduledReport(journal);
+        var old = journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofSeconds(30)).lease();
+        assertThat(journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofSeconds(30)).accepted()).isFalse();
+        expireInvocation(task.invocationId());
+        var next = journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofSeconds(30)).lease();
+        assertThat(next.generation()).isGreaterThan(old.generation());
 
-        var successor = worker(1, "120s");
-        assertThat(first.leadership().identity().incarnationId())
-                .isNotEqualTo(successor.leadership().identity().incarnationId());
-        var reports = reports();
-        reports.compareIfLeader(runId, first.leadership());
-        reports.compareIfLeader(runId, successor.leadership());
+        assertThatThrownBy(() -> reports().publishFenced(operation -> journal.inFence(old, operation::getAsBoolean)))
+                .isInstanceOf(SchedulerLeaseLostException.class);
         assertThat(publishedVersions()).isEmpty();
-        assertThat(first.leadership().elect()).isFalse();
-        assertThat(successor.leadership().elect()).isTrue();
-        reports.compareIfLeader(runId, first.leadership());
-        assertThat(publishedVersions()).isEmpty();
-        reports.compareIfLeader(runId, successor.leadership());
+        reports().publishFenced(operation -> journal.inFence(next, operation::getAsBoolean));
         assertThat(publishedVersions()).containsExactly(1);
+        assertThatThrownBy(() -> reports().publishFenced(operation -> journal.inFence(old, operation::getAsBoolean)))
+                .isInstanceOf(SchedulerLeaseLostException.class);
     }
 
     @Test
-    void leaderThatExpiresWhileWaitingForTheParentCannotPublish() throws Exception {
-        var leader = worker(1, "3s");
-        assertThat(leader.leadership().elect()).isTrue();
-        try (var executor = Executors.newSingleThreadExecutor()) {
+    void publicationHoldsTheGenerationFenceUntilTheBlockedParentTransactionCommits() throws Exception {
+        var journal = journal();
+        var task = scheduledReport(journal);
+        var first = journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofSeconds(3)).lease();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Future<?>[] successor = new Future<?>[1];
             Future<?> comparison = transaction.execute(ignored -> {
                 jdbc.queryForObject("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, runId);
-                var blocked = startBlockedComparison(executor,
-                        () -> reports().compareIfLeader(runId, leader.leadership()));
+                var blocked = startBlockedComparison(pool,
+                        () -> reports().publishFenced(operation -> journal.inFence(first, operation::getAsBoolean)));
                 await().atMost(Duration.ofSeconds(6)).until(() -> Boolean.TRUE.equals(jdbc.queryForObject("""
-                        SELECT last_heartbeat_at <= clock_timestamp() - interval '3 seconds'
-                        FROM run_workers WHERE worker_id=?
-                        """, Boolean.class, leader.leadership().identity().workerId())));
+                        SELECT lease_expires_at<=clock_timestamp() FROM scheduler_job_executions WHERE invocation_id=?
+                        """, Boolean.class, task.invocationId())));
+                successor[0] = pool.submit(() -> journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofSeconds(30)));
+                try {
+                    successor[0].get(250, TimeUnit.MILLISECONDS);
+                    throw new AssertionError("Replacement entered the current generation business fence");
+                } catch (java.util.concurrent.TimeoutException expected) {
+                    assertThat(publishedVersions()).isEmpty();
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                }
                 return blocked;
             });
             comparison.get(10, TimeUnit.SECONDS);
+            var replacement = (SchedulerExecution.Claim) successor[0].get(10, TimeUnit.SECONDS);
+            assertThat(replacement.accepted()).isTrue();
+            assertThat(publishedVersions()).containsExactly(1);
+            reports().publishFenced(operation -> journal.inFence(replacement.lease(), operation::getAsBoolean));
+            assertThat(publishedVersions()).containsExactly(1);
+            assertThatThrownBy(() -> reports().publishFenced(operation -> journal.inFence(first, operation::getAsBoolean)))
+                    .isInstanceOf(SchedulerLeaseLostException.class);
         }
-        assertThat(publishedVersions()).isEmpty();
-
-        var next = worker(2, "3s");
-        assertThat(next.leadership().elect()).isTrue();
-        reports().compareIfLeader(runId, next.leadership());
-        assertThat(publishedVersions()).containsExactly(1);
     }
 
-    private record ReportWorker(WorkerRegistrationSession session, WorkerScheduleLeadership leadership) {}
-
-    private ReportWorker worker(int ordinal, String staleAfter) {
-        var registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource));
-        var session = new WorkerRegistrationSession(workerId(ordinal), URI.create("http://worker.invalid"),
-                "/unmounted/benchmark-workspace", "local", registry, () -> 4, () -> true, () -> true);
-        session.registerStarting();
-        assertThat(session.acknowledgeSettings(1, 4)).isTrue();
-        // This fixture constructs the registry directly, so it supplies the transaction for the READY owner claim.
-        boolean ready = Boolean.TRUE.equals(transaction.execute(ignored -> session.publishReady(1, identity -> true)));
-        assertThat(ready).isTrue();
-        var settings = mock(SystemSettingStore.class);
-        when(settings.findSetting("runtime.worker.heartbeat-stale-after"))
-                .thenReturn(Optional.of(SystemSetting.builder().settingValue(staleAfter).build()));
-        return new ReportWorker(session, new WorkerScheduleLeadership(session, registry, settings::findSetting, manager));
+    private JdbcSchedulerInvocationJournal journal() {
+        var registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource),
+                mock(WorkerSettingQueries.class), new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+        return new JdbcSchedulerInvocationJournal(jdbc, manager, new SchedulerWorkerAdmissionAdapter(registry));
     }
 
-    private void ageHeartbeat(ReportWorker worker) {
-        jdbc.update("UPDATE run_workers SET last_heartbeat_at = clock_timestamp() - interval '3 minutes' WHERE worker_id=?",
-                worker.leadership().identity().workerId());
+    private ScheduledJobHandler reportHandler() {
+        return ReflectionTestUtils.invokeMethod(new ApiSchedulerDomainConfiguration(), "scheduledBenchmarkReport",
+                jdbc, json, new BenchmarkRunQueries(jdbc, json), manager, new BenchmarkJudgeDefaults(json));
+    }
+
+    private SchedulerTaskData scheduledReport(JdbcSchedulerInvocationJournal journal) {
+        var task = SchedulerTaskData.create(SchedulerJobName.BENCHMARK_REPORT, null, Instant.now());
+        journal.createOrRead(task);
+        return task;
+    }
+
+    private void expireInvocation(UUID invocationId) {
+        jdbc.update("UPDATE scheduler_job_executions SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE invocation_id=?", invocationId);
     }
 
     private Future<?> startBlockedComparison(ExecutorService executor) {
@@ -295,14 +279,11 @@ class WorkerBenchmarkReportPostgresTest {
                     feature_request,status,availability_status,worker_id)
                 VALUES (?,?,?,?,'{}','case','EVALUATED','HEALTHY',?)
                 """, caseId, runId, ordinal, UUID.randomUUID(), workerId);
-        String result = """
-                {"completeness":95,"correctness":%d,"test_coverage":95,"verdict":"PASS"}
-                """.formatted(score);
         jdbc.update("""
                 INSERT INTO benchmark_evaluations(id,run_case_id,judge_config_id,attempt_no,status,schema_hash,
-                    model,instruction_hash,skills_json,subagents_json,challenger_result_json,created_at)
-                VALUES (?,?,?,1,'VALID','schema','model','instruction','[]','[]',?,now())
-                """, evaluationId, caseId, judgeId, result);
+                    model,instruction_hash,skills_json,subagents_json,reference_result_json,challenger_result_json,created_at)
+                VALUES (?,?,?,1,'VALID','schema','model','instruction','[]','[]',?, ?,now())
+                """, evaluationId, caseId, judgeId, metrics(70), metrics(score));
         return evaluationId;
     }
 
@@ -316,9 +297,226 @@ class WorkerBenchmarkReportPostgresTest {
                 """, Integer.class, runId);
     }
 
-    private BenchmarkReportService reports() {
-        var defaults = new BenchmarkJudgeDefaults(json);
-        var runs = new BenchmarkRunService(jdbc, null, null, null, null, null, json, defaults, null, null, null, null, null);
-        return new BenchmarkReportService(jdbc, json, runs, manager, defaults);
+    @Test
+    void latestInvalidAttemptRemovesPreviousScoreAndReducesCoverageWithoutChangingDecision() {
+        setScore(firstEvaluation, 80);
+        setScore(secondEvaluation, 100);
+        compare();
+        UUID recommendation = recommendation();
+        var decisions = new BenchmarkRecommendationDecision(jdbc);
+        transaction.executeWithoutResult(ignored -> decisions.decide(recommendation, "RECOMMEND", "keep choice", "user"));
+        assertThat(reports().get(runId).summary().path("coverage").asDouble()).isEqualTo(1.0);
+        assertThat(reports().get(runId).summary().path("challenger").path("correctness").asDouble()).isEqualTo(90.0);
+        addAttempt(secondEvaluation, 2, "INVALID", "schema", 0);
+        compare();
+        var report = reports().get(runId);
+        assertThat(report.summary().path("coverage").asDouble()).isEqualTo(0.5);
+        assertThat(report.summary().path("comparable_cases").asInt()).isEqualTo(1);
+        assertThat(report.summary().path("challenger").path("correctness").asDouble()).isEqualTo(80.0);
+        assertThat(report.summary().path("excluded_cases").get(0).path("case_id").asText()).isEqualTo(caseFor(secondEvaluation).toString());
+        assertThat(report.recommendation().flow()).isNull();
+        assertThat(report.decisions()).hasSize(1);
+        assertThat(report.decisions().getFirst().decision()).isEqualTo("RECOMMEND");
+    }
+
+    @Test
+    void latestValidAttemptReplacesOldScoresInsteadOfDoubleCounting() {
+        setScore(firstEvaluation, 80);
+        setScore(secondEvaluation, 100);
+        compare();
+        addAttempt(secondEvaluation, 2, "VALID", "schema", 80);
+        compare();
+        var summary = reports().get(runId).summary();
+        assertThat(summary.path("comparable_cases").asInt()).isEqualTo(2);
+        assertThat(summary.path("challenger").path("correctness").asDouble()).isEqualTo(80.0);
+        assertThat(publishedVersions()).containsExactly(1, 2);
+    }
+
+    @Test
+    void incompatibleSchemasCannotPublishPartialSnapshotOrRecommendation() {
+        jdbc.update("UPDATE benchmark_evaluations SET schema_hash='schema-a' WHERE id=?", firstEvaluation);
+        jdbc.update("UPDATE benchmark_evaluations SET schema_hash='schema-b' WHERE id=?", secondEvaluation);
+        assertThatThrownBy(this::compare).isInstanceOf(ConflictException.class);
+        assertThat(publishedVersions()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_recommendations WHERE benchmark_run_id=?", Integer.class, runId)).isZero();
+    }
+
+    @Test
+    void noValidResultsProduceZeroCoverageAndNoRecommendation() {
+        jdbc.update("UPDATE benchmark_evaluations SET status='INVALID' WHERE id=?", firstEvaluation);
+        jdbc.update("UPDATE benchmark_evaluations SET status='INTERRUPTED' WHERE id=?", secondEvaluation);
+        jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATION_FAILED' WHERE benchmark_run_id=?", runId);
+        compare();
+        compare();
+        var report = reports().get(runId);
+        assertThat(report.summary().path("coverage").asDouble()).isZero();
+        assertThat(report.summary().path("challenger").path("correctness").isNull()).isTrue();
+        assertThat(report.recommendation()).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_recommendations WHERE benchmark_run_id=?", Integer.class, runId)).isZero();
+        assertThat(publishedVersions()).containsExactly(1);
+    }
+
+    @Test
+    void decisionSurvivesNewRecommendationsAndCannotBeRepeated() {
+        var decisions = new BenchmarkRecommendationDecision(jdbc);
+        UUID original = insertRecommendation(1, "reference@1");
+        var saved = transaction.execute(ignored -> decisions.decide(original, "REJECT", "Use candidate", "reviewer"));
+        UUID next = insertRecommendation(2, "candidate@2");
+        var recorded = reports().get(runId).decisions();
+        assertThat(recorded).hasSize(1);
+        assertThat(recorded.getFirst().id()).isEqualTo(saved.id());
+        assertThat(recorded.getFirst().recommendedFlow()).isEqualTo("reference@1");
+        assertThat(recorded.getFirst().comment()).isEqualTo("Use candidate");
+        assertThatThrownBy(() -> transaction.execute(ignored -> decisions.decide(next, "ACCEPT", "Changed mind", "another-reviewer")))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> transaction.execute(ignored -> decisions.decide(original, "ACCEPT", null, "reviewer")))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void concurrentSubmissionsRecordExactlyOneDecision() throws Exception {
+        var decisions = new BenchmarkRecommendationDecision(jdbc);
+        UUID first = insertRecommendation(1, "reference@1");
+        UUID second = insertRecommendation(2, "candidate@2");
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var futures = List.of(first, second).stream().map(id -> executor.submit(() -> {
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                try {
+                    transaction.execute(ignored -> decisions.decide(id, "ACCEPT", null, "reviewer"));
+                    return true;
+                } catch (ConflictException expected) {
+                    return false;
+                }
+            })).toList();
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            int accepted = 0;
+            for (var future : futures) if (future.get(10, TimeUnit.SECONDS)) accepted++;
+            assertThat(accepted).isOne();
+        }
+        assertThat(reports().get(runId).decisions()).hasSize(1);
+    }
+
+    @Test
+    void deferredChoiceCannotConsumeTheOnlyDecision() {
+        var decisions = new BenchmarkRecommendationDecision(jdbc);
+        UUID recommendation = insertRecommendation(1, "reference@1");
+        assertThatThrownBy(() -> transaction.execute(ignored -> decisions.decide(recommendation, "DEFER", null, "reviewer")))
+                .isInstanceOf(ValidationException.class);
+        assertThat(reports().get(runId).decisions()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RECOMMEND", "NOT_RECOMMEND"})
+    void explicitCandidateDecisionDoesNotRequireSystemWinner(String choice) {
+        var decisions = new BenchmarkRecommendationDecision(jdbc);
+        UUID original = insertRecommendation(1, null);
+        var saved = transaction.execute(ignored -> decisions.decide(original, choice, "Reviewed tie", "reviewer"));
+        UUID next = insertRecommendation(2, "candidate@2");
+        var recorded = reports().get(runId).decisions();
+        assertThat(recorded).hasSize(1);
+        assertThat(recorded.getFirst().id()).isEqualTo(saved.id());
+        assertThat(recorded.getFirst().decision()).isEqualTo(choice);
+        assertThat(recorded.getFirst().recommendedFlow()).isNull();
+        assertThatThrownBy(() -> transaction.execute(ignored -> decisions.decide(next, "RECOMMEND", null, "reviewer")))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void usesLatestComparisonAndDoesNotReuseRecommendationWhenLatestHasNone() {
+        jdbc.update("UPDATE benchmark_runs SET challenger_flow='candidate@2' WHERE id=?", runId);
+        UUID benchmarkId = jdbc.queryForObject("SELECT benchmark_id FROM benchmark_runs WHERE id=?", UUID.class, runId);
+        var definitions = new BenchmarkDefinitionService(jdbc, json, null, null);
+        var empty = definitions.verdictsForBenchmark(benchmarkId).get(runId);
+        assertThat(empty.systemRecommendation()).isNull();
+        assertThat(empty.userDecision()).isNull();
+        insertRecommendation(1, "candidate@2");
+        assertThat(definitions.verdictsForBenchmark(benchmarkId).get(runId).systemRecommendation()).isEqualTo("RECOMMEND");
+        insertRecommendation(2, "reference@1");
+        assertThat(definitions.verdictsForBenchmark(benchmarkId).get(runId).systemRecommendation()).isEqualTo("NOT_RECOMMEND");
+        insertRecommendation(3, null);
+        assertThat(definitions.verdictsForBenchmark(benchmarkId).get(runId).systemRecommendation()).isEqualTo("INCONCLUSIVE");
+        jdbc.update("""
+                INSERT INTO benchmark_comparison_snapshots(id,benchmark_run_id,version_no,schema_hash,evaluation_ids_json,summary_json,created_at)
+                VALUES (?, ?, 4, 'schema','[]','{}',clock_timestamp())
+                """, UUID.randomUUID(), runId);
+        assertThat(definitions.verdictsForBenchmark(benchmarkId).get(runId).systemRecommendation()).isNull();
+        assertThat(definitions.verdictsForBenchmark(UUID.randomUUID())).isEmpty();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource(value = {
+            "ACCEPT,candidate@2,RECOMMEND", "REJECT,candidate@2,NOT_RECOMMEND",
+            "ACCEPT,reference@1,NOT_RECOMMEND", "REJECT,reference@1,RECOMMEND",
+            "DEFER,candidate@2,DEFER", "ACCEPT,NULL,DEFER", "RECOMMEND,NULL,RECOMMEND", "NOT_RECOMMEND,NULL,NOT_RECOMMEND"
+    }, nullValues = "NULL")
+    void userDecisionKeepsItsMeaningAfterNewRecommendation(String decision, String flow, String expected) {
+        jdbc.update("UPDATE benchmark_runs SET challenger_flow='candidate@2' WHERE id=?", runId);
+        UUID benchmarkId = jdbc.queryForObject("SELECT benchmark_id FROM benchmark_runs WHERE id=?", UUID.class, runId);
+        UUID original = insertRecommendation(1, flow);
+        // Read compatible historical decision values as they are stored; current command admission is tested separately.
+        jdbc.update("""
+                INSERT INTO benchmark_user_decisions(id,recommendation_id,decision,comment,decided_by,decided_at)
+                VALUES (?,?,?,'test','actor',clock_timestamp())
+                """, UUID.randomUUID(), original, decision);
+        insertRecommendation(2, "candidate@2");
+        var definitions = new BenchmarkDefinitionService(jdbc, json, null, null);
+        var verdict = definitions.verdictsForBenchmark(benchmarkId).get(runId);
+        assertThat(verdict.systemRecommendation()).isEqualTo("RECOMMEND");
+        assertThat(verdict.userDecision()).isEqualTo(expected);
+    }
+
+    private void compare() {
+        transaction.executeWithoutResult(ignored -> reports().compareIfChanged(runId));
+    }
+
+    private UUID recommendation() {
+        return jdbc.queryForObject("SELECT id FROM benchmark_recommendations WHERE benchmark_run_id=? ORDER BY created_at DESC LIMIT 1",
+                UUID.class, runId);
+    }
+
+    private UUID caseFor(UUID evaluation) {
+        return jdbc.queryForObject("SELECT run_case_id FROM benchmark_evaluations WHERE id=?", UUID.class, evaluation);
+    }
+
+    private void setScore(UUID evaluation, int score) {
+        jdbc.update("UPDATE benchmark_evaluations SET challenger_result_json=? WHERE id=?", metrics(score), evaluation);
+    }
+
+    private void addAttempt(UUID evaluation, int attempt, String status, String schema, int score) {
+        jdbc.update("""
+                INSERT INTO benchmark_evaluations(id,run_case_id,judge_config_id,attempt_no,status,schema_hash,
+                    model,instruction_hash,skills_json,subagents_json,reference_result_json,challenger_result_json,created_at)
+                SELECT ?,run_case_id,judge_config_id,?,?,?,model,instruction_hash,skills_json,subagents_json,?, ?,clock_timestamp()
+                FROM benchmark_evaluations WHERE id=?
+                """, UUID.randomUUID(), attempt, status, schema, metrics(70), metrics(score), evaluation);
+        jdbc.update("UPDATE benchmark_run_cases SET status=? WHERE id=?", "VALID".equals(status) ? "EVALUATED" : "EVALUATION_FAILED", caseFor(evaluation));
+    }
+
+    private static String metrics(int score) {
+        return """
+                {"completeness":%d,"correctness":%d,"test_coverage":%d,"critical_vulnerabilities":0,"critical_errors":0,"verdict":"PASS"}
+                """.formatted(score, score, score);
+    }
+
+    private UUID insertRecommendation(int version, String flow) {
+        UUID snapshot = UUID.randomUUID(), recommendation = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO benchmark_comparison_snapshots(id,benchmark_run_id,version_no,schema_hash,evaluation_ids_json,summary_json,created_at)
+                VALUES (?,?,?,'schema','[]','{}',clock_timestamp())
+                """, snapshot, runId, version);
+        jdbc.update("""
+                INSERT INTO benchmark_recommendations(id,benchmark_run_id,comparison_snapshot_id,recommended_flow,reason,created_at)
+                VALUES (?,?,?,?,'test',clock_timestamp())
+                """, recommendation, runId, snapshot, flow);
+        return recommendation;
+    }
+
+    private BenchmarkReportPublication reports() {
+        return new BenchmarkReportPublication(jdbc, json, new BenchmarkRunQueries(jdbc, json), manager,
+                new BenchmarkJudgeDefaults(json));
     }
 }

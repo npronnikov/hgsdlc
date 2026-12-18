@@ -12,13 +12,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class SkillTemplateControllerTest {
 
     @Autowired

@@ -7,8 +7,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -26,7 +29,9 @@ import static org.hamcrest.Matchers.hasItem;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
     private String operatorToken;

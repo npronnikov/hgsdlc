@@ -3,11 +3,14 @@ package ru.hgd.sdlc.adapters.persistence.project;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
@@ -20,7 +23,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Transactional
 class ProjectPersistenceBoundaryTest {
     @Autowired ProjectRepository projects;

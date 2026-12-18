@@ -12,7 +12,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -23,6 +26,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -41,6 +45,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunScheduleJpaRepository runScheduleRepository;
+    @Autowired
+    private OwnedRunScheduleState calendar;
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @Value("${hgsdlc.worker.workspace-root}")
     private Path workerWorkspace;
@@ -229,11 +237,109 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 "SELECT worker_id FROM runs WHERE id = ?", String.class, runId));
         RunEntity terminalRun = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED, RunStatus.FAILED);
 
+        Assertions.assertEquals(ru.hgd.sdlc.domain.execution.RunLaunchSource.SCHEDULE, terminalRun.getLaunchSource());
         var schedule = runScheduleRepository.findById(scheduleId).orElseThrow();
         Assertions.assertEquals(
                 terminalRun.getStatus().name().toLowerCase(),
                 schedule.getLastRunStatus()
         );
+    }
+
+    @Test
+    void triggerUsesSavedAdapterBindingEvenWhenAnotherAdapterAppears() throws Exception {
+        String pinned = createExternalGateScheduleFlow();
+        UUID scheduleId = createSchedule();
+        createExternalAdapter("Second Jenkins");
+
+        var triggered = triggerSchedule(scheduleId);
+        UUID runId = UUID.fromString(triggered.path("last_run_id").asText());
+        Assertions.assertEquals(pinned, jdbcTemplate.queryForObject("""
+                SELECT adapter_id FROM run_external_gate_binding WHERE run_id=? AND node_id='verify-ci'
+                """, String.class, runId));
+        Assertions.assertTrue(triggered.path("last_launch_error_code").isNull());
+        cancelScheduledRun(runId);
+    }
+
+    @Test
+    void staleBindingRecordsErrorWithoutCreatingRun() throws Exception {
+        String pinned = createExternalGateScheduleFlow();
+        UUID scheduleId = createSchedule();
+        UUID previous = UUID.fromString(triggerSchedule(scheduleId).path("last_run_id").asText());
+        cancelScheduledRun(previous);
+        fixtureContext.getBean(ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService.class)
+                .delete(project.getId(), pinned);
+
+        var result = triggerSchedule(scheduleId);
+
+        Assertions.assertEquals("EXTERNAL_ADAPTER_CHOICE_INVALID", result.path("last_launch_error_code").asText());
+        Assertions.assertEquals(previous.toString(), result.path("last_run_id").asText());
+        Assertions.assertEquals("cancelled", result.path("last_run_status").asText());
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?", Integer.class, scheduleId));
+    }
+
+    private JsonNode triggerSchedule(UUID scheduleId) throws Exception {
+        var response = mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(response).path("data");
+    }
+
+    private void cancelScheduledRun(UUID runId) throws Exception {
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted());
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.CANCELLED);
+    }
+
+    private String createExternalGateScheduleFlow() throws Exception {
+        String adapter = createExternalAdapter("First Jenkins");
+        String id = "schedule-adapter-" + UUID.randomUUID();
+        flow = createPublishedFlow(id, """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Scheduled external gate
+                start_node_id: prepare
+                failure_node_id: failed
+                nodes:
+                  - id: prepare
+                    title: Prepare input
+                    type: command
+                    execution_context: []
+                    instruction: printf ready
+                    on_success: {transition: review}
+                  - id: review
+                    title: Review before dispatch
+                    type: human_approval
+                    assignee: TEAM_MEMBER
+                    execution_context: []
+                    on_approve: {transition: verify-ci}
+                    on_rework: {transition: failed}
+                  - id: verify-ci
+                    title: Run external CI
+                    type: external_gate
+                    execution_context: []
+                    adapter: {type: jenkins}
+                    on_success: {transition: done}
+                    on_rework: {transition: prepare, max_loop_count: 2, keep_changes: true, session_policy: new_session}
+                    on_timeout: {transition: failed}
+                  - {id: done, title: Done, type: terminal, execution_context: []}
+                  - {id: failed, title: Failed, type: terminal, terminal_status: failed, execution_context: []}
+                """.formatted(id, id), "prepare");
+        return adapter;
+    }
+
+    private String createExternalAdapter(String name) throws Exception {
+        var adapters = fixtureContext.getBean(ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService.class);
+        return adapters.create(new ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService.CreateCommand(
+                project.getId(), "jenkins", name, """
+                connection:
+                  baseUrl: https://jenkins.example.test
+                  username: test
+                job:
+                  path: test
+                """, "test-token", true, ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.POLLING, null)).getId();
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -286,6 +392,28 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 .path("data")
                 .path("id")
                 .asText());
+    }
+
+    @Test
+    void calendarSelectsDueJpaSchedulesInANonUtcH2Session() throws Exception {
+        UUID dueId = createSchedule();
+        UUID futureId = createSchedule();
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            jdbcTemplate.execute("SET TIME ZONE '+03:00'");
+            try {
+                var now = calendar.now().truncatedTo(ChronoUnit.MICROS);
+                var due = runScheduleRepository.findById(dueId).orElseThrow();
+                var future = runScheduleRepository.findById(futureId).orElseThrow();
+                due.setNextFireAt(now.minusSeconds(1));
+                future.setNextFireAt(now.plusSeconds(1));
+                runScheduleRepository.saveAllAndFlush(java.util.List.of(due, future));
+                var candidates = calendar.dueIds(now, null, 50);
+                Assertions.assertTrue(candidates.contains(dueId), "The already due JPA schedule must be selected");
+                Assertions.assertFalse(candidates.contains(futureId), "The future JPA schedule must wait");
+            } finally {
+                jdbcTemplate.execute("SET TIME ZONE LOCAL");
+            }
+        });
     }
 
     private String terminalOnlyFlowYaml(String flowId) {

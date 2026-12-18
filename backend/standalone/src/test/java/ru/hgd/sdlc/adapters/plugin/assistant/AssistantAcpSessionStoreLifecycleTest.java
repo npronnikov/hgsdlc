@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -25,6 +26,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,6 +50,9 @@ import static org.mockito.Mockito.when;
  * real OS process is spawned.
  */
 class AssistantAcpSessionStoreLifecycleTest {
+    private static final String A = "00000000-0000-0000-0000-000000000001";
+    private static final String B = "00000000-0000-0000-0000-000000000002";
+    private static final String C = "00000000-0000-0000-0000-000000000003";
 
     @TempDir
     Path tempDir;
@@ -78,7 +84,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         when(processManager.liveCount()).thenReturn(0);
-        return new AssistantAcpSessionStore(
+        return owned(new AssistantAcpSessionStore(
                 launcher,
                 mock(PageSkillResolver.class),
                 settings,
@@ -88,7 +94,7 @@ class AssistantAcpSessionStoreLifecycleTest {
             RawSession createSession(String key) throws Exception {
                 return spawn.create(key);
             }
-        };
+        }, tempDir);
     }
 
     private AssistantAcpSessionStore.RawSession raw(AcpClientSideConnection connection) throws Exception {
@@ -124,10 +130,10 @@ class AssistantAcpSessionStoreLifecycleTest {
             return raw(conn);
         });
 
-        TurnContext first = store.acquire("a");
+        TurnContext first = store.acquire(A);
         assertTrue(first.freshlyCreated(), "first acquire creates the session");
 
-        TurnContext second = store.acquire("a");
+        TurnContext second = store.acquire(A);
         assertFalse(second.freshlyCreated(), "second acquire reuses the live session");
         assertEquals(1, spawns.get(), "the OS process is spawned exactly once for the key");
     }
@@ -141,18 +147,18 @@ class AssistantAcpSessionStoreLifecycleTest {
         var store = newStore(2, manager, key -> raw(spawns.getAndIncrement() == 0 ? first : second));
 
         assertThrows(IllegalStateException.class, () -> {
-            try (var turn = store.openTurn("conversation")) {
-                assertTrue(store.acquire("conversation").freshlyCreated());
+            try (var turn = store.openTurn(A)) {
+                assertTrue(store.acquire(A).freshlyCreated());
                 throw new IllegalStateException("preparation failed");
             }
         });
-        assertFalse(store.hasSessionForTest("conversation"));
+        assertFalse(store.hasSessionForTest(A));
         verify(first).close();
         verify(manager).releaseAssistantSlot(any());
-        try (var turn = store.openTurn("conversation")) {
-            assertTrue(store.acquire("conversation").freshlyCreated());
+        try (var turn = store.openTurn(A)) {
+            assertTrue(store.acquire(A).freshlyCreated());
         }
-        assertFalse(store.hasSessionForTest("conversation"));
+        assertFalse(store.hasSessionForTest(A));
         assertEquals(2, spawns.get());
         verify(second).close();
         verify(manager, times(2)).releaseAssistantSlot(any());
@@ -161,22 +167,22 @@ class AssistantAcpSessionStoreLifecycleTest {
     @Test
     void aPreparingTurnCannotBeEvictedToMakeRoomForAnotherConversation() throws Exception {
         var first = connection(true, false);
-        var store = newStore(1, key -> raw(key.equals("a") ? first : connection(true, false)));
-        try (var turn = store.openTurn("a")) {
-            assertTrue(store.acquire("a").freshlyCreated());
-            store.pinLastUsedMillisForTest("a", 0);
+        var store = newStore(1, key -> raw(key.equals(A) ? first : connection(true, false)));
+        try (var turn = store.openTurn(A)) {
+            assertTrue(store.acquire(A).freshlyCreated());
+            store.pinLastUsedMillisForTest(A, 0);
             store.sweepIdleAssistantSessions();
-            try (var competing = store.openTurn("b")) {
-                var failure = assertThrows(AcpRuntimeException.class, () -> store.acquire("b"));
+            try (var competing = store.openTurn(B)) {
+                var failure = assertThrows(AcpRuntimeException.class, () -> store.acquire(B));
                 assertEquals("ACP_ASSISTANT_BUSY", failure.getErrorCode());
             }
-            assertTrue(store.hasSessionForTest("a"));
+            assertTrue(store.hasSessionForTest(A));
             verify(first, never()).close();
         }
-        assertFalse(store.hasSessionForTest("a"));
+        assertFalse(store.hasSessionForTest(A));
         verify(first).close();
-        try (var turn = store.openTurn("b")) {
-            assertTrue(store.acquire("b").freshlyCreated());
+        try (var turn = store.openTurn(B)) {
+            assertTrue(store.acquire(B).freshlyCreated());
         }
     }
 
@@ -186,22 +192,22 @@ class AssistantAcpSessionStoreLifecycleTest {
         AcpClientSideConnection connB = connection(true, false);
         AcpClientSideConnection connC = connection(true, false);
         AssistantAcpSessionStore store = newStore(2, key -> raw(switch (key) {
-            case "a" -> connA;
-            case "b" -> connB;
-            case "c" -> connC;
+            case A -> connA;
+            case B -> connB;
+            case C -> connC;
             default -> connection(true, false);
         }));
 
-        store.acquire("a");
-        store.pinLastUsedMillisForTest("a", 1000L);
-        store.acquire("b");
-        store.pinLastUsedMillisForTest("b", 2000L);
+        store.acquire(A);
+        store.pinLastUsedMillisForTest(A, 1000L);
+        store.acquire(B);
+        store.pinLastUsedMillisForTest(B, 2000L);
 
-        store.acquire("c"); // cap is 2 -> oldest idle (a) must be evicted
+        store.acquire(C); // cap is 2 -> oldest idle (a) must be evicted
 
-        assertFalse(store.hasSessionForTest("a"), "oldest session evicted");
-        assertTrue(store.hasSessionForTest("b"));
-        assertTrue(store.hasSessionForTest("c"));
+        assertFalse(store.hasSessionForTest(A), "oldest session evicted");
+        assertTrue(store.hasSessionForTest(B));
+        assertTrue(store.hasSessionForTest(C));
         verify(connA).close();
     }
 
@@ -210,15 +216,15 @@ class AssistantAcpSessionStoreLifecycleTest {
         AcpClientSideConnection connA = connection(true, true);
         AcpClientSideConnection connB = connection(true, true);
         AssistantAcpSessionStore store = newStore(2, key -> raw(switch (key) {
-            case "a" -> connA;
-            case "b" -> connB;
+            case A -> connA;
+            case B -> connB;
             default -> connection(true, false);
         }));
 
-        store.acquire("a");
-        store.acquire("b");
+        store.acquire(A);
+        store.acquire(B);
 
-        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("c"));
+        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire(C));
         assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "refuse instead of killing an in-flight stream");
     }
 
@@ -227,30 +233,30 @@ class AssistantAcpSessionStoreLifecycleTest {
         AcpClientSideConnection conn = connection(true, false);
         AssistantAcpSessionStore store = newStore(2, key -> raw(conn));
 
-        store.acquire("a");
-        assertTrue(store.hasSessionForTest("a"));
+        store.acquire(A);
+        assertTrue(store.hasSessionForTest(A));
 
-        store.evict("a");
+        store.evict(A);
 
-        assertFalse(store.hasSessionForTest("a"));
+        assertFalse(store.hasSessionForTest(A));
         verify(conn).close();
         // dedup state is dropped together with the session
-        assertFalse(store.dedupFor("a").seen("anything"));
+        assertFalse(store.dedupFor(A).seen("anything"));
     }
 
     @Test
     void preDestroyShutdownClosesAllSessions() throws Exception {
         AcpClientSideConnection connA = connection(true, false);
         AcpClientSideConnection connB = connection(true, false);
-        AssistantAcpSessionStore store = newStore(2, key -> raw("a".equals(key) ? connA : connB));
+        AssistantAcpSessionStore store = newStore(2, key -> raw(A.equals(key) ? connA : connB));
 
-        store.acquire("a");
-        store.acquire("b");
+        store.acquire(A);
+        store.acquire(B);
 
         store.shutdown();
 
-        assertFalse(store.hasSessionForTest("a"));
-        assertFalse(store.hasSessionForTest("b"));
+        assertFalse(store.hasSessionForTest(A));
+        assertFalse(store.hasSessionForTest(B));
         verify(connA).close();
         verify(connB).close();
     }
@@ -278,11 +284,11 @@ class AssistantAcpSessionStoreLifecycleTest {
             return raw(spawns.get() == 1 ? dead : alive);
         });
 
-        TurnContext first = store.acquire("a");
+        TurnContext first = store.acquire(A);
         assertTrue(first.freshlyCreated());
 
         // The dead session is replaced on the next acquire -> freshlyCreated again
-        TurnContext second = store.acquire("a");
+        TurnContext second = store.acquire(A);
         assertTrue(second.freshlyCreated(), "a dead session is treated as cold (re-created)");
         verify(dead).close();
     }
@@ -294,10 +300,10 @@ class AssistantAcpSessionStoreLifecycleTest {
         Process process = mock(Process.class);
         AssistantAcpSessionStore store = newStore(2, pm, key -> raw(connection(true, false), process));
 
-        store.acquire("a");
+        store.acquire(A);
         verify(pm).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
 
-        store.evict("a");
+        store.evict(A);
         verify(pm).releaseAssistantSlot(org.mockito.ArgumentMatchers.any());
         verify(pm).destroyProcessTree(process);
     }
@@ -314,8 +320,8 @@ class AssistantAcpSessionStoreLifecycleTest {
         AcpClientSideConnection conn = connection(true, false);
         AssistantAcpSessionStore store = newStore(2, pm, key -> raw(conn, process));
 
-        store.acquire("a");
-        store.evict("a");
+        store.acquire(A);
+        store.evict(A);
 
         InOrder order = inOrder(pm, conn);
         order.verify(pm).destroyProcessTree(process);
@@ -336,8 +342,8 @@ class AssistantAcpSessionStoreLifecycleTest {
         var session = raw(connection, process);
         var store = newStore(2, manager, launcher, key -> session);
 
-        store.acquire("assistant");
-        store.evict("assistant");
+        store.acquire(A);
+        store.evict(A);
 
         verify(worker).stopAndConfirm(eq(process), any());
         verify(manager, never()).releaseAssistantSlot(any());
@@ -358,17 +364,17 @@ class AssistantAcpSessionStoreLifecycleTest {
             return raw(spawns.get() == 1 ? conn1 : conn2);
         });
 
-        store.acquire("a").dedup().record("page-data-hash", 4096);
-        assertTrue(store.dedupFor("a").seen("page-data-hash"),
+        store.acquire(A).dedup().record("page-data-hash", 4096);
+        assertTrue(store.dedupFor(A).seen("page-data-hash"),
                 "block recorded into the session's shared dedup state");
 
         when(conn1.isAlive()).thenReturn(false); // session dies
 
-        TurnContext respawned = store.acquire("a");
+        TurnContext respawned = store.acquire(A);
         assertTrue(respawned.freshlyCreated(), "dead session is cold-replaced");
         assertFalse(respawned.dedup().seen("page-data-hash"),
                 "respawn cleared dedup in place -> page_data block is re-fed, not seen as stale");
-        assertFalse(store.dedupFor("a").seen("page-data-hash"),
+        assertFalse(store.dedupFor(A).seen("page-data-hash"),
                 "dedupFor() agrees (single source of truth)");
     }
 
@@ -383,7 +389,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(4);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(
+        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(
                 mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
@@ -393,9 +399,9 @@ class AssistantAcpSessionStoreLifecycleTest {
             RawSession createSession(String key) throws Exception {
                 return raw(connection(true, false));
             }
-        };
+        }, tempDir);
 
-        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("a"));
+        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire(A));
         assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "shared acp_max_live_processes gate refuses spawn");
         verify(pm).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
     }
@@ -404,15 +410,15 @@ class AssistantAcpSessionStoreLifecycleTest {
     void resetDedupKeepsAcquireAndDedupForConsistentOnWarmSession() throws Exception {
         AssistantAcpSessionStore store = newStore(2, key -> raw(connection(true, false)));
 
-        store.acquire("a");
-        store.dedupFor("a").record("hash-1", 100);
-        assertTrue(store.acquire("a").dedup().seen("hash-1"));
+        store.acquire(A);
+        store.dedupFor(A).record("hash-1", 100);
+        assertTrue(store.acquire(A).dedup().seen("hash-1"));
 
-        store.resetDedup("a");
+        store.resetDedup(A);
 
-        assertFalse(store.acquire("a").dedup().seen("hash-1"),
+        assertFalse(store.acquire(A).dedup().seen("hash-1"),
                 "resetDedup clears the state the warm session observes via acquire()");
-        assertFalse(store.dedupFor("a").seen("hash-1"),
+        assertFalse(store.dedupFor(A).seen("hash-1"),
                 "and the map-based dedupFor() agrees (single source of truth)");
     }
 
@@ -433,7 +439,7 @@ class AssistantAcpSessionStoreLifecycleTest {
             futures.add(pool.submit(() -> {
                 ready.countDown();
                 start.await();
-                store.acquire("shared-cold");
+                store.acquire(A);
                 return null;
             }));
         }
@@ -454,11 +460,11 @@ class AssistantAcpSessionStoreLifecycleTest {
                 List.of(new AcpClientSideConnection.ModelInfo("qwen-max", "Qwen Max", null)), "qwen-max");
         AssistantAcpSessionStore store = newStore(2, key -> raw(conn, null, models));
 
-        assertTrue(store.chatModels("a").availableModels().isEmpty(),
+        assertTrue(store.chatModels(A).availableModels().isEmpty(),
                 "no live session yet -> empty list (the selector shows its hint)");
 
-        store.acquire("a");
-        AssistantChatModels reported = store.chatModels("a");
+        store.acquire(A);
+        AssistantChatModels reported = store.chatModels(A);
         assertEquals(1, reported.availableModels().size());
         assertEquals("qwen-max", reported.availableModels().get(0).modelId());
         assertEquals("Qwen Max", reported.availableModels().get(0).name());
@@ -475,19 +481,19 @@ class AssistantAcpSessionStoreLifecycleTest {
                         new AcpClientSideConnection.ModelInfo("qwen-plus", null, null)),
                 "qwen-max");
         AssistantAcpSessionStore store = newStore(2, key -> raw(conn, null, models));
-        store.acquire("a");
+        store.acquire(A);
 
-        store.askStreaming("a", "hello", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
+        store.askStreaming(A, "hello", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
         InOrder order = inOrder(conn);
         order.verify(conn).setModel(eq("sid-1"), eq("qwen-plus"), any());
         order.verify(conn).prompt(eq("sid-1"), any(), any(), any(), any());
-        assertEquals("qwen-plus", store.chatModels("a").currentModelId(),
+        assertEquals("qwen-plus", store.chatModels(A).currentModelId(),
                 "chatModels reflects the applied selection");
 
         // Same model again -> no redundant set_model.
-        store.askStreaming("a", "again", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
+        store.askStreaming(A, "again", "qwen-plus", () -> AcpTurnPolicy.ASK_AGENT);
         // Unknown model -> skipped, the turn still runs on the current model.
-        store.askStreaming("a", "third", "gpt-unknown", () -> AcpTurnPolicy.ASK_AGENT);
+        store.askStreaming(A, "third", "gpt-unknown", () -> AcpTurnPolicy.ASK_AGENT);
         verify(conn, times(1)).setModel(any(), any(), any());
     }
 

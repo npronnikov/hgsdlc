@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BenchmarkJudgeComparativeValidationTest {
     private final ObjectMapper json = new ObjectMapper();
-    private final BenchmarkJudgeService judge = new BenchmarkJudgeService(null, json, null, null, null, null, null, null, null);
+    private final BenchmarkJudgeExecution judge = new BenchmarkJudgeExecution(json, null, null);
 
     @Test
     void identicalResultsPassEvenWhenAbsoluteScoresAreBelowFormerThresholds() throws Exception {

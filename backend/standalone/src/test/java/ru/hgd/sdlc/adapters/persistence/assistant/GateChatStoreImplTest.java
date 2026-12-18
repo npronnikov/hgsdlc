@@ -7,10 +7,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -18,8 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class GateChatStoreImplTest {
 
     @Autowired
@@ -28,11 +36,38 @@ class GateChatStoreImplTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private PlatformTransactionManager transactions;
+
     private UUID ownerUserId;
+    private Identity owner;
+    private UUID projectId;
+    private final Map<UUID, UUID> runsByGate = new java.util.HashMap<>();
 
     @BeforeEach
     void setUp() {
+        jdbcTemplate.execute("DELETE FROM workspace_cleanup_jobs");
         jdbcTemplate.execute("DELETE FROM gate_conversation_link");
+        runsByGate.clear();
+        owner = new Identity("gate-chat-" + UUID.randomUUID(), UUID.randomUUID());
+        jdbcTemplate.update("""
+                INSERT INTO run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,capacity,
+                    workspace_root,execution_profile_key)
+                VALUES (?,?,'http://worker.invalid','READY',now(),1,'/disposable/gate','gate-chat-test')
+                """, owner.workerId(), owner.incarnationId());
+        var teamId = UUID.randomUUID();
+        var providerId = UUID.randomUUID();
+        projectId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO teams(id,name,status,created_at,updated_at) VALUES (?,?,'ACTIVE',now(),now())",
+                teamId, "Gate team " + teamId);
+        jdbcTemplate.update("""
+                INSERT INTO scm_providers(id,name,scm_provider,created_at,updated_at)
+                VALUES (?,?,'GITHUB',now(),now())
+                """, providerId, "Gate SCM " + providerId);
+        jdbcTemplate.update("""
+                INSERT INTO projects(id,name,status,team_id,scm_provider_id,created_at,updated_at)
+                VALUES (?,?,'ACTIVE',?,?,now(),now())
+                """, projectId, "Gate project " + projectId, teamId, providerId);
         jdbcTemplate.execute("DELETE FROM assistant_chat_messages");
         jdbcTemplate.execute("DELETE FROM assistant_proposals");
         jdbcTemplate.execute("DELETE FROM assistant_conversations");
@@ -54,7 +89,7 @@ class GateChatStoreImplTest {
     void firstAskCreatesConversationAndGateLink() {
         UUID gateId = UUID.randomUUID();
 
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID conversationId = resolveOwnedConversation(gateId, null, "review");
 
         Assertions.assertNotNull(conversationId);
         Integer linkCount = jdbcTemplate.queryForObject(
@@ -65,6 +100,10 @@ class GateChatStoreImplTest {
                 "SELECT COUNT(*) FROM assistant_conversations WHERE id = ?",
                 Integer.class, conversationId);
         Assertions.assertEquals(1, conversationCount);
+        Assertions.assertEquals(owner.workerId(), jdbcTemplate.queryForObject(
+                "SELECT worker_id FROM assistant_conversations WHERE id=?", String.class, conversationId));
+        Assertions.assertEquals(runsByGate.get(gateId), jdbcTemplate.queryForObject(
+                "SELECT bound_run_id FROM assistant_conversations WHERE id=?", UUID.class, conversationId));
     }
 
     @Test
@@ -74,7 +113,7 @@ class GateChatStoreImplTest {
                 {"nodes":[{"id":"draft","title":"Draft implementation"},{"id":"review","title":"  Review the change  "}]}
                 """;
 
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, snapshot, "review");
+        UUID conversationId = resolveOwnedConversation(gateId, snapshot, "review");
 
         Assertions.assertEquals("Review the change", titleOf(conversationId));
     }
@@ -83,20 +122,20 @@ class GateChatStoreImplTest {
     void conversationTitleFallsBackToNodeIdOnBrokenOrEmptySnapshot() {
         Assertions.assertEquals(
                 "review",
-                titleOf(gateChatStore.resolveOrCreateConversation(
-                        UUID.randomUUID(), ownerUserId, "not-json{", "review")));
+                titleOf(resolveOwnedConversation(
+                        UUID.randomUUID(), "not-json{", "review")));
         Assertions.assertEquals(
                 "review",
-                titleOf(gateChatStore.resolveOrCreateConversation(
-                        UUID.randomUUID(), ownerUserId, null, "review")));
+                titleOf(resolveOwnedConversation(
+                        UUID.randomUUID(), null, "review")));
         Assertions.assertEquals(
                 "review",
-                titleOf(gateChatStore.resolveOrCreateConversation(
-                        UUID.randomUUID(), ownerUserId, "{}", "review")));
+                titleOf(resolveOwnedConversation(
+                        UUID.randomUUID(), "{}", "review")));
         Assertions.assertEquals(
                 "review",
-                titleOf(gateChatStore.resolveOrCreateConversation(
-                        UUID.randomUUID(), ownerUserId,
+                titleOf(resolveOwnedConversation(
+                        UUID.randomUUID(),
                         "{\"nodes\":[{\"id\":\"draft\",\"title\":\"Draft\"}]}", "review")));
     }
 
@@ -104,8 +143,8 @@ class GateChatStoreImplTest {
     void conversationTitleIsTruncatedTo120Chars() {
         String longTitle = "t".repeat(200);
 
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(
-                UUID.randomUUID(), ownerUserId,
+        UUID conversationId = resolveOwnedConversation(
+                UUID.randomUUID(),
                 "{\"nodes\":[{\"id\":\"review\",\"title\":\"" + longTitle + "\"}]}", "review");
 
         Assertions.assertEquals(120, titleOf(conversationId).length());
@@ -116,8 +155,8 @@ class GateChatStoreImplTest {
         String emoji = "🚀";
         String longTitle = "x" + emoji.repeat(60);
 
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(
-                UUID.randomUUID(), ownerUserId,
+        UUID conversationId = resolveOwnedConversation(
+                UUID.randomUUID(),
                 "{\"nodes\":[{\"id\":\"review\",\"title\":\"" + longTitle + "\"}]}", "review");
 
         String stored = titleOf(conversationId);
@@ -128,11 +167,11 @@ class GateChatStoreImplTest {
     @Test
     void existingConversationTitleIsNotOverwrittenOnReuse() {
         UUID gateId = UUID.randomUUID();
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(
-                gateId, ownerUserId, "{\"nodes\":[{\"id\":\"review\",\"title\":\"Renamed by user\"}]}", "review");
+        UUID conversationId = resolveOwnedConversation(
+                gateId, "{\"nodes\":[{\"id\":\"review\",\"title\":\"Renamed by user\"}]}", "review");
 
-        UUID reused = gateChatStore.resolveOrCreateConversation(
-                gateId, ownerUserId, "{\"nodes\":[{\"id\":\"review\",\"title\":\"Other\"}]}", "review");
+        UUID reused = resolveOwnedConversation(
+                gateId, "{\"nodes\":[{\"id\":\"review\",\"title\":\"Other\"}]}", "review");
 
         Assertions.assertEquals(conversationId, reused);
         Assertions.assertEquals("Renamed by user", titleOf(conversationId));
@@ -142,8 +181,8 @@ class GateChatStoreImplTest {
     void secondAskForSameGateReusesConversation() {
         UUID gateId = UUID.randomUUID();
 
-        UUID first = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
-        UUID second = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID first = resolveOwnedConversation(gateId, null, "review");
+        UUID second = resolveOwnedConversation(gateId, null, "review");
 
         Assertions.assertEquals(first, second);
         Integer linkCount = jdbcTemplate.queryForObject(
@@ -159,7 +198,7 @@ class GateChatStoreImplTest {
     @Test
     void findMessagesByGateIdReturnsHistoryOldestFirst() {
         UUID gateId = UUID.randomUUID();
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID conversationId = resolveOwnedConversation(gateId, null, "review");
         // Deterministic timestamps so oldest-first ordering is asserted, not
         // Instant.now()-resolution dependent.
         Instant older = Instant.parse("2026-08-11T08:00:00Z");
@@ -183,7 +222,7 @@ class GateChatStoreImplTest {
     @Test
     void deleteByGateIdsSoftDeletesConversationAndKeepsMessages() {
         UUID gateId = UUID.randomUUID();
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID conversationId = resolveOwnedConversation(gateId, null, "review");
         gateChatStore.writeMessage(conversationId, "user", "hello");
         gateChatStore.writeMessage(conversationId, "agent", "hi");
 
@@ -198,17 +237,42 @@ class GateChatStoreImplTest {
                 "SELECT COUNT(*) FROM assistant_conversations WHERE deleted_at IS NOT NULL",
                 Integer.class);
         Assertions.assertEquals(1, marked);
+        Assertions.assertEquals(1, count("workspace_cleanup_jobs"));
+        Assertions.assertEquals("/disposable/gate/assistant/" + conversationId, jdbcTemplate.queryForObject("""
+                SELECT path FROM workspace_cleanup_jobs WHERE worker_id=?
+                    AND target_kind='ASSISTANT_CONVERSATION' AND target_key=?
+                """, String.class, owner.workerId(), conversationId.toString()));
+    }
+
+    @Test
+    void rollbackRetainsGateBindingHistoryAndDoesNotEnqueueOwnerCleanup() {
+        UUID gateId = UUID.randomUUID();
+        UUID conversation = resolveOwnedConversation(gateId, null, "review");
+        gateChatStore.writeMessage(conversation, "user", "retained question");
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            gateChatStore.deleteByGateIds(List.of(gateId));
+            Assertions.assertEquals(1, count("workspace_cleanup_jobs"));
+            Assertions.assertEquals(0, count("gate_conversation_link"));
+            status.setRollbackOnly();
+        });
+
+        Assertions.assertEquals(0, count("workspace_cleanup_jobs"));
+        Assertions.assertEquals(1, count("gate_conversation_link"));
+        Assertions.assertEquals(List.of("retained question"), gateChatStore.findMessagesByGateId(gateId).stream()
+                .map(GateChatMessageView::content).toList());
+        Assertions.assertEquals(conversation, resolveOwnedConversation(gateId, null, "review"));
     }
 
     @Test
     void softDeletedGateConversationIsNotResurrectedOnNextAsk() {
         UUID gateId = UUID.randomUUID();
-        UUID first = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID first = resolveOwnedConversation(gateId, null, "review");
 
         jdbcTemplate.update("UPDATE assistant_conversations SET deleted_at = ? WHERE id = ?",
                 Timestamp.from(Instant.now()), first);
 
-        UUID second = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID second = resolveOwnedConversation(gateId, null, "review");
 
         Assertions.assertNotEquals(first, second, "a soft-deleted gate chat must not be reused");
         Assertions.assertEquals(1, count("gate_conversation_link"));
@@ -221,7 +285,7 @@ class GateChatStoreImplTest {
     @Test
     void deleteByGateIdsIsNoOpForEmptyAndUnknownGateSet() {
         UUID gateId = UUID.randomUUID();
-        UUID conversationId = gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, null, "review");
+        UUID conversationId = resolveOwnedConversation(gateId, null, "review");
         gateChatStore.writeMessage(conversationId, "user", "persisted");
 
         // Empty set: no-op.
@@ -241,10 +305,10 @@ class GateChatStoreImplTest {
         UUID gateWithChat = UUID.randomUUID();
         UUID gateWithDeletedChat = UUID.randomUUID();
         UUID gateWithoutChat = UUID.randomUUID();
-        UUID activeId = gateChatStore.resolveOrCreateConversation(
-                gateWithChat, ownerUserId, "{\"nodes\":[{\"id\":\"review\",\"title\":\"Review the change\"}]}", "review");
-        UUID deletedId = gateChatStore.resolveOrCreateConversation(
-                gateWithDeletedChat, ownerUserId, null, "input");
+        UUID activeId = resolveOwnedConversation(
+                gateWithChat, "{\"nodes\":[{\"id\":\"review\",\"title\":\"Review the change\"}]}", "review");
+        UUID deletedId = resolveOwnedConversation(
+                gateWithDeletedChat, null, "input");
         jdbcTemplate.update("UPDATE assistant_conversations SET deleted_at = ? WHERE id = ?",
                 Timestamp.from(Instant.now()), deletedId);
 
@@ -259,6 +323,32 @@ class GateChatStoreImplTest {
         Assertions.assertNull(chatInfo.get(gateWithDeletedChat));
         Assertions.assertNull(chatInfo.get(gateWithoutChat));
         Assertions.assertEquals(Map.of(), gateChatStore.findChatInfoByGateIds(List.of()));
+    }
+
+    private UUID resolveOwnedConversation(UUID gateId, String snapshot, String nodeId) {
+        UUID runId = runsByGate.get(gateId);
+        if (runId == null) {
+            runId = UUID.randomUUID();
+            UUID executionId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
+                        current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,worker_id)
+                    VALUES (?,?,'main','test@1',?,'WAITING_GATE',?,'test','actor',now(),'gate-work',
+                        'REQUIRE_ALL_GATES','RUN_CONSOLE',?)
+                    """, runId, projectId, snapshot == null ? "{}" : snapshot, nodeId, owner.workerId());
+            jdbcTemplate.update("""
+                    INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at)
+                    VALUES (?,?,?,'human_input',1,'WAITING_GATE',now())
+                    """, executionId, runId, nodeId);
+            jdbcTemplate.update("""
+                    INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
+                    VALUES (?,?,?,?,'HUMAN_INPUT','AWAITING_INPUT',now())
+                    """, gateId, runId, executionId, nodeId);
+            runsByGate.put(gateId, runId);
+        }
+        var run = RunEntity.builder().id(runId).flowSnapshotJson(snapshot).build();
+        var gate = GateInstanceEntity.builder().id(gateId).runId(runId).nodeId(nodeId).build();
+        return gateChatStore.resolveOwnedConversation(owner, run, gate, ownerUserId, () -> {});
     }
 
     private String titleOf(UUID conversationId) {

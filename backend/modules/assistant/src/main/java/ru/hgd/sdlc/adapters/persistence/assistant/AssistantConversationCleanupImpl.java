@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantCleanupQueue;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
@@ -28,10 +29,12 @@ public class AssistantConversationCleanupImpl implements AssistantConversationCl
 
     private final NamedParameterJdbcTemplate jdbc;
     private final AssistantCleanupQueue queue;
+    private final RuntimePersistenceDialect dialect;
 
     AssistantConversationCleanupImpl(NamedParameterJdbcTemplate jdbc, AssistantCleanupQueue queue) {
         this.jdbc = jdbc;
         this.queue = queue;
+        this.dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
     }
 
     @Override
@@ -79,19 +82,21 @@ public class AssistantConversationCleanupImpl implements AssistantConversationCl
             ownerAllowed += " OR c.worker_id IN (:owners)";
             parameters.addValue("owners", roots.keySet());
         }
-        var removed = jdbc.query("""
-                WITH targets AS (
-                    SELECT c.id, %s AS session_expired
-                    FROM assistant_conversations c
-                    WHERE c.deleted_at IS NULL AND (%s) AND (%s)
-                    ORDER BY c.id FOR UPDATE
-                )
-                UPDATE assistant_conversations conversation SET deleted_at = :now
-                FROM targets WHERE conversation.id = targets.id
-                RETURNING conversation.id, conversation.worker_id, targets.session_expired
-                """.formatted(sessionExpired, eligibility, ownerAllowed), parameters,
-                (row, index) -> new Removed(row.getObject("id", UUID.class), row.getString("worker_id"),
-                        row.getBoolean("session_expired")));
+        var removed = dialect == RuntimePersistenceDialect.H2
+                ? removeOnH2(eligibility, sessionExpired, ownerAllowed, parameters)
+                : jdbc.query("""
+                        WITH targets AS (
+                            SELECT c.id, %s AS session_expired
+                            FROM assistant_conversations c
+                            WHERE c.deleted_at IS NULL AND (%s) AND (%s)
+                            ORDER BY c.id FOR UPDATE
+                        )
+                        UPDATE assistant_conversations conversation SET deleted_at = :now
+                        FROM targets WHERE conversation.id = targets.id
+                        RETURNING conversation.id, conversation.worker_id, targets.session_expired
+                        """.formatted(sessionExpired, eligibility, ownerAllowed), parameters,
+                        (row, index) -> new Removed(row.getObject("id", UUID.class), row.getString("worker_id"),
+                                row.getBoolean("session_expired")));
 
         if (explicit && removed.size() != expected) {
             throw new ConflictException("A conversation changed during deletion");
@@ -100,6 +105,27 @@ public class AssistantConversationCleanupImpl implements AssistantConversationCl
             if (item.workerId() != null) {
                 Path path = Path.of(roots.get(item.workerId()), "assistant", item.id().toString()).normalize();
                 queue.enqueueConversation(item.workerId(), item.id(), path);
+            }
+        }
+        return removed;
+    }
+
+    private List<Removed> removeOnH2(String eligibility, String sessionExpired, String ownerAllowed,
+            MapSqlParameterSource parameters) {
+        // H2 has no UPDATE FROM ... RETURNING. Keep row locks until the enclosing transaction commits.
+        var removed = jdbc.query("""
+                SELECT c.id, c.worker_id, %s AS session_expired
+                FROM assistant_conversations c
+                WHERE c.deleted_at IS NULL AND (%s) AND (%s)
+                ORDER BY c.id FOR UPDATE
+                """.formatted(sessionExpired, eligibility, ownerAllowed), parameters,
+                (row, index) -> new Removed(row.getObject("id", UUID.class), row.getString("worker_id"),
+                        row.getBoolean("session_expired")));
+        if (!removed.isEmpty()) {
+            parameters.addValue("removed", removed.stream().map(Removed::id).toList());
+            if (jdbc.update("UPDATE assistant_conversations SET deleted_at = :now WHERE id IN (:removed)",
+                    parameters) != removed.size()) {
+                throw new ConflictException("A conversation changed during deletion");
             }
         }
         return removed;

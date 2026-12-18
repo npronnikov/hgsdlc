@@ -358,7 +358,7 @@ class ApiModuleContextTest {
             assertThat(mapper.readTree(retryExternal.getBody()).at("/error/message").asText())
                     .isEqualTo("External gate execution not found: " + unknown);
 
-            assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), transactions, http, mapper,
+            assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper,
                     base, headers);
             assertFailureSnapshotReceipts(context, http, mapper, base, headers, runId);
             assertDebugContinuationReceipts(context, http, mapper, base, headers, runId);
@@ -660,7 +660,7 @@ class ApiModuleContextTest {
                 });
     }
 
-    private static void assertWorkerShutdownAndDrain(WorkerRegistryRepository workers, TransactionTemplate transactions,
+    private static void assertWorkerShutdownAndDrain(WorkerRegistryRepository workers,
             TestRestTemplate http, ObjectMapper mapper, String base, HttpHeaders admin) throws Exception {
         var draining = new Identity("drain-target", UUID.randomUUID());
         var stopping = new Identity("shutdown-target", UUID.randomUUID());
@@ -682,8 +682,6 @@ class ApiModuleContextTest {
         member.setBearerAuth(mapper.readTree(memberSession.getBody()).at("/data/token").asText());
 
         String workersUrl = base + "/api/runtime/server-state/workers";
-        var elected = transactions.execute(status -> workers.electScheduleLeader(draining, Duration.ofMinutes(1)));
-        assertThat(elected).isFalse();
         var directory = http.exchange(workersUrl, HttpMethod.GET, new HttpEntity<>(member), String.class);
         assertThat(directory.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(mapper.readTree(directory.getBody()).at("/data/workers"))

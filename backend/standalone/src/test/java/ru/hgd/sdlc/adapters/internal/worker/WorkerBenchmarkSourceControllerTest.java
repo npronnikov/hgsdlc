@@ -61,7 +61,7 @@ class WorkerBenchmarkSourceControllerTest {
     @Test
     void rejectsInvalidVersionsAndUnsafeAliasesBeforeLookingUpTheOwner() throws Exception {
         authenticate("ROLE_ADMIN");
-        try (var context = open("worker", true)) {
+        try (var context = open("worker")) {
             var mvc = MockMvcBuilders.webAppContextSetup(context).build();
             mvc.perform(post(PATH, runId).contentType(MediaType.APPLICATION_JSON).content("""
                     {"worker_id":"worker-0","incarnation_id":"%s","aliases":["api"]}
@@ -79,7 +79,7 @@ class WorkerBenchmarkSourceControllerTest {
     @Test
     void staleOwnerReturnsRoutingReceiptBeforeInspectingTheSource() throws Exception {
         authenticate("ROLE_FLOW_CONFIGURATOR");
-        try (var context = open("worker", true)) {
+        try (var context = open("worker")) {
             MockMvcBuilders.webAppContextSetup(context).build().perform(post(PATH, runId)
                             .contentType(MediaType.APPLICATION_JSON).content(validBody()))
                     .andExpect(status().isServiceUnavailable())
@@ -92,7 +92,7 @@ class WorkerBenchmarkSourceControllerTest {
     @Test
     void inspectsExactOwnerAndSourceVersionWithTheAuthenticatedActor() throws Exception {
         authenticate("ROLE_ADMIN");
-        try (var context = open("worker", true)) {
+        try (var context = open("worker")) {
             var identity = new Identity("worker-0", incarnation);
             when(context.getBean(WorkerRunAccess.class).findOwnedRun(runId, "worker-0", incarnation, actor))
                     .thenReturn(Optional.of(new OwnedRun(
@@ -112,7 +112,7 @@ class WorkerBenchmarkSourceControllerTest {
     @Test
     void rejectsNonBenchmarkRoleBeforeCheckingOwnership() throws Exception {
         authenticate("ROLE_USER");
-        try (var context = open("worker", true)) {
+        try (var context = open("worker")) {
             MockMvcBuilders.webAppContextSetup(context).build().perform(post(PATH, runId)
                             .contentType(MediaType.APPLICATION_JSON).content(validBody()))
                     .andExpect(status().isForbidden());
@@ -121,12 +121,13 @@ class WorkerBenchmarkSourceControllerTest {
     }
 
     @Test
-    void routeIsAbsentOutsideTheWorkerSchemaV2Role() throws Exception {
+    void routeIsExposedOnlyInTheWorkerRole() throws Exception {
         authenticate("ROLE_ADMIN");
         for (String role : List.of("api", "standalone", "worker")) {
-            try (var context = open(role, !"worker".equals(role))) {
+            try (var context = open(role)) {
                 var mappings = context.getBean(RequestMappingHandlerMapping.class).getHandlerMethods().keySet();
-                assertThat(mappings).noneMatch(mapping -> mapping.getPatternValues().contains(PATH));
+                assertThat(mappings.stream().anyMatch(mapping -> mapping.getPatternValues().contains(PATH)))
+                        .isEqualTo("worker".equals(role));
                 verifyNoInteractions(context.getBean(WorkerRunAccess.class), context.getBean(BenchmarkSourceInspector.class));
             }
         }
@@ -143,11 +144,10 @@ class WorkerBenchmarkSourceControllerTest {
                 actor, null, AuthorityUtils.createAuthorityList(authority)));
     }
 
-    private static AnnotationConfigWebApplicationContext open(String role, boolean schemaV2) {
+    private static AnnotationConfigWebApplicationContext open(String role) {
         var context = new AnnotationConfigWebApplicationContext();
         context.setServletContext(new MockServletContext());
-        TestPropertyValues.of("hgsdlc.application.role=" + role,
-                "hgsdlc.test.worker-fixture=" + (schemaV2 ? "v2" : "legacy")).applyTo(context);
+        TestPropertyValues.of("hgsdlc.application.role=" + role).applyTo(context);
         context.register(WebConfiguration.class);
         context.refresh();
         return context;

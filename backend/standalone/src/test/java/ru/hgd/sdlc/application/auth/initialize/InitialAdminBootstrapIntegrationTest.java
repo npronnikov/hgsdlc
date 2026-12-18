@@ -6,11 +6,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.AuthBootstrapState;
 import ru.hgd.sdlc.domain.auth.AuthBootstrapStatus;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
@@ -27,11 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         classes = HgdSdlcApplication.class,
         properties = {
                 "auth.initialization.mode=bootstrap",
-                "auth.bootstrap.username=First_Admin",
-                "spring.datasource.url=jdbc:h2:mem:auth_bootstrap_first_start;DB_CLOSE_DELAY=-1;MODE=PostgreSQL"
+                "auth.bootstrap.username=First_Admin"
         }
 )
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 class InitialAdminBootstrapIntegrationTest {
     private static final Path PASSWORD_FILE = createPasswordFile();

@@ -5,16 +5,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -25,8 +30,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @AutoConfigureMockMvc
+@Import(RuntimeIntegrationTestConfig.class)
 class NotificationPersistenceIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired NotificationDispatch notifications;
     @Autowired WebhookUseCase webhooks;
@@ -37,8 +45,8 @@ class NotificationPersistenceIntegrationTest extends RuntimeIntegrationTestBase 
         resetRuntimeData();
         var project = createProject("file:///notification-fixture");
         UUID runId = UUID.randomUUID();
-        runRepository.save(RunEntity.builder().id(runId).projectId(project.getId()).targetBranch("main")
-                .flowCanonicalName("test@1").flowSnapshotJson("{}").status(RunStatus.QUEUED).currentNodeId("start")
+        persistOwnedRunFixture(RunEntity.builder().id(runId).projectId(project.getId()).targetBranch("main")
+                .flowCanonicalName("test@1").flowSnapshotJson("{}").checkpointMode("PER_ATTEMPT").status(RunStatus.QUEUED).currentNodeId("start")
                 .featureRequest("Notification fixture").createdBy("test").createdAt(Instant.now()).build());
         var requests = new CopyOnWriteArrayList<String>();
         var keys = new CopyOnWriteArrayList<String>();

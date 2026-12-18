@@ -13,6 +13,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.adapters.http.ApiError;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
@@ -52,7 +53,8 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api",
                 "spring.datasource.url=jdbc:h2:mem:hgsdlc_gate_owner_http;MODE=PostgreSQL"})
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class GateConversationOwnerHttpTest {
     private static final String ASK = """
             {"question":"explain this","selected_diff":"+code","model":"chosen","session_id":"active-session"}

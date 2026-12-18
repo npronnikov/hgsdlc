@@ -11,7 +11,6 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -20,22 +19,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 class WorkerRuntimeScheduleTest {
-    @Test
-    void externalGatePollingUsesItsOwnThreadAndThirtySecondDelay() throws Exception {
-        var thread = new CompletableFuture<String>();
-        try (var context = new AnnotationConfigApplicationContext()) {
-            var jobs = new JobRegistry(context);
-            context.registerBean(ScheduledTaskRegistrar.class, () -> WorkerRuntimeSchedule.createExternalGatePollTasks(
-                    jobs, () -> thread.complete(Thread.currentThread().getName())));
-            context.refresh();
-
-            var tasks = context.getBean(ScheduledTaskRegistrar.class);
-            assertThat(tasks.getFixedDelayTaskList()).singleElement().satisfies(
-                    task -> assertThat(task.getIntervalDuration()).isEqualTo(Duration.ofSeconds(30)));
-            assertThat(thread.get(5, TimeUnit.SECONDS)).startsWith("owned-external-gate-timer-");
-        }
-    }
-
     @Test
     void timersWaitForSingletonInitializationAndTheRunQueuePollsRepeatedly() throws InterruptedException {
         var cadenceLookup = new CountDownLatch(1);

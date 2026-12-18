@@ -433,8 +433,26 @@ class ApiGateCommandHttpTest {
 
     private static UUID addChat(ServletWebServerApplicationContext context, UUID gateId) {
         UUID owner = context.getBean(UserRepository.class).findByUsername("gate_test_admin").orElseThrow().getId();
-        return context.getBean(GateChatStore.class)
-                .resolveOrCreateConversation(gateId, owner, null, "Gate fixture chat");
+        var workers = context.getBean(WorkerRegistryRepository.class);
+        var registration = workers.findByWorkerId("gate-test-worker").orElseThrow().registration();
+        var identity = registration.identity();
+        assertThat(workers.recordSettingsApplied(identity, 0, registration.capacity())).isTrue();
+        assertThat(workers.markReady(identity, 0)).isTrue();
+        var gate = context.getBean(ExecutionGateInstanceRepository.class).findById(gateId).orElseThrow();
+        var run = context.getBean(ExecutionRunRepository.class).findById(gate.getRunId()).orElseThrow();
+        var chats = context.getBean(GateChatStore.class);
+        UUID conversationId = chats.resolveOwnedConversation(identity, run, gate, owner, () -> {});
+        assertThat(chats.findBoundConversationId(gateId, run.getId(), identity.workerId())).contains(conversationId);
+
+        // The API reads history and admits input while the replacement owner is still offline.
+        var replacement = new WorkerRegistryRepository.Registration(
+                new WorkerRegistryRepository.Identity(identity.workerId(), UUID.randomUUID()), registration.endpoint(),
+                registration.workspaceRoot(), registration.executionProfileKey(), registration.capacity(),
+                registration.workspaceBindingId());
+        assertThat(workers.replaceStarting(replacement, identity.incarnationId())).isTrue();
+        assertThat(workers.findByWorkerId(identity.workerId()).orElseThrow().state())
+                .isEqualTo(WorkerRegistryRepository.State.STARTING);
+        return conversationId;
     }
 
     private static HttpHeaders login(TestRestTemplate http, ObjectMapper mapper, String base, String username, String key)
@@ -452,7 +470,7 @@ class ApiGateCommandHttpTest {
     private static long createInputGate(ServletWebServerApplicationContext context, UUID runId, UUID gateId) {
         return createGate(context, runId, gateId, "answer", NodeKind.HUMAN_INPUT, GateKind.HUMAN_INPUT,
                 GateStatus.AWAITING_INPUT, null, """
-                        {"nodes":[{"id":"answer","type":"human_input","allowed_roles":["DEVELOPER"]}]}
+                        {"nodes":[{"id":"answer","title":"Gate fixture chat","type":"human_input","allowed_roles":["DEVELOPER"]}]}
                         """, null, """
                         {"human_input_artifacts":[{"artifact_key":"answer","path":"answer.txt","scope":"run",
                           "workspace_path":".hgsdlc/nodes/answer/attempt-1/answer.txt","expected_previous_sha":null}]}

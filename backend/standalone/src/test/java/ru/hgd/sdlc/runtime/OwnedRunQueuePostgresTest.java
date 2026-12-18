@@ -18,6 +18,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -69,7 +71,8 @@ class OwnedRunQueuePostgresTest {
         WorkerSchemaTestDatabase.migrate(source);
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
-        registry = new WorkerRegistryRepositoryImpl(named);
+        registry = new WorkerRegistryRepositoryImpl(named, org.mockito.Mockito.mock(WorkerSettingQueries.class),
+                new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
         queue = new RunWorkerQueueRepositoryImpl(named, registry, true);
         placement = new WorkerPlacementService(registry, queue);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));

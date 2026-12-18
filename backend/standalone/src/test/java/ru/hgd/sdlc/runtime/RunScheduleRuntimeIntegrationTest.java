@@ -7,12 +7,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
-import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -30,13 +26,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
-class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
-    @Autowired
-    private RunScheduleDispatchJob dispatchJob;
+abstract class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunScheduleJpaRepository runScheduleRepository;
 
@@ -304,19 +296,13 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 .build());
     }
 
-    protected void dispatchScheduleTick() {
-        dispatchJob.dispatchDueSchedules();
-    }
+    protected abstract void dispatchScheduleTick();
 
-    protected RunEntity persistScheduleBlocker(RunEntity run) {
-        return runRepository.save(run);
-    }
+    protected abstract RunEntity persistScheduleBlocker(RunEntity run);
 
-    protected void recordPendingWindow(RunScheduleEntity schedule) {
-        // The historical calendar uses only queueOnePending. Current fixtures store the actual window.
-    }
+    protected abstract void recordPendingWindow(RunScheduleEntity schedule);
 
-    private RunEntity activeRunForSchedule(RunScheduleEntity schedule) {
+    protected RunEntity activeRunForSchedule(RunScheduleEntity schedule) {
         Instant now = Instant.now();
         return RunEntity.builder()
                 .id(UUID.randomUUID())

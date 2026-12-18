@@ -32,17 +32,13 @@ class RunUserFileMaterializationTest {
                 new LaunchInput(0, "notes.txt", "details\r\n".getBytes(StandardCharsets.UTF_8))));
 
         Path ownedRoot = tempDir.resolve("owned");
-        Path legacyRoot = tempDir.resolve("legacy");
         var stored = files.materializeRunInputs(ownedRoot, prepared).getFirst();
-        files.materializeUserFiles(legacyRoot, prepared);
 
         String entry = ".hgsdlc/user_ctx/notes.txt";
         byte[] normalized = "details\n".getBytes(StandardCharsets.UTF_8);
         verify(workspace).writeAtomically(ownedRoot.resolve(entry), normalized);
-        verify(workspace).write(legacyRoot.resolve(entry), normalized);
         assertThat(stored.entries()).containsExactly(entry);
         assertThat(Files.readAllBytes(ownedRoot.resolve(entry))).isEqualTo(normalized);
-        assertThat(Files.readAllBytes(legacyRoot.resolve(entry))).isEqualTo(normalized);
         var run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .workspaceRoot(ownedRoot.toString())

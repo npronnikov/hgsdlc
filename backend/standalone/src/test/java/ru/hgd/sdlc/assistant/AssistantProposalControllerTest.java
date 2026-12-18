@@ -7,34 +7,30 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import ru.hgd.sdlc.adapters.rest.assistant.AssistantProposalController;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
+import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
+import ru.hgd.sdlc.domain.assistant.ProposalKind;
+import ru.hgd.sdlc.domain.assistant.ProposalStatus;
+import java.time.Instant;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
-import ru.hgd.sdlc.domain.auth.User;
 
-import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -42,17 +38,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * FEAT-1 REST coverage: proposal list/decide over MockMvc (owner scoping, 404/409/400/401) and
- * the SSE stream via the real MVC async wiring — emitter writes land in the mock response, and
- * a client disconnect is simulated with asyncContext.complete().
+ * Current chat-only capabilities and compatibility of persisted historical proposals over HTTP.
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantProposalControllerTest {
-
-    private static final String BLOCK = """
-            {"type":"flow_edit","title":"Add approval gate","description":"Inserts a gate after build","payload":{"flowId":"11111111-1111-1111-1111-111111111111","yaml":"nodes:\\n  - id: n1\\n"}}""";
 
     @Autowired
     private MockMvc mockMvc;
@@ -67,13 +59,10 @@ class AssistantProposalControllerTest {
     private AssistantConversationRepository conversationRepository;
 
     @Autowired
+    private AssistantProposalRepository proposalRepository;
+
+    @Autowired
     private AssistantEventBus eventBus;
-
-    @Autowired
-    private AssistantProposalController proposalController;
-
-    @Autowired
-    private UserRepository userRepository;
 
     @Test
     void decideAcceptReturnsUpdatedProposal() throws Exception {
@@ -247,82 +236,35 @@ class AssistantProposalControllerTest {
     }
 
     @Test
-    void eventsStreamEmitsProposalFramesAndCleansUpAfterClose() throws Exception {
+    void currentChatOnlyCapabilitiesDoNotOpenProposalEventSubscriptions() throws Exception {
         String token = loginAs("test", "test");
         UUID conversationId = createConversation(token);
         UUID owner = ownerOf(conversationId);
 
-        MvcResult result = mockMvc.perform(get("/api/assistant/events")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(request().asyncStarted())
-                .andReturn();
-        MockHttpServletResponse response = result.getResponse();
-        waitForContains(response, ":connected");
+        mockMvc.perform(get("/api/assistant/capabilities").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.proposals_enabled").value(false));
+        mockMvc.perform(get("/api/assistant/events").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent()).andExpect(request().asyncNotStarted());
+        assertFalse(eventBus.hasSubscribers(owner));
 
-        createProposal(conversationId, owner);
-        waitForContains(response, "event:proposal\n");
-        String wire = sseContent(response);
-        assertTrue(wire.contains("\"title\":\"Add approval gate\""));
-        assertTrue(wire.contains("\"status\":\"PENDING\""));
-        assertFalse(wire.contains("event:proposal_decided"), "nothing decided yet");
+        UUID pendingId = createProposal(conversationId, owner);
+        var change = new AssistantChangedEvent(AssistantChangedEvent.SCHEMA_VERSION, owner, pendingId,
+                AssistantEventType.PROPOSAL);
+        var rehydrated = proposalService.eventFor(change).orElseThrow();
+        var pending = objectMapper.readTree(rehydrated.json());
+        assertEquals("Add approval gate", pending.path("title").asText());
+        assertEquals("PENDING", pending.path("status").asText());
+        assertEquals(AssistantEventType.PROPOSAL, rehydrated.type());
 
-        AssistantProposalEntity proposal = proposalService.list(owner, conversationId).get(0);
-        mockMvc.perform(post("/api/assistant/proposals/{id}/decide", proposal.getId())
+        mockMvc.perform(post("/api/assistant/proposals/{id}/decide", pendingId)
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"action\":\"accept\"}"))
                 .andExpect(status().isOk());
-        waitForContains(response, "event:proposal_decided\n");
-        assertTrue(sseContent(response).contains("\"status\":\"ACCEPTED\""));
-
-        // Client disconnect completes the async request — the subscription must go with it.
-        result.getRequest().getAsyncContext().complete();
-        int sizeAfterClose = response.getContentAsByteArray().length;
-        eventBus.publish(owner, new AssistantEventBus.Event(AssistantEventType.PROPOSAL, "{}"));
-        Thread.sleep(150);
-        assertEquals(sizeAfterClose, response.getContentAsByteArray().length,
-                "events after the stream closed must not be delivered");
-    }
-
-    /**
-     * F15: eventBus.publish must not block on a wedged (half-open, no FIN) subscriber.
-     * Subscribers only hand the frame to the writer executor; a send stuck holding the
-     * emitter monitor (ResponseBodyEmitter.send is synchronized) pins the writer
-     * thread — never the publishing request thread.
-     */
-    @Test
-    void publishDoesNotBlockWhenTheConnectionWriterIsWedged() throws Exception {
-        User principal = userRepository.findByUsername("test").orElseThrow();
-        Authentication authentication = mock(Authentication.class);
-        when(authentication.getPrincipal()).thenReturn(principal);
-
-        SseEmitter emitter = proposalController.events(authentication).getBody();
-
-        CountDownLatch writeWedged = new CountDownLatch(1);
-        CountDownLatch releaseWrite = new CountDownLatch(1);
-        Thread wedged = new Thread(() -> {
-            synchronized (emitter) {
-                writeWedged.countDown();
-                try {
-                    releaseWrite.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        });
-        wedged.start();
-        assertTrue(writeWedged.await(5, TimeUnit.SECONDS),
-                "a send must be wedged holding the emitter monitor before publish");
-
-        long started = System.nanoTime();
-        eventBus.publish(principal.getId(), new AssistantEventBus.Event(AssistantEventType.PROPOSAL, "{}"));
-        long publishMillis = (System.nanoTime() - started) / 1_000_000L;
-        assertTrue(publishMillis < 1_000,
-                "publish must stay non-blocking while a subscriber send is wedged, took " + publishMillis + "ms");
-
-        releaseWrite.countDown();
-        wedged.join(10_000);
-        emitter.complete();
+        var decided = proposalService.eventFor(change).orElseThrow();
+        assertEquals(AssistantEventType.PROPOSAL_DECIDED, decided.type());
+        assertEquals("ACCEPTED", objectMapper.readTree(decided.json()).path("status").asText());
+        assertFalse(eventBus.hasSubscribers(owner));
     }
 
     private String loginAs(String username, String password) throws Exception {
@@ -354,25 +296,12 @@ class AssistantProposalControllerTest {
     }
 
     private UUID createProposal(UUID conversationId, UUID ownerUserId) {
-        String stripped = proposalService.extractAndCreate(
-                conversationId, ownerUserId, "suggestion below\n\n```assistant-proposal\n" + BLOCK + "\n```");
-        assertTrue(stripped.startsWith("suggestion below"), "extraction must strip the fenced block");
-        return proposalService.list(ownerUserId, conversationId).get(0).getId();
+        var proposal = AssistantProposalEntity.builder().id(UUID.randomUUID())
+                .conversationId(conversationId).ownerUserId(ownerUserId).type(ProposalKind.FLOW_EDIT)
+                .title("Add approval gate").description("Inserts a gate after build")
+                .payloadJson("{\"flowId\":\"11111111-1111-1111-1111-111111111111\",\"yaml\":\"nodes:\\n  - id: n1\\n\"}")
+                .status(ProposalStatus.PENDING).createdAt(Instant.now()).build();
+        return proposalRepository.save(proposal).getId();
     }
 
-    private static void waitForContains(MockHttpServletResponse response, String needle) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (System.currentTimeMillis() < deadline) {
-            if (sseContent(response).contains(needle)) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        String wire = sseContent(response);
-        assertTrue(wire.contains(needle), "expected SSE stream to contain <" + needle + ">, got: " + wire);
-    }
-
-    private static String sseContent(MockHttpServletResponse response) {
-        return new String(response.getContentAsByteArray(), StandardCharsets.UTF_8);
-    }
 }

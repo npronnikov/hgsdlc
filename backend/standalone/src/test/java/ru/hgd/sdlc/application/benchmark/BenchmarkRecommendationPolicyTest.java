@@ -17,7 +17,7 @@ class BenchmarkRecommendationPolicyTest {
 
     @Test
     void failedChallengerCannotBeRecommendedDespiteHigherScores() {
-        var choice = BenchmarkReportService.recommend(List.of(evaluation("FAIL", 70, 100)),
+        var choice = BenchmarkReportPublication.recommend(List.of(evaluation("FAIL", 70, 100)),
                 REFERENCE, CHALLENGER, 1);
 
         assertEquals(REFERENCE, choice.flow());
@@ -25,7 +25,7 @@ class BenchmarkRecommendationPolicyTest {
 
     @Test
     void improvedPassingChallengerIsRecommended() {
-        var choice = BenchmarkReportService.recommend(List.of(evaluation("PASS", 70, 80)),
+        var choice = BenchmarkReportPublication.recommend(List.of(evaluation("PASS", 70, 80)),
                 REFERENCE, CHALLENGER, 1);
 
         assertEquals(CHALLENGER, choice.flow());
@@ -33,19 +33,19 @@ class BenchmarkRecommendationPolicyTest {
 
     @Test
     void incompleteCoverageCannotRecommendCandidate() {
-        assertNull(BenchmarkReportService.recommend(List.of(evaluation("PASS", 70, 80)),
+        assertNull(BenchmarkReportPublication.recommend(List.of(evaluation("PASS", 70, 80)),
                 REFERENCE, CHALLENGER, 2).flow());
     }
 
     @Test
     void parityWithMeasuredReferenceIsNotAnImprovement() {
-        assertNull(BenchmarkReportService.recommend(
+        assertNull(BenchmarkReportPublication.recommend(
                 List.of(evaluation("PASS", 70, 70)), REFERENCE, CHALLENGER, 1).flow());
     }
 
-    private static BenchmarkReportService.Evaluation evaluation(String challengerVerdict,
+    private static BenchmarkReportQueries.Evaluation evaluation(String challengerVerdict,
                                                                  int referenceScore, int challengerScore) {
-        return new BenchmarkReportService.Evaluation(UUID.randomUUID(), UUID.randomUUID(), 1, "VALID", "schema",
+        return new BenchmarkReportQueries.Evaluation(UUID.randomUUID(), UUID.randomUUID(), 1, "VALID", "schema",
                 score(referenceScore), score(challengerVerdict, challengerScore),
                 List.of(), java.time.Instant.now());
     }

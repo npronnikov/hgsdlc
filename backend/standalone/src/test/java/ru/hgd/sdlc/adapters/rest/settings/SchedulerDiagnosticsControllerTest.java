@@ -7,10 +7,13 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.hgd.sdlc.application.scheduling.*;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.scheduler.SchedulerDiagnostics;
 
 import java.time.Instant;
@@ -22,9 +25,13 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+        "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false"
+})
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class SchedulerDiagnosticsControllerTest {
     private static final Instant NOW = Instant.parse("2026-12-18T00:00:00Z");
     @Autowired MockMvc mvc;

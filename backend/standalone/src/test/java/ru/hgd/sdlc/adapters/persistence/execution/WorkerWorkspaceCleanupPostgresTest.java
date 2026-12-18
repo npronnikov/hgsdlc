@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -27,6 +28,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 import java.io.IOException;
 import java.net.URI;
@@ -72,7 +74,8 @@ class WorkerWorkspaceCleanupPostgresTest {
         jdbc = new JdbcTemplate(source);
         transactions = new JdbcTransactionManager(source);
         var named = new NamedParameterJdbcTemplate(source);
-        registry = new WorkerRegistryRepositoryImpl(named);
+        registry = new WorkerRegistryRepositoryImpl(named, org.mockito.Mockito.mock(WorkerSettingQueries.class),
+                new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
         queue = new WorkspaceCleanupQueueImpl(named);
 
         WorkerSchemaTestDatabase.migrate(source);

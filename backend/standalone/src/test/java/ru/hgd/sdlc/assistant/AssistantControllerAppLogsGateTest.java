@@ -8,6 +8,8 @@ import ru.hgd.sdlc.adapters.rest.assistant.AssistantController;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
@@ -32,6 +34,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -71,8 +74,15 @@ class AssistantControllerAppLogsGateTest {
                 mock(TeamRepository.class));
         var turns = new AssistantTurnExecution(port, chatService, streamHandler, authorizationService::canViewAppLogs,
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
+        ReflectionTestUtils.setField(turns, "owned", true);
+        var owner = new AssistantConversationAccess.OwnerAddress(
+                new AssistantConversationAccess.OwnerIdentity("assistant-worker", UUID.randomUUID()), null);
+        var access = mock(AssistantConversationAccess.class);
+        when(access.bind(any(), any(), any())).thenReturn(owner);
+        when(access.ownerForModels(any(), any())).thenReturn(Optional.of(owner));
         controller = new AssistantController(port, chatService, Optional.of(turns));
-        streamController = new AssistantStreamController(Optional.empty(), Optional.empty(), Optional.of(turns), mock(AssistantNdjson.class));
+        ReflectionTestUtils.setField(controller, "ownership", access);
+        streamController = new AssistantStreamController(Optional.of(access), Optional.empty(), Optional.of(turns), mock(AssistantNdjson.class));
 
         adminAuth = auth(user(GlobalRole.ADMIN));
         configuratorAuth = auth(user(GlobalRole.FLOW_CONFIGURATOR));

@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.auth.initialize;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InitialAdminBootstrapMissingCredentialsIntegrationTest {
+    @TempDir Path workspace;
     @Test
     void realApplicationStartupWithoutCredentialsFailsAndStaysPending() {
         String databaseUrl = "jdbc:h2:mem:auth_bootstrap_failed_startup;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
@@ -19,7 +22,9 @@ class InitialAdminBootstrapMissingCredentialsIntegrationTest {
         application.setWebApplicationType(WebApplicationType.SERVLET);
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> application.run(
-                "--spring.profiles.active=test",
+                "--spring.profiles.active=test,test-v2",
+                "--hgsdlc.worker.workspace-root=" + workspace,
+                "--catalog.seed.repo-url=",
                 "--spring.datasource.url=" + databaseUrl,
                 "--spring.datasource.username=sa",
                 "--spring.datasource.password=",

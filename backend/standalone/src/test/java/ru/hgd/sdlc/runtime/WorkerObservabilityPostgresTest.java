@@ -25,11 +25,16 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerMetricOwnerFence;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
+import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
-import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerMetricBindings;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
@@ -71,7 +76,9 @@ class WorkerObservabilityPostgresTest {
     static void migrate() throws Exception {
         var dataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(dataSource);
-        registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource));
+        registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource),
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class),
+                new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
         transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
         WorkerSchemaTestDatabase.migrate(dataSource);
     }
@@ -145,7 +152,7 @@ class WorkerObservabilityPostgresTest {
     }
 
     @Test
-    void replacedWorkerCannotWriteAndOnlyTheLeaderPrunesExpiredOfflineSamples() {
+    void replacedWorkerCannotWriteAndControlPlaneSchedulerPrunesExpiredOfflineSamples() {
         var second = new Identity("worker-b", UUID.randomUUID());
         register(first);
         register(second);
@@ -155,15 +162,20 @@ class WorkerObservabilityPostgresTest {
         insert(second, now.minusDays(8), 21);
         var replacement = new Identity(first.workerId(), UUID.randomUUID());
         retainRegistrationAsOffline(replacement);
-        transaction.executeWithoutResult(status -> assertThat(registry.electScheduleLeader(second, TIMEOUT)).isTrue());
-        transaction.executeWithoutResult(status -> {
-            workerRepository(first).save(sample(Instant.EPOCH));
-            assertThat(workerRepository(first).deleteExpired(Instant.now(), 7, 10)).isZero();
-        });
+        transaction.executeWithoutResult(status -> workerRepository(first).save(sample(Instant.EPOCH)));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class)).isEqualTo(3);
 
-        transaction.executeWithoutResult(status ->
-                assertThat(workerRepository(second).deleteExpired(Instant.EPOCH, 7, 10)).isEqualTo(2));
+        try (var api = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=worker-metric-prune")) {
+            api.getBean(ru.hgd.sdlc.application.settings.SystemSettingStore.class)
+                    .updateServerMetricRetentionDays(7, "test");
+            var journal = api.getBean(SchedulerInvocationJournal.class);
+            var executor = api.getBean(SchedulerInvocationExecutor.class);
+            var task = SchedulerTaskData.create(SchedulerJobName.WORKER_METRIC_PRUNE, null, Instant.now());
+            journal.createOrRead(task);
+            var result = executor.execute(task.invocationId(), SchedulerTarget.global());
+            assertThat(result.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            assertThat(executor.execute(task.invocationId(), SchedulerTarget.global())).isEqualTo(result);
+        }
         assertThat(jdbc.queryForList("SELECT cpu_percent FROM worker_metric_samples", Double.class))
                 .containsExactly(12.0);
     }
@@ -230,7 +242,6 @@ class WorkerObservabilityPostgresTest {
         register(neighbor);
         assertThat(registry.recordSettingsApplied(owner, 0, 1)).isTrue();
         assertThat(registry.recordSettingsApplied(neighbor, 0, 1)).isTrue();
-        assertThat(transaction.<Boolean>execute(status -> registry.electScheduleLeader(owner, TIMEOUT))).isTrue();
         assertThat(registry.findAssignableWorkers("test", 0, TIMEOUT))
                 .containsExactlyInAnyOrder(owner, neighbor);
 
@@ -383,7 +394,8 @@ class WorkerObservabilityPostgresTest {
             assertThat(jobs.path("worker").path("incarnationId").asText())
                     .isEqualTo(workerA.identity().incarnationId().toString());
             assertThat(jobs.path("worker").path("value").findValuesAsText("name"))
-                    .contains("worker-heartbeat", "run-schedule-dispatch", "server-metric-sample");
+                    .contains("worker-heartbeat", "worker-run-queue", "server-metric-sample")
+                    .doesNotContain("run-schedule-dispatch", "benchmark-report", "worker-external-gate-queue");
             var memberDirectory = get(client, apiB, "/api/runtime/server-state/workers", member);
             assertThat(mapper.readTree(memberDirectory.body()).path("data").path("workers").path(0).has("queued_runs"))
                     .isFalse();
@@ -478,14 +490,16 @@ class WorkerObservabilityPostgresTest {
         throw new AssertionError("Stream closed before " + name);
     }
 
-    private static ConfigurableApplicationContext startApi() {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
-                .run("--server.address=127.0.0.1", "--server.port=0",
+    private static ConfigurableApplicationContext startApi(String... overrides) {
+        var arguments = new java.util.ArrayList<>(List.of("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.jmx.enabled=false", "--hgsdlc.application.role=api",
-                        "--hgsdlc.worker.execution-profile-key=test");
+                        "--hgsdlc.worker.execution-profile-key=test"));
+        arguments.addAll(List.of(overrides));
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+                .run(arguments.toArray(String[]::new));
     }
 
     private static URI apiUri(ConfigurableApplicationContext context, String path) {
@@ -511,7 +525,7 @@ class WorkerObservabilityPostgresTest {
             @Override public Optional<Instant> lockSampleOwner(Owner owner) {
                 return new WorkerMetricOwnerFence(jdbc).lockReadyOrDraining(owner, TIMEOUT);
             }
-            @Override public boolean lockRetentionLeader() { return worker != null && registry.lockScheduleLeader(worker, TIMEOUT); }
+            @Override public boolean lockRetentionLeader() { return false; }
             @Override public String legacyHistoryOwner() { return WorkerRegistryRepository.LEGACY_HISTORY_OWNER; }
             @Override public Worker withRecovery(Worker value) { return value; }
         });

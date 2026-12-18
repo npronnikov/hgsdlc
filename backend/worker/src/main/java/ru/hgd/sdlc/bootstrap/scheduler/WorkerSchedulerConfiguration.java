@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
+import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
@@ -45,7 +46,26 @@ public class WorkerSchedulerConfiguration {
     ScheduledJobHandler workerBenchmarkDispatch(WorkerRegistrationSession session, RunActivityRegistry activities,
             WorkerRegistryRepository registry, OwnedBenchmarkDispatcher candidates, OwnedBenchmarkGateDispatch gates) {
         return handler(SchedulerJobName.BENCHMARK_DISPATCH, session, activities, registry, () -> {
-            candidates.tick();
+            try {
+                candidates.tick();
+            } catch (SchedulerLeaseLostException lost) {
+                throw lost;
+            } catch (RuntimeException candidateFailure) {
+                // Candidate preparation and gate handling are independent scans under the same lease.
+                try {
+                    WorkerSchedulerFence.check();
+                    gates.tick();
+                } catch (SchedulerLeaseLostException lost) {
+                    lost.addSuppressed(candidateFailure);
+                    throw lost;
+                } catch (RuntimeException gateFailure) {
+                    if (gateFailure != candidateFailure) {
+                        candidateFailure.addSuppressed(gateFailure);
+                    }
+                }
+                throw candidateFailure;
+            }
+            WorkerSchedulerFence.check();
             gates.tick();
         });
     }

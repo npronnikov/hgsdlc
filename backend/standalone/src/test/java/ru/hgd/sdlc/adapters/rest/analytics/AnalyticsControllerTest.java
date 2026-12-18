@@ -4,8 +4,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -20,7 +23,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
     private Project project;
     private String admin;
@@ -405,10 +410,12 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
 
     private RunEntity saveRun(Project selectedProject, String username, RunStatus status, Instant finished, boolean debug,
                               RunLaunchSource source, String flow) {
-        return runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(selectedProject.getId()).targetBranch("main")
+        var run = RunEntity.builder().id(UUID.randomUUID()).projectId(selectedProject.getId()).targetBranch("main")
                 .flowCanonicalName(flow).flowSnapshotJson("{\"nodes\":[]}").status(status).currentNodeId("done")
                 .featureRequest("Analytics test").environmentJson("{}").createdBy(username)
                 .createdAt(finished.minusSeconds(120)).startedAt(finished.minusSeconds(60)).finishedAt(finished)
-                .launchSource(source).debugMode(debug).build());
+                .launchSource(source).debugMode(debug).build();
+        persistOwnedRunFixture(run);
+        return runRepository.save(run);
     }
 }

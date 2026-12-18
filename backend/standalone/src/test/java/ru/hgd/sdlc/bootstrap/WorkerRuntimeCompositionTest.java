@@ -6,7 +6,6 @@ import org.springframework.context.support.GenericApplicationContext;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.env.MockEnvironment;
@@ -201,14 +200,11 @@ class WorkerRuntimeCompositionTest {
             var acp = mock(AcpProcessLifecyclePort.class);
             var stops = mock(OwnedRunStopFinalizer.class);
             var callbacks = mock(OwnedExternalGateWorker.class);
-            var runtimeBeans = new DefaultListableBeanFactory();
-            runtimeBeans.registerSingleton("callbacks", callbacks);
-            var callbacksProvider = runtimeBeans.getBeanProvider(OwnedExternalGateWorker.class);
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
             var stages = dispatchWiring.ownedRunDispatchStages(workspace,
                     dispatchWiring.ownedRunStepAction(steps, acpStart, clarification), publish,
-                    new HistoricalWorkspacePreparationConfiguration().ownedExternalGateAction(callbacksProvider));
+                    callbacks);
             var dispatcher = dispatchWiring.createDispatcher(session, queue, tasks::add, null, () -> 8, processes,
                     stages, acp, stops, controls, activities);
             var created = dispatch(identity, queue, Stage.CREATED);

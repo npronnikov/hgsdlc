@@ -7,6 +7,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.util.ReflectionTestUtils;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
@@ -18,6 +23,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
@@ -62,6 +68,9 @@ class AssistantChatServiceTest {
     private AssistantChatProperties chatProperties;
     private AssistantProposalService assistantProposalService;
     private AssistantChatService service;
+    private AssistantConversationOwnerStore owners;
+    private AssistantConversationCleanup cleanup;
+    private final UUID turnActor = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
@@ -77,6 +86,13 @@ class AssistantChatServiceTest {
         service = new AssistantChatService(
                 conversationRepository, chatMessageRepository, promptBuilder, authSessionRepository, chatProperties,
                 assistantProposalService);
+        owners = mock(AssistantConversationOwnerStore.class);
+        when(owners.lock(any(), eq(turnActor)))
+                .thenReturn(Optional.of(new AssistantConversationOwnerStore.Binding("assistant-worker", null)));
+        cleanup = mock(AssistantConversationCleanup.class);
+        when(cleanup.expire(any(), any())).thenReturn(new AssistantConversationCleanup.Expired(0, 0));
+        ReflectionTestUtils.setField(service, "conversationOwners", owners);
+        ReflectionTestUtils.setField(service, "ownedCleanup", cleanup);
     }
 
     @Test
@@ -181,16 +197,16 @@ class AssistantChatServiceTest {
     }
 
     @Test
-    void persistUserMessageStoresUserWithKeyForFreshTurn() {
+    void persistOwnedUserMessageStoresUserWithKeyForFreshTurn() {
         UUID convId = UUID.randomUUID();
-        when(chatMessageRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(chatMessageRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(conversationRepository.findById(convId)).thenReturn(Optional.of(conversation(convId, UUID.randomUUID())));
 
-        Optional<String> result = service.persistUserMessage(convId, "hi", "key-1");
+        Optional<String> result = service.persistOwnedUserMessage(convId, turnActor, "hi", "key-1");
 
         assertTrue(result.isEmpty(), "fresh turn must persist the user message and return empty");
         ArgumentCaptor<AssistantChatMessageEntity> cap = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
-        verify(chatMessageRepository, times(1)).saveAndFlush(cap.capture());
+        verify(chatMessageRepository, times(1)).save(cap.capture());
         AssistantChatMessageEntity saved = cap.getValue();
         assertEquals("user", saved.getRole());
         assertEquals("hi", saved.getContent());
@@ -198,14 +214,14 @@ class AssistantChatServiceTest {
     }
 
     @Test
-    void persistUserMessageReturnsCachedSuccessReplyOnConflict() {
+    void persistOwnedUserMessageReturnsCachedSuccessReplyForReservedKey() {
         UUID convId = UUID.randomUUID();
-        when(chatMessageRepository.saveAndFlush(any()))
-                .thenThrow(new ConflictException("Idempotency key already reserved"));
+        when(chatMessageRepository.findKeyedUserTurnId(convId, "dup"))
+                .thenReturn(Optional.of("reserved-turn"));
         when(chatMessageRepository.findAgentReplyByConversationIdAndIdempotencyKey(convId, "dup"))
                 .thenReturn(Optional.of("prior agent reply"));
 
-        Optional<String> result = service.persistUserMessage(convId, "hi", "dup");
+        Optional<String> result = service.persistOwnedUserMessage(convId, turnActor, "hi", "dup");
 
         assertTrue(result.isPresent());
         assertEquals("prior agent reply", result.get(),
@@ -213,16 +229,16 @@ class AssistantChatServiceTest {
     }
 
     @Test
-    void persistUserMessageReRunsWhenPriorTurnErrored() {
+    void persistOwnedUserMessageReRunsWhenPriorTurnErrored() {
         UUID convId = UUID.randomUUID();
-        when(chatMessageRepository.saveAndFlush(any()))
-                .thenThrow(new ConflictException("Idempotency key already reserved"));
+        when(chatMessageRepository.findKeyedUserTurnId(convId, "dup"))
+                .thenReturn(Optional.of("reserved-turn"));
         when(chatMessageRepository.findAgentReplyByConversationIdAndIdempotencyKey(convId, "dup"))
                 .thenReturn(Optional.empty());
         when(chatMessageRepository.hasErrorAgentReplyByIdempotencyKey(convId, "dup"))
                 .thenReturn(true);
 
-        Optional<String> result = service.persistUserMessage(convId, "hi", "dup");
+        Optional<String> result = service.persistOwnedUserMessage(convId, turnActor, "hi", "dup");
 
         assertTrue(result.isEmpty(),
                 "an errored prior turn must allow an idempotent re-run (no cached error)");
@@ -230,10 +246,10 @@ class AssistantChatServiceTest {
     }
 
     @Test
-    void persistUserMessageReRunsWhenPriorTurnAbandoned() {
+    void persistOwnedUserMessageReRunsWhenPriorTurnAbandoned() {
         UUID convId = UUID.randomUUID();
-        when(chatMessageRepository.saveAndFlush(any()))
-                .thenThrow(new ConflictException("Idempotency key already reserved"));
+        when(chatMessageRepository.findKeyedUserTurnId(convId, "dup"))
+                .thenReturn(Optional.of("reserved-turn"));
         when(chatMessageRepository.findAgentReplyByConversationIdAndIdempotencyKey(convId, "dup"))
                 .thenReturn(Optional.empty());
         when(chatMessageRepository.hasErrorAgentReplyByIdempotencyKey(convId, "dup"))
@@ -241,17 +257,17 @@ class AssistantChatServiceTest {
         when(chatMessageRepository.findKeyedUserCreatedAt(convId, "dup"))
                 .thenReturn(Optional.of(Instant.now().minus(java.time.Duration.ofMinutes(10))));
 
-        Optional<String> result = service.persistUserMessage(convId, "hi", "dup");
+        Optional<String> result = service.persistOwnedUserMessage(convId, turnActor, "hi", "dup");
 
         assertTrue(result.isEmpty(),
                 "a stale orphan user row (abandoned turn) must allow an idempotent re-run");
     }
 
     @Test
-    void persistUserMessageConflictsWhenTurnInFlight() {
+    void persistOwnedUserMessageConflictsWhenTurnInFlight() {
         UUID convId = UUID.randomUUID();
-        when(chatMessageRepository.saveAndFlush(any()))
-                .thenThrow(new ConflictException("Idempotency key already reserved"));
+        when(chatMessageRepository.findKeyedUserTurnId(convId, "dup"))
+                .thenReturn(Optional.of("reserved-turn"));
         when(chatMessageRepository.findAgentReplyByConversationIdAndIdempotencyKey(convId, "dup"))
                 .thenReturn(Optional.empty());
         when(chatMessageRepository.hasErrorAgentReplyByIdempotencyKey(convId, "dup"))
@@ -260,8 +276,19 @@ class AssistantChatServiceTest {
                 .thenReturn(Optional.of(Instant.now()));
 
         assertThrows(ConflictException.class,
-                () -> service.persistUserMessage(convId, "hi", "dup"),
+                () -> service.persistOwnedUserMessage(convId, turnActor, "hi", "dup"),
                 "a recent user row with no reply is an in-flight turn -> 409");
+    }
+
+    @Test
+    void persistOwnedUserMessageRejectsUnboundDeletedOrForeignConversation() {
+        UUID convId = UUID.randomUUID();
+        when(owners.lock(convId, turnActor)).thenReturn(Optional.of(new AssistantConversationOwnerStore.Binding(null, null)))
+                .thenReturn(Optional.empty());
+
+        assertThrows(NotFoundException.class, () -> service.persistOwnedUserMessage(convId, turnActor, "hi", "k"));
+        assertThrows(NotFoundException.class, () -> service.persistOwnedUserMessage(convId, turnActor, "hi", "k"));
+        verify(chatMessageRepository, never()).save(any());
     }
 
     @Test
@@ -542,14 +569,14 @@ class AssistantChatServiceTest {
     }
 
     @Test
-    void persistUserMessageRedactsSecretsBeforeSave() {
+    void persistOwnedUserMessageRedactsSecretsBeforeSave() {
         UUID convId = UUID.randomUUID();
         String secret = "my key is sk-abcdefghijklmnopqrstuv okay";
 
-        service.persistUserMessage(convId, secret, null);
+        service.persistOwnedUserMessage(convId, turnActor, secret, null);
 
         ArgumentCaptor<AssistantChatMessageEntity> cap = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
-        verify(chatMessageRepository, times(1)).saveAndFlush(cap.capture());
+        verify(chatMessageRepository, times(1)).save(cap.capture());
         assertTrue(cap.getValue().getContent().contains("[REDACTED:"),
                 "SEC-5: user messages must be redacted before they hit the DB");
         assertTrue(!cap.getValue().getContent().contains("sk-abcdefghijklmnopqrstuv"),
@@ -589,9 +616,8 @@ class AssistantChatServiceTest {
 
         service.sweepExpiredConversations();
 
-        verify(conversationRepository, never()).softDeleteInactiveAssistantBefore(any(), any());
-        // 0 retention-days disables only retention; the session sweep stays on.
-        verify(conversationRepository, times(1)).softDeleteByDeadAuthSession(any());
+        // A null cutoff disables retention while current cleanup still checks expired sessions.
+        verify(cleanup).expire(any(Instant.class), isNull());
     }
 
     private static AssistantConversationEntity conversation(UUID convId, UUID owner) {
@@ -629,7 +655,17 @@ abstract class AssistantChatIntegrationTestBase {
 
     protected UUID ownerUserId;
 
+    @Autowired
+    private AssistantConversationAccess ownership;
+
+    protected UUID bindForTurn(UUID conversationId) {
+        var owner = User.builder().id(ownerUserId).enabled(true).build();
+        ownership.bind(conversationId, owner, new ChatContext("question", null, List.of()));
+        return conversationId;
+    }
+
     protected void setUpAssistantTables(String usernamePrefix) {
+        jdbcTemplate.execute("DELETE FROM workspace_cleanup_jobs");
         jdbcTemplate.execute("DELETE FROM gate_conversation_link");
         jdbcTemplate.execute("DELETE FROM assistant_chat_messages");
         jdbcTemplate.execute("DELETE FROM assistant_proposals");
@@ -653,7 +689,8 @@ abstract class AssistantChatIntegrationTestBase {
 // proxy), so they cannot reproduce the shared-tx rollback-only poisoning that surfaces as
 // UnexpectedRollbackException at the outer commit on a legit idempotent-key replay.
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationTestBase {
 
     @Autowired
@@ -666,14 +703,14 @@ class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationT
 
     @Test
     void idempotentReplayReturnsCachedReplyWithoutUnexpectedRollback() {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
+        UUID conversationId = bindForTurn(assistantChatService.createConversation(ownerUserId, null, null).getId());
 
-        // Turn 1: persist the keyed user message, then the matching agent reply.
-        assertTrue(assistantChatService.persistUserMessage(conversationId, "hi", "replay-key").isEmpty());
+        // Turn 1: persist under the committed binding, then save the matching agent reply.
+        assertTrue(assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "hi", "replay-key").isEmpty());
         assistantChatService.saveAgentReply(conversationId, "cached agent reply", "replay-key");
 
-        // Turn 2: same key replayed — the unique index conflicts; the recovery read returns the cached reply.
-        Optional<String> reply = assistantChatService.persistUserMessage(conversationId, "hi again", "replay-key");
+        // Turn 2: the owner row lock protects the lookup of the existing keyed turn.
+        Optional<String> reply = assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "hi again", "replay-key");
 
         assertTrue(reply.isPresent(), "idempotent replay must return the cached success reply");
         assertEquals("cached agent reply", reply.get());
@@ -681,20 +718,20 @@ class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationT
 
     @Test
     void turnBoundReplayDoesNotReturnLaterSuccessfulTurnsAnswer() {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
+        UUID conversationId = bindForTurn(assistantChatService.createConversation(ownerUserId, null, null).getId());
 
         // Turn K: keyed user message, then an ERROR-flagged agent reply (the agent failed this turn).
-        assertTrue(assistantChatService.persistUserMessage(conversationId, "question K", "key-K").isEmpty());
+        assertTrue(assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "question K", "key-K").isEmpty());
         assistantChatService.saveAgentReply(conversationId, "K failed", true, "key-K");
 
         // Turn L: a DIFFERENT key/question whose agent reply SUCCEEDS — strictly later in time.
-        assertTrue(assistantChatService.persistUserMessage(conversationId, "question L", "key-L").isEmpty());
+        assertTrue(assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "question L", "key-L").isEmpty());
         assistantChatService.saveAgentReply(conversationId, "L answer", false, "key-L");
 
-        // Retry with key K: the prior turn errored, so persistUserMessage must signal re-run (empty) —
+        // Retry with key K: the prior turn errored, so persistOwnedUserMessage must signal re-run (empty) —
         // it must NOT return L's success answer.
         Optional<String> retryK =
-                assistantChatService.persistUserMessage(conversationId, "question K retry", "key-K");
+                assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "question K retry", "key-K");
         assertTrue(retryK.isEmpty(),
                 "retry of a failed turn must re-run (empty), not surface a later successful turn's answer");
 
@@ -712,7 +749,8 @@ class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationT
 
 // LC-1: deletion is a soft mark — rows and messages stay for audit while every read hides them.
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBase {
 
     @Autowired
@@ -728,8 +766,8 @@ class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBa
 
     @Test
     void deletedConversationHiddenFromReadsButRowsAndMessagesKept() {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
-        assistantChatService.persistUserMessage(conversationId, "what did the user write", "sd-key");
+        UUID conversationId = bindForTurn(assistantChatService.createConversation(ownerUserId, null, null).getId());
+        assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "what did the user write", "sd-key");
         assistantChatService.saveAgentReply(conversationId, "an answer", "sd-key");
 
         assistantChatService.deleteConversation(conversationId, ownerUserId);
@@ -776,7 +814,8 @@ class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBa
 
 // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTestBase {
 
     @Autowired
@@ -809,9 +848,9 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
     @Test
     void messagesPaginateNewestFirstIntoThePast() throws InterruptedException {
-        UUID conversationId = assistantChatService.createConversation(ownerUserId, null, null).getId();
+        UUID conversationId = bindForTurn(assistantChatService.createConversation(ownerUserId, null, null).getId());
         for (int i = 1; i <= 5; i++) {
-            assistantChatService.persistUserMessage(conversationId, "m" + i, "pag-key-" + i);
+            assistantChatService.persistOwnedUserMessage(conversationId, ownerUserId, "m" + i, "pag-key-" + i);
             Thread.sleep(5); // distinct createdAt so the (createdAt, id) cursor is deterministic
         }
 
@@ -870,7 +909,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
     @Test
     void retentionSweepsOnlyStaleAssistantChats() {
-        UUID staleAssistant = assistantChatService.createConversation(ownerUserId, null, null).getId();
+        UUID staleAssistant = bindForTurn(assistantChatService.createConversation(ownerUserId, null, null).getId());
         UUID freshAssistant = assistantChatService.createConversation(ownerUserId, null, null).getId();
         UUID staleGate = UUID.randomUUID();
         Instant stale = Instant.now().minus(40, ChronoUnit.DAYS);
@@ -886,6 +925,11 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
         assertEquals(1, deletedCount(staleAssistant), "an ASSISTANT chat inactive past retention is swept");
         assertEquals(0, deletedCount(freshAssistant), "a fresh chat survives");
         assertEquals(0, deletedCount(staleGate), "GATE chats are never swept by retention");
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM workspace_cleanup_jobs WHERE target_kind='ASSISTANT_CONVERSATION' AND target_key=?
+                """, Integer.class, staleAssistant.toString()));
+        assertEquals(0, assistantChatService.sweepExpiredConversations());
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM workspace_cleanup_jobs", Integer.class));
     }
 
     @Test
@@ -903,7 +947,8 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
 // Page-context keyed ASSISTANT chats: both list variants are ASSISTANT-only and the key filter holds on every cursor page.
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantConversationContextKeyTest extends AssistantChatIntegrationTestBase {
 
     @Autowired

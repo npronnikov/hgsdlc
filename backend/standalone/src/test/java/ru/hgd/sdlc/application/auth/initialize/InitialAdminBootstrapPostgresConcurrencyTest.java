@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.auth.initialize;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,17 +32,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
         classes = HgdSdlcApplication.class,
         properties = "auth.initialization.mode=none"
 )
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @DirtiesContext
 class InitialAdminBootstrapPostgresConcurrencyTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @TempDir
+    static Path workspace;
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("hgsdlc.worker.workspace-root", workspace::toString);
     }
 
     @Autowired

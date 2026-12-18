@@ -82,9 +82,16 @@ class NotificationSchedulerPostgresTest extends RuntimeIntegrationTestBase {
             UUID id = notifications.enqueue(run, WebhookEvent.RUN_COMPLETED).getFirst();
             dueNow(id);
             await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
-                assertThat(keys).hasSize(1);
-                assertThat(jdbcTemplate.queryForObject("SELECT attempt_count FROM notification_deliveries WHERE id=?", Integer.class, id))
-                        .isEqualTo(1);
+                assertThat(keys).containsExactly(id.toString());
+                // The claim increments attempt_count before sending HTTP. Wait for the retry outcome
+                // to commit so that it cannot overwrite our next due time or race a response change.
+                assertThat(jdbcTemplate.queryForMap("""
+                        SELECT attempt_count, lease_token IS NULL AND lease_until IS NULL AS released,
+                            next_attempt_at > clock_timestamp() AS deferred
+                        FROM notification_deliveries WHERE id=?
+                        """, id)).containsEntry("attempt_count", 1).containsEntry("released", true)
+                        .containsEntry("deferred", true);
+                assertThat(webhooks.listRecords(run)).isEmpty();
             });
             responseStatus.set(204);
             dueNow(id);
@@ -104,7 +111,8 @@ class NotificationSchedulerPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private void dueNow(UUID id) {
-        jdbcTemplate.update("UPDATE notification_deliveries SET next_attempt_at=? WHERE id=?",
-                OffsetDateTime.now().minusSeconds(1), id);
+        assertThat(jdbcTemplate.update("""
+                UPDATE notification_deliveries SET next_attempt_at=clock_timestamp() - interval '1 second' WHERE id=?
+                """, id)).isEqualTo(1);
     }
 }

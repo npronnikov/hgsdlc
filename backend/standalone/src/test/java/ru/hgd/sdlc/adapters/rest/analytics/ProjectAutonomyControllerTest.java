@@ -5,8 +5,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -30,7 +33,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
     private String token;
     private Project project;
@@ -175,6 +180,7 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
         run.setFinishedAt(finishedAt);
         run.setStartedAt(finishedAt.minusSeconds(60));
         run.setCreatedAt(finishedAt.minusSeconds(120));
+        persistOwnedRunFixture(run);
         return runRepository.save(run);
     }
 
@@ -219,7 +225,7 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
     }
 
     private void saveRunWithoutFinishedAt(String flowCanonicalName, Instant createdAt) {
-        runRepository.save(RunEntity.builder()
+        var run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(project.getId())
                 .targetBranch("main")
@@ -238,7 +244,9 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                 .createdAt(createdAt)
                 .startedAt(createdAt.plusSeconds(10))
                 .finishedAt(null)
-                .build());
+                .build();
+        persistOwnedRunFixture(run);
+        runRepository.save(run);
     }
 
     private void saveGate(RunEntity run, String nodeId, GateKind gateKind, GateStatus status, Instant openedAt, Instant closedAt) {

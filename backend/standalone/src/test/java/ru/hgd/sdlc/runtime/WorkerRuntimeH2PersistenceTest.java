@@ -3,7 +3,6 @@ package ru.hgd.sdlc.runtime;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -32,15 +31,11 @@ import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 class WorkerRuntimeH2PersistenceTest {
@@ -63,7 +58,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     @Test
     void workerBecomesAssignableAfterAcknowledgingSettings() {
-        var registry = new WorkerRegistryRepositoryImpl(NAMED);
+        var registry = currentRegistry();
         var worker = new Identity("worker_solo", UUID.randomUUID());
         var registration = new Registration(worker, URI.create("http://localhost:18080"), "/workspace", "default", 1);
         assertThat(registry.insertStarting(registration)).isTrue();
@@ -87,7 +82,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     @Test
     void operatorShutdownResumesAcrossReplacementAndFencesTheStoppedGeneration() {
-        var registry = new WorkerRegistryRepositoryImpl(NAMED);
+        var registry = currentRegistry();
         var original = new Identity("shutdown-recovery", UUID.randomUUID());
         var replacement = new Identity(original.workerId(), UUID.randomUUID());
         var restarted = new Identity(original.workerId(), UUID.randomUUID());
@@ -125,30 +120,13 @@ class WorkerRuntimeH2PersistenceTest {
     }
 
     @Test
-    void scheduleElectionLockIsHeldUntilTheTransactionEnds() throws Exception {
-        var registry = new WorkerRegistryRepositoryImpl(NAMED);
-        try (var concurrent = Executors.newSingleThreadExecutor()) {
-            TRANSACTION.executeWithoutResult(status -> {
-                registry.lockScheduleLeadership();
-                var second = concurrent.submit(() -> TRANSACTION.executeWithoutResult(waiting -> {
-                    JDBC.execute("SET LOCK_TIMEOUT 50");
-                    assertThatThrownBy(registry::lockScheduleLeadership)
-                            .isInstanceOf(DataAccessException.class).hasMessageContaining("Timeout trying to lock");
-                }));
-                org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> second.get(5, TimeUnit.SECONDS));
-            });
-        }
-        TRANSACTION.executeWithoutResult(status -> registry.lockScheduleLeadership());
-    }
-
-    @Test
     void calendarComparesUtcFiresInANonUtcDatabaseSession() {
         var calendar = new OwnedRunScheduleStateImpl(NAMED);
         var now = Instant.parse("2026-03-20T10:00:00Z");
-        var due = insertSchedule(now.minusSeconds(1));
-        var future = insertSchedule(now.plusSeconds(1));
         TRANSACTION.executeWithoutResult(status -> {
             JDBC.execute("SET TIME ZONE '+03:00'");
+            var due = insertSchedule(now.minusSeconds(1));
+            var future = insertSchedule(now.plusSeconds(1));
             assertThat(calendar.now()).isBetween(Instant.now().minusSeconds(10), Instant.now().plusSeconds(10));
             assertThat(calendar.dueIds(now, null, 10)).containsExactly(due);
             calendar.setPendingFire(future, now);
@@ -159,7 +137,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     @Test
     void onlyTheGatePollQueueSelectsDuePollsForTheCurrentOwner() {
-        var registry = new WorkerRegistryRepositoryImpl(NAMED);
+        var registry = currentRegistry();
         var queue = new RunWorkerQueueRepositoryImpl(NAMED, registry, true);
         var gateOwner = new Identity("worker-gate", UUID.randomUUID());
         var run = insertPollingGate(gateOwner);
@@ -217,6 +195,12 @@ class WorkerRuntimeH2PersistenceTest {
         }
     }
 
+    private static WorkerRegistryRepositoryImpl currentRegistry() {
+        return new WorkerRegistryRepositoryImpl(NAMED,
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class),
+                new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+    }
+
     private static UUID insertSchedule(Instant nextFire) {
         UUID id = UUID.randomUUID();
         JDBC.update("""
@@ -226,7 +210,7 @@ class WorkerRuntimeH2PersistenceTest {
                 VALUES (?, ?, 'fixture@1', 'main', 'fixture', 'ISOLATED_ATTEMPT_SESSIONS', 'LOCAL',
                     'REQUIRE_ALL_GATES', '0 0 0 * * *', 'UTC', 'SKIP', 'ACTIVE', ?, 'test',
                     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
-                """, id, UUID.randomUUID(), LocalDateTime.ofInstant(nextFire, ZoneOffset.UTC));
+                """, id, UUID.randomUUID(), nextFire.atOffset(ZoneOffset.UTC));
         return id;
     }
 

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.project;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,14 +21,22 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 
 /**
  * HTTP-граница общего поиска конфигураций запуска: маршрут {@code GET
@@ -37,7 +46,10 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
+@Import(RuntimeIntegrationTestConfig.class)
 class LaunchProfileSearchIntegrationTest extends RuntimeIntegrationTestBase {
 
     private static final String PROFILE_NAME = "Ночная сборка";
@@ -50,7 +62,7 @@ class LaunchProfileSearchIntegrationTest extends RuntimeIntegrationTestBase {
     void setUp() {
         resetRuntimeData();
         configureRuntime(tempDir.resolve("workspace"), null);
-        project = createProject("https://example.com/launch-search.git");
+        project = createProject(initGitRemoteRepoOnce().toUri().toString());
         createPublishedFlow(FLOW_ID, terminalOnlyFlowYaml(FLOW_ID), "complete");
     }
 
@@ -265,6 +277,14 @@ class LaunchProfileSearchIntegrationTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1));
 
+        var worker = fixtureContext.getBean(WorkerRegistrationSession.class);
+        var registry = fixtureContext.getBean(WorkerRegistryRepository.class);
+        var admission = fixtureContext.getBean(OwnedRunAdmission.class);
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            var requirements = admission.preflight();
+            assertThat(registry.findAssignableWorkers(requirements.profileKey(), requirements.settingsRevision(),
+                    requirements.heartbeatTimeout())).containsExactly(worker.identity());
+        });
         String runBody = mockMvc.perform(post("/api/projects/{projectId}/launch-profiles/{profileId}/runs",
                         project.getId(), saved.path("id").asText())
                         .header("Authorization", "Bearer " + ownerToken)

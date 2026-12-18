@@ -5,18 +5,14 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.core.env.MapPropertySource;
-import org.springframework.mock.env.MockEnvironment;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
-import org.springframework.scheduling.support.CronTrigger;
-import org.springframework.scheduling.support.SimpleTriggerContext;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
@@ -42,7 +38,7 @@ class JobRegistryTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.register(SchedulingConfiguration.class);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("short delays", Map.of(
-                    "runtime.pr-queue.interval-ms", "20", "runtime.pr-queue.initial-delay-ms", "300")));
+                    "test.acp-sweep.interval-ms", "20", "test.acp-sweep.initial-delay-ms", "300")));
             context.registerBean("taskScheduler", ThreadPoolTaskScheduler.class, () -> {
                 var scheduler = new ThreadPoolTaskScheduler();
                 scheduler.setThreadNamePrefix("system-job-test-");
@@ -50,7 +46,9 @@ class JobRegistryTest {
             });
             context.registerBean(JobRegistry.class, () -> {
                 var jobs = new JobRegistry(context);
-                jobs.fixedDelay(SystemJobs.PR_QUEUE, () -> {
+                var sweep = new SystemJobs.FixedDelay(SystemJobs.ACP_PROCESS_SWEEP.job(),
+                        "${test.acp-sweep.interval-ms}", "${test.acp-sweep.initial-delay-ms}");
+                jobs.fixedDelay(sweep, () -> {
                     attempts.incrementAndGet();
                     if (entered.getCount() != 0) {
                         entered.countDown();
@@ -85,8 +83,8 @@ class JobRegistryTest {
     void detectsDuplicateNamesAcrossExecutors() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var jobs = new JobRegistry(context);
-            jobs.fixedDelay(SystemJobs.PR_QUEUE, () -> {});
-            var duplicate = SystemJobs.PR_QUEUE.job().onExecutor("dedicated");
+            jobs.fixedDelay(SystemJobs.ACP_PROCESS_SWEEP, () -> {});
+            var duplicate = SystemJobs.ACP_PROCESS_SWEEP.job().onExecutor("dedicated");
             var timing = Timing.fixedDelay(Duration.ofSeconds(30), null);
             assertThrows(IllegalStateException.class, () -> jobs.track(duplicate, () -> timing));
             jobs.close();
@@ -111,7 +109,7 @@ class JobRegistryTest {
             context.registerBean("taskScheduler", TaskScheduler.class, () -> scheduler);
             context.registerBean(JobRegistry.class, () -> {
                 var jobs = new JobRegistry(context);
-                jobs.fixedDelay(SystemJobs.PR_QUEUE, invocations::incrementAndGet);
+                jobs.fixedDelay(SystemJobs.ACP_PROCESS_SWEEP, invocations::incrementAndGet);
                 return jobs;
             });
             context.refresh();
@@ -123,51 +121,6 @@ class JobRegistryTest {
             verify(future).cancel(false);
             assertEquals(0, invocations.get());
         }
-    }
-
-    @Test
-    void calendarDelayUsesLegacyKeysOnlyWhenPrimaryKeysAreAbsent() {
-        var environment = new MockEnvironment();
-        var definition = SystemJobs.RUN_SCHEDULE_DISPATCH;
-        assertEquals(Duration.ofSeconds(30), definition.resolveInterval(environment));
-        assertEquals(Duration.ofSeconds(10), definition.resolveInitialDelay(environment));
-        environment.setProperty("runtime.schedule.dispatch-interval-ms", "130");
-        environment.setProperty("runtime.schedule.dispatch-initial-delay-ms", "120");
-        assertEquals(Duration.ofMillis(130), definition.resolveInterval(environment));
-        assertEquals(Duration.ofMillis(120), definition.resolveInitialDelay(environment));
-        environment.setProperty("runtime.scheduler.run-schedules.dispatch-interval-ms", "50");
-        environment.setProperty("runtime.scheduler.run-schedules.dispatch-initial-delay-ms", "20");
-        assertEquals(Duration.ofMillis(50), definition.resolveInterval(environment));
-        assertEquals(Duration.ofMillis(20), definition.resolveInitialDelay(environment));
-    }
-
-    @Test
-    void evidenceAndJudgeBothDefaultToThirtySeconds() {
-        var environment = new MockEnvironment();
-        assertEquals(Duration.ofSeconds(30), SystemJobs.BENCHMARK_EVIDENCE.resolveInterval(environment));
-        assertEquals(Duration.ofSeconds(30), SystemJobs.BENCHMARK_JUDGE.resolveInterval(environment));
-    }
-
-    @Test
-    void workerMetricPruneFiresDailyAtFourInTheSchedulerZone() {
-        var clock = Clock.fixed(Instant.parse("2026-12-16T00:00:00Z"), ZoneId.of("Europe/Moscow"));
-        var trigger = new CronTrigger(SystemJobs.WORKER_METRIC_PRUNE.expression());
-        var context = new SimpleTriggerContext(clock);
-        var first = trigger.nextExecution(context);
-        assertEquals(Instant.parse("2026-12-16T01:00:00Z"), first);
-        context.update(first, first, first.plusMillis(100));
-        assertEquals(Instant.parse("2026-12-17T01:00:00Z"), trigger.nextExecution(context));
-    }
-
-    @Test
-    void chatExpiryFiresEveryHourInTheSchedulerZone() {
-        var fixedClock = Clock.fixed(Instant.parse("2026-12-15T07:00:00Z"), ZoneId.of("Europe/Moscow"));
-        var trigger = new CronTrigger(SystemJobs.ASSISTANT_CHAT_EXPIRY.expression());
-        var context = new SimpleTriggerContext(fixedClock);
-        var first = trigger.nextExecution(context);
-        assertEquals(Instant.parse("2026-12-15T07:11:00Z"), first);
-        context.update(first, first, first.plusMillis(100));
-        assertEquals(Instant.parse("2026-12-15T08:11:00Z"), trigger.nextExecution(context));
     }
 
     @EnableScheduling

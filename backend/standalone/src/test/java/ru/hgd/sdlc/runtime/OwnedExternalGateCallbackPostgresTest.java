@@ -55,7 +55,6 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.Exter
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackService;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
@@ -97,7 +96,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 @ActiveProfiles({"test", "test-v2"})
-@Import(ExternalGateTxService.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
         "hgsdlc.application.role=api",
@@ -121,7 +119,6 @@ class OwnedExternalGateCallbackPostgresTest {
     @Autowired AuditTxService audit;
     @Autowired PlatformTransactionManager transactions;
     @Autowired RunWorkerQueueRepository queue;
-    @Autowired ExternalGateTxService gateTransactions;
     @Autowired ExternalGateCallbackService callbacks;
     @SpyBean OwnedExternalGateCallbackRepository callbackStore;
     @Autowired ExternalGateDispatchRecovery recovery;
@@ -273,8 +270,18 @@ class OwnedExternalGateCallbackPostgresTest {
         var work = queue.findDispatchable(replacement, runId).orElseThrow().fence();
         assertThat(queue.findDueOwned(workerId, null, 10)).extracting(RunWorkerQueueRepository.DueRun::runId)
                 .contains(runId);
-        assertThat(gateTransactions.claimForResolving(gateId)).isEmpty();
-        assertThat(gateTransactions.claimForTerminal(gateId, null)).isEmpty();
+        int exchangeCount = jdbc.queryForObject("SELECT count(*) FROM external_gate_exchange WHERE execution_id=?",
+                Integer.class, gateId);
+        UUID acceptedExchange = jdbc.queryForObject("SELECT terminal_exchange_id FROM external_gate_execution WHERE id=?",
+                UUID.class, gateId);
+        try (var worker = workerContext()) {
+            worker.getBean(OwnedExternalGateWorker.class).poll(work);
+        }
+        verify(transport, never()).execute(any(), any());
+        assertThat(jdbc.queryForObject("SELECT terminal_exchange_id FROM external_gate_execution WHERE id=?",
+                UUID.class, gateId)).isEqualTo(acceptedExchange);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM external_gate_exchange WHERE execution_id=?",
+                Integer.class, gateId)).isEqualTo(exchangeCount);
         // Simulate exit after the previous incarnation claimed the durable callback but before advancing the Run.
         jdbc.update("UPDATE external_gate_execution SET status='RESOLVING' WHERE id=?", gateId);
         ownerCallbacks.apply(new ru.hgd.sdlc.application.execution.RunWork(runId, workerId, workerIncarnation,

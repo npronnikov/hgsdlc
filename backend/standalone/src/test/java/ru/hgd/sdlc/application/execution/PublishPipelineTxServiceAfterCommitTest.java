@@ -15,9 +15,9 @@ import static org.mockito.Mockito.verify;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,11 +26,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -41,11 +45,19 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase {
     @Autowired
     private PublishPipelineTxService publishPipelineTxService;
+
+    @Autowired
+    private WorkerRegistrationSession worker;
+
+    @Autowired
+    private RunWorkerQueueRepository queue;
 
     @MockBean
     private HookDispatchService hookDispatchService;
@@ -62,12 +74,13 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
         stubEnqueue(hookDispatchService);
         UUID projectId = createProject("file:///unused.git").getId();
         runId = UUID.randomUUID();
-        runRepository.save(RunEntity.builder()
+        persistOwnedRunFixture(RunEntity.builder()
                 .id(runId)
                 .projectId(projectId)
                 .targetBranch("main")
                 .flowCanonicalName("publish-after-commit@1.0")
                 .flowSnapshotJson("{}")
+                .checkpointMode("PER_ATTEMPT")
                 .status(RunStatus.WAITING_PUBLISH)
                 .currentNodeId("publish")
                 .featureRequest("Publish safely")
@@ -81,15 +94,15 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
 
     @Test
     void retryFailedPublishDispatchesWaitingHookOnceAfterCommit() {
-        publishPipelineTxService.markPublishFailed(runId, "push", "PUSH_FAILED", "Try again");
+        publishStep(tx -> tx.markPublishFailed(runId, "push", "PUSH_FAILED", "Try again"));
         List<String> observed = new ArrayList<>();
         doAnswer(invocation -> {
             observed.add(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
             return null;
         }).when(hookDispatchService).deliver(ids(runId, WebhookEvent.WAITING_PUBLISH));
 
-        publishPipelineTxService.resetPublishForRetry(runId, "reviewer");
-        publishPipelineTxService.resetPublishForRetry(runId, "reviewer");
+        publishPipelineTxService.resetOwnedPublishForRetry(work(), "reviewer");
+        publishPipelineTxService.resetOwnedPublishForRetry(work(), "reviewer");
 
         assertEquals(List.of("WAITING_PUBLISH"), observed);
         verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.WAITING_PUBLISH));
@@ -102,7 +115,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
             throw new RuntimeException("simulated late publish failure");
         }).when(afterCommitHookDispatcher).dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
 
-        assertThrows(RuntimeException.class, () -> publishPipelineTxService.markPublishCompleted(runId));
+        assertThrows(RuntimeException.class, () -> publishStep(tx -> tx.markPublishCompleted(runId)));
 
         assertEquals(RunStatus.WAITING_PUBLISH, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
@@ -114,14 +127,11 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
         doAnswer(invocation -> {
             invocation.callRealMethod();
             throw new RuntimeException("simulated late audit failure");
-        }).when(afterCommitHookDispatcher).dispatch(runId, WebhookEvent.RUN_FAILED);
+        }).when(afterCommitHookDispatcher).dispatch(runId, WebhookEvent.RUN_COMPLETED);
 
-        assertThrows(RuntimeException.class, () -> publishPipelineTxService.appendPublishAuditEvent(
-                runId,
-                AuditEvent.RUN_FAILED,
-                Map.of("error_code", "SIMULATED")
-        ));
+        assertThrows(RuntimeException.class, () -> publishStep(tx -> tx.markPublishCompleted(runId)));
 
+        assertEquals(RunStatus.WAITING_PUBLISH, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
         verify(hookDispatchService, never()).deliver(org.mockito.ArgumentMatchers.anyList());
     }
@@ -142,7 +152,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
             return null;
         }).when(hookDispatchService).deliver(org.mockito.ArgumentMatchers.argThat(ids -> ids.getFirst().equals(runId)));
 
-        publishPipelineTxService.markPublishCompleted(runId);
+        publishStep(tx -> tx.markPublishCompleted(runId));
 
         assertEquals(List.of(WebhookEvent.PUBLISH_COMPLETED, WebhookEvent.RUN_COMPLETED), observedOrder);
         assertEquals(List.of("COMPLETED", "COMPLETED"), observedStatuses);
@@ -165,7 +175,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
             return null;
         }).when(hookDispatchService).deliver(ids(runId, WebhookEvent.RUN_COMPLETED));
 
-        assertDoesNotThrow(() -> publishPipelineTxService.markPublishCompleted(runId));
+        assertDoesNotThrow(() -> publishStep(tx -> tx.markPublishCompleted(runId)));
 
         assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(1L, auditEventRepository.countByRunId(runId));
@@ -173,4 +183,12 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
         verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.PUBLISH_COMPLETED));
         verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.RUN_COMPLETED));
     }
+    private RunWork work() {
+        return queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence();
+    }
+
+    private void publishStep(Consumer<PublishPipelineTxService> update) {
+        publishPipelineTxService.applyOwnedPublishStep(work(), update);
+    }
+
 }

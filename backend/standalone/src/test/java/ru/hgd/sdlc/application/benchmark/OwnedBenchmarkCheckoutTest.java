@@ -60,6 +60,8 @@ class OwnedBenchmarkCheckoutTest {
     private Path candidateRoot;
     private RunEntity source;
     private RunEntity candidate;
+    private BenchmarkBasketService baskets;
+    private final List<RunRepositoryEntity> repositories = new ArrayList<>();
     private OwnedBenchmarkCheckout checkout;
     private String frozen;
 
@@ -77,7 +79,6 @@ class OwnedBenchmarkCheckoutTest {
                 .benchmarkProtected(true).workBranch("benchmark/" + UUID.randomUUID()).build();
 
         var runRepositories = mock(RunRepositoryRepository.class);
-        var repositories = new ArrayList<RunRepositoryEntity>();
         Files.createDirectories(sourceRoot.resolve(".hgsdlc"));
         Files.writeString(sourceRoot.resolve(".hgsdlc/evidence"), "source only");
         for (String alias : ALIASES) {
@@ -123,7 +124,7 @@ class OwnedBenchmarkCheckoutTest {
                     }
                     return result;
                 });
-        var baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), new BenchmarkSourceRunsService(runs, runRepositories), json);
+        baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), new BenchmarkSourceRunsService(runs, runRepositories), json);
         baskets.setCaseOwnership(ownership);
         var sourceReader = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, runRepositories), paths, null, workspaceAccess);
         baskets.setLocalSourceReader(sourceReader);
@@ -155,6 +156,29 @@ class OwnedBenchmarkCheckoutTest {
         }
         assertThat(candidateRoot.resolve(".hgsdlc/evidence")).doesNotExist();
         assertThat(Files.readString(sourceRoot.resolve("api/readme.txt"))).isEqualTo("api uncommitted");
+    }
+
+    @Test
+    void acceptsSelfContainedLocalBaseWithoutRemoteBranchAndDetectsArtifactChanges() throws Exception {
+        var healthy = baskets.health(source.getId(), ALIASES);
+        assertThat(healthy.status()).as(healthy.reason()).isEqualTo("HEALTHY");
+        var original = json.valueToTree(healthy.manifest());
+        for (String alias : ALIASES) {
+            assertThat(git(sourceRoot.resolve(alias), "remote")).isEmpty();
+            assertThat(original.path("repositories").path(alias).path("base_sha").asText()).isEqualTo(bases.get(alias));
+        }
+
+        Files.writeString(sourceRoot.resolve(".hgsdlc/evidence"), "tampered source artifact");
+        var changed = baskets.health(source.getId(), ALIASES);
+        assertThat(changed.status()).as(changed.reason()).isEqualTo("HEALTHY");
+        assertThat(changed.manifest()).isNotEqualTo(healthy.manifest());
+        var changedManifest = json.valueToTree(changed.manifest());
+        assertThat(changedManifest.path("runtime_artifacts_sha256")).isNotEqualTo(original.path("runtime_artifacts_sha256"));
+        assertThat(changedManifest.path("repositories")).isEqualTo(original.path("repositories"));
+
+        repositories.stream().filter(binding -> "api".equals(binding.getAlias())).findFirst().orElseThrow()
+                .setBaseHeadSha("0123456789012345678901234567890123456789");
+        assertThat(baskets.health(source.getId(), ALIASES).status()).isEqualTo("UNAVAILABLE");
     }
 
     @Test
@@ -193,6 +217,16 @@ class OwnedBenchmarkCheckoutTest {
     void rejectsChangedSourceManifestBeforeWriting() throws Exception {
         Files.writeString(sourceRoot.resolve("api/readme.txt"), "changed");
         assertThatThrownBy(this::prepare).isInstanceOf(IOException.class).hasMessageContaining("contents changed");
+        assertThat(candidateRoot).doesNotExist();
+    }
+
+    @Test
+    void missingFrozenBaseCannotBePublishedIntoTheCandidate() throws Exception {
+        String base = bases.get("api");
+        Path object = sourceRoot.resolve("api/.git/objects").resolve(base.substring(0, 2)).resolve(base.substring(2));
+        Files.delete(object);
+
+        assertThatThrownBy(this::prepare).isInstanceOf(IOException.class);
         assertThat(candidateRoot).doesNotExist();
     }
 

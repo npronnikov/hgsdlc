@@ -68,42 +68,44 @@ class AssistantAcpSessionStoreTest {
 
     @Test
     void largeBlockReinjectsOnlyAfterCumulativeAdvancesPastMargin() {
+        String conversation = UUID.randomUUID().toString();
         AssistantAcpSessionStore store = newStore();
         String largeHash = "large-block-hash";
         int bodyChars = 4096;
         long marginChars = 130000L * 3;
 
-        ContextDedup turn1 = store.dedupFor("s");
+        ContextDedup turn1 = store.dedupFor(conversation);
         assertFalse(turn1.shouldSkip(largeHash, bodyChars), "never seen -> inject");
         turn1.record(largeHash, bodyChars);
 
-        ContextDedup turn2 = store.dedupFor("s");
+        ContextDedup turn2 = store.dedupFor(conversation);
         turn2.record("advance-below-margin", (int) (marginChars - 1));
         assertTrue(turn2.shouldSkip(largeHash, bodyChars),
                 "cumulative - offset = margin - 1 < margin -> skip");
 
-        ContextDedup turn3 = store.dedupFor("s");
+        ContextDedup turn3 = store.dedupFor(conversation);
         turn3.record("advance-to-margin", 1);
         assertFalse(turn3.shouldSkip(largeHash, bodyChars),
                 "cumulative - offset = margin -> re-feed");
 
         turn3.record(largeHash, bodyChars);
-        ContextDedup turn4 = store.dedupFor("s");
+        ContextDedup turn4 = store.dedupFor(conversation);
         assertTrue(turn4.shouldSkip(largeHash, bodyChars),
                 "after re-feed the offset advanced -> skip again");
     }
 
     @Test
     void smallBlockBelowFloorIsSkipForever() {
+        String conversation = UUID.randomUUID().toString();
         AssistantAcpSessionStore store = newStore();
         String smallHash = "small-block-hash";
         int bodyChars = 100;
 
-        ContextDedup turn1 = store.dedupFor("s2");
+        ContextDedup turn1 = store.dedupFor(conversation);
         assertFalse(turn1.shouldSkip(smallHash, bodyChars), "never seen -> inject");
         turn1.record(smallHash, bodyChars);
 
-        ContextDedup turn2 = store.dedupFor("s2");
+        ContextDedup turn2 = store.dedupFor(conversation);
         turn2.record("big-other-block", 1_000_000);
         assertTrue(turn2.shouldSkip(smallHash, bodyChars),
                 "body <= floor short-circuits margin -> skip forever");
@@ -111,20 +113,21 @@ class AssistantAcpSessionStoreTest {
 
     @Test
     void coldResetReinjectsEverything() {
+        String conversation = UUID.randomUUID().toString();
         AssistantAcpSessionStore store = newStore();
         String largeHash = "large-block-hash";
         int bodyChars = 4096;
 
-        ContextDedup turn1 = store.dedupFor("s3");
+        ContextDedup turn1 = store.dedupFor(conversation);
         assertFalse(turn1.shouldSkip(largeHash, bodyChars));
         turn1.record(largeHash, bodyChars);
 
-        ContextDedup turn2 = store.dedupFor("s3");
+        ContextDedup turn2 = store.dedupFor(conversation);
         assertTrue(turn2.shouldSkip(largeHash, bodyChars));
 
-        store.resetDedup("s3");
+        store.resetDedup(conversation);
 
-        ContextDedup afterReset = store.dedupFor("s3");
+        ContextDedup afterReset = store.dedupFor(conversation);
         assertFalse(afterReset.shouldSkip(largeHash, bodyChars),
                 "reset wipes the session state -> never seen -> inject");
     }

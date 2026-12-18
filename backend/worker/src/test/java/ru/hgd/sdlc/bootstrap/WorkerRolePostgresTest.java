@@ -23,6 +23,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
@@ -307,7 +309,9 @@ class WorkerRolePostgresTest {
         var controlTransactions = new DataSourceTransactionManager(controlDataSource);
         var controlJdbc = new JdbcTemplate(controlDataSource);
         var controlJournal = new JdbcSchedulerInvocationJournal(controlJdbc, controlTransactions,
-                new SchedulerWorkerAdmissionAdapter(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(controlDataSource))));
+                new SchedulerWorkerAdmissionAdapter(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(controlDataSource),
+                        org.mockito.Mockito.mock(WorkerSettingQueries.class),
+                        new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"))));
         var json = new ObjectMapper();
         var publication = new BenchmarkReportPublication(controlJdbc, json, new BenchmarkRunQueries(controlJdbc, json),
                 controlTransactions, new BenchmarkJudgeDefaults(json));

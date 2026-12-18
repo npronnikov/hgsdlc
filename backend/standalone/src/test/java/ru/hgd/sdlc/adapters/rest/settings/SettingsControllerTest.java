@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.settings;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -13,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,17 +23,28 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class SettingsControllerTest {
     private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
+
+    @MockBean
+    AcpModelCatalogProbe modelProbe;
 
     @Autowired
     private MockMvc mockMvc;
@@ -95,8 +108,15 @@ class SettingsControllerTest {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"acp_max_live_processes\":20,\"assistant_max_sessions\":2,\"benchmark_max_sessions\":6}"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.benchmark_max_sessions").value(6));
-            org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getCorePoolSize());
-            org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getMaxPoolSize());
+            Long revision = jdbc.queryForObject("""
+                    SELECT CAST(setting_value AS BIGINT) FROM system_settings WHERE setting_key='_internal.settings_revision'
+                    """, Long.class);
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                org.junit.jupiter.api.Assertions.assertEquals(revision, jdbc.queryForObject(
+                        "SELECT settings_applied_revision FROM run_workers WHERE worker_id='worker_solo'", Long.class));
+                org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getCorePoolSize());
+                org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getMaxPoolSize());
+            });
             mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"acp_max_live_processes\":8}"))
                     .andExpect(status().isBadRequest());
@@ -104,11 +124,19 @@ class SettingsControllerTest {
                     .andExpect(jsonPath("$.data.acp_max_live_processes").value(20))
                     .andExpect(jsonPath("$.data.benchmark_max_sessions").value(6));
             org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getCorePoolSize());
+            org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getMaxPoolSize());
+            org.junit.jupiter.api.Assertions.assertEquals(revision, jdbc.queryForObject("""
+                    SELECT CAST(setting_value AS BIGINT) FROM system_settings WHERE setting_key='_internal.settings_revision'
+                    """, Long.class));
         } finally {
             mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"acp_max_live_processes\":4,\"assistant_max_sessions\":2,\"benchmark_max_sessions\":1}"))
                     .andExpect(status().isOk());
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                org.junit.jupiter.api.Assertions.assertEquals(8, applicationTaskExecutor.getCorePoolSize());
+                org.junit.jupiter.api.Assertions.assertEquals(8, applicationTaskExecutor.getMaxPoolSize());
+            });
         }
     }
 
@@ -347,6 +375,8 @@ class SettingsControllerTest {
 
     @Test
     void codingAgentModelsEndpointReturnsCatalogForExplicitAndDefaultAgent() throws Exception {
+        org.mockito.Mockito.when(modelProbe.probeModels(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(List.of(new AcpModelInfo("e2e-default", "E2E Default", null)));
         String token = loginAsAdmin();
 
         mockMvc.perform(get("/api/settings/coding-agent/models")

@@ -80,8 +80,10 @@ class AssistantStreamHandlerTest {
         AssistantProposalRepository proposalRepository = mock(AssistantProposalRepository.class);
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
-        handler = new AssistantStreamHandler(new AssistantNdjson(objectMapper), chatService, new AssistantProposalService(
-                proposalRepository, conversationRepository, new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper));
+        var proposals = new AssistantProposalService(proposalRepository, conversationRepository,
+                new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(proposals, "chatOnly", true);
+        handler = new AssistantStreamHandler(new AssistantNdjson(objectMapper), chatService, proposals);
     }
 
     @Test
@@ -328,7 +330,7 @@ class AssistantStreamHandlerTest {
     // ---- F12: a ```assistant-proposal block never renders as reply text ----
 
     @Test
-    void proposalBlockNeverStreamsRawAndIsStrippedAtFlush() throws Exception {
+    void proposalBlockNeverStreamsRawAndRendersYamlAtFlush() throws Exception {
         UUID conv = UUID.randomUUID();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
@@ -347,6 +349,7 @@ class AssistantStreamHandlerTest {
         assertTrue(streamed.contains("after block"), "tail after the block is flushed");
         assertFalse(streamed.contains("assistant-proposal"), "the fenced block must never render as reply text");
         assertFalse(streamed.contains("11111111-1111"), "the block payload must never stream raw");
+        assertTrue(streamed.contains("```yaml\nnodes:\n  - id: n1"));
         assertEquals("done", events[events.length - 1].get("type").asText());
     }
 
@@ -389,7 +392,7 @@ class AssistantStreamHandlerTest {
     }
 
     @Test
-    void clientGoneFlushStillStripsValidProposalBlockLikeTheStoredPartial() throws Exception {
+    void clientGoneFlushStillRendersValidProposalBlockLikeTheStoredPartial() throws Exception {
         UUID conv = UUID.randomUUID();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         String block = "```assistant-proposal\n" + VALID_BLOCK + "\n```";
@@ -403,7 +406,8 @@ class AssistantStreamHandlerTest {
 
         String streamed = joinedMessageText(readLines(out));
         assertFalse(streamed.contains("assistant-proposal"),
-                "a client-gone partial persists errorFlag=false (extraction strips the row), so the flush strips too");
+                "a client-gone partial persists errorFlag=false, so the flush renders the suggestion");
+        assertTrue(streamed.contains("```yaml\nnodes:\n  - id: n1"));
         verify(chatService).saveAgentReply(eq(conv), anyString(), eq(false), eq("stream-key"));
     }
 

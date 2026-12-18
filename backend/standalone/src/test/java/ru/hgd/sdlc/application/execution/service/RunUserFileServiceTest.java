@@ -43,7 +43,7 @@ class RunUserFileServiceTest {
     }
 
     private List<RunUserFileService.StoredUserFile> storeUserFiles(List<UserFilePayload> files) {
-        return service().materializeUserFiles(tempDir, preparation.prepareUserFiles(files));
+        return service().materializeRunInputs(tempDir, preparation.prepareUserFiles(files));
     }
 
     @Test
@@ -87,7 +87,7 @@ class RunUserFileServiceTest {
         prepared.getFirst().entries().getFirst().bytes()[0] = 0;
         Assertions.assertArrayEquals(text, prepared.getFirst().originalBytes());
 
-        var stored = service.materializeUserFiles(tempDir, prepared);
+        var stored = service.materializeRunInputs(tempDir, prepared);
         Assertions.assertEquals(List.of(ChecksumUtil.sha256(text), ChecksumUtil.sha256(docx), ChecksumUtil.sha256(xlsx)),
                 stored.stream().map(RunUserFileService.StoredUserFile::sha256).toList());
         Assertions.assertEquals("# Spec\n", new String(readStoredFile("spec.md"), StandardCharsets.UTF_8));

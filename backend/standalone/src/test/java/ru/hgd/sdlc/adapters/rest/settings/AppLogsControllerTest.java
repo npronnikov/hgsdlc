@@ -9,11 +9,14 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -41,7 +44,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class AppLogsControllerTest {
 
     private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
@@ -55,7 +60,7 @@ class AppLogsControllerTest {
     @Test
     void streamDisabledEmitsDisabledFrameAndCompletes() throws Exception {
         String token = loginAsAdmin();
-        MvcResult result = mockMvc.perform(get("/api/app-logs/stream").header("Authorization", "Bearer " + token))
+        MvcResult result = mockMvc.perform(get("/api/app-logs/stream").param("worker_id", "worker_solo").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
         waitForContains(result.getResponse(), "event:disabled");
@@ -64,14 +69,14 @@ class AppLogsControllerTest {
     @Test
     void streamForbiddenForTeamMember() throws Exception {
         String token = loginAsTeamMember();
-        mockMvc.perform(get("/api/app-logs/stream").header("Authorization", "Bearer " + token))
+        mockMvc.perform(get("/api/app-logs/stream").param("worker_id", "worker_solo").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     void streamAvailableToFlowConfigurator() throws Exception {
         String token = loginAsFlowConfigurator(false);
-        MvcResult result = mockMvc.perform(get("/api/app-logs/stream")
+        MvcResult result = mockMvc.perform(get("/api/app-logs/stream").param("worker_id", "worker_solo")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -109,7 +114,7 @@ class AppLogsControllerTest {
         @Test
         void streamEmitsSnapshotLogDeltaAndRolloverReset() throws Exception {
             String token = loginAsAdmin();
-            MvcResult result = mockMvc.perform(get("/api/app-logs/stream")
+            MvcResult result = mockMvc.perform(get("/api/app-logs/stream").param("worker_id", "worker_solo")
                             .header("Authorization", "Bearer " + token))
                     .andExpect(request().asyncStarted())
                     .andReturn();

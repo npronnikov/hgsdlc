@@ -23,8 +23,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -33,7 +36,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class WebhookControllerTest extends RuntimeIntegrationTestBase {
     private String token;
@@ -237,9 +242,14 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                     .andExpect(status().isCreated())
                     .andReturn();
             UUID runId = UUID.fromString(objectMapper.readTree(readBody(runResult)).path("data").path("run_id").asText());
+            wakeOwnedRun(runId);
             waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
             org.junit.jupiter.api.Assertions.assertTrue(requestReceived.await(2, TimeUnit.SECONDS));
             org.junit.jupiter.api.Assertions.assertEquals("custom-secret", receivedHeader.get());
+            // The HTTP receiver responds before the post-commit delivery is recorded in the database.
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                            "SELECT count(*) FROM outbound_hook_record WHERE run_id=?", Integer.class, runId)));
 
             var otherTeam = createTeam("webhook-history");
             String otherUser = "hook-view-" + UUID.randomUUID().toString().substring(0, 8);

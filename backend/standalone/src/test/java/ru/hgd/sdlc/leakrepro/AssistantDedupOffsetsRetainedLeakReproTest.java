@@ -43,7 +43,7 @@ import static org.mockito.Mockito.when;
  */
 class AssistantDedupOffsetsRetainedLeakReproTest {
 
-    private static final String CONVERSATION = "conv-wf_68069663-leak";
+    private static final String CONVERSATION = java.util.UUID.randomUUID().toString();
 
     private static AssistantAcpSessionStore newStore() {
         SettingsService settings = mock(SettingsService.class);

@@ -36,14 +36,15 @@ public class OwnedRunScheduleStateImpl implements OwnedRunScheduleState {
     public List<UUID> dueIds(Instant now, UUID cursor, int limit) {
         var utc = now.atOffset(ZoneOffset.UTC);
         boolean h2 = dialect == RuntimePersistenceDialect.H2;
-        String cutoff = h2 ? ":now" : "(:now AT TIME ZONE 'UTC')";
+        // H2's JPA Instant mapping stores TIMESTAMP in the session timezone; PostgreSQL stores UTC here.
+        String cutoff = h2 ? "CAST(:now AS TIMESTAMP)" : "(:now AT TIME ZONE 'UTC')";
         return jdbc.queryForList("""
                 SELECT id FROM run_schedules
                 WHERE status = 'ACTIVE' AND (next_fire_at <= %s OR pending_fire_at IS NOT NULL)
                     AND (:cursor IS NULL OR id > :cursor)
                 ORDER BY id LIMIT :limit
                 """.formatted(cutoff), new MapSqlParameterSource()
-                .addValue("now", h2 ? utc.toLocalDateTime() : utc)
+                .addValue("now", utc, Types.TIMESTAMP_WITH_TIMEZONE)
                 .addValue("cursor", cursor, Types.OTHER, "uuid")
                 .addValue("limit", limit), UUID.class);
     }

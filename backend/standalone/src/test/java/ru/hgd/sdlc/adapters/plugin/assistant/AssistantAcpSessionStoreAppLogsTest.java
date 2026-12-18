@@ -10,6 +10,9 @@ import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 import java.nio.file.Path;
+import java.util.UUID;
+
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,6 +29,7 @@ import static org.mockito.Mockito.when;
  * user-turn. Сам гейт canViewAppLogs — на контроллере (AssistantControllerAppLogsGateTest).
  */
 class AssistantAcpSessionStoreAppLogsTest {
+    private final String conversation = UUID.randomUUID().toString();
 
     @TempDir
     Path workspace;
@@ -36,8 +40,7 @@ class AssistantAcpSessionStoreAppLogsTest {
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
         AssistantAcpSessionStore store = newStore(mock(AcpClientSideConnection.class), appLogs, skills);
 
-        assertDoesNotThrow(() -> store.refreshAdminArtifacts("missing-session"));
-        assertDoesNotThrow(() -> store.refreshAdminArtifacts(null));
+        assertDoesNotThrow(() -> store.refreshAdminArtifacts(conversation));
 
         // нет живой сессии → хвост лога и скиллы вообще не трогаются
         verifyNoInteractions(appLogs);
@@ -52,9 +55,9 @@ class AssistantAcpSessionStoreAppLogsTest {
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
         AssistantAcpSessionStore store = newStore(connection, appLogs, skills);
 
-        store.acquire("conv-1"); // spawn через seam: живая сессия в temp-воркспейсе
+        store.acquire(conversation); // spawn через seam: живая сессия в temp-воркспейсе
 
-        store.refreshAdminArtifacts("conv-1");
+        store.refreshAdminArtifacts(conversation);
         verify(appLogs).writeWorkspaceSnapshot(workspace);
         // settings не заявляют кодинг-агента → дефолт claude → .claude/skills
         verify(skills).materializeAdminSkillsInto(workspace.resolve(".claude/skills"));
@@ -68,9 +71,9 @@ class AssistantAcpSessionStoreAppLogsTest {
         doThrow(new IllegalStateException("disk gone")).when(appLogs).writeWorkspaceSnapshot(any());
         AssistantAcpSessionStore store = newStore(connection, appLogs, mock(SkillMaterializerPort.class));
 
-        store.acquire("conv-2");
+        store.acquire(conversation);
 
-        assertDoesNotThrow(() -> store.refreshAdminArtifacts("conv-2"),
+        assertDoesNotThrow(() -> store.refreshAdminArtifacts(conversation),
                 "the snapshot is auxiliary; it must never fail the user turn");
     }
 
@@ -79,12 +82,12 @@ class AssistantAcpSessionStoreAppLogsTest {
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
         when(connection.isAlive()).thenReturn(true);
         var store = newStore(connection, mock(AppLogTailService.class), mock(SkillMaterializerPort.class));
-        store.acquire("benchmark");
-        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of("old.txt", "old attempt"));
-        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of("new.txt", "new attempt"));
+        store.acquire(conversation);
+        store.replaceBenchmarkArtifacts(conversation, java.util.Map.of("old.txt", "old attempt"));
+        store.replaceBenchmarkArtifacts(conversation, java.util.Map.of("new.txt", "new attempt"));
         org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(workspace.resolve("benchmark-context/old.txt")));
         org.junit.jupiter.api.Assertions.assertEquals("new attempt", java.nio.file.Files.readString(workspace.resolve("benchmark-context/new.txt")));
-        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of());
+        store.replaceBenchmarkArtifacts(conversation, java.util.Map.of());
         org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(workspace.resolve("benchmark-context")));
     }
 
@@ -93,11 +96,11 @@ class AssistantAcpSessionStoreAppLogsTest {
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
         when(connection.isAlive()).thenReturn(true);
         var store = newStore(connection, mock(AppLogTailService.class), mock(SkillMaterializerPort.class));
-        store.acquire("benchmark");
+        store.acquire(conversation);
         Path target = java.nio.file.Files.createDirectory(workspace.resolve("untouched"));
         java.nio.file.Files.writeString(target.resolve("keep.txt"), "keep");
         java.nio.file.Files.createSymbolicLink(workspace.resolve("benchmark-context"), target);
-        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of("index.json", "{}"));
+        store.replaceBenchmarkArtifacts(conversation, java.util.Map.of("index.json", "{}"));
         org.junit.jupiter.api.Assertions.assertEquals("keep", java.nio.file.Files.readString(target.resolve("keep.txt")));
         org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(target.resolve("index.json")));
     }
@@ -108,7 +111,7 @@ class AssistantAcpSessionStoreAppLogsTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
-        return new AssistantAcpSessionStore(
+        return owned(new AssistantAcpSessionStore(
                 mock(AcpProcessLauncher.class),
                 skills,
                 settings,
@@ -118,6 +121,6 @@ class AssistantAcpSessionStoreAppLogsTest {
             RawSession createSession(String key) throws Exception {
                 return new RawSession(connection, "session-id", null, workspace, mock(Process.class));
             }
-        };
+        }, workspace);
     }
 }

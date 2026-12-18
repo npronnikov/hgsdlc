@@ -55,7 +55,7 @@ import java.util.UUID;
 class GateAskServiceTest {
 
     @Test
-    void askUsesLatestUpstreamAiSessionAndPersistsMessages() {
+    void askUsesSelectedUpstreamAiSessionAndPersistsMessages() {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         UUID gateExecutionId = UUID.randomUUID();
@@ -72,7 +72,7 @@ class GateAskServiceTest {
             );
         });
 
-        GateAskResult result = fixture.service().ask(gateId, "What changed?", null, "o4-mini");
+        GateAskResult result = fixture.ask("What changed?", null, "o4-mini", "session-1");
 
         Assertions.assertEquals("answer", result.answer());
         ArgumentCaptor<AcpRuntimePort.AskTurnRequest> requestCaptor =
@@ -91,11 +91,9 @@ class GateAskServiceTest {
         Assertions.assertEquals("What changed?", contentCaptor.getAllValues().get(0));
         Assertions.assertEquals("agent", roleCaptor.getAllValues().get(1));
         Assertions.assertEquals("answer", contentCaptor.getAllValues().get(1));
-        Mockito.verify(fixture.gateChatStore).resolveOrCreateConversation(
-                Mockito.eq(gateId),
-                Mockito.any(UUID.class),
-                Mockito.contains("\"nodes\":[{\"id\":\"review\""),
-                Mockito.eq("review"));
+        Mockito.verify(fixture.gateChatStore).resolveOwnedConversation(
+                Mockito.eq(fixture.identity()), Mockito.same(fixture.run()), Mockito.same(fixture.gate()),
+                Mockito.eq(fixture.actor().getId()), Mockito.any());
     }
 
     @Test
@@ -125,11 +123,11 @@ class GateAskServiceTest {
             }
         }).when(dispatcher).wake(runId);
 
-        Assertions.assertEquals("answer", fixture.service().ask(gateId, "Why?", null, null, "session-1").answer());
+        Assertions.assertEquals("answer", fixture.ask("Why?", null, null, "session-1").answer());
         Mockito.verify(dispatcher).wake(runId);
         try (var previousTick = activities.enterWhenIdle(runId)) {
             Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
-                    () -> fixture.service().ask(gateId, "Why?", null, null, "session-1"));
+                    () -> fixture.ask("Why?", null, null, "session-1"));
         }
         Mockito.verify(fixture.acpRuntimePort()).executeAskTurn(Mockito.any(), Mockito.any());
     }
@@ -156,7 +154,7 @@ class GateAskServiceTest {
                 var started = new java.util.concurrent.CountDownLatch(1);
                 ask = executor.submit(() -> {
                     started.countDown();
-                    return fixture.service().ask(gateId, "Why?", null, null, "session-1");
+                    return fixture.ask("Why?", null, null, "session-1");
                 });
                 Assertions.assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS));
                 Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
@@ -250,7 +248,7 @@ class GateAskServiceTest {
                 .thenReturn(Optional.of(conversationId));
         Mockito.when(dedicated.models(conversationId)).thenReturn(new AcpSessionModels(
                 List.of(new AcpModelInfo("model", "Dedicated model", "")), "model"));
-        var modelState = fixture.service().getChatModelState(gateId);
+        var modelState = fixture.service().getChatModelState(gateId, null);
         Assertions.assertTrue(modelState.dedicatedSession());
         Assertions.assertNull(modelState.currentSessionId());
         Assertions.assertEquals("model", modelState.currentModelId());
@@ -271,9 +269,10 @@ class GateAskServiceTest {
                 "acp-gpt"
         ));
 
-        GateChatModelStateResult result = fixture.service().getChatModelState(gateId);
+        GateChatModelStateResult result = fixture.service().getChatModelState(gateId, "session-1");
 
-        Assertions.assertFalse(result.dedicatedSession());
+        Assertions.assertTrue(result.dedicatedSession());
+        Assertions.assertEquals("session-1", result.currentSessionId());
         Assertions.assertEquals("acp-gpt", result.currentModelId());
         Assertions.assertEquals("ACP GPT", result.availableModels().get(0).name());
         ArgumentCaptor<AcpRuntimePort.SessionModelsRequest> requestCaptor =
@@ -284,7 +283,7 @@ class GateAskServiceTest {
     }
 
     @Test
-    void getChatModelStateReturnsSuccessfulAiSessionsAndDefaultsToLatest() {
+    void getChatModelStateReturnsSuccessfulAiSessionsAndRespectsSelection() {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         UUID gateExecutionId = UUID.randomUUID();
@@ -328,7 +327,7 @@ class GateAskServiceTest {
                 "acp-gpt"
         ));
 
-        GateChatModelStateResult result = fixture.service().getChatModelState(gateId, null);
+        GateChatModelStateResult result = fixture.service().getChatModelState(gateId, latestAi.getAgentSessionId());
 
         Assertions.assertEquals("dd88262d-7e6a-43d1-8f48-2ef706c654c4", result.currentSessionId());
         Assertions.assertEquals(2, result.availableSessions().size());
@@ -386,13 +385,8 @@ class GateAskServiceTest {
             );
         });
 
-        GateAskResult result = fixture.service().ask(
-                gateId,
-                "Which session?",
-                null,
-                "o4-mini",
-                "a5f73570-a5a2-4374-97d9-c45c9437f53b"
-        );
+        GateAskResult result = fixture.ask("Which session?", null, "o4-mini",
+                "a5f73570-a5a2-4374-97d9-c45c9437f53b");
 
         Assertions.assertEquals("answer from selected session", result.answer());
         ArgumentCaptor<AcpRuntimePort.AskTurnRequest> requestCaptor =
@@ -428,7 +422,7 @@ class GateAskServiceTest {
                 "   "
         ));
 
-        GateAskResult result = fixture.service().ask(gateId, "Please edit src/a.js", null);
+        GateAskResult result = fixture.ask("Please edit src/a.js", null, null, "session-1");
 
         Assertions.assertEquals(
                 "Ask agent cannot modify files from this chat. Use Request Rework or Human Takeover to change files.",
@@ -465,7 +459,7 @@ class GateAskServiceTest {
 
         UnprocessableEntityException ex = Assertions.assertThrows(
                 UnprocessableEntityException.class,
-                () -> fixture.service().ask(gateId, "Question", null, null, "foreign-session")
+                () -> fixture.ask("Question", null, null, "foreign-session")
         );
 
         Assertions.assertTrue(ex.getMessage().contains("Gate ask session is not available for this gate"));
@@ -501,13 +495,7 @@ class GateAskServiceTest {
             );
         });
 
-        fixture.service().streamAsk(
-                gateId,
-                "Question",
-                null,
-                null,
-                null,
-                event -> {
+        fixture.stream("Question", null, null, "session-1", event -> {
                     throw new RuntimeException(new IOException("broken pipe"));
                 }
         );
@@ -546,7 +534,7 @@ class GateAskServiceTest {
 
         CapacityUnavailableException ex = Assertions.assertThrows(
                 CapacityUnavailableException.class,
-                () -> fixture.service().ask(gateId, "Question", null)
+                () -> fixture.ask("Question", null, null, "session-1")
         );
 
         Assertions.assertEquals("ACP_CAPACITY_UNAVAILABLE", ex.getErrorCode());
@@ -583,7 +571,7 @@ class GateAskServiceTest {
                 ));
         java.util.ArrayList<GateAskStreamEvent> events = new java.util.ArrayList<>();
 
-        fixture.service().streamAsk(gateId, "Question", null, null, events::add);
+        fixture.stream("Question", null, null, "session-1", events::add);
 
         Assertions.assertEquals(1, events.size());
         Assertions.assertEquals("capacity", events.get(0).type());
@@ -604,11 +592,11 @@ class GateAskServiceTest {
         for (GateStatus status : List.of(GateStatus.AWAITING_INPUT, GateStatus.SUBMITTED)) {
             fixture.gate().setStatus(status);
             Assertions.assertThrows(UnprocessableEntityException.class,
-                    () -> fixture.service().ask(gateId, "Question", null));
+                    () -> fixture.ask("Question", null, null, "session-1"));
             Assertions.assertThrows(UnprocessableEntityException.class,
-                    () -> fixture.service().streamAsk(gateId, "Question", null, null, event -> {}));
+                    () -> fixture.stream("Question", null, null, "session-1", event -> {}));
             Assertions.assertThrows(UnprocessableEntityException.class,
-                    () -> fixture.service().getChatModelState(gateId));
+                    () -> fixture.service().getChatModelState(gateId, null));
         }
         Mockito.verifyNoInteractions(fixture.acpRuntimePort());
     }
@@ -632,7 +620,7 @@ class GateAskServiceTest {
         for (RunStatus status : List.of(RunStatus.WAITING_GATE, RunStatus.QUEUED, RunStatus.RUNNING)) {
             fixture.run().setStatus(status);
             Assertions.assertThrows(UnprocessableEntityException.class,
-                    () -> fixture.service().ask(gateId, "Question", null, null, "session-1"));
+                    () -> fixture.ask("Question", null, null, "session-1"));
             Assertions.assertThrows(UnprocessableEntityException.class,
                     () -> fixture.service().getChatModelState(gateId, "session-1"));
         }
@@ -672,9 +660,8 @@ class GateAskServiceTest {
                 new ByteArrayResource("Вопрос: {QUESTION}".getBytes())
         );
         GateInstanceEntity gate = GateInstanceEntity.builder()
-                .id(gateId)
-                .runId(runId)
-                .nodeExecutionId(gateExecutionId)
+                .id(gateId).runId(runId).nodeId("review").gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.APPROVED).nodeExecutionId(gateExecutionId)
                 .build();
         NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
@@ -699,10 +686,20 @@ class GateAskServiceTest {
                 .flowSnapshotJson("""
                         {"coding_agent":"codex","nodes":[{"id":"review","node_kind":"human_approval","instruction":"Review it"}]}
                         """)
-                .workspaceRoot("/tmp/run-" + runId)
+                .workspaceRoot("/tmp/run-" + runId).createdBy("gate-owner").status(RunStatus.COMPLETED)
                 .build();
-        User owner = Mockito.mock(User.class);
-        Mockito.when(owner.getId()).thenReturn(UUID.randomUUID());
+        User owner = User.builder().id(UUID.randomUUID()).username("gate-owner").enabled(true).build();
+        var identity = new Identity("gate-worker", UUID.randomUUID());
+        var local = Mockito.mock(WorkerRegistrationSession.class);
+        Mockito.when(local.identity()).thenReturn(identity);
+        Mockito.when(local.acceptsWork()).thenReturn(true);
+        var authorization = Mockito.mock(AuthorizationService.class);
+        var reviews = Mockito.mock(ExecutionGateReviewUseCase.class);
+        var workers = new StaticListableBeanFactory(Map.of("local", local));
+        service.configureOwnedGateBinding(true, workers.getBeanProvider(WorkerRegistrationSession.class), authorization, reviews);
+        var activities = new StaticListableBeanFactory(Map.of("activities", new RunActivityRegistry()));
+        service.configureRunWorkspaceAdmission(activities.getBeanProvider(RunActivityRegistry.class),
+                activities.getBeanProvider(OwnedRunDispatcher.class));
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(nodeExecutionRepository.findById(gateExecutionId)).thenReturn(Optional.of(gateExecution));
         Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
@@ -712,11 +709,15 @@ class GateAskServiceTest {
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
         // Gate conversation (lazy create via the execution-owned store): resolve returns
         // a fresh conversation id; history is empty on first ask.
-        Mockito.when(gateChatStore.resolveOrCreateConversation(
-                        Mockito.eq(gateId), Mockito.any(UUID.class), Mockito.any(), Mockito.any()))
-                .thenReturn(UUID.randomUUID());
+        UUID conversationId = UUID.randomUUID();
+        Mockito.when(gateChatStore.resolveOwnedConversation(Mockito.eq(identity), Mockito.same(run), Mockito.same(gate),
+                        Mockito.eq(owner.getId()), Mockito.any())).thenAnswer(invocation -> {
+                    invocation.getArgument(4, Runnable.class).run();
+                    return conversationId;
+                });
         Mockito.when(gateChatStore.findMessagesByGateId(gateId)).thenReturn(List.of());
-        Mockito.when(userRepository.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(owner));
+        Mockito.when(userRepository.findByUsername(owner.getUsername())).thenReturn(Optional.of(owner));
+        Mockito.when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         return new TestFixture(
                 service,
                 gate,
@@ -727,7 +728,9 @@ class GateAskServiceTest {
                 acpRuntimePort,
                 userRepository,
                 acpProcesses,
-                workspacePort
+                workspacePort,
+                owner,
+                identity
         );
     }
 
@@ -741,7 +744,17 @@ class GateAskServiceTest {
             AcpRuntimePort acpRuntimePort,
             UserRepository userRepository,
             AcpProcessLifecyclePort acpProcesses,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            User actor,
+            Identity identity
     ) {
+        GateAskResult ask(String question, String diff, String model, String sessionId) {
+            return service.ask(run.getId(), gate.getId(), new GateAskCommand(question, diff, model, sessionId), null, actor);
+        }
+
+        void stream(String question, String diff, String model, String sessionId,
+                java.util.function.Consumer<GateAskStreamEvent> events) {
+            service.streamAsk(run.getId(), gate.getId(), new GateAskCommand(question, diff, model, sessionId), null, actor, events);
+        }
     }
 }

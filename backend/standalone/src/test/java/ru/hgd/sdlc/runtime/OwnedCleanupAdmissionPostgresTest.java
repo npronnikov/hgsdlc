@@ -29,6 +29,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -173,6 +174,116 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(caseIds(runId)).isEmpty();
         assertThat(pendingFor(firstOwner)).containsExactly(first);
         assertThat(pendingFor(secondOwner)).containsExactly(second);
+        verifyNoInteractions(localEvidenceCleanup);
+    }
+
+    @Test
+    void deleteCompletedBenchmarkRunRemovesReportAndEvidenceAndKeepsWorkflowRuns() throws Exception {
+        Path ownerRoot = temp.resolve("completed-owner");
+        String owner = insertWorker(ownerRoot.toString(), "UNREACHABLE");
+        UUID runId = insertBenchmarkRun();
+        UUID benchmarkId = jdbc.queryForObject("SELECT benchmark_id FROM benchmark_runs WHERE id=?", UUID.class, runId);
+        UUID basketId = jdbc.queryForObject("SELECT basket_id FROM benchmarks WHERE id=?", UUID.class, benchmarkId);
+        UUID workflowRun = UUID.randomUUID();
+        insertRun(workflowRun, owner, ownerRoot.resolve("runs").resolve(workflowRun.toString()));
+        UUID caseId = insertCase(runId, 1, owner);
+        jdbc.update("UPDATE benchmark_run_cases SET source_run_id=?,candidate_run_id=? WHERE id=?",
+                workflowRun, workflowRun, caseId);
+        Path caseRoot = ownerRoot.resolve("benchmark-evidence").resolve(runId.toString()).resolve("case-1");
+        Files.createDirectories(caseRoot);
+        var marker = Files.writeString(caseRoot.resolve("evidence.txt"), "owner evidence");
+        UUID evidence = UUID.randomUUID(), metrics = UUID.randomUUID(), evaluation = UUID.randomUUID();
+        UUID judge = UUID.randomUUID(), snapshot = UUID.randomUUID(), recommendation = UUID.randomUUID(), decision = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO benchmark_case_evidence(id,run_case_id,root_path,manifest_json,manifest_sha256,created_at)
+                VALUES (?,?,?,'{}',repeat('a',64),now())
+                """, evidence, caseId, caseRoot.toString());
+        jdbc.update("INSERT INTO benchmark_process_metrics(id,run_case_id,metrics_json,computed_at) VALUES (?,?,'{}',now())",
+                metrics, caseId);
+        jdbc.update("""
+                INSERT INTO benchmark_judge_configs(id,benchmark_run_id,name,model,instruction,skills_json,subagents_json,
+                    schema_json,schema_hash,created_at) VALUES (?,?,'judge','model','instruction','[]','[]','{}','hash',now())
+                """, judge, runId);
+        jdbc.update("UPDATE benchmark_runs SET judge_config_id=? WHERE id=?", judge, runId);
+        jdbc.update("""
+                INSERT INTO benchmark_evaluations(id,run_case_id,judge_config_id,attempt_no,status,schema_hash,
+                    model,instruction_hash,skills_json,subagents_json,created_at)
+                VALUES (?,?,?,1,'VALID','hash','model','hash','[]','[]',now())
+                """, evaluation, caseId, judge);
+        jdbc.update("""
+                INSERT INTO benchmark_comparison_snapshots(id,benchmark_run_id,version_no,schema_hash,evaluation_ids_json,summary_json,created_at)
+                VALUES (?,?,1,'hash','[]','{}',now())
+                """, snapshot, runId);
+        jdbc.update("""
+                INSERT INTO benchmark_recommendations(id,benchmark_run_id,comparison_snapshot_id,recommended_flow,reason,created_at)
+                VALUES (?,?,?,'test@2','better',now())
+                """, recommendation, runId, snapshot);
+        jdbc.update("""
+                INSERT INTO benchmark_user_decisions(id,recommendation_id,decision,decided_by,decided_at)
+                VALUES (?,?,'RECOMMEND','actor',now())
+                """, decision, recommendation);
+
+        var job = new CleanupJob(owner, "BENCHMARK_EVIDENCE", runId + "/" + caseId + "/1", caseRoot.toString());
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            deletion.deleteRun(runId);
+            verifyNoInteractions(localEvidenceCleanup);
+            assertThat(pendingFor(owner)).containsExactly(job);
+            assertThat(marker).exists();
+        });
+        for (var entry : Map.of("benchmark_runs", runId, "benchmark_run_cases", caseId,
+                "benchmark_case_evidence", evidence, "benchmark_process_metrics", metrics,
+                "benchmark_evaluations", evaluation, "benchmark_judge_configs", judge,
+                "benchmark_comparison_snapshots", snapshot, "benchmark_recommendations", recommendation,
+                "benchmark_user_decisions", decision).entrySet()) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + entry.getKey() + " WHERE id=?",
+                    Integer.class, entry.getValue())).as(entry.getKey()).isZero();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmarks WHERE id=?", Integer.class, benchmarkId)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_baskets WHERE id=?", Integer.class, basketId)).isOne();
+        assertThat(runExists(workflowRun)).isTrue();
+        assertThat(pendingFor(owner)).containsExactly(job);
+        assertThat(marker).exists();
+        verifyNoInteractions(localEvidenceCleanup);
+    }
+
+    @Test
+    void activeBenchmarkRunBlocksDeletionOfRunAndDefinition() {
+        String owner = insertWorker(temp.resolve("active-owner").toString(), "READY");
+        UUID runId = insertBenchmarkRun();
+        UUID benchmarkId = jdbc.queryForObject("SELECT benchmark_id FROM benchmark_runs WHERE id=?", UUID.class, runId);
+        UUID caseId = insertCase(runId, 1, owner);
+        jdbc.update("UPDATE benchmark_runs SET status='RUNNING' WHERE id=?", runId);
+        assertThatThrownBy(() -> deletion.deleteRun(runId)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> deletion.deleteBenchmark(benchmarkId)).isInstanceOf(ConflictException.class);
+        assertThat(caseIds(runId)).containsExactly(caseId);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_runs WHERE id=?", Integer.class, runId)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmarks WHERE id=?", Integer.class, benchmarkId)).isOne();
+        assertThat(pendingFor(owner)).isEmpty();
+        verifyNoInteractions(localEvidenceCleanup);
+    }
+
+    @Test
+    void deletingBenchmarkDeletesEveryRunButKeepsBasketAndQueuesBothOwners() {
+        String firstRoot = temp.resolve("first-owner").toString();
+        String secondRoot = temp.resolve("second-owner").toString();
+        String firstOwner = insertWorker(firstRoot, "DRAINING");
+        String secondOwner = insertWorker(secondRoot, "UNREACHABLE");
+        UUID first = insertBenchmarkRun();
+        UUID benchmarkId = jdbc.queryForObject("SELECT benchmark_id FROM benchmark_runs WHERE id=?", UUID.class, first);
+        UUID basketId = jdbc.queryForObject("SELECT basket_id FROM benchmarks WHERE id=?", UUID.class, benchmarkId);
+        UUID second = insertBenchmarkRun(benchmarkId, "DRAFT");
+        UUID firstCase = insertCase(first, 1, firstOwner);
+        UUID secondCase = insertCase(second, 2, secondOwner);
+        deletion.deleteBenchmark(benchmarkId);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmarks WHERE id=?", Integer.class, benchmarkId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_runs WHERE id IN (?,?)", Integer.class, first, second)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_baskets WHERE id=?", Integer.class, basketId)).isOne();
+        assertThat(caseIds(first)).isEmpty();
+        assertThat(caseIds(second)).isEmpty();
+        assertThat(pendingFor(firstOwner)).containsExactly(new CleanupJob(firstOwner, "BENCHMARK_EVIDENCE",
+                first + "/" + firstCase + "/1", firstRoot + "/benchmark-evidence/" + first + "/case-1"));
+        assertThat(pendingFor(secondOwner)).containsExactly(new CleanupJob(secondOwner, "BENCHMARK_EVIDENCE",
+                second + "/" + secondCase + "/2", secondRoot + "/benchmark-evidence/" + second + "/case-2"));
         verifyNoInteractions(localEvidenceCleanup);
     }
 
@@ -393,7 +504,6 @@ class OwnedCleanupAdmissionPostgresTest {
     private UUID insertBenchmarkRun() {
         UUID basketId = UUID.randomUUID();
         UUID benchmarkId = UUID.randomUUID();
-        UUID runId = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO benchmark_baskets(id,project_id,reference_flow,repository_aliases_json,
                     created_by,created_at,updated_at)
@@ -403,11 +513,16 @@ class OwnedCleanupAdmissionPostgresTest {
                 INSERT INTO benchmarks(id,project_id,basket_id,config_json,created_by,created_at,updated_at)
                 VALUES (?,?,?,'{}','actor',now(),now())
                 """, benchmarkId, projectId, basketId);
+        return insertBenchmarkRun(benchmarkId, "COMPLETED");
+    }
+
+    private UUID insertBenchmarkRun(UUID benchmarkId, String status) {
+        UUID runId = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO benchmark_runs(id,project_id,benchmark_id,reference_flow,challenger_flow,
                     comparison_mode,gate_mode,status,config_json,created_by,created_at)
-                VALUES (?,?,?,'test@1','test@2','FINAL','AUTOMATIC','COMPLETED','{}','actor',now())
-                """, runId, projectId, benchmarkId);
+                VALUES (?,?,?,'test@1','test@2','FINAL','AUTOMATIC',?,'{}','actor',now())
+                """, runId, projectId, benchmarkId, status);
         return runId;
     }
 

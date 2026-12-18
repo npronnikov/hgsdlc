@@ -293,6 +293,31 @@ class WorkerWorkspaceCleanupExecutorTest {
 
     @Test
     @EnabledOnOs(OS.LINUX)
+    void deletingBenchmarkJudgeLinksPreservesBothRunWorkspaces() throws Exception {
+        var benchmark = UUID.randomUUID();
+        var caseId = UUID.randomUUID();
+        var root = volume.resolve("benchmark-evidence").resolve(benchmark.toString()).resolve("case-1");
+        var job = pending(Kind.BENCHMARK_EVIDENCE, benchmark + "/" + caseId + "/1", root);
+        var source = volume.resolve("runs").resolve(UUID.randomUUID().toString());
+        var candidate = volume.resolve("runs").resolve(UUID.randomUUID().toString());
+        Files.createDirectories(source);
+        Files.createDirectories(candidate);
+        var reference = Files.writeString(source.resolve("result.txt"), "reference");
+        var challenger = Files.writeString(candidate.resolve("result.txt"), "candidate");
+        var judge = Files.createDirectories(root.resolve("judge"));
+        Files.createSymbolicLink(judge.resolve("reference"), source);
+        Files.createSymbolicLink(judge.resolve("candidate"), candidate);
+
+        executor.poll();
+
+        verify(queue).complete(job);
+        assertThat(root).doesNotExist();
+        assertThat(reference).hasContent("reference");
+        assertThat(challenger).hasContent("candidate");
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
     void refusesSymlinkAtTargetAndNeverFollowsNestedLinks() throws Exception {
         var run = UUID.randomUUID();
         var job = pending(Kind.RUN, run.toString(), volume.resolve("runs").resolve(run.toString()));

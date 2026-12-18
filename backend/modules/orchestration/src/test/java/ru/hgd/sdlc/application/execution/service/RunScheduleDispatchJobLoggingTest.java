@@ -4,75 +4,63 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class RunScheduleDispatchJobLoggingTest {
-
-    @Test
-    void dispatchDueSchedulesLogsWarnOnLockConflict() {
-        ExecutionRunScheduleRepository repository = mock(ExecutionRunScheduleRepository.class);
-        RunScheduleService service = mock(RunScheduleService.class);
-        ClockPort clock = mock(ClockPort.class);
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void dispatchScheduledLogsFailureAndCountsIt(boolean lockConflict) {
+        var repository = mock(ExecutionRunScheduleRepository.class);
+        var service = mock(RunScheduleService.class);
+        var calendar = mock(OwnedRunScheduleState.class);
+        var invocation = mock(ScheduledJobHandler.Context.class);
+        var wake = mock(ScheduledRunWake.class);
         Instant now = Instant.now();
-        RunScheduleEntity schedule = RunScheduleEntity.builder().id(UUID.randomUUID()).build();
-        when(clock.now()).thenReturn(now);
-        when(repository.findDispatchCandidates(eq(now), org.mockito.ArgumentMatchers.isNull(), any(PageRequest.class))).thenReturn(List.of(schedule));
-        doThrow(new OptimisticLockingFailureException("conflict")).when(service).dispatchDueSchedule(schedule.getId(), now);
-        RunScheduleDispatchJob job = new RunScheduleDispatchJob(repository, service, clock);
-        ListAppender<ILoggingEvent> appender = attachAppender(RunScheduleDispatchJob.class);
-
-        job.dispatchDueSchedules();
-
-        assertTrue(appender.list.stream().anyMatch(event ->
-                event.getLevel() == Level.WARN
-                        && event.getFormattedMessage().contains("schedule_lock_conflict schedule_id=" + schedule.getId())
-        ));
-    }
-
-    @Test
-    void dispatchDueSchedulesLogsErrorOnRuntimeFailure() {
-        ExecutionRunScheduleRepository repository = mock(ExecutionRunScheduleRepository.class);
-        RunScheduleService service = mock(RunScheduleService.class);
-        ClockPort clock = mock(ClockPort.class);
-        Instant now = Instant.now();
-        RunScheduleEntity schedule = RunScheduleEntity.builder().id(UUID.randomUUID()).build();
-        when(clock.now()).thenReturn(now);
-        when(repository.findDispatchCandidates(eq(now), org.mockito.ArgumentMatchers.isNull(), any(PageRequest.class))).thenReturn(List.of(schedule));
-        doThrow(new RuntimeException("boom")).when(service).dispatchDueSchedule(schedule.getId(), now);
-        RunScheduleDispatchJob job = new RunScheduleDispatchJob(repository, service, clock);
-        ListAppender<ILoggingEvent> appender = attachAppender(RunScheduleDispatchJob.class);
-
-        job.dispatchDueSchedules();
-
-        assertTrue(appender.list.stream().anyMatch(event ->
-                event.getLevel() == Level.ERROR
-                        && event.getFormattedMessage().contains("schedule_dispatch_failed schedule_id=" + schedule.getId())
-                        && event.getThrowableProxy() != null
-        ));
-    }
-
-    private ListAppender<ILoggingEvent> attachAppender(Class<?> type) {
-        Logger logger = (Logger) LoggerFactory.getLogger(type);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        UUID failing = UUID.randomUUID();
+        UUID next = UUID.randomUUID();
+        when(calendar.now()).thenReturn(now);
+        when(calendar.dueIds(now, null, 50)).thenReturn(List.of(failing, next));
+        when(invocation.ownsLease()).thenReturn(true);
+        RuntimeException failure = lockConflict ? new OptimisticLockingFailureException("conflict")
+                : new IllegalStateException("boom");
+        when(service.dispatchScheduledDueSchedule(failing, invocation, wake)).thenThrow(failure);
+        when(service.dispatchScheduledDueSchedule(next, invocation, wake)).thenReturn(RunScheduleService.CalendarOutcome.CREATED);
+        var job = new RunScheduleDispatchJob(repository, service, mock(ClockPort.class));
+        ReflectionTestUtils.setField(job, "ownedCalendar", calendar);
+        var logger = (Logger) LoggerFactory.getLogger(RunScheduleDispatchJob.class);
+        var appender = new ListAppender<ILoggingEvent>();
         appender.start();
         logger.addAppender(appender);
-        return appender;
+        try {
+            assertEquals(new SchedulerJobResult.Summary(2, 1, 0, 1), job.dispatchScheduled(invocation, wake).summary());
+            verify(service).dispatchScheduledDueSchedule(next, invocation, wake);
+            assertTrue(appender.list.stream().anyMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("schedule_dispatch_failed schedule_id=" + failing)
+                    && event.getThrowableProxy() != null
+                    && event.getThrowableProxy().getClassName().equals(failure.getClass().getName())
+                    && event.getThrowableProxy().getMessage().equals(failure.getMessage())));
+            verifyNoInteractions(repository);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 }

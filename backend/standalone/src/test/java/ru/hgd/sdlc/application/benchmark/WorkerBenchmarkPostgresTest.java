@@ -10,6 +10,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.springframework.mock.env.MockEnvironment;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
+import ru.hgd.sdlc.application.execution.support.BenchmarkCandidateWorkspace;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -94,6 +105,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -123,6 +137,11 @@ class WorkerBenchmarkPostgresTest {
     private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     private final ProcessExecutionPort processes = mock(ProcessExecutionPort.class);
     private final WorkerRegistrationSession worker = mock(WorkerRegistrationSession.class);
+    private final FlowVersion referenceFlow = FlowVersion.builder().flowId("reference").status(FlowStatus.PUBLISHED)
+            .flowYaml("yaml").codingAgent("qwen").build();
+    private final List<AcpModelInfo> availableModels = new java.util.ArrayList<>(List.of(
+            new AcpModelInfo("model", "Model", ""), new AcpModelInfo("candidate-a", "Candidate A", ""),
+            new AcpModelInfo("candidate-b", "Candidate B", "")));
 
     @BeforeAll
     static void migrate() throws Exception {
@@ -278,7 +297,7 @@ class WorkerBenchmarkPostgresTest {
             return projectRow(" FOR NO KEY UPDATE");
         }).when(projects).lockById(project);
         var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects,
-                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))), mock(OwnedRunWorkspaceTxService.class));
+                new WorkerOwnerAdmissionService(currentRegistry()), mock(OwnedRunWorkspaceTxService.class));
         var preparation = mock(RunCreationPreparationService.class);
         when(preparation.prepareBenchmarkRun(any(), any())).thenReturn(candidateCreation(UUID.randomUUID()));
         var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
@@ -401,7 +420,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
                 .isEqualTo("RUNNING");
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
+                new WorkerOwnerAdmissionService(currentRegistry()));
         var pending = judge.pending(workerId).getFirst();
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
@@ -409,7 +428,7 @@ class WorkerBenchmarkPostgresTest {
                 new BenchmarkJudgeResult("{}", null, "{\"verdict\":\"PASS\"}", null)));
 
         var json = new ObjectMapper();
-        var reports = new BenchmarkReportService(jdbc, json, service, transaction.getTransactionManager(),
+        var reports = new BenchmarkReportPublication(jdbc, json, new BenchmarkRunQueries(jdbc, json), transaction.getTransactionManager(),
                 new BenchmarkJudgeDefaults(json));
         transaction.executeWithoutResult(status -> reports.compareIfChanged(created.id()));
         var report = reports.get(created.id());
@@ -645,6 +664,8 @@ class WorkerBenchmarkPostgresTest {
                 Map.of("api", "a".repeat(40))), List.of(), Map.of());
         var beforeRestart = new RunWork(candidate, workerId, incarnation, 0, "done", null);
         assertThat(dispatch.isCurrent(first, beforeRestart)).isTrue();
+        assertThat(dispatch.pending(workerId)).isEmpty();
+        assertThat(transaction.execute(status -> dispatch.claim(item, originalOwner, null)).isEmpty()).isTrue();
         setProjectStatus(ProjectStatus.ARCHIVED);
         expire(first);
         var second = transaction.execute(status -> dispatch.claim(item, originalOwner, null)).orElseThrow();
@@ -749,7 +770,7 @@ class WorkerBenchmarkPostgresTest {
         var item = dispatch.pending(workerId).getFirst();
         var claim = transaction.execute(ignored -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
         var named = new NamedParameterJdbcTemplate(jdbc);
-        var registry = new WorkerRegistryRepositoryImpl(named);
+        var registry = currentRegistry();
         var shutdown = new OwnedBenchmarkShutdownRepository(named, registry::lockOperatorShutdown);
         var other = new Identity("shutdown-sibling-" + incarnation, UUID.randomUUID());
         jdbc.update("""
@@ -880,7 +901,7 @@ class WorkerBenchmarkPostgresTest {
                 INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
                 VALUES (?,?,?,'done','AI_CLARIFICATION','AWAITING_INPUT',now())
                 """, gate, candidate, attempt);
-        var gates = new BenchmarkGateOwnership(jdbc, new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
+        var gates = new BenchmarkGateOwnership(jdbc, new WorkerOwnerAdmissionService(currentRegistry()));
         assertThat(gates.pending("other")).isEmpty();
         var target = gates.pending(workerId).getFirst();
         assertThat(target.gateId()).isEqualTo(gate);
@@ -902,9 +923,613 @@ class WorkerBenchmarkPostgresTest {
         assertThat(gates.pending(workerId)).isEmpty();
     }
 
+    @Test
+    void cancelledPendingCaseNeverCreatesCandidate() {
+        var parent = launch(service());
+        UUID caseId = parent.cases().getFirst().id();
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager()).cancel(caseId, null);
+        var preparation = mock(RunCreationPreparationService.class);
+        var checkout = mock(OwnedBenchmarkCheckout.class);
+        dispatcher(candidateDispatch(mock(OwnedRunWorkspaceTxService.class)), preparation, checkout).tick();
+        assertThat(caseStatus(caseId)).isEqualTo("CANCELLED");
+        assertThat(parentStatus(parent.id())).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT candidate_run_id FROM benchmark_run_cases WHERE id=?", UUID.class, caseId)).isNull();
+        verifyNoInteractions(preparation, checkout, cancellation);
+    }
+
+    @Test
+    void cancellationDuringCandidatePreparationPreventsAtomicCandidateAdmission() {
+        var parent = launch(service());
+        UUID caseId = parent.cases().getFirst().id();
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        var stops = new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager());
+        var preparation = mock(RunCreationPreparationService.class);
+        var checkout = mock(OwnedBenchmarkCheckout.class);
+        UUID candidate = UUID.randomUUID();
+        when(preparation.prepareBenchmarkRun(any(), any())).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            stops.cancel(caseId, null);
+            return candidateCreation(candidate);
+        });
+        var state = mock(OwnedRunWorkspaceTxService.class);
+        dispatcher(candidateDispatch(state), preparation, checkout).tick();
+        assertThat(caseStatus(caseId)).isEqualTo("CANCELLED");
+        assertThat(parentStatus(parent.id())).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE id=?", Integer.class, candidate)).isZero();
+        assertThat(jdbc.queryForObject("SELECT candidate_run_uuid FROM benchmark_run_cases WHERE id=?", UUID.class, caseId)).isNull();
+        verifyNoInteractions(checkout, cancellation, state);
+    }
+
+    @Test
+    void cancellationAfterCheckoutCannotPublishCandidateWorkspace() throws Exception {
+        var parent = launch(service());
+        UUID caseId = parent.cases().getFirst().id();
+        UUID candidate = UUID.randomUUID();
+        var preparation = mock(RunCreationPreparationService.class);
+        when(preparation.prepareBenchmarkRun(any(), any())).thenReturn(candidateCreation(candidate));
+        when(runs.findById(candidate)).thenReturn(Optional.of(RunEntity.builder().id(candidate).projectId(project)
+                .status(RunStatus.CREATED).currentNodeId("done").build()));
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        var stops = new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager());
+        var checkout = mock(OwnedBenchmarkCheckout.class);
+        when(checkout.prepare(any(), any(), any(), any(), any(), any())).thenAnswer(call -> {
+            stops.cancel(caseId, null);
+            verify(cancellation).cancelRun(candidate, null);
+            // Durable Stop was accepted by the execution domain while checkout was in progress.
+            jdbc.update("UPDATE runs SET status='STOPPING',resource_version=resource_version+1 WHERE id=?", candidate);
+            return Map.of("api", "a".repeat(40));
+        });
+        var state = mock(OwnedRunWorkspaceTxService.class);
+        var workspacePreparation = mock(BenchmarkCandidateWorkspace.class);
+        var wake = mock(OwnedRunDispatcher.class);
+        var dispatcher = dispatcher(candidateDispatch(state), preparation, checkout, workspacePreparation, wake);
+        dispatcher.tick();
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, candidate)).isEqualTo("STOPPING");
+        verifyNoInteractions(state, workspacePreparation, wake);
+        // Observe the completed owner Stop through the real benchmark reconciliation transaction.
+        jdbc.update("UPDATE runs SET status='CANCELLED',resource_version=resource_version+1 WHERE id=?", candidate);
+        dispatcher.tick();
+        assertThat(caseStatus(caseId)).isEqualTo("CANCELLED");
+        assertThat(parentStatus(parent.id())).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void ownedPendingSiblingCancellationsFinishTheirParentOnce() throws Exception {
+        addSecondSource();
+        var parent = launch(service());
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        var stops = new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager());
+        var start = new CountDownLatch(1);
+        long version = parentVersion(parent.id());
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var tasks = parent.cases().stream().map(item -> pool.submit(() -> {
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                stops.cancel(item.id(), null);
+                return null;
+            })).toList();
+            start.countDown();
+            for (var task : tasks) task.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForList("SELECT status FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal",
+                String.class, parent.id())).containsExactly("CANCELLED", "CANCELLED");
+        assertThat(parentStatus(parent.id())).isEqualTo("CANCELLED");
+        assertThat(parentVersion(parent.id())).isEqualTo(version + 1);
+        verifyNoInteractions(cancellation);
+    }
+
+    @Test
+    void cancellingLastPendingCaseFinishesParentWithMixedOutcomes() {
+        var parent = launch(service());
+        UUID caseId = parent.cases().getFirst().id();
+        for (String status : List.of("EVALUATED", "FAILED")) {
+            jdbc.update("""
+                    INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,source_manifest_json,
+                        feature_request,status,worker_id,availability_status) VALUES (?,?,?,?,'{}','sibling',?,?,'HEALTHY')
+                    """, UUID.randomUUID(), parent.id(), "EVALUATED".equals(status) ? 2 : 3, UUID.randomUUID(), status, workerId);
+        }
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager()).cancel(caseId, null);
+        assertThat(caseStatus(caseId)).isEqualTo("CANCELLED");
+        assertThat(parentStatus(parent.id())).isEqualTo("COMPLETED");
+        verifyNoInteractions(cancellation);
+    }
+
+    @Test
+    void ownedPendingCancellationRejectsACaseWithCandidateHistory() {
+        var parent = launch(service());
+        UUID caseId = parent.cases().getFirst().id();
+        jdbc.update("UPDATE benchmark_run_cases SET candidate_run_uuid=? WHERE id=?", UUID.randomUUID(), caseId);
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        var stops = new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager());
+        assertThatThrownBy(() -> stops.cancel(caseId, null)).isInstanceOf(ConflictException.class);
+        assertThat(caseStatus(caseId)).isEqualTo("PENDING");
+        assertThat(parentStatus(parent.id())).isEqualTo("RUNNING");
+        verifyNoInteractions(cancellation);
+    }
+
+    @Test
+    void failingCandidateBacklinkPersistenceCannotLeaveAnOrphanRun() {
+        var parent = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var failingJdbc = spy(jdbc);
+        var dispatch = new OwnedBenchmarkDispatchRepository(failingJdbc, projectRepository(),
+                new WorkerOwnerAdmissionService(currentRegistry()), mock(OwnedRunWorkspaceTxService.class));
+        var item = dispatch.pending(workerId).getFirst();
+        UUID abandoned = UUID.randomUUID();
+        doThrow(new IllegalStateException("candidate backlink persistence failed"))
+                .doCallRealMethod().when(failingJdbc).update(contains("SET status='PREPARING'"), any(Object[].class));
+        assertThatThrownBy(() -> transaction.execute(ignored -> dispatch.claim(item, owner, candidateCreation(abandoned))))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE id=?", Integer.class, abandoned)).isZero();
+        assertThat(caseStatus(item.id())).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT candidate_run_uuid FROM benchmark_run_cases WHERE id=?", UUID.class, item.id())).isNull();
+        UUID replacement = UUID.randomUUID();
+        var claim = transaction.execute(ignored -> dispatch.claim(item, owner, candidateCreation(replacement))).orElseThrow();
+        assertThat(claim.candidateRunId()).isEqualTo(replacement);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE project_id=? AND launch_source='BENCHMARK'",
+                Integer.class, project)).isOne();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "candidate-model")
+    void ownerDispatchUsesFrozenCandidateModelAndQueuesOneCandidate(String model) throws Exception {
+        availableModels.add(new AcpModelInfo("candidate-model", "Candidate model", ""));
+        var service = service();
+        var request = draft(model, Map.of());
+        var prepared = service.prepareOwnedCases(basketId, 0, request, null);
+        var parent = transaction.execute(ignored -> {
+            service.lockActiveLaunchProject(project);
+            service.lockPreparedOwners(prepared);
+            return service.launchWithLockedProject(benchmark, 0, request, "actor", prepared);
+        });
+        var config = (com.fasterxml.jackson.databind.node.ObjectNode) new ObjectMapper().readTree(jdbc.queryForObject(
+                "SELECT config_json FROM benchmark_runs WHERE id=?", String.class, parent.id()));
+        if (model == null) {
+            config.remove("run_model");
+            jdbc.update("UPDATE benchmark_runs SET config_json=? WHERE id=?", config.toString(), parent.id());
+        } else {
+            assertThat(config.path("run_model").asText()).isEqualTo(model);
+        }
+        UUID candidate = UUID.randomUUID();
+        var owner = new Identity(workerId, incarnation);
+        var preparation = mock(RunCreationPreparationService.class);
+        when(preparation.prepareBenchmarkRun(any(), eq(owner))).thenReturn(candidateCreation(candidate, "challenger@1"));
+        when(runs.findById(candidate)).thenReturn(Optional.of(RunEntity.builder().id(candidate).projectId(project)
+                .status(RunStatus.CREATED).currentNodeId("done").build()));
+        var checkout = mock(OwnedBenchmarkCheckout.class);
+        var baseShas = Map.of("api", "a".repeat(40));
+        when(checkout.prepare(eq(owner), any(), any(), any(), eq(List.of("api")), any())).thenReturn(baseShas);
+        var workspacePreparation = mock(BenchmarkCandidateWorkspace.class);
+        var manifest = new RunWorkspaceManifest(1, new RunCheckoutPlan(1, candidate, workerId, baseShas), List.of(), Map.of());
+        var work = new RunWork(candidate, workerId, incarnation, 0, "done", null);
+        when(workspacePreparation.complete(work, baseShas)).thenReturn(manifest);
+        var state = mock(OwnedRunWorkspaceTxService.class);
+        when(state.publishBenchmarkWorkspaceReady(work, manifest)).thenAnswer(call ->
+                jdbc.update("UPDATE runs SET status='QUEUED' WHERE id=? AND status='CREATED'", candidate) == 1);
+        var wake = mock(OwnedRunDispatcher.class);
+        var dispatcher = dispatcher(candidateDispatch(state), preparation, checkout, workspacePreparation, wake);
+        dispatcher.tick();
+        dispatcher.tick();
+        var command = org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.execution.command.CreateRunCommand.class);
+        verify(preparation).prepareBenchmarkRun(command.capture(), eq(owner));
+        assertThat(command.getValue().runModel()).isEqualTo(model);
+        assertThat(command.getValue().flowCanonicalName()).isEqualTo("challenger@1");
+        assertThat(caseStatus(parent.cases().getFirst().id())).isEqualTo("RUNNING");
+        verify(wake).wake(owner, candidate);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = GateKind.class, names = {"HUMAN_INPUT", "AI_CLARIFICATION"})
+    void automaticAssistanceFollowsCurrentGateThenReturnsToRunningAndEvidence(GateKind kind) {
+        var parent = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
+        UUID candidate = UUID.randomUUID();
+        var pending = dispatch.pending(workerId).getFirst();
+        var claim = transaction.execute(ignored -> dispatch.claim(pending, owner, candidateCreation(candidate))).orElseThrow();
+        jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING',candidate_status='WAITING_GATE' WHERE id=?", claim.caseId());
+        jdbc.update("UPDATE runs SET status='WAITING_GATE' WHERE id=?", candidate);
+        var gateOwnership = new BenchmarkGateOwnership(jdbc, new WorkerOwnerAdmissionService(currentRegistry()));
+        var policy = new BenchGatePolicyService(jdbc);
+        var run = new BenchmarkGatePolicy.Candidate(candidate, true);
+        var human = User.builder().id(UUID.randomUUID()).username("operator").enabled(true).build();
+        UUID first = openInputGate(candidate, kind, 1);
+        assertThat(policy.isClarificationAllowed(run, first, human)).isFalse();
+        var target = gateOwnership.pending(workerId).getFirst();
+        assertThat(target.gateId()).isEqualTo(first);
+        transaction.executeWithoutResult(ignored -> gateOwnership.requestAssistance(target, owner));
+        assertThat(caseStatus(claim.caseId())).isEqualTo("ASSISTANCE_REQUIRED");
+        assertThat(parentStatus(parent.id())).isEqualTo("RUNNING");
+        assertThat(policy.isClarificationAllowed(run, first, human)).isTrue();
+        assertThat(policy.isClarificationAllowed(run, first, BenchGatePolicyService.benchmarkSystemUser())).isFalse();
+        assertThat(gateOwnership.pending(workerId)).isEmpty();
+
+        closeInputGate(first);
+        UUID second = openInputGate(candidate, kind, 2);
+        assertThat(policy.isClarificationAllowed(run, second, human)).isFalse();
+        transaction.executeWithoutResult(ignored -> gateOwnership.requestAssistance(gateOwnership.pending(workerId).getFirst(), owner));
+        assertThat(policy.isClarificationAllowed(run, first, human)).isFalse();
+        assertThat(policy.isClarificationAllowed(run, second, human)).isTrue();
+        closeInputGate(second);
+        jdbc.update("UPDATE runs SET status='QUEUED' WHERE id=?", candidate);
+        transaction.executeWithoutResult(ignored -> dispatch.syncCandidate(dispatch.active(workerId).getFirst(), owner));
+        assertThat(caseStatus(claim.caseId())).isEqualTo("RUNNING");
+        assertThat(policy.isClarificationAllowed(run, second, human)).isFalse();
+        jdbc.update("UPDATE runs SET status='COMPLETED' WHERE id=?", candidate);
+        transaction.executeWithoutResult(ignored -> dispatch.syncCandidate(dispatch.active(workerId).getFirst(), owner));
+        assertThat(caseStatus(claim.caseId())).isEqualTo("EVIDENCE_PENDING");
+    }
+
+    @Test
+    void manualClarificationAllowsHumanAndStopsAssistanceAfterCancellation() {
+        var parent = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
+        UUID candidate = UUID.randomUUID();
+        var pending = dispatch.pending(workerId).getFirst();
+        var claim = transaction.execute(ignored -> dispatch.claim(pending, owner, candidateCreation(candidate))).orElseThrow();
+        jdbc.update("UPDATE benchmark_runs SET gate_mode='MANUAL' WHERE id=?", parent.id());
+        jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING',candidate_status='WAITING_GATE' WHERE id=?", claim.caseId());
+        jdbc.update("UPDATE runs SET status='WAITING_GATE' WHERE id=?", candidate);
+        UUID gate = openInputGate(candidate, GateKind.AI_CLARIFICATION, 1);
+        var run = new BenchmarkGatePolicy.Candidate(candidate, true);
+        var policy = new BenchGatePolicyService(jdbc);
+        var human = User.builder().id(UUID.randomUUID()).username("operator").enabled(true).build();
+        var gateOwnership = new BenchmarkGateOwnership(jdbc, new WorkerOwnerAdmissionService(currentRegistry()));
+        assertThat(policy.isClarificationAllowed(run, gate, human)).isTrue();
+        assertThat(policy.isClarificationAllowed(run, gate, BenchGatePolicyService.benchmarkSystemUser())).isFalse();
+        assertThat(gateOwnership.pending(workerId)).isEmpty();
+        var approvals = mock(OwnedBenchmarkGateApproval.class);
+        var beans = new StaticListableBeanFactory(Map.of("owner", worker));
+        // Manual cases are not handed to automatic approval or assistance by the current owner scan.
+        new OwnedBenchmarkGateDispatch(beans.getBeanProvider(WorkerRegistrationSession.class), gateOwnership, approvals).tick();
+        verifyNoInteractions(approvals);
+        assertThat(caseStatus(claim.caseId())).isEqualTo("RUNNING");
+
+        var cancellation = mock(ExecutionCancelUseCase.class);
+        new OwnedBenchmarkCaseStop(jdbc, cancellation, transaction.getTransactionManager()).cancel(claim.caseId(), human);
+        verify(cancellation).cancelRun(candidate, human);
+        jdbc.update("UPDATE runs SET status='CANCELLED' WHERE id=?", candidate);
+        transaction.executeWithoutResult(ignored -> dispatch.syncCandidate(dispatch.active(workerId).getFirst(), owner));
+        assertThat(caseStatus(claim.caseId())).isEqualTo("CANCELLED");
+        assertThat(policy.isClarificationAllowed(run, gate, human)).isFalse();
+    }
+
+    private UUID openInputGate(UUID candidate, GateKind kind, int attemptNo) {
+        UUID attempt = UUID.randomUUID(), gate = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at,current_line)
+                VALUES (?,?,'done',?,?,'WAITING_GATE',now(),true)
+                """, attempt, candidate, kind == GateKind.AI_CLARIFICATION ? "ai" : "human_input", attemptNo);
+        jdbc.update("""
+                INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
+                VALUES (?,?,?,'done',?,'AWAITING_INPUT',now())
+                """, gate, candidate, attempt, kind.name());
+        return gate;
+    }
+
+    private void closeInputGate(UUID gate) {
+        jdbc.update("UPDATE gate_instances SET status='SUBMITTED',closed_at=now() WHERE id=?", gate);
+        jdbc.update("UPDATE node_executions SET status='SUCCEEDED',finished_at=now() WHERE id=(SELECT node_execution_id FROM gate_instances WHERE id=?)", gate);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EVALUATED", "EVALUATION_FAILED"})
+    void rerunsEvaluationButNeverStartsAnOverlappingAttempt(String status) {
+        var item = prepareRetryCase(status, true);
+        retry(item);
+        assertThat(caseStatus(item.caseId())).isEqualTo("JUDGING");
+        assertThat(jdbc.queryForObject("SELECT judge_status FROM benchmark_run_cases WHERE id=?", String.class, item.caseId())).isEqualTo("PENDING");
+        assertThat(parentStatus(item.parentId())).isEqualTo("RUNNING");
+        assertThatThrownBy(() -> retry(item)).isInstanceOf(ConflictException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void evidenceFailureAlwaysRetriesPreparationEvenWithoutAnEvidenceRecord(boolean hasEvidence) {
+        var item = prepareRetryCase("EVIDENCE_FAILED", hasEvidence);
+        retry(item);
+        assertThat(caseStatus(item.caseId())).isEqualTo("EVIDENCE_PENDING");
+        var row = jdbc.queryForMap("""
+                SELECT judge_status,dispatch_token,dispatch_lease_until,error_code,error_message,health_reason,health_checked_at
+                FROM benchmark_run_cases WHERE id=?
+                """, item.caseId());
+        assertThat(row).containsEntry("judge_status", "NOT_RUN").containsEntry("dispatch_token", null)
+                .containsEntry("dispatch_lease_until", null).containsEntry("error_code", null).containsEntry("error_message", null)
+                .containsEntry("health_reason", null).containsEntry("health_checked_at", null);
+        assertThat(parentStatus(item.parentId())).isEqualTo("RUNNING");
+        assertThat(jdbc.queryForObject("SELECT finished_at FROM benchmark_runs WHERE id=?", java.sql.Timestamp.class, item.parentId())).isNull();
+        assertThatThrownBy(() -> retry(item)).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void concurrentRetryRequestsQueueOnlyOnce() throws Exception {
+        var item = prepareRetryCase("EVIDENCE_FAILED", false);
+        long before = parentVersion(item.parentId());
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var tasks = java.util.stream.IntStream.range(0, 2).mapToObj(index -> pool.submit(() -> {
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                try { retry(item); return true; } catch (ConflictException expected) { return false; }
+            })).toList();
+            start.countDown();
+            int accepted = 0;
+            for (var task : tasks) if (task.get(10, TimeUnit.SECONDS)) accepted++;
+            assertThat(accepted).isOne();
+        }
+        assertThat(caseStatus(item.caseId())).isEqualTo("EVIDENCE_PENDING");
+        assertThat(parentVersion(item.parentId())).isEqualTo(before + 1);
+    }
+
+    @Test
+    void retryLocksParentBeforeChangingTheCaseAndRejectsStaleParentCompletion() throws Exception {
+        var item = prepareRetryCase("EVIDENCE_FAILED", false);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var blocked = transaction.execute(ignored -> {
+                jdbc.queryForObject("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, item.parentId());
+                var started = new CountDownLatch(1);
+                var result = pool.submit(() -> { started.countDown(); retry(item); return null; });
+                try {
+                    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                    result.get(250, TimeUnit.MILLISECONDS);
+                    throw new AssertionError("Retry changed the case while another parent transaction held its lock");
+                } catch (TimeoutException expected) {
+                    assertThat(caseStatus(item.caseId())).isEqualTo("EVIDENCE_FAILED");
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                }
+                return result;
+            });
+            blocked.get(10, TimeUnit.SECONDS);
+        }
+        transaction.executeWithoutResult(ignored -> BenchmarkRunCompletion.finishParentIfTerminal(jdbc, item.parentId()));
+        assertThat(caseStatus(item.caseId())).isEqualTo("EVIDENCE_PENDING");
+        assertThat(parentStatus(item.parentId())).isEqualTo("RUNNING");
+    }
+
+    @Test
+    void failureReopeningParentRollsBackTheCaseRetry() {
+        var item = prepareRetryCase("EVIDENCE_FAILED", false);
+        var failing = spy(jdbc);
+        doThrow(new IllegalStateException("parent update failed")).when(failing)
+                .update(contains("UPDATE benchmark_runs SET status='RUNNING'"), any(Object[].class));
+        var retry = retryService(failing);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(ignored -> retry.retry(item.caseId())))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(caseStatus(item.caseId())).isEqualTo("EVIDENCE_FAILED");
+        assertThat(parentStatus(item.parentId())).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases WHERE id=?", String.class, item.caseId())).isEqualTo("old error");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"source_run_id", "candidate_run_id"})
+    void explicitlyPurgedRunCannotBeRetried(String column) {
+        var item = prepareRetryCase("EVIDENCE_FAILED", false);
+        jdbc.update("UPDATE benchmark_run_cases SET " + column + "=NULL WHERE id=?", item.caseId());
+        assertThatThrownBy(() -> retry(item)).isInstanceOf(ConflictException.class);
+        assertThat(caseStatus(item.caseId())).isEqualTo("EVIDENCE_FAILED");
+    }
+
+    @Test
+    void failedEvaluationStillRequiresEvidence() {
+        var item = prepareRetryCase("EVALUATION_FAILED", false);
+        assertThatThrownBy(() -> retry(item)).isInstanceOf(ConflictException.class);
+        assertThat(caseStatus(item.caseId())).isEqualTo("EVALUATION_FAILED");
+    }
+
+    private record RetryFixture(UUID parentId, UUID caseId) {}
+
+    private RetryFixture prepareRetryCase(String status, boolean evidence) {
+        var parent = launch(service());
+        var dispatch = candidateDispatch(mock(OwnedRunWorkspaceTxService.class));
+        UUID candidate = UUID.randomUUID();
+        var owner = new Identity(workerId, incarnation);
+        var pending = dispatch.pending(workerId).getFirst();
+        var claim = transaction.execute(ignored -> dispatch.claim(pending, owner, candidateCreation(candidate))).orElseThrow();
+        jdbc.update("UPDATE runs SET status='COMPLETED' WHERE id=?", candidate);
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET status=?, candidate_status='COMPLETED',judge_status='VALID',
+                    dispatch_token=?,dispatch_lease_until=clock_timestamp(),error_code='OLD',error_message='old error',
+                    health_reason='old health error',health_checked_at=clock_timestamp()
+                WHERE id=?
+                """, status, UUID.randomUUID(), claim.caseId());
+        jdbc.update("UPDATE benchmark_runs SET status='COMPLETED',finished_at=clock_timestamp() WHERE id=?", parent.id());
+        if (evidence) {
+            jdbc.update("""
+                    INSERT INTO benchmark_case_evidence(id,run_case_id,root_path,manifest_json,manifest_sha256,created_at)
+                    VALUES (?,?,?,'{}',repeat('a',64),clock_timestamp())
+                    """, UUID.randomUUID(), claim.caseId(), workspace.resolve("benchmark-evidence").resolve(parent.id().toString()).resolve("case-1").toString());
+        }
+        return new RetryFixture(parent.id(), claim.caseId());
+    }
+
+    private BenchmarkJudgeRetry retryService(JdbcTemplate connection) {
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("owner", ownership());
+        return new BenchmarkJudgeRetry(connection, beans.getBeanProvider(BenchmarkCaseOwnership.class));
+    }
+
+    private void retry(RetryFixture item) {
+        transaction.executeWithoutResult(ignored -> retryService(jdbc).retry(item.caseId()));
+    }
+
+    @Test
+    void repeatedLaunchesKeepSeparateCasesAndTheSameConfigurationFingerprint() throws Exception {
+        var runService = service(false);
+        var definitions = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runService);
+        definitions.configureLaunchTransaction(transaction.getTransactionManager());
+        var initial = draft(null, Map.of());
+        var saved = transaction.execute(ignored -> definitions.update(benchmark, initial, 0));
+        var first = definitions.launch(benchmark, saved.resourceVersion(), 0, "actor");
+        var second = definitions.launch(benchmark, saved.resourceVersion(), 0, "actor");
+        assertThat(first.id()).isNotEqualTo(second.id());
+        assertThat(first.benchmarkId()).isEqualTo(benchmark);
+        assertThat(second.benchmarkId()).isEqualTo(benchmark);
+        assertThat(first.status()).isEqualTo("RUNNING");
+        assertThat(second.status()).isEqualTo("RUNNING");
+        assertThat(first.cases()).hasSize(1);
+        assertThat(second.cases()).hasSize(1);
+        assertThat(first.cases().getFirst().id()).isNotEqualTo(second.cases().getFirst().id());
+        assertThat(first.configHash()).isEqualTo(second.configHash());
+        assertThat(first.runModel()).isNull();
+        var modelA = draft(" candidate-a ", Map.of());
+        var modelB = draft("candidate-b", Map.of());
+        runService.validateDraft(modelA);
+        var a = transaction.execute(ignored -> definitions.update(benchmark, modelA, saved.resourceVersion()));
+        var runA = definitions.launch(benchmark, a.resourceVersion(), 0, "actor");
+        var b = transaction.execute(ignored -> definitions.update(benchmark, modelB, a.resourceVersion()));
+        var runB = definitions.launch(benchmark, b.resourceVersion(), 0, "actor");
+        assertThat(runService.get(runA.id()).runModel()).isEqualTo("candidate-a");
+        assertThat(runService.get(runB.id()).runModel()).isEqualTo("candidate-b");
+        assertThat(runA.configHash()).isNotEqualTo(runB.configHash()).isNotEqualTo(first.configHash());
+        assertThat(first.configHash()).isNotEqualTo(runA.configHash());
+        assertThat(new ObjectMapper().readTree(jdbc.queryForObject("SELECT config_json FROM benchmark_runs WHERE id=?",
+                String.class, runA.id())).path("run_model").asText()).isEqualTo("candidate-a");
+        assertThat(jdbc.queryForObject("SELECT model FROM benchmark_judge_configs WHERE benchmark_run_id=?", String.class, runA.id()))
+                .isEqualTo("model");
+        availableModels.removeIf(model -> !"model".equals(model.modelId()));
+        assertThatThrownBy(() -> runService.validateDraft(modelA)).isInstanceOf(ValidationException.class);
+        assertThatThrownBy(() -> definitions.launch(benchmark, b.resourceVersion(), 0, "actor"))
+                .isInstanceOf(ValidationException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_runs WHERE benchmark_id=?", Integer.class, benchmark)).isEqualTo(4);
+        referenceFlow.setStatus(FlowStatus.DRAFT);
+        assertThatThrownBy(() -> runService.validateDraft(initial)).isInstanceOf(ValidationException.class);
+    }
+
+    @Test
+    void savingConfigurationDoesNotLaunchAndRepeatedLaunchesUseTheSameDefinition() {
+        jdbc.update("DELETE FROM benchmarks WHERE id=?", benchmark);
+        var runService = service(false);
+        var definitions = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runService);
+        definitions.configureLaunchTransaction(transaction.getTransactionManager());
+        var saved = transaction.execute(ignored -> definitions.create(draft("candidate-a", Map.of("TOKEN", "secret")), "operator"));
+        assertThat(saved.resourceVersion()).isZero();
+        assertThat(saved.config().runModel()).isEqualTo("candidate-a");
+        assertThat(saved.config().env()).isEmpty();
+        assertThat(saved.envKeys()).containsExactly("TOKEN");
+        assertThat(saved.runs()).isEmpty();
+        var edited = transaction.execute(ignored -> definitions.update(saved.id(), draft("candidate-b", Map.of()), saved.resourceVersion()));
+        assertThat(edited.resourceVersion()).isEqualTo(1);
+        assertThat(edited.config().runModel()).isEqualTo("candidate-b");
+        assertThatThrownBy(() -> transaction.execute(ignored -> definitions.update(saved.id(), draft("candidate-b", Map.of()), 0)))
+                .isInstanceOf(ConflictException.class);
+        var first = definitions.launch(saved.id(), edited.resourceVersion(), 0, "operator");
+        var second = definitions.launch(saved.id(), edited.resourceVersion(), 0, "operator");
+        assertThat(first.benchmarkId()).isEqualTo(saved.id());
+        assertThat(second.benchmarkId()).isEqualTo(saved.id());
+        assertThat(first.id()).isNotEqualTo(second.id());
+        assertThat(first.runModel()).isEqualTo("candidate-b");
+        assertThat(second.runModel()).isEqualTo("candidate-b");
+        assertThat(first.envKeys()).containsExactly("TOKEN");
+        assertThat(second.configHash()).isEqualTo(first.configHash());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_runs WHERE benchmark_id=?", Integer.class, saved.id())).isEqualTo(2);
+    }
+
+    @Test
+    void editingCopiesCasesWithoutChangingTheSavedBenchmarkBasket() {
+        var baskets = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, null), new ObjectMapper());
+        baskets.setCaseOwnership(ownership());
+        var copy = transaction.execute(ignored -> baskets.copy(basketId, "actor"));
+        assertThat(copy.id()).isNotEqualTo(basketId);
+        assertThat(copy.cases().getFirst().sourceRunId()).isEqualTo(source);
+        assertThatThrownBy(() -> transaction.execute(ignored -> baskets.removeCase(basketId, basketCase)))
+                .isInstanceOf(ConflictException.class);
+        assertThat(baskets.get(basketId).cases()).hasSize(1);
+        assertThat(transaction.execute(ignored -> baskets.removeCase(copy.id(), copy.cases().getFirst().id())).cases()).isEmpty();
+    }
+
+    @Test
+    void registryAggregatesCasesAndRunsIndependentlyAndRespectsProjectScope() throws Exception {
+        var runService = service();
+        addSecondSource();
+        var completed = launch(runService);
+        var running = launch(runService);
+        jdbc.update("UPDATE benchmark_runs SET status='COMPLETED',created_at=clock_timestamp()-interval '1 day' WHERE id=?", completed.id());
+        jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATED',health_checked_at=clock_timestamp() WHERE benchmark_run_id=?", completed.id());
+        jdbc.update("DELETE FROM benchmark_run_cases WHERE id=?", completed.cases().getLast().id());
+        jdbc.update("UPDATE benchmark_run_cases SET status='ASSISTANCE_REQUIRED',health_checked_at=clock_timestamp() WHERE benchmark_run_id=?", running.id());
+        jdbc.update("UPDATE benchmarks SET config_json=? WHERE id=?", new ObjectMapper().writeValueAsString(draft(null, Map.of())), benchmark);
+        UUID empty = insertEmptyDefinition(project);
+        var definitions = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runService);
+        var rows = definitions.registry(List.of(project));
+        assertThat(rows).hasSize(2);
+        assertThat(rows.stream().filter(row -> row.id().equals(benchmark)).findFirst().orElseThrow()).satisfies(row -> {
+            assertThat(row.referenceFlow()).isEqualTo("reference@1");
+            assertThat(row.challengerFlow()).isEqualTo("challenger@1");
+            assertThat(row.gateMode()).isEqualTo("AUTOMATIC");
+            // addSecondSource replaces the persisted basket as well as the live source inspection fixture.
+            assertThat(row.basketCaseCount()).isEqualTo(2);
+            assertThat(row.runCount()).isEqualTo(2);
+            assertThat(row.completedRunCount()).isEqualTo(1);
+            assertThat(row.runCaseCount()).isEqualTo(3);
+            assertThat(row.assistanceRequiredRunCount()).isEqualTo(1);
+            assertThat(row.lastRunStatus()).isEqualTo("RUNNING");
+            assertThat(row.hasRunningRun()).isTrue();
+            assertThat(row.latestHealthCheck()).isNotNull();
+        });
+        assertThat(rows.stream().filter(row -> row.id().equals(empty)).findFirst().orElseThrow()).satisfies(row -> {
+            assertThat(row.runCount()).isZero();
+            assertThat(row.runCaseCount()).isZero();
+            assertThat(row.lastRunStatus()).isNull();
+            assertThat(row.latestHealthCheck()).isNull();
+            assertThat(row.hasRunningRun()).isFalse();
+        });
+        assertThat(definitions.registry(List.of())).isEmpty();
+        var scope = new java.util.ArrayList<UUID>();
+        scope.add(project);
+        var projectRow = jdbc.queryForMap("SELECT team_id,scm_provider_id FROM projects WHERE id=?", project);
+        for (int i = 1; i < 50; i++) {
+            UUID next = UUID.randomUUID();
+            jdbc.update("INSERT INTO projects(id,name,status,team_id,scm_provider_id,created_at,updated_at) VALUES (?,?,'ACTIVE',?,?,now(),now())",
+                    next, "registry scope " + next, projectRow.get("team_id"), projectRow.get("scm_provider_id"));
+            scope.add(next);
+            insertEmptyDefinition(next);
+        }
+        var countedJdbc = spy(jdbc);
+        var counted = new BenchmarkDefinitionService(countedJdbc, new ObjectMapper(), baskets, runService);
+        for (int projects : List.of(1, 10, 50)) {
+            org.mockito.Mockito.clearInvocations(countedJdbc);
+            assertThat(counted.registry(scope.subList(0, projects))).hasSize(projects + 1);
+            verify(countedJdbc).query(any(org.springframework.jdbc.core.PreparedStatementCreator.class),
+                    org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<BenchmarkDefinitionService.RegistryRow>>any());
+        }
+    }
+
+    private UUID insertEmptyDefinition(UUID projectId) {
+        UUID basket = UUID.randomUUID(), definition = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO benchmark_baskets(id,project_id,reference_flow,repository_aliases_json,created_by,created_at,updated_at)
+                VALUES (?,?,'reference@2','[]','actor',now(),now())
+                """, basket, projectId);
+        jdbc.update("""
+                INSERT INTO benchmarks(id,project_id,basket_id,config_json,created_by,created_at,updated_at)
+                VALUES (?,?,?,'{}','actor',now(),now())
+                """, definition, projectId, basket);
+        return definition;
+    }
+
+    private BenchmarkRunService.DraftRequest draft(String model, Map<String, String> env) {
+        return new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC", "Judge", "model", "en",
+                "", List.of(), List.of(), null, env, Map.of(), model);
+    }
+
+    private String caseStatus(UUID caseId) {
+        return jdbc.queryForObject("SELECT status FROM benchmark_run_cases WHERE id=?", String.class, caseId);
+    }
+
+    private String parentStatus(UUID runId) {
+        return jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, runId);
+    }
+
+    private long parentVersion(UUID runId) {
+        return jdbc.queryForObject("SELECT resource_version FROM benchmark_runs WHERE id=?", Long.class, runId);
+    }
+
     private OwnedBenchmarkDispatchRepository candidateDispatch(OwnedRunWorkspaceTxService state) {
         return new OwnedBenchmarkDispatchRepository(jdbc, projectRepository(),
-                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))), state);
+                new WorkerOwnerAdmissionService(currentRegistry()), state);
     }
 
     private ProjectRepository projectRepository() {
@@ -935,9 +1560,16 @@ class WorkerBenchmarkPostgresTest {
 
     private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
             RunCreationPreparationService preparation, OwnedBenchmarkCheckout checkout) {
+        return dispatcher(dispatch, preparation, checkout, null, null);
+    }
+
+    private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
+            RunCreationPreparationService preparation, OwnedBenchmarkCheckout checkout,
+            BenchmarkCandidateWorkspace workspace, OwnedRunDispatcher ownerDispatcher) {
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("worker", worker);
         beans.registerSingleton("activities", new RunActivityRegistry());
+        if (ownerDispatcher != null) beans.registerSingleton("ownerDispatcher", ownerDispatcher);
         var settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         var transactions = new TransactionInterceptor();
@@ -948,17 +1580,21 @@ class WorkerBenchmarkPostgresTest {
         return new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
                 beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
                 (OwnedBenchmarkDispatchRepository) proxy.getProxy(), new BenchmarkWorkDispatcher(Runnable::run, settings),
-                new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)), preparation, checkout, null, new ObjectMapper());
+                new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)), preparation, checkout, workspace, new ObjectMapper());
     }
 
     private PreparedRunCreation candidateCreation(UUID candidate) {
+        return candidateCreation(candidate, "reference@1");
+    }
+
+    private PreparedRunCreation candidateCreation(UUID candidate, String canonicalFlow) {
         return new PreparedRunCreation(candidate, ignored -> {
             jdbc.update("""
                     INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
                         current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,worker_id)
-                    VALUES (?,?,'main','reference@1','{}','CREATED','done','test','actor',now(),?,
+                    VALUES (?,?,'main',?,'{}','CREATED','done','test','actor',now(),?,
                         'REQUIRE_ALL_GATES','BENCHMARK',?)
-                    """, candidate, project, "bench-" + candidate, workerId);
+                    """, candidate, project, canonicalFlow, "bench-" + candidate, workerId);
             return RunEntity.builder().id(candidate).build();
         }, () -> {}, () -> null);
     }
@@ -989,7 +1625,7 @@ class WorkerBenchmarkPostgresTest {
                     candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
+                new WorkerOwnerAdmissionService(currentRegistry()));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         assertThat(judge.pending(owner.workerId())).containsExactly(pending);
         assertThat(transaction.execute(ignored -> judge.claim(pending, other)).isEmpty()).isTrue();
@@ -1033,7 +1669,7 @@ class WorkerBenchmarkPostgresTest {
                     candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
+                new WorkerOwnerAdmissionService(currentRegistry()));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
@@ -1092,7 +1728,7 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private RunEntity sourceRun() {
-        return RunEntity.builder().id(source).status(RunStatus.COMPLETED).flowSnapshotJson("{}")
+        return RunEntity.builder().id(source).projectId(project).targetBranch("main").status(RunStatus.COMPLETED).flowSnapshotJson("{}")
                 .workspaceRoot(workspace.resolve("runs").resolve(source.toString()).toString()).build();
     }
 
@@ -1100,13 +1736,22 @@ class WorkerBenchmarkPostgresTest {
         return new RunWorkspacePaths(null, null);
     }
 
+    private WorkerRegistryRepositoryImpl currentRegistry() {
+        return new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc), mock(WorkerSettingQueries.class),
+                new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+    }
+
     private BenchmarkCaseOwnership ownership() {
         var named = new NamedParameterJdbcTemplate(jdbc);
-        var registry = new WorkerRegistryRepositoryImpl(named);
-        return new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, new RunWorkerQueueRepositoryImpl(named, registry)));
+        var registry = currentRegistry();
+        return new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, new RunWorkerQueueRepositoryImpl(named, registry, true)));
     }
 
     private BenchmarkRunService service() {
+        return service(true);
+    }
+
+    private BenchmarkRunService service(boolean requireCatalogOutsideTransaction) {
         var json = new ObjectMapper();
         var flows = mock(WorkflowRepository.class);
         var parser = mock(FlowYamlParser.class);
@@ -1115,15 +1760,17 @@ class WorkerBenchmarkPostgresTest {
         var env = mock(AiInstructionEnvVarScanner.class);
         var gates = mock(ExternalGateBindingService.class);
         var flow = FlowModel.builder().nodes(List.of()).build();
-        var published = FlowVersion.builder().flowId("reference").status(FlowStatus.PUBLISHED)
-                .flowYaml("yaml").codingAgent("qwen").build();
-        when(flows.findFirstByCanonicalName("reference@1")).thenReturn(Optional.of(published));
+        when(flows.findFirstByCanonicalName("reference@1")).thenReturn(Optional.of(referenceFlow));
+        when(flows.findFirstByCanonicalName("challenger@1")).thenReturn(Optional.of(FlowVersion.builder()
+                .flowId("challenger").status(FlowStatus.DRAFT).flowYaml("yaml").codingAgent("qwen").build()));
         when(parser.parse("yaml")).thenReturn(flow);
         when(paths.extractProjectPathAliases(flow)).thenReturn(Set.of());
         when(env.collectRequiredEnvVars(flow)).thenReturn(Set.of());
         when(models.loadModels("qwen")).thenAnswer(call -> {
-            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            return List.of(new AcpModelInfo("model", "Model", ""));
+            if (requireCatalogOutsideTransaction) {
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            }
+            return List.copyOf(availableModels);
         });
         var service = new BenchmarkRunService(jdbc, baskets, new BenchmarkSourceRunsService(runs, null), flows, parser, paths, json,
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeCatalog.class), models, env, gates,

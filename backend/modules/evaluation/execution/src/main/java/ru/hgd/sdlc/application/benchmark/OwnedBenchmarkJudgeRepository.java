@@ -89,7 +89,7 @@ public class OwnedBenchmarkJudgeRepository {
                 """, requested.caseId());
         jdbc.update("""
                 UPDATE benchmark_run_cases SET judge_status='RUNNING', dispatch_token=?,
-                    dispatch_lease_until=clock_timestamp() + interval '2 hours', resource_version=resource_version+1
+                    dispatch_lease_until=clock_timestamp() + interval '2' hour, resource_version=resource_version+1
                 WHERE id=?
                 """, token, requested.caseId());
         return Optional.of(rows.getFirst());

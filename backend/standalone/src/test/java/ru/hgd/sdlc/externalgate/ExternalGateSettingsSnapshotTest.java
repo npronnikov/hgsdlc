@@ -1,6 +1,10 @@
 package ru.hgd.sdlc.externalgate;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
@@ -19,20 +23,41 @@ class ExternalGateSettingsSnapshotTest {
     @Test
     void openingAfterAdapterEditUsesBindingAndStartsTimeoutAtOpening() {
         var executions = mock(ExternalGateExecutionRepository.class);
+        var runs = mock(ExecutionRunRepository.class);
+        var attempts = mock(ExecutionNodeExecutionRepository.class);
+        var queue = mock(RunWorkerQueueRepository.class);
+        var callbacks = mock(OwnedExternalGateCallbackRepository.class);
         when(executions.save(any())).thenAnswer(call -> call.getArgument(0));
-        var tx = new ExternalGateOpenTxService(executions,
-                mock(ExecutionRunRepository.class), mock(ExecutionNodeExecutionRepository.class), null, null,
-                mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class),
-                new ExternalGateProperties());
+        var tx = new ExternalGateOpenTxService(executions, runs, attempts,
+                mock(ExecutionRunScheduleRepository.class), queue, mock(AuditTxService.class),
+                mock(AfterCommitHookDispatcher.class), new ExternalGateProperties());
+        ReflectionTestUtils.setField(tx, "ownedCallbacks", callbacks);
+        UUID projectId = UUID.randomUUID();
+        var run = RunEntity.builder().id(UUID.randomUUID()).projectId(projectId).status(RunStatus.RUNNING).build();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate")
+                .nodeKind(NodeKind.EXTERNAL_GATE).status(NodeExecutionStatus.RUNNING).currentLine(true).build();
+        var work = new RunWork(run.getId(), "owner", UUID.randomUUID(), 0, "gate", attempt.getId());
+        when(queue.lockForTransition(work, RunStatus.RUNNING)).thenReturn(true);
+        when(runs.findById(run.getId())).thenReturn(Optional.of(run));
+        when(attempts.findByIdAndRunId(attempt.getId(), run.getId())).thenReturn(Optional.of(attempt));
         var binding = binding();
-        var adapter = ExternalAdapterConfigEntity.builder().completionMode(ExternalGateCompletionMode.POLLING)
-                .completionTimeoutSeconds(3600).build();
-        var openedAt = Instant.now();
-        var execution = tx.openLegacyExternalGate(RunEntity.builder().id(UUID.randomUUID()).build(),
-                NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate").build(), binding, adapter);
+        binding.setRunId(run.getId());
+        binding.setNodeId("gate");
+        var adapter = ExternalAdapterConfigEntity.builder().id(binding.getAdapterId()).projectId(projectId)
+                .completionMode(ExternalGateCompletionMode.POLLING).completionTimeoutSeconds(3600).build();
+        var openedAt = Instant.parse("2026-12-18T12:00:00Z");
+        when(callbacks.databaseNow()).thenReturn(openedAt);
+
+        assertThat(tx.openOwnedExternalGate(work, new ExternalGateRunPreparation.PreparedGate(binding, adapter))).isTrue();
+        var captor = ArgumentCaptor.forClass(ExternalGateExecutionEntity.class);
+        verify(executions).save(captor.capture());
+        var execution = captor.getValue();
         assertThat(execution.getCompletionMode()).isEqualTo(ExternalGateCompletionMode.CALLBACK);
-        assertThat(execution.getDeadlineAt()).isBetween(openedAt.plusSeconds(1800), Instant.now().plusSeconds(1800));
+        assertThat(execution.getStartedAt()).isEqualTo(openedAt);
+        assertThat(execution.getDeadlineAt()).isEqualTo(openedAt.plusSeconds(1800));
         assertThat(execution.getCallbackUrl()).contains(execution.getId().toString());
+        assertThat(run.getStatus()).isEqualTo(RunStatus.WAITING_EXTERNAL_GATE);
+        assertThat(attempt.getStatus()).isEqualTo(NodeExecutionStatus.WAITING_EXTERNAL_GATE);
     }
 
     @Test

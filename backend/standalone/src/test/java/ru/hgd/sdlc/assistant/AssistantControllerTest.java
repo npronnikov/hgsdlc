@@ -13,6 +13,8 @@ import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
@@ -77,6 +79,8 @@ class AssistantControllerTest {
     private AssistantChatService chatService;
     private AssistantStreamHandler streamHandler;
     private AssistantController controller;
+    private AssistantConversationAccess access;
+    private AssistantConversationAccess.OwnerAddress owner;
     private AssistantStreamController streamController;
 
     private UUID userId;
@@ -91,13 +95,22 @@ class AssistantControllerTest {
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         var ndjson = new AssistantNdjson(objectMapper);
-        streamHandler = new AssistantStreamHandler(ndjson, chatService, new AssistantProposalService(
-                proposalRepository, conversationRepository, new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper));
+        var proposals = new AssistantProposalService(proposalRepository, conversationRepository,
+                new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(proposals, "chatOnly", true);
+        streamHandler = new AssistantStreamHandler(ndjson, chatService, proposals);
         var turns = new AssistantTurnExecution(adapter, chatService, streamHandler,
                 mock(ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization.class),
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
+        ReflectionTestUtils.setField(turns, "owned", true);
+        owner = new AssistantConversationAccess.OwnerAddress(
+                new AssistantConversationAccess.OwnerIdentity("assistant-worker", UUID.randomUUID()), null);
+        access = mock(AssistantConversationAccess.class);
+        when(access.bind(any(), any(), any())).thenReturn(owner);
+        when(access.ownerForModels(any(), any())).thenReturn(Optional.of(owner));
         controller = new AssistantController(adapter, chatService, Optional.of(turns));
-        streamController = new AssistantStreamController(Optional.empty(), Optional.empty(), Optional.of(turns), ndjson);
+        ReflectionTestUtils.setField(controller, "ownership", access);
+        streamController = new AssistantStreamController(Optional.of(access), Optional.empty(), Optional.of(turns), ndjson);
 
         userId = UUID.randomUUID();
         user = User.builder().id(userId).build();
@@ -111,7 +124,7 @@ class AssistantControllerTest {
         when(adapter.tryAcquireUserTurn(anyString())).thenReturn(true);
         // No idempotency replay / no racing reservation: the turn always runs.
         when(chatService.findIdempotentReply(any(), any())).thenReturn(Optional.empty());
-        when(chatService.persistUserMessage(any(), anyString(), any())).thenReturn(Optional.empty());
+        when(chatService.persistOwnedUserMessage(any(), any(), anyString(), any())).thenReturn(Optional.empty());
         when(chatService.buildPromptWithHistory(any(), any(), any(), anyBoolean(), any()))
                 .thenReturn("composed prompt");
     }
@@ -244,14 +257,14 @@ class AssistantControllerTest {
         assertEquals("done", events[events.length - 1].get("type").asText());
         verify(adapter, never()).askStreaming(anyString(), anyString(), nullable(String.class), any());
         verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
-        // Replay short-circuits before warmth/prompt/persistUserMessage, so the
+        // Replay short-circuits before warmth/prompt/persistOwnedUserMessage, so the
         // reservation is not touched and the agent is not started.
-        verify(chatService, never()).persistUserMessage(any(), anyString(), any());
+        verify(chatService, never()).persistOwnedUserMessage(any(), any(), anyString(), any());
     }
 
     /**
      * Raced idempotency reservation over the stream (#5): a concurrent turn
-     * already reserved the key with a SUCCESS reply — {@code persistUserMessage}
+     * already reserved the key with a SUCCESS reply — {@code persistOwnedUserMessage}
      * hits the UNIQUE conflict and returns the cached answer. The stream must
      * replay it (message + done) and NOT re-run the agent. Distinct from the
      * replay probe above: this path runs AFTER warmth resolution + prompt
@@ -262,8 +275,8 @@ class AssistantControllerTest {
     void chatStreamRacedReservationEmitsCachedReplyWithoutRunningAgent() throws Exception {
         UUID conv = UUID.randomUUID();
         // findIdempotentReply misses (sibling had not committed when we probed);
-        // the collision surfaces inside persistUserMessage.
-        when(chatService.persistUserMessage(any(), anyString(), any())).thenReturn(Optional.of("raced answer"));
+        // the collision surfaces inside persistOwnedUserMessage.
+        when(chatService.persistOwnedUserMessage(any(), any(), anyString(), any())).thenReturn(Optional.of("raced answer"));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         StreamingResponseBody body = streamController.chatStream(
@@ -276,7 +289,7 @@ class AssistantControllerTest {
         assertEquals(1, count(events, "done"));
         assertEquals(0, count(events, "error"));
         assertEquals("done", events[events.length - 1].get("type").asText());
-        verify(chatService, times(1)).persistUserMessage(any(), anyString(), any());
+        verify(chatService, times(1)).persistOwnedUserMessage(any(), any(), anyString(), any());
         verify(adapter, never()).askStreaming(anyString(), anyString(), nullable(String.class), any());
         verify(chatService, never()).saveAgentReply(any(), anyString(), anyBoolean(), any());
     }
@@ -389,7 +402,8 @@ class AssistantControllerTest {
 
         AssistantController.ChatModelsResponse response = controller.chatModels(conv, auth);
 
-        verify(chatService).requireAssistantKind(conv, userId);
+        verify(access).ownerForModels(conv, user);
+        verify(access).requireLocal(conv, user, owner.identity(), null);
         assertEquals(1, response.availableModels().size());
         assertEquals("qwen-max", response.availableModels().get(0).modelId());
         assertEquals("Qwen Max", response.availableModels().get(0).name());
@@ -406,6 +420,19 @@ class AssistantControllerTest {
 
         assertTrue(response.availableModels().isEmpty());
         assertNull(response.currentModelId());
+    }
+
+    @Test
+    void unplacedConversationModelsAreEmptyWithoutAccessingAcp() {
+        UUID conv = UUID.randomUUID();
+        when(access.ownerForModels(conv, user)).thenReturn(Optional.empty());
+
+        var response = controller.chatModels(conv, auth);
+
+        assertTrue(response.availableModels().isEmpty());
+        assertNull(response.currentModelId());
+        verify(adapter, never()).chatModels(anyString());
+        verify(access, never()).requireLocal(any(), any(), any(), any());
     }
 
     /** Chat-open catalog endpoint: maps the shared catalog without touching any conversation. */

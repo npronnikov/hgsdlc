@@ -18,13 +18,17 @@ import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
 import java.time.Duration;
+
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class AssistantAcpSessionStoreFailedSpawnCleanupTest {
+    private final String conversation = UUID.randomUUID().toString();
     @TempDir
     Path tempDir;
 
@@ -42,7 +46,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
             return null;
         }).when(manager).destroyProcessTree(any());
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
+        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
         try {
             assertFailedCreation(store, skills, manager);
             AcpShellFixture.assertStopped(tempDir);
@@ -65,7 +69,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
                 .thenThrow(new AcpRuntimeException("ACP_PROCESS_START_FAILED", "fixture launch failure"));
         AcpProcessManager manager = mock(AcpProcessManager.class);
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
+        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
         try {
             assertFailedCreation(store, skills, manager);
             verify(manager, never()).destroyProcessTree(any());
@@ -90,7 +94,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
             doThrow(new IllegalStateException("fixture cleanup failure")).when(manager).destroyProcessTree(process);
         }
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
+        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
         try {
             assertFailedCreation(store, skills, manager);
             var order = inOrder(manager, connection);
@@ -103,15 +107,17 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
 
     private void assertFailedCreation(AssistantAcpSessionStore store, SkillMaterializerPort skills,
                                       AcpProcessManager manager) throws Exception {
-        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("failure"));
+        AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire(conversation));
         assertEquals("ACP_ASSISTANT_FAILED", ex.getErrorCode());
         ArgumentCaptor<Path> skillsDir = ArgumentCaptor.forClass(Path.class);
         verify(skills).materializeInto(skillsDir.capture());
         if (Files.exists(tempDir.resolve("pid.txt"))) {
             AcpShellFixture.assertStopped(tempDir);
         }
-        assertFalse(Files.exists(skillsDir.getValue().getParent().getParent()), "workspace must be deleted");
-        assertFalse(store.hasSessionForTest("failure"));
+        Path workspace = skillsDir.getValue().getParent().getParent();
+        assertEquals(tempDir.toRealPath().resolve("assistant").resolve(conversation), workspace.getParent());
+        assertFalse(Files.exists(workspace), "workspace must be deleted");
+        assertFalse(store.hasSessionForTest(conversation));
         verify(manager).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
         verify(manager).releaseAssistantSlot(org.mockito.ArgumentMatchers.any());
     }

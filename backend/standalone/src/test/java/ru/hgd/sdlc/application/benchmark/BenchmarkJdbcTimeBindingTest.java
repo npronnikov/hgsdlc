@@ -16,28 +16,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BenchmarkJdbcTimeBindingTest {
     @Test
-    void basketAndScheduledQueriesUseJdbcTimestamps() {
+    void basketCreationUsesJdbcTimestamps() {
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
         ObjectMapper json = new ObjectMapper();
 
         new BenchmarkBasketService(jdbc, null, json)
                 .create(UUID.randomUUID(), "reference@1", List.of("api"), "operator");
-        new BenchmarkDispatcher(jdbc, null, null, null, null, null, null, null, null, null, json)
-                .tick();
-        new BenchmarkEvidenceService(jdbc, null, null, null, null, json, null)
-                .collectPending();
-        new BenchmarkJudgeService(jdbc, json, null, org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class), null, null, null, null, null)
-                .judgePending();
-
         assertFalse(jdbc.calls.stream().flatMap(call -> List.of(call.args()).stream())
                 .anyMatch(Instant.class::isInstance));
         assertTrue(jdbc.calls.stream().anyMatch(call -> call.sql().contains("INSERT INTO benchmark_baskets")
                 && List.of(call.args()).stream().filter(Timestamp.class::isInstance).count() == 2));
-        assertTrue(jdbc.calls.stream().filter(call -> call.sql().contains("dispatch_lease_until")
-                && call.sql().contains("< ?")).count() >= 3);
-        assertTrue(jdbc.calls.stream().filter(call -> call.sql().contains("dispatch_lease_until")
-                && call.sql().contains("< ?")).allMatch(call -> List.of(call.args()).stream()
-                .anyMatch(Timestamp.class::isInstance)));
+
     }
 
     private record Call(String sql, Object[] args) {}

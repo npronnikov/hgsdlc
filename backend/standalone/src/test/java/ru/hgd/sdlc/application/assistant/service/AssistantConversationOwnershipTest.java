@@ -26,6 +26,8 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.net.URI;
@@ -148,6 +150,55 @@ class AssistantConversationOwnershipTest {
 
         assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), context))
                 .isInstanceOf(RunWorkerUnavailableException.class);
+    }
+
+    @Test
+    void boundConversationCannotMoveToAnotherRun() {
+        var other = new ChatContext("Continue", null, List.of(new ChatContext.EntityId("run", UUID.randomUUID().toString())));
+
+        assertThatThrownBy(() -> ownership.bind(conversationId, user, other)).isInstanceOf(ConflictException.class)
+                .hasMessage("Conversation is already bound to another context");
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), other))
+                .isInstanceOf(ConflictException.class).hasMessage("Conversation is already bound to another context");
+        verify(store, never()).bind(any(), any(), any());
+        verify(registry, never()).lockCurrentIncarnation(any());
+    }
+
+    @Test
+    void contextKeyAndRequestMustIdentifyTheSameRunBeforeBinding() {
+        when(chats.requireAssistantKind(conversationId, user.getId())).thenReturn(
+                AssistantConversationEntity.builder().contextKey("run:" + UUID.randomUUID()).build());
+
+        assertThatThrownBy(() -> ownership.bind(conversationId, user, context)).isInstanceOf(ConflictException.class)
+                .hasMessage("Conversation context identifies more than one Run");
+        verify(store, never()).lock(any(), any());
+        verify(store, never()).bind(any(), any(), any());
+    }
+
+    @Test
+    void resumingWithNoExplicitRunStillAuthorizesItsBoundRunAndOwner() {
+        var followup = new ChatContext("Follow-up", null, List.of());
+        assertThat(ownership.bind(conversationId, user, followup).identity()).isEqualTo(assistantOwner(owner));
+        verify(authorization, times(2)).requireRunView(runId, user);
+        verify(store, never()).bind(any(), any(), any());
+
+        when(queue.findOwner(runId)).thenReturn(Optional.of("different-worker"));
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), followup))
+                .isInstanceOf(RunWorkerUnavailableException.class);
+    }
+
+    @Test
+    void foreignConversationIsRejectedBeforeRoutingOrLocalIo() {
+        var foreign = User.builder().id(UUID.randomUUID()).build();
+        when(chats.requireAssistantKind(conversationId, foreign.getId()))
+                .thenThrow(new NotFoundException("Conversation not found"));
+
+        assertThatThrownBy(() -> ownership.bind(conversationId, foreign, context)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> ownership.ownerForModels(conversationId, foreign)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, foreign, assistantOwner(owner), context))
+                .isInstanceOf(NotFoundException.class);
+        verify(store, never()).find(conversationId, foreign.getId());
+        verify(registry, never()).lockCurrentIncarnation(any());
     }
 
     private Entry entry(Identity identity, State state, Instant heartbeat) {

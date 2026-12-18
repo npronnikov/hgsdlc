@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.application.externalgate.port.out.*;
 import ru.hgd.sdlc.application.externalgate.service.*;
 import ru.hgd.sdlc.domain.catalog.workflow.*;
@@ -28,11 +28,10 @@ class ExternalGateScheduleBindingServiceTest {
     void setUp() throws Exception {
         adapters = mock(ExternalAdapterConfigRepository.class);
         WorkflowRepository flows = mock(WorkflowRepository.class);
-        LegacyRunPreparation contents = mock(LegacyRunPreparation.class);
         parser = mock(FlowYamlParser.class);
-        var version = FlowVersion.builder().canonicalName("flow@1").status(FlowStatus.PUBLISHED).build();
+        var version = FlowVersion.builder().canonicalName("flow@1").status(FlowStatus.PUBLISHED)
+                .flowYaml("flow-yaml").checksum(ChecksumUtil.sha256("flow-yaml")).build();
         when(flows.findFirstByCanonicalName("flow@1")).thenReturn(Optional.of(version));
-        when(contents.resolveFlowYaml(version)).thenReturn("flow-yaml");
         twoGates = new ObjectMapper().readValue("""
                 {"id":"f","version":"1.0","title":"t","start_node_id":"a","failure_node_id":"term",
                  "nodes":[
@@ -46,7 +45,7 @@ class ExternalGateScheduleBindingServiceTest {
                 mock(RunExternalGateBindingRepository.class),
                 mock(ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository.class),
                 mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class));
-        service = new ExternalGateScheduleBindingService(flows, Optional.of(contents), parser, binding);
+        service = new ExternalGateScheduleBindingService(flows, Optional.empty(), parser, binding);
     }
 
     private ExternalAdapterConfigEntity adapter(String id, UUID owner, ExternalAdapterStatus status) {

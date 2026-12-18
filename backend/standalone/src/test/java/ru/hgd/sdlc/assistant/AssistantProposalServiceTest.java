@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
@@ -37,8 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * FEAT-1 unit coverage: fenced-block extraction (strip/keep semantics, PENDING creation,
- * SSE fan-out) and the decide lifecycle (owner-only 404, non-PENDING 409).
+ * Current chat-only rendering and historical proposal decision compatibility.
  */
 class AssistantProposalServiceTest {
 
@@ -66,6 +64,7 @@ class AssistantProposalServiceTest {
         eventBus = new AssistantEventBus();
         service = new AssistantProposalService(proposalRepository, conversationRepository, new LocalAssistantEventPublisher(eventBus), objectMapper);
 
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "chatOnly", true);
         owner = UUID.randomUUID();
         conversationId = UUID.randomUUID();
         events = new CopyOnWriteArrayList<>();
@@ -94,7 +93,6 @@ class AssistantProposalServiceTest {
 
     @Test
     void chatOnlyRendersSuggestedYamlWithoutPersistingAProposal() {
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "chatOnly", true);
         String reply = "Suggested flow:\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```";
         String display = service.extractAndCreate(conversationId, owner, reply);
         assertEquals(display, service.stripValidBlocks(reply));
@@ -105,39 +103,17 @@ class AssistantProposalServiceTest {
     }
 
     @Test
-    void extractStripsValidBlockCreatesPendingAndPublishes() throws Exception {
+    void rendersSuggestedYamlWithSurroundingTextWithoutCreatingPendingProposal() {
         String reply = "Here is my suggestion.\n\n```assistant-proposal\n"
                 + VALID_BLOCK + "\n```\n\nHope this helps.";
 
-        String stripped = service.extractAndCreate(conversationId, owner, reply);
+        String rendered = service.extractAndCreate(conversationId, owner, reply);
 
-        assertFalse(stripped.contains("assistant-proposal"), "the block must be cut from the reply text");
-        assertFalse(stripped.contains("11111111-1111"), "the payload must not stay in the reply text");
-        assertTrue(stripped.contains("Here is my suggestion."), "surrounding text must survive");
-        assertTrue(stripped.contains("Hope this helps."));
-        assertFalse(stripped.contains("\n\n\n"), "left-behind blank-line gaps must collapse");
-
-        ArgumentCaptor<AssistantProposalEntity> cap = ArgumentCaptor.forClass(AssistantProposalEntity.class);
-        verify(proposalRepository, times(1)).save(cap.capture());
-        AssistantProposalEntity saved = cap.getValue();
-        assertEquals(conversationId, saved.getConversationId());
-        assertEquals(owner, saved.getOwnerUserId());
-        assertEquals(ProposalKind.FLOW_EDIT, saved.getType());
-        assertEquals("Add approval gate", saved.getTitle());
-        assertEquals(ProposalStatus.PENDING, saved.getStatus());
-        assertNotNull(saved.getCreatedAt());
-        JsonNode payload = objectMapper.readTree(saved.getPayloadJson());
-        assertEquals("11111111-1111-1111-1111-111111111111", payload.path("flowId").asText());
-        assertTrue(payload.path("yaml").asText().contains("nodes:"));
-
-        assertEquals(1, events.size(), "exactly one SSE event per block");
-        AssistantEventBus.Event event = events.get(0);
-        assertEquals(AssistantEventType.PROPOSAL, event.type());
-        JsonNode data = objectMapper.readTree(event.json());
-        assertEquals(saved.getId().toString(), data.path("id").asText());
-        assertEquals("flow_edit", data.path("type").asText());
-        assertEquals("PENDING", data.path("status").asText());
-        assertEquals("11111111-1111-1111-1111-111111111111", data.path("payload").path("flowId").asText());
+        assertEquals("Here is my suggestion.\n\n\n```yaml\nnodes:\n  - id: n1\n```\n\n\nHope this helps.", rendered);
+        assertFalse(rendered.contains("assistant-proposal"));
+        assertFalse(rendered.contains("11111111-1111"));
+        verify(proposalRepository, times(0)).save(any());
+        assertTrue(events.isEmpty());
     }
 
     @Test
@@ -149,8 +125,10 @@ class AssistantProposalServiceTest {
 
         String stripped = service.extractAndCreate(conversationId, owner, reply);
 
-        verify(proposalRepository, times(2)).save(any());
-        assertEquals(2, events.size());
+        verify(proposalRepository, times(0)).save(any());
+        assertTrue(events.isEmpty());
+        assertTrue(stripped.indexOf("```yaml\nnodes:") < stripped.indexOf("middle"));
+        assertTrue(stripped.indexOf("middle") < stripped.indexOf("```yaml\na: 1"));
         assertTrue(stripped.contains("intro"));
         assertTrue(stripped.contains("middle"));
         assertTrue(stripped.contains("outro"));
@@ -166,14 +144,13 @@ class AssistantProposalServiceTest {
         String stripped = service.extractAndCreate(conversationId, owner, reply);
 
         assertFalse(stripped.contains("assistant-proposal"));
-        ArgumentCaptor<AssistantProposalEntity> cap = ArgumentCaptor.forClass(AssistantProposalEntity.class);
-        verify(proposalRepository, times(1)).save(cap.capture());
-        JsonNode payload = objectMapper.readTree(cap.getValue().getPayloadJson());
+        verify(proposalRepository, times(0)).save(any());
+        JsonNode payload = renderedPayload(stripped);
         assertEquals(12, payload.path("delta").path("startLine").asInt());
         assertEquals(14, payload.path("delta").path("endLine").asInt());
         assertEquals(87, payload.path("delta").path("baseLineCount").asInt());
         assertEquals("    on_success: { transition: review }", payload.path("delta").path("content").asText());
-        assertEquals(1, events.size());
+        assertTrue(events.isEmpty());
     }
 
     @Test
@@ -184,11 +161,10 @@ class AssistantProposalServiceTest {
         String stripped = service.extractAndCreate(conversationId, owner, "a\n" + block + "\nb");
 
         assertFalse(stripped.contains("assistant-proposal"));
-        ArgumentCaptor<AssistantProposalEntity> cap = ArgumentCaptor.forClass(AssistantProposalEntity.class);
-        verify(proposalRepository, times(1)).save(cap.capture());
-        JsonNode delta = objectMapper.readTree(cap.getValue().getPayloadJson()).path("delta");
+        verify(proposalRepository, times(0)).save(any());
+        JsonNode delta = renderedPayload(stripped).path("delta");
         assertEquals(0, delta.path("endLine").asInt());
-        assertEquals(1, events.size());
+        assertTrue(events.isEmpty());
     }
 
     @Test
@@ -252,24 +228,24 @@ class AssistantProposalServiceTest {
     }
 
     @Test
-    void extractKeepsLeadingAndTrailingWhitespaceWhenABlockWasRemoved() {
+    void extractKeepsLeadingAndTrailingWhitespaceOfRenderedBlock() {
         String reply = "\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```\n\ntail";
 
         String stripped = service.extractAndCreate(conversationId, owner, reply);
 
-        assertEquals("\n\ntail", stripped);
+        assertEquals("\n\n\n```yaml\nnodes:\n  - id: n1\n```\n\n\ntail", stripped);
     }
 
-    // F12: the display path strips valid blocks too (live stream flush) without creating rows.
+    // Live stream flush renders the same suggestion without creating proposal records.
     @Test
-    void stripValidBlocksRemovesValidBlocksAndCreatesNothing() {
+    void stripValidBlocksRendersYamlAndCreatesNothing() {
         String reply = "before\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```\n\nafter";
 
         String stripped = service.stripValidBlocks(reply);
 
         verify(proposalRepository, times(0)).save(any());
         assertTrue(events.isEmpty(), "display-path strip must not publish SSE events");
-        assertEquals("before\n\nafter", stripped);
+        assertEquals("before\n\n\n```yaml\nnodes:\n  - id: n1\n```\n\n\nafter", stripped);
     }
 
     @Test
@@ -331,6 +307,15 @@ class AssistantProposalServiceTest {
         when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
 
         assertThrows(ConflictException.class, () -> service.decide(proposal.getId(), owner, true));
+    }
+
+    private JsonNode renderedPayload(String rendered) throws Exception {
+        String fence = "```json\n";
+        int start = rendered.indexOf(fence);
+        assertTrue(start >= 0, "valid delta must render as JSON");
+        int end = rendered.indexOf("\n```", start);
+        assertTrue(end > start);
+        return objectMapper.readTree(rendered.substring(start + fence.length(), end));
     }
 
     private AssistantProposalEntity pending() {

@@ -121,7 +121,7 @@ class ApplicationRoleContextTest {
     void unknownRoleFailsBeforeTheApplicationStarts() {
         assertThatThrownBy(() -> {
             try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class)
-                    .profiles("test")
+                    .profiles("test", "test-v2")
                     .run("--server.port=0", "--hgsdlc.application.role=unknown")) {
                 // Close the context if role validation failed to stop startup.
             }

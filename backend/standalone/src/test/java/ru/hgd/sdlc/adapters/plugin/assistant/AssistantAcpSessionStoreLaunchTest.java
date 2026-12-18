@@ -21,12 +21,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class AssistantAcpSessionStoreLaunchTest {
+    private final UUID conversation = UUID.randomUUID();
     @TempDir
     Path tempDir;
 
@@ -47,12 +50,12 @@ class AssistantAcpSessionStoreLaunchTest {
             return null;
         }).when(manager).destroyProcessTree(any());
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
+        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
         try {
-            store.acquire("conversation-not-a-uuid");
-            store.acquire("conversation-not-a-uuid");
+            store.acquire(conversation.toString());
+            store.acquire(conversation.toString());
 
-            var models = store.chatModels("conversation-not-a-uuid");
+            var models = store.chatModels(conversation.toString());
             assertEquals("fixture-model", models.currentModelId());
             assertEquals("Fixture", models.availableModels().getFirst().name());
             var requests = Files.readAllLines(tempDir.resolve("requests.jsonl"));
@@ -62,9 +65,10 @@ class AssistantAcpSessionStoreLaunchTest {
             var sessionRequest = mapper.readTree(requests.get(1));
             assertEquals("session/new", sessionRequest.path("method").asText());
             var environment = Files.readAllLines(tempDir.resolve("environment.txt"));
-            assertDoesNotThrow(() -> UUID.fromString(environment.get(0)));
+            assertEquals(AssistantAcpSessionStore.conversationActivityId(conversation), UUID.fromString(environment.get(0)));
             Path workspace = Path.of(sessionRequest.path("params").path("cwd").asText());
             assertEquals(workspace, Path.of(environment.get(1)));
+            assertEquals(tempDir.toRealPath().resolve("assistant").resolve(conversation.toString()), workspace.getParent());
             // при создании сессии материализуются только обычные скиллы: админские
             // приезжают per-turn через refreshAdminArtifacts под гейтом canViewAppLogs
             verify(skills).materializeInto(workspace.resolve(".claude/skills"));
@@ -91,11 +95,14 @@ class AssistantAcpSessionStoreLaunchTest {
                 .thenReturn(new AcpClientSideConnection.SessionResult("returned-session", null));
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
         AcpProcessManager manager = mock(AcpProcessManager.class);
-        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class));
-        AssistantAcpSessionStore.RawSession raw = store.createSession("non-uuid-key");
+        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
+        AssistantAcpSessionStore.RawSession raw = store.createSession(conversation.toString());
         try {
             assertEquals("returned-session", raw.sessionId());
             assertSame(connection, raw.connection());
+            assertEquals(tempDir.toRealPath().resolve("assistant").resolve(conversation.toString()), raw.workspace().getParent());
+            verify(launcher).start(eq("codex"), eq(raw.workspace()),
+                    eq(AssistantAcpSessionStore.conversationActivityId(conversation)), eq(List.of()), eq(Map.of()), eq(timeout));
             verify(connection, never()).initialize(any());
             verify(connection).newSession(raw.workspace(), timeout);
             verify(skills).materializeInto(raw.workspace().resolve(".codex/skills"));

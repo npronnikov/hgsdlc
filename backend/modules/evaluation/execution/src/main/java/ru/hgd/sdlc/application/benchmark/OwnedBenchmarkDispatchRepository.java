@@ -102,7 +102,7 @@ public class OwnedBenchmarkDispatchRepository {
         jdbc.update("""
                 UPDATE benchmark_run_cases
                 SET status='PREPARING', candidate_status='CREATED', candidate_run_id=?, candidate_run_uuid=?,
-                    dispatch_token=?, dispatch_lease_until=clock_timestamp() + interval '15 minutes',
+                    dispatch_token=?, dispatch_lease_until=clock_timestamp() + interval '15' minute,
                     resource_version=resource_version+1
                 WHERE id=?
                 """, candidate, candidate, token, item.id());

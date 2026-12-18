@@ -4,13 +4,35 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogFiles;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogReader;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkLocalJudgeLogReader;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -18,28 +40,39 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import java.net.URI;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
+    @Autowired WorkerRegistrationSession worker;
     UUID basket, definition, run, caseId, evaluation, recommendation;
+    Path caseRoot;
+    UUID projectId;
     String admin, member, outsider, configurator;
 
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
         Project project = createProject("https://example.invalid/repository.git");
+        projectId = project.getId();
         admin = loginAsAdmin();
         String name = "benchmark-member-" + UUID.randomUUID();
         createTeamUser(name, "test-password", TeamRole.QA, project.getTeamId());
@@ -62,12 +95,12 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("""
                 INSERT INTO benchmark_runs(id,project_id,basket_id,benchmark_id,reference_flow,challenger_flow,
                     comparison_mode,gate_mode,status,config_json,created_by,created_at)
-                VALUES(?,?,?,?,'reference@1','candidate@1','FLOW','MANUAL','COMPLETED','{}','test',CURRENT_TIMESTAMP)
+                VALUES(?,?,?,?,'reference@1','candidate@1','FINAL','AUTOMATIC','RUNNING','{}','test',CURRENT_TIMESTAMP)
                 """, run, project.getId(), basket, definition);
         jdbcTemplate.update("""
                 INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,source_manifest_json,
-                    feature_request,status,availability_status) VALUES(?,?,1,?,'{}','secret feature','PENDING','HEALTHY')
-                """, caseId, run, UUID.randomUUID());
+                    feature_request,status,availability_status,worker_id) VALUES(?,?,1,?,'{}','secret feature','PENDING','HEALTHY',?)
+                """, caseId, run, UUID.randomUUID(), worker.identity().workerId());
         jdbcTemplate.update("""
                 INSERT INTO benchmark_judge_configs(id,benchmark_run_id,name,model,instruction,skills_json,subagents_json,
                     schema_json,schema_hash,created_at) VALUES(?,?,'judge','model','instruction','[]','[]','{}','hash',CURRENT_TIMESTAMP)
@@ -78,10 +111,10 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
                     instruction_hash,skills_json,subagents_json,created_at)
                 VALUES(?,?,?,1,'VALID','hash','model','hash','[]','[]',CURRENT_TIMESTAMP)
                 """, evaluation, caseId, config);
-        var root = tempDir.resolve("evidence");
-        Files.createDirectories(root.resolve("judge"));
-        Files.writeString(root.resolve("judge/attempt-1.stdout.log"), "private judge log\n");
-        jdbcTemplate.update("INSERT INTO benchmark_case_evidence(id,run_case_id,root_path,manifest_json,manifest_sha256,created_at) VALUES(?,?,?,'{}','hash',CURRENT_TIMESTAMP)", UUID.randomUUID(), caseId, root.toString());
+        caseRoot = Path.of(worker.workspaceRoot()).resolve("benchmark-evidence").resolve(run.toString()).resolve("case-1");
+        Files.createDirectories(caseRoot.resolve("judge"));
+        Files.writeString(caseRoot.resolve("judge/attempt-1.stdout.log"), "private judge log\n");
+        jdbcTemplate.update("INSERT INTO benchmark_case_evidence(id,run_case_id,root_path,manifest_json,manifest_sha256,created_at) VALUES(?,?,?,'{}','hash',CURRENT_TIMESTAMP)", UUID.randomUUID(), caseId, caseRoot.toString());
         jdbcTemplate.update("INSERT INTO benchmark_comparison_snapshots(id,benchmark_run_id,version_no,schema_hash,evaluation_ids_json,summary_json,created_at) VALUES(?,?,1,'hash','[]','{}',CURRENT_TIMESTAMP)", snapshot, run);
         jdbcTemplate.update("INSERT INTO benchmark_recommendations(id,benchmark_run_id,comparison_snapshot_id,recommended_flow,reason,created_at) VALUES(?,?,?,'candidate@1','better',CURRENT_TIMESTAMP)", recommendation, run, snapshot);
     }
@@ -108,7 +141,7 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
                 SELECT ?,project_id,basket_id,benchmark_id,reference_flow,challenger_flow,comparison_mode,gate_mode,
                     status,config_json,created_by,created_at FROM benchmark_runs WHERE id=?
                 """, otherRun, run);
-        jdbcTemplate.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,source_manifest_json,feature_request,status,availability_status) VALUES(?,?,1,?,'{}','other','PENDING','HEALTHY')", otherCase, otherRun, UUID.randomUUID());
+        jdbcTemplate.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,source_manifest_json,feature_request,status,availability_status,worker_id) VALUES(?,?,1,?,'{}','other','PENDING','HEALTHY',?)", otherCase, otherRun, UUID.randomUUID(), worker.identity().workerId());
         jdbcTemplate.update("""
                 INSERT INTO benchmark_evaluations(id,run_case_id,judge_config_id,attempt_no,status,schema_hash,model,instruction_hash,skills_json,subagents_json,created_at)
                 SELECT ?,?,judge_config_id,1,status,schema_hash,model,instruction_hash,skills_json,subagents_json,created_at FROM benchmark_evaluations WHERE id=?
@@ -186,6 +219,72 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.error.message").value("Project is archived and cannot be launched: " + projectId));
 
         assertEquals(before, snapshot());
+    }
+
+    @Test
+    void usesCaseOwnerAndChecksIncarnationAfterSourcePurge() throws Exception {
+        assertNull(jdbcTemplate.queryForObject("SELECT source_run_id FROM benchmark_run_cases WHERE id=?", UUID.class, caseId));
+        Files.writeString(caseRoot.resolve("judge/attempt-1.stderr.log"), "still on the case volume");
+        var owner = worker.identity();
+        var beans = new StaticListableBeanFactory();
+        var registry = mock(WorkerRegistryRepository.class);
+        var session = mock(WorkerRegistrationSession.class);
+        var auth = mock(ProjectAccess.class);
+        var actor = mock(User.class);
+        var remote = mock(BenchmarkJudgeLogReader.class);
+        beans.addBean("localOwner", session);
+        beans.addBean("remoteOwner", remote);
+        when(session.identity()).thenReturn(owner);
+        when(session.canAccessOwnedWorkspace()).thenReturn(true);
+        var registration = new Registration(owner, URI.create("http://worker.invalid"), worker.workspaceRoot(), "local", 1);
+        when(registry.findByWorkerId(owner.workerId())).thenReturn(Optional.of(
+                new Entry(registration, State.READY, Instant.now(), 0, false, null)));
+        var lookup = new BenchmarkJudgeLogLookup(jdbcTemplate, auth);
+        ReflectionTestUtils.setField(lookup, "ownerSchemaEnabled", true);
+        var local = new BenchmarkJudgeLogFiles(lookup, beans.getBeanProvider(WorkerRegistrationSession.class), registry);
+        var service = new BenchmarkJudgeLogService(lookup, beans.getBeanProvider(BenchmarkJudgeLogReader.class),
+                beans.getBeanProvider(BenchmarkLocalJudgeLogReader.class));
+
+        service.read(run, caseId, evaluation, "stderr", 0, "Bearer provided");
+        verify(remote).readLog(owner.workerId(), run, caseId, evaluation, "stderr", 0, "Bearer provided");
+        var location = lookup.locateAuthorized(run, caseId, evaluation, "stderr", 0, actor);
+        verify(auth).requireProjectView(projectId, actor);
+        assertEquals("still on the case volume", local.readOwned(run, location, owner, "stderr", 0).content());
+        assertThrows(RunWorkerUnavailableException.class, () -> local.readOwned(run, location,
+                new Identity(owner.workerId(), UUID.randomUUID()), "stderr", 0));
+
+        when(registry.findByWorkerId(owner.workerId())).thenReturn(Optional.of(
+                new Entry(registration, State.DRAINING, Instant.now(), 0, false, null)));
+        assertEquals("still on the case volume", local.readOwned(run, location, owner, "stderr", 0).content());
+
+        var noRemote = new StaticListableBeanFactory();
+        var apiWithoutTransport = new BenchmarkJudgeLogService(lookup,
+                noRemote.getBeanProvider(BenchmarkJudgeLogReader.class),
+                noRemote.getBeanProvider(BenchmarkLocalJudgeLogReader.class));
+        assertThrows(RunWorkerUnavailableException.class,
+                () -> apiWithoutTransport.read(run, caseId, evaluation, "stderr", 0));
+
+        jdbcTemplate.update("UPDATE benchmark_case_evidence SET root_path=? WHERE run_case_id=?", worker.workspaceRoot(), caseId);
+        var redirected = lookup.locateAuthorized(run, caseId, evaluation, "stderr", 0, actor);
+        assertThrows(ValidationException.class, () -> local.readOwned(run, redirected, owner, "stderr", 0));
+    }
+
+    @Autowired BenchmarkJudgeLogService judgeLogs;
+
+    @Test
+    void readsOnlyTheRequestedEvaluationLogInBoundedChunks() throws Exception {
+        jdbcTemplate.update("UPDATE benchmark_evaluations SET attempt_no=2,status='RUNNING' WHERE id=?", evaluation);
+        Files.writeString(caseRoot.resolve("judge/attempt-2.stdout.log"), "first\nsecond\n");
+        Files.writeString(caseRoot.resolve("judge/attempt-2.stderr.log"), "warning\n");
+        var first = judgeLogs.read(run, caseId, evaluation, "stdout", 0);
+        assertEquals("first\nsecond\n", first.content());
+        assertEquals(13, first.offset());
+        assertTrue(first.running());
+        assertEquals("", judgeLogs.read(run, caseId, evaluation, "stdout", first.offset()).content());
+        assertEquals("warning\n", judgeLogs.read(run, caseId, evaluation, "stderr", 0).content());
+        assertThrows(NotFoundException.class, () -> judgeLogs.read(UUID.randomUUID(), caseId, evaluation, "stdout", 0));
+        assertThrows(ValidationException.class, () -> judgeLogs.read(run, caseId, evaluation, "prompt", 0));
+        assertThrows(ValidationException.class, () -> judgeLogs.read(run, caseId, evaluation, "stdout", -1));
     }
 
     private MockHttpServletRequestBuilder request(String endpoint, UUID runId, UUID caseUuid, UUID evaluationId, UUID recommendationId) {
