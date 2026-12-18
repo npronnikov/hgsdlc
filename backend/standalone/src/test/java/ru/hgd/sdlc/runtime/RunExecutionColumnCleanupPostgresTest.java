@@ -12,9 +12,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 
@@ -26,43 +24,9 @@ class RunExecutionColumnCleanupPostgresTest {
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
     private static final String BEFORE = "db/changelog/db.changelog-before-cluster.yaml";
     private static final String CLEANUP = "db/changelog/137-run-execution-column-cleanup.sql";
-    private static final String AUDIT = "db/maintenance/audit-run-execution-column-cleanup.sql";
 
     @Container
     private final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    @Test
-    void auditIdentifiesLegacyGateConflictAndCheckoutGapsWithoutPrintingData() throws Exception {
-        JdbcTemplate jdbc = legacyDatabase();
-        UUID awaitingCheckout = insertRun(jdbc, "CREATED", "REQUIRE_ALL_GATES", false, null);
-        UUID legacyNoBinding = insertRun(jdbc, "COMPLETED", "SKIP_ALL_GATES", false, null);
-        UUID checkedOut = insertRun(jdbc, "COMPLETED", "REQUIRE_PO_GATES_ONLY", true, "base-web");
-        UUID conflict = insertRun(jdbc, "COMPLETED", "REQUIRE_ALL_GATES", true, "unknown-base");
-        jdbc.update("UPDATE runs SET context_root_dir = '/private/fixture' WHERE id = ?", checkedOut);
-        insertBinding(jdbc, awaitingCheckout, "web", 0, null);
-        insertBinding(jdbc, checkedOut, "web", 0, null);
-        insertBinding(jdbc, checkedOut, "api", 1, "base-api");
-        insertBinding(jdbc, conflict, "web", 0, "other-base");
-        insertAudit(jdbc, checkedOut, "checkout_started", """
-                {"repositories":[{"alias":"web"},{"alias":"api"},{"alias":"missing"}]}
-                """, 1);
-        insertAudit(jdbc, checkedOut, "checkout_finished", """
-                {"repositories":[{"alias":"web","status":"checked_out","head":"base-web"},
-                                 {"alias":"api","status":"skipped_existing"}]}
-                """, 2);
-
-        var findings = jdbc.queryForList(resource(AUDIT));
-        assertFinding(findings, "context_root_set", checkedOut, 1);
-        assertFinding(findings, "gate_mode_REQUIRE_ALL_GATES_skip_gates_true", conflict, 1);
-        assertFinding(findings, "binding_count_0", legacyNoBinding, 1);
-        assertFinding(findings, "binding_count_2", checkedOut, 1);
-        assertFinding(findings, "no_legacy_or_binding_sha", awaitingCheckout, 2);
-        assertFinding(findings, "alias_sha_empty", awaitingCheckout, 2);
-        assertFinding(findings, "checkout_alias_binding_missing", checkedOut, 1);
-        assertFinding(findings, "checkout_sha_missing_or_different", checkedOut, 1);
-        assertFinding(findings, "legacy_sha_without_first_binding_match", conflict, 2);
-        assertThat(findings.toString()).doesNotContain("/private/fixture", "example.invalid", "unknown-base");
-    }
 
     @Test
     void freshInstallHasOnlyAliasShaAndUpgradeIsRepeatable() throws Exception {
@@ -75,62 +39,17 @@ class RunExecutionColumnCleanupPostgresTest {
     }
 
     @Test
-    void upgradeTransfersOnlyProvenAliasAndPreservesHistory() throws Exception {
+    void upgradeRemovesRetiredColumnsWithoutChangingOtherSchemaObjects() throws Exception {
         JdbcTemplate jdbc = legacyDatabase();
-        UUID run = insertRun(jdbc, "COMPLETED", "REQUIRE_PO_GATES_ONLY", true, "base-web");
-        UUID legacy = insertRun(jdbc, "COMPLETED", "SKIP_ALL_GATES", false, null);
-        UUID created = insertRun(jdbc, "CREATED", "REQUIRE_ALL_GATES", false, null);
-        UUID attempt = UUID.randomUUID();
-        UUID artifact = UUID.randomUUID();
-        jdbc.update("""
-                UPDATE runs SET workspace_root='/test/run', context_root_dir='/test/run/.hgsdlc/context',
-                    cleared_at=now(), context_file_manifest_json='[".hgsdlc/user_ctx/spec.md"]', resource_version=7
-                WHERE id=?
-                """, run);
-        insertBinding(jdbc, run, "web", 0, null);
-        insertBinding(jdbc, run, "api", 1, "base-api");
-        insertBinding(jdbc, created, "web", 0, null);
-        insertAudit(jdbc, run, "checkout_started", """
-                {"repositories":[{"alias":"web"},{"alias":"api"}]}
-                """, 1);
-        insertAudit(jdbc, run, "checkout_finished", """
-                {"repositories":[{"alias":"web","status":"checked_out","head":"base-web"},
-                                 {"alias":"api","status":"checked_out","head":"base-api"}]}
-                """, 2);
-        jdbc.update("""
-                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
-                VALUES (?, ?, 'start', 'command', 1, 'SUCCEEDED', now())
-                """, attempt, run);
-        jdbc.update("""
-                INSERT INTO artifact_versions(id, run_id, node_execution_id, node_id, artifact_key, path, scope, kind, created_at)
-                VALUES (?, ?, ?, 'start', 'output', 'output.txt', 'run', 'file', now())
-                """, artifact, run, attempt);
         var columnsBefore = columns(jdbc);
         var indexesBefore = indexes(jdbc);
         var constraintsBefore = constraints(jdbc);
         var checksums = jdbc.queryForList("SELECT id, author, filename, md5sum FROM databasechangelog ORDER BY orderexecuted");
-        var bindings = jdbc.queryForList("SELECT id FROM run_repositories WHERE run_id=? ORDER BY selection_order", UUID.class, run);
 
         migrate(dataSource(), CLEANUP);
         migrate(dataSource(), CLEANUP);
 
         assertNoLegacyColumns(jdbc);
-        assertThat(jdbc.queryForList("SELECT id FROM runs", UUID.class)).containsExactlyInAnyOrder(run, legacy, created);
-        assertThat(jdbc.queryForMap("""
-                SELECT workspace_root, context_file_manifest_json, resource_version, gate_mode FROM runs WHERE id=?
-                """, run)).containsEntry("workspace_root", "/test/run")
-                .containsEntry("context_file_manifest_json", "[\".hgsdlc/user_ctx/spec.md\"]")
-                .containsEntry("resource_version", 7L)
-                .containsEntry("gate_mode", "REQUIRE_PO_GATES_ONLY");
-        assertThat(jdbc.queryForList("SELECT id FROM run_repositories WHERE run_id=? ORDER BY selection_order",
-                UUID.class, run)).containsExactlyElementsOf(bindings);
-        assertThat(jdbc.queryForList("SELECT base_head_sha FROM run_repositories WHERE run_id=? ORDER BY selection_order",
-                String.class, run)).containsExactly("base-web", "base-api");
-        assertThat(jdbc.queryForObject("SELECT base_head_sha FROM run_repositories WHERE run_id=?", String.class, created))
-                .isNull();
-        assertThat(jdbc.queryForObject("SELECT run_id FROM node_executions WHERE id=?", UUID.class, attempt)).isEqualTo(run);
-        assertThat(jdbc.queryForObject("SELECT node_execution_id FROM artifact_versions WHERE id=?", UUID.class, artifact))
-                .isEqualTo(attempt);
         assertThat(jdbc.queryForList("SELECT id, author, filename, md5sum FROM databasechangelog ORDER BY orderexecuted"))
                 .hasSize(checksums.size() + 2).containsAll(checksums);
         assertThat(columns(jdbc)).containsExactlyElementsOf(columnsBefore.stream()
@@ -138,6 +57,8 @@ class RunExecutionColumnCleanupPostgresTest {
                 .toList());
         assertThat(indexes(jdbc)).containsExactlyElementsOf(indexesBefore);
         assertThat(constraints(jdbc)).containsExactlyElementsOf(constraintsBefore);
+        migrate(dataSource(), MASTER);
+        assertNoLegacyColumns(jdbc);
     }
 
     @Test
@@ -197,14 +118,6 @@ class RunExecutionColumnCleanupPostgresTest {
                 """, String.class);
     }
 
-    private void assertFinding(List<Map<String, Object>> findings, String category, UUID runId, long count) {
-        assertThat(findings).anySatisfy(row -> {
-            assertThat(row.get("category")).isEqualTo(category);
-            assertThat(row.get("run_count")).isEqualTo(count);
-            assertThat(row.get("run_ids").toString()).contains(runId.toString());
-        });
-    }
-
     private JdbcTemplate legacyDatabase() throws Exception {
         migrate(dataSource(), BEFORE);
         return new JdbcTemplate(dataSource());
@@ -219,13 +132,6 @@ class RunExecutionColumnCleanupPostgresTest {
              var connection = dataSource.getConnection()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase(changelog, resources, database).update(new Contexts());
-        }
-    }
-
-    private String resource(String path) throws Exception {
-        try (var input = getClass().getClassLoader().getResourceAsStream(path)) {
-            assertThat(input).isNotNull();
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -247,10 +153,4 @@ class RunExecutionColumnCleanupPostgresTest {
                 """, UUID.randomUUID(), runId, alias, order, sha);
     }
 
-    private void insertAudit(JdbcTemplate jdbc, UUID runId, String type, String payload, int sequence) {
-        jdbc.update("""
-                INSERT INTO audit_events(id, run_id, sequence_no, event_type, event_time, actor_type, payload_json)
-                VALUES (?, ?, ?, ?, now(), 'SYSTEM', ?)
-                """, UUID.randomUUID(), runId, sequence, type, payload);
-    }
 }

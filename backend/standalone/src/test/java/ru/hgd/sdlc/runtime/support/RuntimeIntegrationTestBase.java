@@ -30,6 +30,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -183,6 +184,11 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     private void resetOwnedRuntimeData() {
+        stopOwnedFixtureWork();
+        clearOwnedRuntimeData();
+    }
+
+    protected void stopOwnedFixtureWork() {
         var session = fixtureContext.getBeanProvider(WorkerRegistrationSession.class).getIfAvailable();
         if (session != null) {
             var stops = fixtureContext.getBean(OwnedRunStopService.class);
@@ -202,6 +208,14 @@ public abstract class RuntimeIntegrationTestBase {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException("Interrupted while stopping fixture work", interrupted);
             }
+        }
+    }
+
+    private void clearOwnedRuntimeData() {
+        if (RuntimePersistenceDialect.from(jdbcTemplate) == RuntimePersistenceDialect.POSTGRESQL) {
+            // Published flows and benchmark Runs are protected from deletion in the runtime.
+            // The disposable fixture database can be truncated after its owned work has stopped.
+            jdbcTemplate.execute("TRUNCATE runs, flows CASCADE");
         }
         jdbcTemplate.batchUpdate(
                 "DELETE FROM scheduler_delivery_attempts",

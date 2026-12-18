@@ -7,8 +7,8 @@
 | Шаг | Статус | Коммит |
 |---|---|---|
 | 1. Исходное покрытие и инвентаризация | Завершён локально, native Linux gate ожидается в итоговой приёмке | `8fec3c641` |
-| 2. Общие fixtures | Завершён | `test(runtime): prepare current execution fixtures` |
-| 3. FOUNDATION и частичные схемы | Ожидается | — |
+| 2. Общие fixtures | Завершён | `672f5431f` |
+| 3. FOUNDATION и частичные схемы | В работе | — |
 | 4. Run, workspace, External Gate | Ожидается | — |
 | 5. Assistant, Benchmark, Scheduler и общие функции | Ожидается | — |
 | 6. Единый runtime тестов | Ожидается | — |
@@ -203,3 +203,45 @@ NO-SOURCE — `:database-schema`, `:modules:analytics-api`, `:modules:analytics-
 После полного focused прогона дополнительно проверены неизменность Liquibase changesets/checksums и текущей ревизии settings после reset, предикат невозможности выбора Worker до READY и текущие split process/context fixtures с профилями `test,test-v2`. `./gradlew :standalone:test --rerun --tests '*.OwnedRuntimeH2IntegrationTest' --tests '*.WorkerRuntimeH2PersistenceTest' --tests '*.WorkerSplitOwnerHttpPostgresTest'` — 20/20 XML cases, без skips/failures, 1m 52s. Общий профиль V2 отключает старые регистрации. Прежняя election семантика прямых конструкторов и отдельная legacy calendar fixture сохраняются как явно переходные до шага 5. Приёмочная матрица дополнена именами новых тестов; реестр содержит их результаты и решение об удалении переходного legacy/V2 test на шаге 6.
 
 Коммит шага 2 содержит общие fixtures, соответствующие проверки и корректировки зависимых runtime contexts. Production sources и production changelogs сохранены.
+
+## Шаг 3 — FOUNDATION и сокращённые схемы
+
+Начат после `672f5431f`. Независимые изменения role fixtures, migration tests и owned creation/Stop выполняются внутри одного шага; общий Gradle-прогон и атомарный commit общие.
+
+Пересечение шагов 3–5: `OwnedRunCreationPostgresTest`, `OwnedRunStopPostgresTest` и `RunCreationPostgresTest` на исходной ревизии используют сокращённый changelog вместе с историческими `RunStateTxService`, `RunWorkspaceCleanupService` и `RuntimeCommandService` (включая наследуемые календарные сценарии). Простая замена changelog ломает schema validation или оставляет старую бизнес-логику. Минимальный перенос для шага 3 — эти названные suites получают полный master, актуальные owner/fence dependencies и реальные V2 use cases прямо сейчас. Остальные исторические Run и Scheduler suites продолжают переход по шагам 4–5. Наследуемые календарные сценарии сохраняются через вызов действующего Scheduler в `RunCreationPostgresTest` и временные fixture hooks для ещё исторических subclasses. Непосредственные Worker transitions, которые больше не существуют, сопоставляются с текущим `RunWorkerQueueRepository#lockForTransition`, сохраняющим lock ordering и stale-fence stop race для всех применимых состояний. Production код при переходе fixtures не изменяется.
+
+На шаге 2 относительно `3ff8daebb` production diff — 0 строк. Тесты и их конфигурации выросли на 695 строк из-за общих fixtures и добавленной приёмки. Общий объём будет сопоставлен после удаления снятых runtime implementations на шагах 6–8; документация и реестр учтутся отдельно.
+
+Перенос role и schema fixtures:
+
+- `OwnedLinuxWorkerFencePostgresTest`, `ApiCatalogClusterPostgresTest`, `WorkerSettingsPostgresTest`, `LocalSeedProfileIntegrationTest`, `OwnedRunQueuePostgresTest` используют master и текущий role context; Worker подключается с предназначенной ему ролью. `BenchmarkOwnerReadModuleTest` сохраняет разделение публичного API, internal owner routes и local readers, добавляет актуальный Standalone context. Удалены 2 параметра previous-schema API readers и 4 проверки исторической регистрации report timer (`WorkerBenchmarkReportConfigurationTest`).
+- `WorkerSchemaBootstrapTest#currentRuntimeRequiresCompletionOfAnInterruptedClusterMigration` проверяет запрет запуска частично мигрированной БД при disabled Liquibase и drop-first, сохранность маркеров и уже применённых checksums, завершение штатным master. Снята зависимость от фиктивного marker и исторического runtime admission.
+- `OwnedRunCreationPostgresTest`, `OwnedRunStopPostgresTest`, `RunCreationPostgresTest` используют актуальные admission, gate, node transition, Stop, queue, retry и Scheduler handlers. Сохранены original XML cases с заменой исторических переходов на fenced transitions, подготовка через настоящие catalog/revision prerequisites. Сценарий schedule lock теперь покрывает 4 актуальных исходных состояния; две прежние операции для уже покрытых состояний используют тот же `lockForTransition` и объединены. Конкурентный Scheduler проверяется через два настоящих handler instances и разные committed invocation receipts.
+- Из миграций удалены `perAttemptUpgradePreservesPopulatedLegacyRowsOnPostgres`, `migrationLeavesPopulatedRunAndExecutionUnchanged`, `normalBootKeepsExistingRunsOnPreviewSchemaThatPreservedHistory` и legacy-only audit. Перенос старых SHA, Gate и Run history заменён проверками действующих constraints, schema upgrade/reapply, retained schedule definitions, current bindings/receipts и Run, созданных на текущей схеме. Удалены больше не используемые `test-worker-execution-v2-schema.yaml`, `test-worker-model-catalog-schema.yaml/sql`, `test-worker-preserved-history-schema.yaml`. Production changesets/checksums не изменены.
+- `RuntimeLifecycleMigrationTest` использует master в schema-only сценариях; остальные методы этого класса и второй сценарий `PerAttemptCheckpointIntegrationTest` переносятся в следующем шаге. Три persistence/registry проверки из первичного реестра (Auth bootstrap state, publication templates, Worker Registry) требуют перехода общего identity/catalog/leadership context на шаге 5.
+
+Первый свежий targeted запуск шага 3: 257 standalone cases, 94 failures, 1 OS skip. Из них 91 в `OwnedRunCreationPostgresTest`: первый отказ допуска с устаревшим model confirmation (`RUN_MODEL_CONFIRMATION_STALE`), остальные reset на защите опубликованных Flow в PostgreSQL. В `RunCreationPostgresTest`: 3 failures из-за предыдущих wake interactions и барьера внутри сериализованного Scheduler handler. Все 18 PostgreSQL migration cases и остальные suites прошли. Исправлены state setup каталога и settings revision для тестовых Worker, очередь mock interactions, второй реальный Scheduler handler, PG cleanup.
+
+Повтор трёх creation/Stop suites: 152 cases, 43 failures. `OwnedRunStopPostgresTest` 14/14; `RunCreationPostgresTest` 46/47; `OwnedRunCreationPostgresTest` 49/91. Один failure ручного retry: код `RETRY_PATH_FAILED` исключён из списка актуальных retryable ошибок. Fixture теперь исполняет реальный failure terminal с исходным `AGENT_EXECUTION_FAILED` и проверяет committed FAILED/error code перед retry. Остальные 42 failures в reset: PG trigger требует явного operator purge для защищённых Benchmark Run. Одноразовая PG fixture после остановки физической работы применяет `TRUNCATE runs, flows CASCADE` и обычную общую очистку; production constraints не отключены. Assertions целевых бизнес-сценариев сохранены.
+
+Native Linux проверка шага 3: одноразовые Docker network и PostgreSQL 16 (`s7_fence`), реальный Linux aarch64 worker-runtime image с Java 21.0.13.1 и `hgsdlc-process-supervisor` (успешный `self-check`), исходники текущего кандидата скопированы в отдельный каталог контейнера. Выполнена команда `gradle --offline -PskipFrontend=true --no-daemon -D... :standalone:test --rerun --tests '*.OwnedLinuxWorkerFencePostgresTest'` с параметрами supervisor path, отдельной БД и volume как в CI. `BUILD SUCCESSFUL` за 1m 8s, JUnit XML `replacementRemainsStartingUntilAnOperatorConfirmsTheExactPredecessor` — 1/1, 0 skips/failures/errors (Linux, hostname контейнера). Проверены STARTING до точного подтверждения predecessor, READY после, STOPPING → CANCELLED, RUNNING → CRASHED, health и lifecycle ticket/generation. Тестовые контейнеры и сеть удалены; XML сохранён во временном каталоге проверок. Этот прогон локального Linux runner подтверждает сам сценарий; удалённый CI требуется в итоговой приёмке.
+
+Повтор всех проверок шага 3 (из `backend/`):
+
+```bash
+./gradlew :standalone:test --rerun \
+  --tests '*.OwnedLinuxWorkerFencePostgresTest' --tests '*.ApiCatalogClusterPostgresTest' \
+  --tests '*.WorkerSettingsPostgresTest' --tests '*.BenchmarkOwnerReadModuleTest' \
+  --tests '*.WorkerSchemaBootstrapTest' --tests '*.LocalSeedProfileIntegrationTest' \
+  --tests '*.OwnedRunQueuePostgresTest' --tests '*.OwnedRunCreationPostgresTest' \
+  --tests '*.OwnedRunStopPostgresTest' --tests '*.RunCreationPostgresTest' \
+  --tests '*.RuntimeLifecycleMigrationTest' --tests '*.PerAttemptCheckpointIntegrationTest' \
+  --tests '*.WorkerRuntimeCompositionTest' --tests '*.BenchmarkJudgeLogServiceTest' \
+  --tests '*.OwnedStandaloneRuntimePostgresTest' --tests '*.RunScheduleRuntimeIntegrationTest' \
+  --tests '*.WorkerSplitOwnerHttpPostgresTest' \
+  :standalone:postgresMigrationTest --rerun :verifyBackendModuleGraph --continue
+```
+
+`BUILD SUCCESSFUL` за 5m 47s. JUnit XML: 17 Standalone suites, 268 cases, 267 passed, 1 OS skip (`OwnedLinuxWorkerFencePostgresTest`, отдельно подтверждён Linux 1/1). `OwnedRunCreationPostgresTest` 91/91, `OwnedRunStopPostgresTest` 14/14, `RunCreationPostgresTest` 47/47, `WorkerSplitOwnerHttpPostgresTest` 11/11, `ApiCatalogClusterPostgresTest` 4/4. PostgreSQL migration suite 18/18, 0 skips/failures/errors; `verifyBackendModuleGraph` успешен. `rg` не находит использования FOUNDATION fixture и четырёх удалённых changelog resources под `backend/`. `git diff --check` успешен. Реестр актуализирован для 234 исходных сценариев и одной дополнительной role regression.
+
+Итог относительно исходного `3ff8daebb`: production Java/resources — без изменений; общий diff тестовых и production sources 1642 добавления и 935 удалений (+707 строк, из них +12 на шаге 3). Предстоит удалить перенесённые исторические реализации и fixtures согласно следующим шагам.

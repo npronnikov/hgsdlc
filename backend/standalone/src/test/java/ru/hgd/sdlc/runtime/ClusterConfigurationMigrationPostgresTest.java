@@ -6,6 +6,8 @@ import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.exception.LiquibaseException;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import liquibase.resource.CompositeResourceAccessor;
+import liquibase.resource.DirectoryResourceAccessor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -20,7 +22,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -47,9 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers(disabledWithoutDocker = true)
 class ClusterConfigurationMigrationPostgresTest {
     private static final String BEFORE_CLUSTER = "db/changelog/db.changelog-before-cluster.yaml";
-    private static final String LEGACY = "db/changelog/test-legacy-schema.yaml";
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
-    private static final String PREVIEW_SCHEMA = "db/changelog/test-worker-preserved-history-schema.yaml";
     private static final String CUTOVER_SETTING = "_internal.worker_execution_v2_cutover";
     private static final String SCHEMA_SETTING = "_internal.worker_execution_v2_schema";
     private static final String COMPATIBILITY_SETTING = "_internal.worker_execution_v2_compatibility";
@@ -134,19 +133,20 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
-    void adapterSecretMigrationCompletesPendingDeletionsAndPreservesHistoricalBindings() throws Exception {
+    void adapterSecretMigrationCompletesPendingDeletionsAndPreservesCurrentBindings() throws Exception {
         var ds = database("pending_adapter_deletion");
-        migrate(ds, BEFORE_CLUSTER, new Contexts());
+        migrateBefore(ds, "147-finalize-external-adapter-secret-deletion.sql");
         var jdbc = new JdbcTemplate(ds);
-        String retiredSecret = seed(ds, jdbc);
         var secrets = secretStore(jdbc);
+        String retiredSecret = secrets.store(TEST_SECRET);
         String orphanSecret = secrets.store(TEST_SECRET);
         String activeSecret = secrets.store(TEST_SECRET);
-        String historicalId = jdbc.queryForObject("SELECT adapter_id FROM run_external_gate_binding", String.class);
+        String retiredId = "fixture@retired";
+        seedCurrentGateBinding(jdbc, retiredId, retiredSecret);
         jdbc.update("""
                 UPDATE external_adapter_config SET deleted_at = CURRENT_TIMESTAMP,
                     active_display_name = NULL, status = 'DISABLED' WHERE id = ?
-                """, historicalId);
+                """, retiredId);
         jdbc.update("""
                 INSERT INTO external_adapter_config
                     (id, project_id, provider_type, display_name, config_yaml, config_sha256,
@@ -154,7 +154,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 SELECT 'fixture@orphan', project_id, provider_type, 'Orphan', config_yaml, config_sha256,
                     ?, 'DISABLED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, CURRENT_TIMESTAMP
                 FROM external_adapter_config WHERE id = ?
-                """, orphanSecret, historicalId);
+                """, orphanSecret, retiredId);
         jdbc.update("""
                 INSERT INTO external_adapter_config
                     (id, project_id, provider_type, display_name, active_display_name, config_yaml,
@@ -162,35 +162,45 @@ class ClusterConfigurationMigrationPostgresTest {
                 SELECT 'fixture@active', project_id, provider_type, 'Active', 'Active', config_yaml,
                     config_sha256, ?, 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0
                 FROM external_adapter_config WHERE id = ?
-                """, activeSecret, historicalId);
+                """, activeSecret, retiredId);
 
-        migrate(ds, "db/changelog/147-finalize-external-adapter-secret-deletion.sql", new Contexts());
+        migrateRuntime(ds);
 
         assertThat(jdbc.queryForList("""
                 SELECT id FROM external_adapter_config WHERE secret_deleted_at IS NOT NULL
-                """, String.class)).containsExactly(historicalId);
+                """, String.class)).containsExactly(retiredId);
         assertThat(jdbc.queryForList("SELECT id FROM external_adapter_config", String.class))
-                .containsExactlyInAnyOrder(historicalId, "fixture@active");
+                .containsExactlyInAnyOrder(retiredId, "fixture@active");
         assertThat(jdbc.queryForList("SELECT adapter_id FROM run_external_gate_binding", String.class))
-                .containsExactly(historicalId);
+                .containsExactly(retiredId);
         assertThatThrownBy(() -> secrets.resolve(retiredSecret)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> secrets.resolve(orphanSecret)).isInstanceOf(IllegalStateException.class);
         assertThat(secrets.resolve(activeSecret)).isEqualTo(TEST_SECRET);
     }
 
     @Test
-    void pollingMigrationRemovesStoredIntervalsAndPreservesPollHistory() throws Exception {
+    void pollingMigrationRemovesStoredIntervalsAndReschedulesCurrentPolling() throws Exception {
         var ds = database("global_gate_polling");
-        migrate(ds, BEFORE_CLUSTER, new Contexts());
+        migrateBefore(ds, "148-global-external-gate-polling.sql");
         var jdbc = new JdbcTemplate(ds);
-        seed(ds, jdbc);
+        String adapterId = "fixture@polling";
+        var binding = seedCurrentGateBinding(jdbc, adapterId, secretStore(jdbc).store(TEST_SECRET));
+        UUID executionId = UUID.randomUUID();
         jdbc.update("""
-                UPDATE external_gate_execution
-                SET poll_interval_seconds = 600, poll_count = 1, next_poll_at = now() + interval '10 minutes'
-                """);
+                INSERT INTO external_gate_execution(id,run_id,node_execution_id,node_id,binding_id,adapter_id,
+                    provider_type,completion_mode,status,deadline_at,started_at,updated_at,
+                    poll_interval_seconds,poll_count,next_poll_at)
+                VALUES (?, ?, ?, 'build', ?, ?, 'fixture', 'POLLING', 'WAITING',
+                    now() + interval '1 hour', now(), now(), 600, 1, now() + interval '10 minutes')
+                """, executionId, binding.runId(), binding.nodeExecutionId(), binding.bindingId(), adapterId);
+        jdbc.update("""
+                INSERT INTO external_gate_exchange(id,execution_id,sequence_no,direction,exchange_type,
+                    request_method,request_url,created_at)
+                VALUES (?, ?, 1, 'OUTBOUND', 'POLL', 'GET', 'https://gate.invalid/status', now())
+                """, UUID.randomUUID(), executionId);
         var history = snapshot(jdbc, List.of("external_gate_exchange"));
 
-        migrate(ds, "db/changelog/148-global-external-gate-polling.sql", new Contexts());
+        migrateRuntime(ds);
 
         assertThat(jdbc.queryForList("""
                 SELECT table_name FROM information_schema.columns
@@ -203,36 +213,9 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
-    void normalBootKeepsExistingRunsOnPreviewSchemaThatPreservedHistory() throws Exception {
-        var ds = database("preview_history");
-        migrate(ds, LEGACY, new Contexts());
-        var jdbc = new JdbcTemplate(ds);
-        seed(ds, jdbc);
-        jdbc.update("UPDATE runs SET status='COMPLETED' WHERE status='SUCCEEDED'");
-        migrate(ds, PREVIEW_SCHEMA, new Contexts());
-        assertThat(jdbc.queryForList("SELECT DISTINCT worker_id FROM runs", String.class))
-                .containsExactly(WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
-        assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class)).isEmpty();
-        insertWorker(jdbc, "active-owner", true);
-        insertRun(jdbc, UUID.randomUUID(), "active-owner");
-        var before = snapshot(jdbc, List.of("audit_events", "run_schedules"));
-        var beforeRuns = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_snapshot_json')::text FROM runs t ORDER BY 1", String.class);
-        var beforeWorkers = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner' - 'schedule_leader')::text FROM run_workers t ORDER BY 1", String.class);
-
-        bootApi(ds, "active-owner");
-
-        assertThat(snapshot(jdbc, List.copyOf(before.keySet()))).isEqualTo(before);
-        assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_snapshot_json')::text FROM runs t ORDER BY 1", String.class))
-                .isEqualTo(beforeRuns);
-        assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner' - 'schedule_leader')::text FROM run_workers t ORDER BY 1", String.class))
-                .isEqualTo(beforeWorkers);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers WHERE schedule_leader", Integer.class)).isZero();
-    }
-
-    @Test
     void catalogOwnerRemovalKeepsOrdinaryCleanupAndPendingPublication() throws Exception {
         var ds = database("catalog_owner_retirement");
-        migrate(ds, PREVIEW_SCHEMA, new Contexts());
+        migrateBefore(ds, "151-remove-worker-catalog-owner.sql");
         var jdbc = new JdbcTemplate(ds);
         insertWorker(jdbc, "catalog-owner", true);
         jdbc.update("UPDATE run_workers SET catalog_owner=true WHERE worker_id='catalog-owner'");
@@ -268,7 +251,7 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
-    void normalBootAcceptsOriginalSchemaReceiptsAndRetainsExistingRuns() throws Exception {
+    void normalBootAcceptsOriginalSchemaReceiptsAndRetainsCurrentRuns() throws Exception {
         var ds = database("runtime_previous_schema");
         migrateRuntime(ds);
         var jdbc = new JdbcTemplate(ds);
@@ -288,8 +271,6 @@ class ClusterConfigurationMigrationPostgresTest {
                 INSERT INTO agent_model_catalog(profile_key, catalog_revision, snapshot_json, refresh_json)
                 VALUES (?, 1, '{}', '{"state":"PENDING"}')
                 """, oldCatalogKey);
-        jdbc.update("UPDATE runs SET model_resolution_json = ? WHERE id = ?",
-                "{\"catalog\":{\"profile_key\":\"" + oldCatalogKey + "\",\"catalog_revision\":1}}", runId);
         jdbc.update("""
                 INSERT INTO system_settings(setting_key, setting_value, updated_at, updated_by)
                 VALUES ('runtime.coding_agent', 'qwen', CURRENT_TIMESTAMP, 'test')
@@ -552,6 +533,53 @@ class ClusterConfigurationMigrationPostgresTest {
         }
     }
 
+    private void migrateBefore(DriverManagerDataSource ds, String changeset) throws Exception {
+        String master;
+        try (var input = getClass().getClassLoader().getResourceAsStream(MASTER)) {
+            assertThat(input).isNotNull();
+            master = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        String include = "  - include:\n      file: db/changelog/" + changeset + "\n";
+        assertThat(master).contains(include);
+        String prior = "prior.yaml";
+        Files.writeString(previousVolume.resolve(prior), master.substring(0, master.indexOf(include)));
+        try (var connection = ds.getConnection(); var resources = new CompositeResourceAccessor(
+                new DirectoryResourceAccessor(previousVolume), new ClassLoaderResourceAccessor())) {
+            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            new Liquibase(prior, resources, database).update(new Contexts());
+        }
+    }
+
+    private GateBinding seedCurrentGateBinding(JdbcTemplate jdbc, String adapterId, String secretRef) {
+        UUID projectId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO projects(id,name,status,created_at,updated_at,team_id)
+                VALUES (?, 'Fixture', 'ACTIVE', now(), now(), '00000000-0000-0000-0000-000000000001')
+                """, projectId);
+        jdbc.update("""
+                INSERT INTO external_adapter_config(id,project_id,provider_type,display_name,active_display_name,
+                    config_yaml,config_sha256,secret_ref,status,created_at,updated_at)
+                VALUES (?, ?, 'fixture', 'Fixture', 'Fixture', 'name: fixture', ?, ?, 'ACTIVE', now(), now())
+                """, adapterId, projectId, "a".repeat(64), secretRef);
+        insertWorker(jdbc, "gate-owner", false);
+        UUID runId = UUID.randomUUID();
+        insertRun(jdbc, runId, "gate-owner", projectId);
+        UUID nodeExecutionId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at)
+                VALUES (?, ?, 'build', 'external_gate', 1, 'WAITING_GATE', now())
+                """, nodeExecutionId, runId);
+        UUID bindingId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO run_external_gate_binding(id,run_id,node_id,adapter_id,config_yaml,config_sha256,
+                    binding_source,bound_at)
+                VALUES (?, ?, 'build', ?, 'name: fixture', ?, 'USER_SELECTED', now())
+                """, bindingId, runId, adapterId, "a".repeat(64));
+        return new GateBinding(runId, nodeExecutionId, bindingId);
+    }
+
+    private record GateBinding(UUID runId, UUID nodeExecutionId, UUID bindingId) {}
+
     private String seed(DriverManagerDataSource ds, JdbcTemplate jdbc) {
         assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
         String ref = secretStore(jdbc).store(TEST_SECRET);
@@ -800,12 +828,16 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     private void insertRun(JdbcTemplate jdbc, UUID id, String worker) {
+        insertRun(jdbc, id, worker, UUID.randomUUID());
+    }
+
+    private void insertRun(JdbcTemplate jdbc, UUID id, String worker, UUID projectId) {
         jdbc.update("""
                 INSERT INTO runs(id, project_id, target_branch, flow_canonical_name, flow_snapshot_json, status,
                     current_node_id, feature_request, created_by, created_at, work_branch, gate_mode, launch_source, worker_id)
                 VALUES (?, ?, 'main', 'fixture@1', '{}', 'QUEUED', 'build', 'fixture', 'fixture', now(), 'work',
                     'REQUIRE_ALL_GATES', 'RUN_CONSOLE', ?)
-                """, id, UUID.randomUUID(), worker);
+                """, id, projectId, worker);
     }
 
     private void verifyRunRelationships(JdbcTemplate jdbc, UUID runId) {

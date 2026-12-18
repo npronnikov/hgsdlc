@@ -32,10 +32,10 @@ import static org.awaitility.Awaitility.await;
 @EnabledOnOs(OS.LINUX)
 @EnabledIfSystemProperty(named = "hgsdlc.test.native-postgres.url", matches = ".+")
 @EnabledIfSystemProperty(named = "hgsdlc.test.s5.volume-root", matches = ".+")
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.test.worker-fixture=foundation", "hgsdlc.worker.id=linux-fence-test",
+        "hgsdlc.application.role=standalone", "hgsdlc.worker.id=linux-fence-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080",
         "hgsdlc.worker.settings-poll-interval=200ms", "hgsdlc.worker.operator-recovery-enabled=true"
 })
@@ -64,8 +64,6 @@ class OwnedLinuxWorkerFencePostgresTest {
         registry.add("spring.datasource.username", () -> System.getProperty("hgsdlc.test.native-postgres.username"));
         registry.add("spring.datasource.password", () -> System.getProperty("hgsdlc.test.native-postgres.password",
                 System.getenv("HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD")));
-        registry.add("spring.liquibase.change-log",
-                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
         registry.add("hgsdlc.worker.workspace-root", volume::toString);
         registry.add("hgsdlc.worker.workspace-volume-id", VOLUME_ID::toString);
     }

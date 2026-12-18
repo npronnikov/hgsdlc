@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -56,13 +57,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@DirtiesContext
 @AutoConfigureMockMvc
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=foundation",
+        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api",
                 "hgsdlc.worker.execution-profile-key=catalog-owner"})
 class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
-    private static final String SCHEMA = "classpath:db/changelog/test-worker-execution-v2-schema.yaml";
     private static final String REPAIR = "/api/settings/catalog/repair";
 
     @Container
@@ -73,7 +74,6 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log", () -> SCHEMA);
     }
 
     @LocalServerPort
@@ -245,7 +245,7 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica(ScmPrService scm) {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                 .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                     if (scm != null) {
                         var definition = BeanDefinitionBuilder.genericBeanDefinition(ScmPrService.class, () -> scm)
@@ -259,8 +259,7 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=foundation",
-                        "--runtime.pr-queue.initial-delay-ms=3600000");
+                        "--hgsdlc.application.role=api");
     }
 
     private int port(ConfigurableApplicationContext context) {

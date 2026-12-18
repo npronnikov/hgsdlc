@@ -1,10 +1,5 @@
 package ru.hgd.sdlc.runtime;
 
-import liquibase.Contexts;
-import liquibase.Liquibase;
-import liquibase.database.DatabaseFactory;
-import liquibase.database.jvm.JdbcConnection;
-import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +28,7 @@ import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -68,19 +64,15 @@ class OwnedRunQueuePostgresTest {
     private static TransactionTemplate transaction;
 
     @BeforeAll
-    static void migrate() throws Exception {
+    static void migrate() {
         var source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        WorkerSchemaTestDatabase.migrate(source);
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
         registry = new WorkerRegistryRepositoryImpl(named);
         queue = new RunWorkerQueueRepositoryImpl(named, registry, true);
         placement = new WorkerPlacementService(registry, queue);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
-        try (var connection = source.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
-            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
-            new Liquibase("db/changelog/test-worker-execution-v2-schema.yaml", resources, database)
-                    .update(new Contexts());
-        }
     }
 
     @BeforeEach

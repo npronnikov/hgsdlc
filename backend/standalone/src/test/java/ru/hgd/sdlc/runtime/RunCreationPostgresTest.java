@@ -1,13 +1,18 @@
 package ru.hgd.sdlc.runtime;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
-import org.springframework.context.annotation.Import;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -19,14 +24,31 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
+import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
-import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
+import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
+import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
@@ -35,7 +57,9 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -55,20 +79,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real independent PostgreSQL transactions; also inherits the schedule/runtime regression suite. */
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
-@Import(OwnedRunStopService.class)
+@ActiveProfiles(value = {"test", "test-v2"}, inheritProfiles = false)
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=run-schedule-dispatch"
+})
 class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    @TempDir static Path volume;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
+        var source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        WorkerSchemaTestDatabase.migrate(source);
+        WorkerSchemaTestDatabase.setQueuePollInterval(source, Duration.ofHours(1));
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log",
-                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
-        // The pre-cutover REST fixture still creates unassigned Runs.
-        registry.add("spring.liquibase.label-filter", () -> "!run-owner");
+        registry.add("hgsdlc.worker.workspace-root", volume::toString);
     }
 
     @Autowired RunScheduleService schedules;
@@ -77,17 +105,71 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Autowired OperationGateway operations;
     @Autowired AuthorizationService authorization;
     @Autowired OwnedRunStopService stops;
-    @Autowired RunStateTxService runState;
+    @Autowired WorkerRegistrationSession worker;
+    @Autowired RunWorkerQueueRepository queue;
+    @Autowired OwnedRunScheduleState calendar;
+    @Autowired SchedulerInvocationJournal journal;
+    @Autowired SchedulerInvocationExecutor scheduler;
     @SpyBean ExecutionRunScheduleRepository schedulePort;
-    @SpyBean RuntimeCommandService commands;
-    @SpyBean RunWorkerAdapter workerTransport;
+    @SpyBean RunCreationPreparationService preparation;
+    @MockBean RunWorkerAdapter workerTransport;
+    @SpyBean ScheduledRunWake scheduledWake;
+
+    @BeforeEach
+    void holdImmediateWakeForTransactionChecks() {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        clearInvocations(workerTransport, scheduledWake);
+    }
 
     @Override
-    protected void resetRuntimeData() {
-        // PostgreSQL intentionally forbids deleting published catalog versions.
-        // This database belongs exclusively to this disposable test container.
-        jdbcTemplate.execute("TRUNCATE flows, runs CASCADE");
-        super.resetRuntimeData();
+    protected void dispatchScheduleTick() {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        var task = SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, Instant.now());
+        journal.createOrRead(task);
+        assertEquals(SchedulerExecutionState.SUCCEEDED, scheduler.execute(task.invocationId(), SchedulerTarget.global()).state());
+    }
+
+    @Override
+    protected RunEntity persistScheduleBlocker(RunEntity template) {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        var create = new CreateRunCommand(template.getProjectId(), template.getTargetBranch(), template.getFlowCanonicalName(),
+                template.getFeatureRequest(), "run_console", "isolated_attempt_sessions", "local", "require_all_gates",
+                null, java.util.Map.of(), java.util.List.of(), false, null, null, java.util.List.of("main"),
+                java.util.Map.of(), "main", java.util.Map.of("main", template.getTargetBranch()));
+        RunEntity run = createWithoutWake(create);
+        run.setScheduleId(template.getScheduleId());
+        run.setScheduledFor(template.getScheduledFor());
+        run.setStatus(template.getStatus());
+        return runRepository.save(run);
+    }
+
+    @Override
+    protected void recordPendingWindow(RunScheduleEntity schedule) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                calendar.setPendingFire(schedule.getId(), schedule.getNextFireAt()));
+    }
+
+    private PreparedRunCreation prepare(CreateRunCommand command) {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        return preparation.prepareRun(command, null);
+    }
+
+    private RunEntity createWithoutWake(CreateRunCommand command) {
+        try (var prepared = prepare(command)) {
+            return prepared.persist();
+        }
+    }
+
+    private RunEntity createBenchmarkWithoutWake(CreateRunCommand command) {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        try (var prepared = preparation.prepareBenchmarkRun(command, worker.identity())) {
+            return prepared.persist();
+        }
+    }
+
+    private RunScheduleEntity trigger(UUID scheduleId) {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        return schedules.triggerNow(scheduleId, UUID.randomUUID().toString(), userRepository.findByUsername("admin").orElseThrow());
     }
 
     @Test
@@ -158,7 +240,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         var request = operation("original");
         var expected = new OperationGateway.Response<>(201, "completed");
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
-        var run = commands.createRun(command(schedule, "main", "run_console", false), null);
+        var run = createWithoutWake(command(schedule, "main", "run_console", false));
         var teamId = projectRepository.findById(run.getProjectId()).orElseThrow().getTeamId();
         var actor = createTeamUser("receipt-" + UUID.randomUUID(), "test", TeamRole.TEAM_MEMBER, teamId);
         Runnable authorized = () -> authorization.requireRunOperate(
@@ -184,7 +266,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Test
     void acceptancePersistsMutationAndReceiptBeforeWakeAndRollbackReleasesTheKey() {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
-        var run = commands.createRun(command(schedule, "main", "run_console", false), null);
+        var run = createWithoutWake(command(schedule, "main", "run_console", false));
         var request = operation("enqueue");
         var response = new OperationGateway.Response<>(202, "accepted");
         Runnable authorized = () -> {};
@@ -251,8 +333,8 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     void independentCreationsSerializeBranchCheck(String secondBranch, boolean parallel, int expected) throws Exception {
         settingsService.updateAllowParallelRuns(parallel, "test");
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        try (var first = commands.prepareRun(command(schedule, "main", "run_console", false), null);
-             var second = commands.prepareRun(command(schedule, secondBranch, "run_console", false), null);
+        try (var first = prepare(command(schedule, "main", "run_console", false));
+             var second = prepare(command(schedule, secondBranch, "run_console", false));
              var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var start = new java.util.concurrent.CountDownLatch(1);
             var a = workers.submit(() -> persistAfter(start, first));
@@ -268,16 +350,15 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
         var prepared = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
-        doNothing().when(commands).dispatchStartRun(any());
-        try (var manual = commands.prepareRun(command(schedule, "main", "run_console", false), null);
+        try (var manual = prepare(command(schedule, "main", "run_console", false));
              var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             doAnswer(call -> {
                 Object result = call.callRealMethod();
                 prepared.countDown();
                 assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
                 return result;
-            }).when(commands).prepareRun(any(), isNull());
-            var triggered = worker.submit(() -> schedules.triggerNow(schedule.getId()));
+            }).when(preparation).prepareRun(any(), isNull());
+            var triggered = worker.submit(() -> trigger(schedule.getId()));
             assertTrue(prepared.await(10, java.util.concurrent.TimeUnit.SECONDS));
             manual.persist();
             release.countDown();
@@ -290,18 +371,18 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Test
     void benchmarkDoesNotBlockOrdinaryRunButOrdinaryRunBlocksBenchmarkAndDebugSkipsCheck() {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        commands.createRun(command(schedule, "main", "benchmark", false), null);
-        commands.createRun(command(schedule, "main", "run_console", false), null);
+        createBenchmarkWithoutWake(command(schedule, "main", "benchmark", false));
+        createWithoutWake(command(schedule, "main", "run_console", false));
         assertThrows(ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class,
-                () -> commands.createRun(command(schedule, "main", "benchmark", false), null));
-        assertDoesNotThrow(() -> commands.createRun(command(schedule, "main", "flow_debugger", true), null));
+                () -> createBenchmarkWithoutWake(command(schedule, "main", "benchmark", false)));
+        assertDoesNotThrow(() -> createWithoutWake(command(schedule, "main", "flow_debugger", true)));
     }
 
     @Test
     void rollbackReleasesProjectLockWithoutLeavingBlockingRun() throws Exception {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        try (var first = commands.prepareRun(command(schedule, "main", "run_console", false), null);
-             var second = commands.prepareRun(command(schedule, "main", "run_console", false), null);
+        try (var first = prepare(command(schedule, "main", "run_console", false));
+             var second = prepare(command(schedule, "main", "run_console", false));
              var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var locked = new java.util.concurrent.CountDownLatch(1);
             var release = new java.util.concurrent.CountDownLatch(1);
@@ -342,17 +423,17 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
         int runsBefore = jdbcTemplate.queryForObject("select count(*) from runs", Integer.class);
         int auditsBefore = jdbcTemplate.queryForObject("select count(*) from audit_events", Integer.class);
+        int bindingsBefore = jdbcTemplate.queryForObject("select count(*) from run_repositories", Integer.class);
         doAnswer(call -> {
             RunScheduleEntity value = call.getArgument(0);
             if (value.getLastRunId() != null) { throw new IllegalStateException("injected finalization failure"); }
             return call.callRealMethod();
-        }).when(schedulePort).save(any());
-        var outcome = schedules.triggerNow(schedule.getId());
-        assertEquals("SCHEDULE_RUN_CREATE_FAILED", outcome.getLastLaunchErrorCode());
+        }).when(schedulePort).saveAndFlush(any());
+        assertThrows(IllegalStateException.class, () -> trigger(schedule.getId()));
         assertEquals(runsBefore, jdbcTemplate.queryForObject("select count(*) from runs", Integer.class));
         assertEquals(auditsBefore, jdbcTemplate.queryForObject("select count(*) from audit_events", Integer.class));
+        assertEquals(bindingsBefore, jdbcTemplate.queryForObject("select count(*) from run_repositories", Integer.class));
         assertNull(schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
-        verify(commands, never()).dispatchStartRun(any());
         verify(workerTransport, never()).wake(any());
     }
 
@@ -396,28 +477,52 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Test
     void simultaneousDispatchersConsumeOnePendingOnlyOnce() throws Exception {
         settingsService.updateAllowParallelRuns(true, "test");
+        awaitWorkerSettingsApplied(worker.identity().workerId());
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
         var now = java.time.Instant.now();
         schedule.setQueueOnePending(true);
         schedule.setNextFireAt(now.plusSeconds(1800));
         schedulePort.save(schedule);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                calendar.setPendingFire(schedule.getId(), now.minusSeconds(30)));
         var prepared = new java.util.concurrent.CyclicBarrier(2);
         doAnswer(call -> {
             Object result = call.callRealMethod();
             prepared.await(15, java.util.concurrent.TimeUnit.SECONDS);
             return result;
-        }).when(commands).prepareRun(any(), isNull());
-        doNothing().when(commands).dispatchStartRun(any());
-        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> schedules.dispatchDueSchedule(schedule.getId(), now));
-            var second = pool.submit(() -> schedules.dispatchDueSchedule(schedule.getId(), now));
-            first.get(20, java.util.concurrent.TimeUnit.SECONDS);
-            second.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        }).when(preparation).prepareRun(any(), isNull());
+        var firstTask = SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, now);
+        var secondTask = SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, now.plusSeconds(1));
+        journal.createOrRead(firstTask);
+        journal.createOrRead(secondTask);
+        // The global handler serializes invocations inside a JVM. A second real job instance models another replica.
+        var replica = fixtureContext.getAutowireCapableBeanFactory().createBean(RunScheduleDispatchJob.class);
+        var replicaHandler = new ScheduledJobHandler() {
+            @Override
+            public SchedulerJobName job() {
+                return SchedulerJobName.RUN_SCHEDULE_DISPATCH;
+            }
+
+            @Override
+            public SchedulerJobResult execute(Context context) {
+                return replica.dispatchScheduled(context, scheduledWake);
+            }
+        };
+        try (var replicaExecutor = new SchedulerInvocationExecutor(journal, java.util.List.of(replicaHandler),
+                        Duration.ofMinutes(1), Duration.ofSeconds(10));
+             var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> scheduler.execute(firstTask.invocationId(), SchedulerTarget.global()));
+            var second = pool.submit(() -> replicaExecutor.execute(secondTask.invocationId(), SchedulerTarget.global()));
+            assertEquals(SchedulerExecutionState.SUCCEEDED, first.get(20, java.util.concurrent.TimeUnit.SECONDS).state());
+            assertEquals(SchedulerExecutionState.SUCCEEDED, second.get(20, java.util.concurrent.TimeUnit.SECONDS).state());
+        } finally {
+            fixtureContext.getAutowireCapableBeanFactory().destroyBean(replica);
         }
         assertEquals(1, jdbcTemplate.queryForObject("select count(*) from runs where schedule_id = ?",
                 Integer.class, schedule.getId()));
         assertFalse(schedulePort.findById(schedule.getId()).orElseThrow().isQueueOnePending());
-        verify(commands).dispatchStartRun(any());
+        assertNull(calendar.pendingFire(schedule.getId()));
+        verify(scheduledWake, times(1)).wakeAfterCommit(any(), any());
     }
 
     @Test
@@ -433,9 +538,8 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                 return null;
             });
             return null;
-        }).when(commands).dispatchStartRun(any());
-        RunScheduleEntity triggered = schedules.triggerNow(schedule.getId());
-        verify(commands).dispatchStartRun(triggered.getLastRunId());
+        }).when(workerTransport).wake(any());
+        RunScheduleEntity triggered = trigger(schedule.getId());
         verify(workerTransport).wake(triggered.getLastRunId());
         assertEquals(schedule.getNextFireAt(), schedulePort.findById(schedule.getId()).orElseThrow().getNextFireAt());
     }
@@ -453,20 +557,18 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                         Integer.class, id));
             });
             return null;
-        }).when(commands).dispatchStartRun(any());
+        }).when(workerTransport).wake(any());
 
         var runId = createRunViaApi(loginFresh("admin", "admin"), schedule.getProjectId(), schedule.getFlowCanonicalName(),
                 "verify committed worker wake", "isolated_attempt_sessions", "require_all_gates");
 
         verify(workerTransport).wake(runId);
-        verify(commands).dispatchStartRun(runId);
     }
 
     @Test
     void stopReturnsAcceptedAndWakesOnlyAfterItsFirstIntentCommits() throws Exception {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        doNothing().when(commands).dispatchStartRun(any());
-        UUID runId = schedules.triggerNow(schedule.getId()).getLastRunId();
+        UUID runId = trigger(schedule.getId()).getLastRunId();
         var token = loginFresh("admin", "admin");
         clearInvocations(workerTransport);
 
@@ -495,14 +597,17 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ScheduledWorkerTransition.class)
-    void stopCanLockAScheduledRunWhileTheWorkerWaitsForItsSchedule(ScheduledWorkerTransition change)
+    @EnumSource(value = RunStatus.class, names = {"CREATED", "RUNNING", "QUEUED", "WAITING_EXTERNAL_GATE"})
+    void stopCanLockAScheduledRunWhileTheWorkerWaitsForItsSchedule(RunStatus initialStatus)
             throws Exception {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        doNothing().when(commands).dispatchStartRun(any());
-        UUID runId = schedules.triggerNow(schedule.getId()).getLastRunId();
-        jdbcTemplate.update("UPDATE runs SET status = ? WHERE id = ?", change.initialStatus.name(), runId);
-        RunEntity snapshot = runRepository.findById(runId).orElseThrow();
+        UUID runId = trigger(schedule.getId()).getLastRunId();
+        jdbcTemplate.update("UPDATE runs SET status = ? WHERE id = ?", initialStatus.name(), runId);
+        var snapshot = queue.findOwnedRun(worker.identity(), runId).orElseThrow();
+        assertEquals(initialStatus, snapshot.status());
+        RunWork fence = snapshot.fence();
+        assertTrue(Boolean.TRUE.equals(new TransactionTemplate(transactionManager)
+                .execute(status -> queue.lockForTransition(fence, initialStatus))));
 
         var scheduleLocked = new CompletableFuture<Integer>();
         var requestStop = new CountDownLatch(1);
@@ -516,7 +621,8 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
             }));
             try {
                 int stopPid = scheduleLocked.get(5, TimeUnit.SECONDS);
-                var worker = pool.submit(() -> change.apply(runState, snapshot));
+                var worker = pool.submit(() -> new TransactionTemplate(transactionManager)
+                        .execute(status -> queue.lockForTransition(fence, initialStatus)));
                 await().atMost(Duration.ofSeconds(5)).until(() -> Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
                         SELECT EXISTS (
                             SELECT FROM pg_stat_activity activity
@@ -534,36 +640,6 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         }
     }
 
-    private enum ScheduledWorkerTransition {
-        START(RunStatus.CREATED),
-        WAIT_FOR_CAPACITY(RunStatus.RUNNING),
-        RESUME(RunStatus.QUEUED),
-        CRASH_DURING_START(RunStatus.CREATED),
-        CRASH(RunStatus.RUNNING),
-        INTERRUPTED_EXTERNAL_GATE(RunStatus.WAITING_EXTERNAL_GATE);
-
-        private final RunStatus initialStatus;
-
-        ScheduledWorkerTransition(RunStatus initialStatus) {
-            this.initialStatus = initialStatus;
-        }
-
-        boolean apply(RunStateTxService state, RunEntity snapshot) {
-            return switch (this) {
-                case START -> state.markRunStarted(snapshot.getId(), Instant.now()).getStatus() == RunStatus.RUNNING;
-                case WAIT_FOR_CAPACITY -> state.markRunQueued(snapshot.getId(), "acp_capacity").getStatus()
-                        == RunStatus.QUEUED;
-                case RESUME -> state.markRunResumed(snapshot.getId(), snapshot.getDebugContinuationEpoch(),
-                        snapshot.getResourceVersion(), snapshot.getCurrentNodeId());
-                case CRASH_DURING_START -> state.markRunStartCrashed(snapshot.getId(), "ABORTED_START",
-                        "Worker restarted").getStatus() == RunStatus.CRASHED;
-                case CRASH -> state.markRunCrashed(snapshot.getId(), "Worker restarted").getStatus() == RunStatus.CRASHED;
-                case INTERRUPTED_EXTERNAL_GATE -> state.markExternalGateTransitionCrashed(snapshot.getId(),
-                        UUID.randomUUID(), "Interrupted external Gate").getStatus() == RunStatus.CRASHED;
-            };
-        }
-    }
-
     @Test
     void pauseDuringPreparationPreventsFinalization() {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
@@ -571,10 +647,10 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
             Object prepared = call.callRealMethod();
             schedules.pause(schedule.getId());
             return prepared;
-        }).when(commands).prepareRun(any(), isNull());
-        schedules.triggerNow(schedule.getId());
+        }).when(preparation).prepareRun(any(), isNull());
+        assertThrows(ValidationException.class, () -> trigger(schedule.getId()));
         assertNull(schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
-        verify(commands, never()).dispatchStartRun(any());
+        verify(workerTransport, never()).wake(any());
     }
 
     @Test

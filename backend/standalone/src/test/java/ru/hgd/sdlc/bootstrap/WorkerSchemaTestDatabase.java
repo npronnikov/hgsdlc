@@ -24,7 +24,7 @@ public final class WorkerSchemaTestDatabase {
         }
     }
 
-    static void setQueuePollInterval(DataSource dataSource, Duration interval) {
+    public static void setQueuePollInterval(DataSource dataSource, Duration interval) {
         var jdbc = new JdbcTemplate(dataSource);
         String key = SystemJobs.QUEUE_INTERVAL.key();
         if (jdbc.update("UPDATE system_settings SET setting_value=? WHERE setting_key=?", interval.toString(), key) == 0) {

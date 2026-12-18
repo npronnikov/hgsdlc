@@ -7,6 +7,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -68,9 +69,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @DirtiesContext
-@SpringBootTest(classes = HgdSdlcApplication.class)
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
 @AutoConfigureMockMvc
 class WorkerSettingsPostgresTest {
     @Container
@@ -81,8 +82,6 @@ class WorkerSettingsPostgresTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log",
-                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
     }
 
     @Autowired
@@ -251,6 +250,8 @@ class WorkerSettingsPostgresTest {
         }).when(lifecycle).refreshSettings();
 
         try (var context = new AnnotationConfigApplicationContext()) {
+            TestPropertyValues.of("hgsdlc.application.role=worker", "hgsdlc.scheduler.enabled=false",
+                    "hgsdlc.scheduler.legacy-timers=false").applyTo(context);
             context.registerBean(TransactionalEventListenerFactory.class);
             context.registerBean(JobRegistry.class, () -> new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store,
@@ -333,6 +334,8 @@ class WorkerSettingsPostgresTest {
         var allowRetry = new CountDownLatch(1);
         var session = registerWorker("retry-system-timers", "/retry-system-timers");
         try (var worker = new AnnotationConfigApplicationContext()) {
+            TestPropertyValues.of("hgsdlc.application.role=worker", "hgsdlc.scheduler.enabled=false",
+                    "hgsdlc.scheduler.legacy-timers=false").applyTo(worker);
             var applier = new WorkerSettingsApplier(revisions, session, registry, worker);
             var lifecycle = mock(WorkerRuntimeLifecycle.class);
             doAnswer(call -> {
@@ -358,6 +361,9 @@ class WorkerSettingsPostgresTest {
                             worker.getBean(WorkerSettingsPolling.class), Duration.ofMillis(25),
                             worker.getBean(JobRegistry.class)));
             worker.refresh();
+            assertThat(worker.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
+                    .contains("server-metric-sample", "worker-heartbeat")
+                    .doesNotContain("worker-metric-prune");
 
             var sampling = worker.getBean(ServerMetricSamplerJob.class);
             var oldInterval = Duration.ofSeconds(old.serverMetricIntervalSeconds()).toString();

@@ -58,9 +58,9 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     void startAnywayCanOverlapWhenGlobalPolicyAllowsIt() {
         settingsService.updateAllowParallelRuns(true, "test");
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
-        RunEntity blocker = runRepository.save(activeRunForSchedule(schedule));
+        RunEntity blocker = persistScheduleBlocker(activeRunForSchedule(schedule));
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertNotNull(updated.getLastRunId());
@@ -86,9 +86,9 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         blocker.setScheduleId(otherScheduleId);
         blocker.setTargetBranch("release/test");
         blocker.setStatus(RunStatus.AWAITING_MERGE);
-        runRepository.save(blocker);
+        blocker = persistScheduleBlocker(blocker);
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertNull(updated.getLastRunId());
@@ -124,14 +124,17 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
             publishFailed.setScheduleId(null);
         }
         publishFailed.setStatus(RunStatus.PUBLISH_FAILED);
-        runRepository.save(publishFailed);
+        publishFailed = persistScheduleBlocker(publishFailed);
         // A schedule already held by the old rule keeps its pending window until the next dispatch.
         schedule.setLastRunId(publishFailed.getId());
         schedule.setLastRunStatus("publish_failed");
         schedule.setQueueOnePending(strategy == RunScheduleOverlapStrategy.QUEUE_ONE);
         runScheduleRepository.save(schedule);
+        if (schedule.isQueueOnePending()) {
+            recordPendingWindow(schedule);
+        }
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertNotNull(updated.getLastRunId());
@@ -170,7 +173,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                 """, "review");
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
         var run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
         var gate = waitForGateStatus(run.getId(), java.time.Duration.ofSeconds(20),
                 ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION);
@@ -186,7 +189,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     void activeDueScheduleCreatesRunAndStoresLastRunStatus() {
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunEntity run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
         Assertions.assertEquals(schedule.getId(), run.getScheduleId());
@@ -220,7 +223,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         schedule.setRepositoryBranchOverridesJson("{\"api\":\"release/api\"}");
         runScheduleRepository.save(schedule);
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunEntity run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
         var rows = jdbcTemplate.queryForList(
@@ -239,7 +242,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         schedule.setNextFireAt(Instant.now().minus(3, ChronoUnit.DAYS));
         runScheduleRepository.save(schedule);
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertTrue(updated.getNextFireAt().isAfter(Instant.now().minusSeconds(5)));
@@ -248,10 +251,10 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     @Test
     void queueOneKeepsSinglePendingWindowWhileRunActive() {
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
-        runRepository.save(activeRunForSchedule(schedule));
+        persistScheduleBlocker(activeRunForSchedule(schedule));
 
-        dispatchJob.dispatchDueSchedules();
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
+        dispatchScheduleTick();
 
         RunScheduleEntity queued = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertTrue(queued.isQueueOnePending());
@@ -261,7 +264,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         active.setFinishedAt(Instant.now());
         runRepository.save(active);
 
-        dispatchJob.dispatchDueSchedules();
+        dispatchScheduleTick();
 
         RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertFalse(updated.isQueueOnePending());
@@ -299,6 +302,18 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 .createdAt(now)
                 .updatedAt(now)
                 .build());
+    }
+
+    protected void dispatchScheduleTick() {
+        dispatchJob.dispatchDueSchedules();
+    }
+
+    protected RunEntity persistScheduleBlocker(RunEntity run) {
+        return runRepository.save(run);
+    }
+
+    protected void recordPendingWindow(RunScheduleEntity schedule) {
+        // The historical calendar uses only queueOnePending. Current fixtures store the actual window.
     }
 
     private RunEntity activeRunForSchedule(RunScheduleEntity schedule) {

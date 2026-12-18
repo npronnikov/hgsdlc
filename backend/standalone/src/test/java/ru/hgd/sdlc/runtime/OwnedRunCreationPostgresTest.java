@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -18,6 +19,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
@@ -49,13 +52,13 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.GateDecisionTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
@@ -71,12 +74,12 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
@@ -87,16 +90,11 @@ import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.OwnedCommandNodeExecutionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership.GateTarget;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateApproval;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedHumanTakeover;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
-import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
-import ru.hgd.sdlc.application.execution.service.RunUserFileService;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -114,16 +112,22 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
@@ -173,52 +177,59 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+        "hgsdlc.worker.execution-profile-key=local", "catalog.seed.repo-url="
+})
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunStopService.class,
-        OwnedGateAdmission.class, OwnedBenchmarkGateApproval.class,
-        OwnedRunCreationPostgresTest.RequirementsConfig.class})
+@ActiveProfiles({"test", "test-v2"})
+@Import({RuntimeIntegrationTestConfig.class, OwnedRunCreationPostgresTest.RequirementsConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
+    @TempDir
+    static Path volume;
+
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
+        var source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        WorkerSchemaTestDatabase.migrate(source);
+        WorkerSchemaTestDatabase.setQueuePollInterval(source, Duration.ofHours(1));
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log",
-                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
+        registry.add("hgsdlc.worker.workspace-root", volume::toString);
     }
 
     @TestConfiguration
     static class RequirementsConfig {
         @Bean
-        OwnedRunAdmission.PlacementRequirements placementRequirements() {
-            return () -> new OwnedRunAdmission.Requirements("compatible", 17, Duration.ofMinutes(2));
+        @Primary
+        OwnedRunAdmission.PlacementRequirements placementRequirements(WorkerSettingQueries settings) {
+            // The manually registered owners model a separate compatible execution pool.
+            var snapshot = new WorkerExecutionSettings(settings::findById);
+            return () -> new OwnedRunAdmission.Requirements("compatible", snapshot.revision().orElseThrow(),
+                    WorkerScheduleTimers.heartbeatStaleAfter(settings::findById));
         }
 
-        // This fixture invokes worker work directly against the same database as its API context.
         @Bean
-        OwnedRunWorkspacePreparation fixtureWorkspacePreparation(RunWorkerQueueRepository queue,
-                ExecutionRunRepository runs, OwnedRunCreationRepository inputs, RunUserFilePreparation filePreparation,
-                RunUserFileService files, RunWorkspacePaths paths, RunWorkspaceBootstrap bootstrap,
-                OwnedRunWorkspaceTxService state, RunWorkspaceCleanupService cleanup) {
-            return new OwnedRunWorkspacePreparation(queue, runs, inputs, filePreparation, files, paths, bootstrap, state,
-                    () -> cleanup.cleanupWorkspacesIfLowDisk("prelaunch"));
+        @Primary
+        RuntimeModelSelection placementModelSelection(AgentWorkspaceSettings agents, WorkerSettingQueries settings) {
+            return new RuntimeModelSelection(agents, settings, "compatible");
         }
     }
 
     @Autowired WorkerRegistryRepository registry;
+    @Autowired WorkerModelCatalogStore modelCatalog;
+    @Autowired RuntimeModelSelection modelSelection;
+    @Autowired OwnedRunAdmission.PlacementRequirements placementRequirements;
     @Autowired RunWorkerQueueRepository queue;
     @SpyBean RunWorkspaceBootstrap bootstrap;
     @Autowired OwnedBenchmarkGateApproval benchmarkApproval;
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
-    @Autowired RunStateTxService state;
     @SpyBean GateDecisionTxService gateDecisionTransactions;
     @SpyBean RunNodeTransitionTxService nodeTransitions;
     @SpyBean OwnedRunWorkspaceTxService workspaceState;
@@ -259,11 +270,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @BeforeEach
     void configureLaunch() throws Exception {
-        jdbcTemplate.execute("TRUNCATE flows, runs CASCADE");
         resetRuntimeData();
-        jdbcTemplate.update("DELETE FROM run_workers");
+        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id <> ?", "worker_solo");
         String repo = initGitRemoteRepoOnce().toUri().toString();
-        configureRuntime(tempDir.resolve("api-workspace"), repo);
+        configureRuntime(volume, repo);
         projectId = createProject(repo).getId();
         flow = createPublishedFlow("worker-owned-create", terminalFlowFixtureYaml("worker-owned-create"), "complete")
                 .getCanonicalName();
@@ -272,9 +282,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void assignsReadyWorkerAndReplaysCreatedResponseWhenOriginalResponseIsLost() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
-        registerWorker("worker-0", "incompatible", 17);
-        registerWorker("worker-old-settings", "compatible", 16);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
+        registerWorker("worker-0", "incompatible", settingsRevision());
+        registerWorker("worker-old-settings", "compatible", settingsRevision() - 1);
         var independentRead = new TransactionTemplate(transactions);
         independentRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         doAnswer(call -> {
@@ -305,7 +315,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 submit().andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data"));
         assertEquals(1, count("runs"));
         verify(workerTransport).wake(run);
-        assertFalse(Files.exists(tempDir.resolve("api-workspace/runs").resolve(run.toString())));
+        assertFalse(Files.exists(volume.resolve("runs").resolve(run.toString())));
         assertFalse(Files.exists(tempDir.resolve("worker-pvc")));
     }
 
@@ -353,8 +363,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     type: terminal
                     execution_context: []
                 """, "prepare").getCanonicalName();
-        var owner = registerWorker("worker-1", "compatible", 17);
-        var neighbor = registerWorker("worker-2", "different-profile", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
+        var neighbor = registerWorker("worker-2", "different-profile", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("external_gate_bindings", Map.of("verify-ci", adapterId))))
                 .path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
@@ -377,7 +387,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void savedFlowChecksumMismatchLeavesNoOwnedRunOrReceipt() throws Exception {
-        registerWorker("worker-1", "compatible", 17);
+        registerWorker("worker-1", "compatible", settingsRevision());
         var saved = flowVersionRepository.findFirstByCanonicalName(flow).orElseThrow();
         jdbcTemplate.execute("TRUNCATE flows CASCADE");
         saved.setResourceVersion(0);
@@ -395,13 +405,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     void noReadyWorkerLeavesNoRunInputOrReceiptAndAllowsRetry() throws Exception {
         submit().andExpect(status().isServiceUnavailable());
         assertEmptyAdmission();
-        registerWorker("worker-1", "compatible", 17);
+        registerWorker("worker-1", "compatible", settingsRevision());
         submit().andExpect(status().isCreated());
     }
 
     @Test
     void failureInsertingSecondFileRollsBackRunAndReceiptAndSameKeyCanRetry() throws Exception {
-        registerWorker("worker-1", "compatible", 17);
+        registerWorker("worker-1", "compatible", settingsRevision());
         OwnedRunCreationRepository target = AopTestUtils.getUltimateTargetObject(ownedCreation);
         doAnswer(call -> {
             UUID id = call.getArgument(0);
@@ -429,7 +439,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void concurrentRequestsWithSameKeyShareOneAssignmentAndReceipt() throws Exception {
-        registerWorker("worker-1", "compatible", 17);
+        registerWorker("worker-1", "compatible", settingsRevision());
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
         Callable<JsonNode> launch = () -> {
@@ -453,7 +463,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void externalLaunchCreatesOwnedRunAndRechecksKeyScopeBeforeReplay() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var apiKey = apiKeys.createApiKey("C3 test", Instant.now().plus(Duration.ofHours(1)),
                 Set.of(projectId.toString()), "test");
         byte[] body = objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "flow_canonical_name", flow,
@@ -479,7 +489,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void profileLaunchReplaysWithCurrentShareAccessAfterVersionChanges() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var admin = userRepository.findByUsername("admin").orElseThrow();
         var profile = profiles.upsert(projectId, new ProjectLaunchProfileService.UpsertCommand(
                 "Product profile", flow, "main", "local", "require_all_gates", Map.of(), null), admin);
@@ -511,7 +521,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void scheduleTriggerLocksWorkerBeforeScheduleAndWakesWithCommittedAssignment() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID scheduleId = createSchedule();
         var independentRead = new TransactionTemplate(transactions);
         independentRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -572,7 +582,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     (id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version)
                 VALUES (?, ?, 'other', ?, 'main', ?, ?, 0)
                 """, UUID.randomUUID(), projectId, second.toUri().toString(), now, now);
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var accepted = createdData(submit(Map.of(
                 "repository_aliases", List.of("other", "main"), "flow_repository_alias", "main")));
         UUID runId = UUID.fromString(accepted.path("run_id").asText());
@@ -606,7 +616,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void workerPublishesReadyWithDurableTextAndOfficeInputsAndRejectsChangedContext() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         byte[] word = officeFile(Map.of("word/document.xml", """
                 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
                   <w:body><w:p><w:r><w:t>Worker launch document</w:t></w:r></w:p></w:body>
@@ -666,7 +676,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     void missingTargetBranchFailsTheOwnedCreatedRun() throws Exception {
         Path remote = initGitRemoteRepo(tempDir.resolve("missing-target-branch"));
         projectId = createProject(remote.toUri().toString()).getId();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         runFixtureCommand(remote, "git", "update-ref", "-d", "refs/heads/main");
@@ -682,7 +692,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void transientCheckoutFailureCanRecoverBeforeTheRunFails() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         doThrow(new NodeFailureException("CHECKOUT_FAILED", "Temporary Git failure"))
@@ -695,7 +705,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void workerResolvesLostReadinessResponseAgainstPrimary(boolean committed) throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var accepted = createdData(submit());
         UUID runId = UUID.fromString(accepted.path("run_id").asText());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -743,7 +753,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void stopDuringCheckoutPreventsPreparationOutcome(boolean checkoutFails) throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var accepted = createdData(submit());
         UUID runId = UUID.fromString(accepted.path("run_id").asText());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -778,7 +788,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @EnumSource(StartOutcome.class)
     void acpPromptRequiresTheExactCommittedAttempt(StartOutcome outcome) throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertTrue(preparation.prepare(created));
@@ -944,7 +954,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void ownedAiStartBuildsTheNormalPromptAndCommitsItsClarificationBaselineBeforePrompt() throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -1001,7 +1011,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @EnumSource(AiSummaryOutcome.class)
     void ownedAiHonorsTheStepSummarySchemaAndStop(AiSummaryOutcome expected) throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -1130,7 +1140,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     expected_mutations: []
                 """.formatted(keepChanges, sessionPolicy),
                 "build").getCanonicalName();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         boolean shared = policy == AiReworkPolicy.SHARED_KEEP_SESSION || policy == AiReworkPolicy.SHARED_KEEP_RESET;
         String sessionMode = shared ? "shared_run_session" : "isolated_attempt_sessions";
         UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", sessionMode))).path("run_id").asText());
@@ -1200,7 +1210,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void forceShutdownDuringRetryRestoreLeavesTheAttemptForShutdownReconciliation() throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -1234,7 +1244,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit() throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
@@ -1299,7 +1309,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """, "build").getCanonicalName();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -1351,7 +1361,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ValueSource(booleans = {false, true})
     void ownedApprovalGateUsesTheNormalReviewContractAndGateMode(boolean skip) throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var options = skip ? Map.<String, Object>of("gate_mode", "skip_all_gates") : Map.<String, Object>of();
         UUID runId = UUID.fromString(createdData(submit(options)).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
@@ -1393,7 +1403,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void ownedTakeoverReturnsToReviewWithItsNewHeadAndOriginalDiffBaseline() throws Exception {
         flow = createOwnedApprovalFlow();
-        var owner = registerWorker("worker-1", "compatible", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1440,7 +1450,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void acceptsOneApprovalWithItsOriginalReceiptWhileTheOwnerIsOffline() throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1525,7 +1535,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ValueSource(booleans = {false, true})
     void automaticBenchmarkApprovalUsesOneOwnedCommandAndKeepsSystemAttribution(boolean draining) throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1539,11 +1549,6 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var definition = UUID.randomUUID();
         var basket = UUID.randomUUID();
         var caseId = UUID.randomUUID();
-        // This C5 fixture predates the final DB2 wrapper. The owned case column is also tested on DB2.
-        jdbcTemplate.execute("""
-                ALTER TABLE benchmark_run_cases
-                ADD COLUMN IF NOT EXISTS worker_id VARCHAR(160) REFERENCES run_workers(worker_id)
-                """);
         jdbcTemplate.update("UPDATE runs SET launch_source='BENCHMARK', benchmark_protected=true WHERE id=?", runId);
         jdbcTemplate.update("""
                 INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
@@ -1620,7 +1625,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void replacementWorkerFinishesApprovalAfterGitCommitAndLostTransition() throws Exception {
         flow = createOwnedApprovalFlow();
-        var originalWorker = registerWorker("worker-1", "compatible", 17);
+        var originalWorker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(originalWorker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1684,7 +1689,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ValueSource(booleans = {false, true})
     void workerRequiresExplicitApprovalOfUpdatedReviewSnapshot(boolean editBeforeApproval) throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1737,7 +1742,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void stopBeforeApprovalApplicationCancelsTheCommandAndKeepsTheReceipt() throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1777,7 +1782,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ValueSource(booleans = {false, true})
     void stopRecordsWhichRepositoryRestorationWasVerified(boolean restored) throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1822,7 +1827,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void acceptsReworkWithConfirmedMessagesAndDatabaseCheckpointWhileOwnerIsOffline() throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -1939,7 +1944,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 "test", ru.hgd.sdlc.domain.auth.TeamRole.QA,
                 ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
         String qaToken = loginFresh(qa.getUsername(), "test");
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -2036,7 +2041,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void concurrentApprovalReworkAndReviewStartAcceptOnlyOneGateDecision() throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -2095,7 +2100,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void savedCommentSelectionCanBeSubmittedWhileItsOwnerIsOffline() throws Exception {
         flow = createOwnedApprovalFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "review")) {
@@ -2265,7 +2270,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     expected_mutations: []
                 """.formatted(projectFile ? "printf 'draft answer' | tee answer.txt" : "printf 'draft answer'"),
                 "prepare").getCanonicalName();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var request = skip ? Map.<String, Object>of("gate_mode", "skip_all_gates") : Map.<String, Object>of();
         UUID runId = UUID.fromString(createdData(submit(request)).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
@@ -2505,7 +2510,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (interruption == InputInterruption.RESTART_DURING_STOP) {
                 var replacement = startOwnedInputWorker(fixture.worker());
                 assertTrue(startupRecovery.reconcileBeforeReady(replacement));
-                assertTrue(registry.markReady(replacement, 17));
+                assertTrue(registry.markReady(replacement, settingsRevision()));
             } else {
                 var stopping = queue.findOwnedRun(fixture.worker(), runId).orElseThrow().fence();
                 var processControl = mock(AcpProcessLifecyclePort.class);
@@ -2688,7 +2693,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """, "prepare").getCanonicalName();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         for (String phase : List.of("prepare", "input")) {
@@ -2744,11 +2749,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void startupClearsOnlyTheReplacementWorkersInterruptedRetryReservations() throws Exception {
-        var firstWorker = registerWorker("worker-1", "compatible", 17);
+        var firstWorker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID firstRun = UUID.fromString(createdData(submit()).path("run_id").asText());
         jdbcTemplate.update("UPDATE runs SET status = 'FAILED' WHERE id = ?", firstRun);
         assertTrue(registry.beginDrain(firstWorker));
-        var otherWorker = registerWorker("worker-2", "compatible", 17);
+        var otherWorker = registerWorker("worker-2", "compatible", settingsRevision());
         UUID otherRun = UUID.fromString(createdData(submit(Map.of(), UUID.randomUUID().toString())).path("run_id").asText());
         assertEquals(firstWorker.workerId(), queue.findOwner(firstRun).orElseThrow());
         assertEquals(otherWorker.workerId(), queue.findOwner(otherRun).orElseThrow());
@@ -2769,7 +2774,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void ownedManualRetryRestoresTheFailedCheckpointAndQueuesOneNewAttempt() throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -2781,9 +2786,15 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 new NodeExecutionTxService.SessionRef("isolated-retry", null, null, null)));
         Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
         Files.writeString(readme, "uncommitted edit from a failed attempt");
-        nodeTransactions.markNodeExecutionFailed(runId, initial.getId(), "AGENT_EXECUTION_FAILED", "Fixture failure",
-                "node_execution_failed", Map.of());
-        state.failRun(runId, "AGENT_EXECUTION_FAILED", "Fixture failure");
+        var running = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(nodeTransitions.recordOwnedNodeFailure(running, "AGENT_EXECUTION_FAILED", "Fixture failure",
+                "node_execution_failed", Map.of()));
+        var failureTerminal = queue.findDispatchable(worker, runId).orElseThrow().fence();
+        assertEquals("complete", failureTerminal.nodeId());
+        assertTrue(steps.processOwnedExecutionStep(failureTerminal, null, null));
+        var failedRun = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, failedRun.getStatus());
+        assertEquals("AGENT_EXECUTION_FAILED", failedRun.getErrorCode());
         var failed = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         var admin = userRepository.findByUsername("admin").orElseThrow();
 
@@ -2801,9 +2812,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void onlyCurrentOwnerCanRecordTheMergeOutcomeOnce() throws Exception {
-        var owner = registerWorker("worker-1", "compatible", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
-        var other = registerWorker("worker-2", "compatible", 17);
+        var other = registerWorker("worker-2", "compatible", settingsRevision());
         jdbcTemplate.update("UPDATE runs SET status = 'AWAITING_MERGE', publish_status = 'RUNNING' WHERE id = ?", runId);
 
         var waiting = queue.findOwnedAwaitingMerge(owner, null, 1).getFirst();
@@ -2829,7 +2840,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void ownedTerminalRollsBackItsAttemptAndPublishesOnlyOnceAfterRetry() throws Exception {
-        var owner = registerWorker("worker-1", "compatible", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "local"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(owner, runId).orElseThrow().fence();
@@ -2870,7 +2881,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void ownedTerminalOnFailureFinishesWithoutPublication() throws Exception {
-        var owner = registerWorker("worker-1", "compatible", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         beans.getBean(AuditTxService.class).appendAudit(runId, null, null, "transition_applied", ActorType.SYSTEM,
@@ -2890,7 +2901,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void ownedDebugRestoresOneOperationAcrossWorkerReplacementsAndDispatchesOneAttempt() throws Exception {
-        var owner = registerWorker("worker-1", "compatible", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
         var draft = createDraftFlow("owned-debug", """
                 id: owned-debug
                 version: "1.0"
@@ -2973,7 +2984,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void ownedStartupKeepsInterruptedDebugRestoreForExplicitRetry() throws Exception {
-        var owner = registerWorker("worker-1", "compatible", 17);
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
         var draft = createDraftFlow("owned-debug-startup", """
                 id: owned-debug-startup
                 version: "1.0"
@@ -3029,11 +3040,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var session = new WorkerRegistrationSession(replacement, registration.endpoint(), registration.workspaceRoot(),
                 registration.executionProfileKey(), registry, () -> 2, () -> true, () -> true);
         session.registerStarting();
-        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?",
-                replacement.workerId());
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?",
+                settingsRevision(), replacement.workerId());
         assertTrue(startupRecovery.reconcileBeforeReady(owner));
         assertEquals(DebugContinuationStatus.RESTORING, continuation.current(runId, actor).getStatus());
-        assertTrue(session.publishReady(17, startupRecovery::reconcileBeforeReady));
+        assertTrue(session.publishReady(settingsRevision(), startupRecovery::reconcileBeforeReady));
 
         var recovered = continuation.current(runId, actor);
         assertEquals(DebugContinuationStatus.NEEDS_RESTORE, recovered.getStatus());
@@ -3057,7 +3068,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void pushIntentKeepsTheOriginalMissingRefAndRejectsLateCompletion() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
         jdbcTemplate.update("UPDATE runs SET status = 'WAITING_PUBLISH', publish_status = 'RUNNING' WHERE id = ?", runId);
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -3113,7 +3124,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """);
         assertTrue(hook.toFile().setExecutable(true));
 
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var terminal = queue.findDispatchable(worker, runId).orElseThrow().fence();
@@ -3178,7 +3189,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertNull(savedIntent.get("push_expected_remote_sha"));
         assertEquals(unconfirmedStatus, savedIntent.get("push_status"));
         assertTrue(queue.findOwnedRun(worker, runId).isEmpty());
-        assertTrue(registry.markReady(replacement, 17));
+        assertTrue(registry.markReady(replacement, settingsRevision()));
         assertTrue(queue.findDispatchable(replacement, runId).isEmpty());
         assertEquals(firstRemoteEffect, Files.readAllLines(gitUpdates));
 
@@ -3202,7 +3213,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void ownedPublicationCompletesThroughItsPersistedPushIntent() throws Exception {
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var run = runRepository.findById(runId).orElseThrow();
@@ -3238,7 +3249,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     (id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version)
                 VALUES (?, ?, 'other', ?, 'main', ?, ?, 0)
                 """, UUID.randomUUID(), projectId, otherRemote.toUri().toString(), now, now);
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch",
                 "repository_aliases", List.of("main", "other"), "flow_repository_alias", "main"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
@@ -3325,7 +3336,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     private Identity replaceOwnedInputWorker(Identity worker) {
         var replacement = startOwnedInputWorker(worker);
-        assertTrue(registry.markReady(replacement, 17));
+        assertTrue(registry.markReady(replacement, settingsRevision()));
         return replacement;
     }
 
@@ -3334,7 +3345,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var replacement = new Identity(worker.workerId(), UUID.randomUUID());
         assertTrue(registry.replaceStarting(new Registration(replacement, prior.endpoint(), prior.workspaceRoot(),
                 prior.executionProfileKey(), prior.capacity()), worker.incarnationId()));
-        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?", settingsRevision(), worker.workerId());
         return replacement;
     }
 
@@ -3352,7 +3363,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void ownedAiClarificationPreservesActiveTimeAndCompletesItsOriginalAttempt() throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var scheduleId = createSchedule();
         var trigger = mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
                         .header("Authorization", "Bearer " + token))
@@ -3459,7 +3470,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ValueSource(booleans = {false, true})
     void ownedClarificationContinuesTheSameAttemptOnlyWithThePreparedSession(boolean losesCommitReply) throws Exception {
         flow = createOwnedAiFlow();
-        var worker = registerWorker("worker-1", "compatible", 17);
+        var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -3561,7 +3572,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ValueSource(booleans = {false, true})
     void manualRecoveryRestoresTheExactCrashedAttemptUnlessStopWins(boolean stopDuringRestore) throws Exception {
         flow = createOwnedAiFlow();
-        var originalWorker = registerWorker("worker-1", "compatible", 17);
+        var originalWorker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(originalWorker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(originalWorker, runId).orElseThrow().fence();
@@ -3580,9 +3591,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var session = new WorkerRegistrationSession(replacement, registration.endpoint(), registration.workspaceRoot(),
                 registration.executionProfileKey(), registry, () -> 2, () -> true, () -> true);
         session.registerStarting();
-        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?",
-                replacement.workerId());
-        assertTrue(session.publishReady(17, startupRecovery::reconcileBeforeReady));
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?",
+                settingsRevision(), replacement.workerId());
+        assertTrue(session.publishReady(settingsRevision(), startupRecovery::reconcileBeforeReady));
         var crashed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
         var admin = userRepository.findByUsername("admin").orElseThrow();
         var activities = new RunActivityRegistry();
@@ -3652,9 +3663,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             var registration = new WorkerRegistrationSession(worker, URI.create("http://worker-1:8080/internal"),
                     volume.toString(), "compatible", registry, () -> 2, lease::isHeld, processes::previousWritersGone);
             registration.registerStarting();
-            jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
+            jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?", settingsRevision(), worker.workerId());
             processes.recoverPreviousLaunches(Duration.ofSeconds(4));
-            assertTrue(registration.publishReady(17, startupRecovery::reconcileBeforeReady));
+            assertTrue(registration.publishReady(settingsRevision(), startupRecovery::reconcileBeforeReady));
+            publishModelCatalog(worker, "qwen", "e2e-default");
 
             var launcher = new AcpProcessLauncher(settingsService, objectMapper, processes);
             var manager = new AcpProcessManager(settingsService, workspacePaths, new WorkerRunProcessStateService(runRepository), objectMapper,
@@ -3939,11 +3951,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void launchValidatesAdjacentAiNodesBeforeAcceptingAnyWork(boolean compatible) throws Exception {
-        registerWorker("worker-1", "compatible", 17);
         mcpSettings.create(projectId, new CreateMcpServerSettingCommand("local-fixture", "test tools", true,
                 objectMapper.readTree("""
                         {"connection":{"type":"LOCAL_COMMAND","command":"echo"}}
                         """)), userRepository.findByUsername("admin").orElseThrow());
+        registerWorker("worker-1", "compatible", settingsRevision());
 
         flow = createPublishedFlow("adjacent-ai", """
                 id: adjacent-ai
@@ -4058,13 +4070,35 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .content(objectMapper.writeValueAsBytes(body)));
     }
 
-    private Identity registerWorker(String id, String profile, int revision) {
+    private Identity registerWorker(String id, String profile, long revision) {
         var identity = new Identity(id, UUID.randomUUID());
         assertTrue(registry.insertStarting(new Registration(identity, URI.create("http://" + id + ":8080/internal"),
                 tempDir.resolve("worker-pvc").resolve(id).toString(), profile, 2)));
-        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?", revision, id);
+        assertTrue(registry.recordSettingsApplied(identity, revision, 2));
         assertTrue(registry.markReady(identity, revision));
+        if ("compatible".equals(profile) && revision == settingsRevision()) {
+            publishModelCatalog(identity, "codex", "stub-acp-model");
+        }
         return identity;
+    }
+
+    private long settingsRevision() {
+        return placementRequirements.current().settingsRevision();
+    }
+
+    private void publishModelCatalog(Identity worker, String agent, String model) {
+        var selection = modelSelection.forAgent(agent);
+        var heartbeatTimeout = placementRequirements.current().heartbeatTimeout();
+        var lookup = modelCatalog.readOrRequest(selection);
+        if (lookup.snapshot().isEmpty()) {
+            var claim = modelCatalog.claim(selection, worker, heartbeatTimeout, lookup.checkId().orElseThrow()).orElseThrow();
+            assertTrue(modelCatalog.finish(claim, WorkerModelCatalogStore.Outcome.PUBLISH,
+                    List.of(new AcpModelInfo(model, model, "Integration test runtime model")), heartbeatTimeout));
+        }
+        var snapshot = modelCatalog.read(selection).orElseThrow();
+        assertEquals(selection.settingsRevision(), snapshot.settingsRevision());
+        assertEquals(selection.executionProfileKey(), snapshot.executionProfileKey());
+        assertEquals(List.of(model), snapshot.models().stream().map(AcpModelInfo::modelId).toList());
     }
 
     private void assertEmptyAdmission() {

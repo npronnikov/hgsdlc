@@ -72,29 +72,61 @@ class WorkerSchemaBootstrapTest {
     }
 
     @Test
-    void legacyRuntimeRefusesDatabaseWithIncompleteClusterMigration() throws Exception {
+    void currentRuntimeRequiresCompletionOfAnInterruptedClusterMigration() throws Exception {
         String url = newDatabase() + ";DB_CLOSE_DELAY=-1";
         var dataSource = new DriverManagerDataSource(url, "sa", "");
         var jdbc = new JdbcTemplate(dataSource);
         try {
-            WorkerSchemaTestDatabase.apply(dataSource, "test-legacy-schema.yaml", null);
+            WorkerSchemaTestDatabase.apply(dataSource, "db.changelog-before-cluster.yaml", null);
             assertThat(WorkerSchemaMarkers.migrationStarted(dataSource)).isFalse();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM server_metric_samples", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("""
                     SELECT count(*) FROM databasechangelog
                     WHERE SUBSTRING(id, 1, 4) IN ('138-', '140-', '141-', '142-', '143-', '144-', '145-', '146-')
                     """, Integer.class)).isZero();
-            seedCutover(jdbc);
+            jdbc.update("""
+                    INSERT INTO system_settings(setting_key,setting_value,updated_at,updated_by)
+                    VALUES ('runtime.prompt_language', 'en', CURRENT_TIMESTAMP, 'test')
+                    """);
+            WorkerSchemaTestDatabase.apply(dataSource, "140-worker-execution-v2-cutover.sql", null);
+            assertThat(WorkerSchemaMarkers.migrationStarted(dataSource)).isTrue();
+            assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isFalse();
+            var appliedChanges = jdbc.queryForList("SELECT id, author, filename, md5sum FROM databasechangelog");
+
             assertThatThrownBy(() -> {
-                try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+                        .run("--server.port=0", "--hgsdlc.application.role=api",
+                                "--spring.datasource.url=" + url, "--spring.liquibase.enabled=false")) {
+                    // A partially migrated database cannot admit runtime writes.
+                }
+            }).hasStackTraceContaining("Worker execution v2 requires completed cutover and schema migrations");
+            assertThatThrownBy(() -> {
+                try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
                         .run("--server.port=0", "--hgsdlc.application.role=api",
                                 "--spring.datasource.url=" + url, "--spring.liquibase.drop-first=true")) {
-                    // Starting legacy on cleared history would allow it to write incompatible rows.
+                    // Restarting the interrupted migration must preserve its database.
                 }
-            }).hasStackTraceContaining("Cluster schema migration has started");
+            }).hasStackTraceContaining("spring.liquibase.drop-first is unsupported for worker execution v2 startup");
+            assertThat(jdbc.queryForList("SELECT id, author, filename, md5sum FROM databasechangelog"))
+                    .containsExactlyInAnyOrderElementsOf(appliedChanges);
+            assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isFalse();
             assertThat(jdbc.queryForObject("""
                     SELECT setting_value FROM system_settings WHERE setting_key = '_internal.worker_execution_v2_cutover'
                     """, String.class)).isEqualTo("1");
+            assertThat(jdbc.queryForObject("""
+                    SELECT setting_value FROM system_settings WHERE setting_key = 'runtime.prompt_language'
+                    """, String.class)).isEqualTo("en");
+
+            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+                    .run("--server.port=0", "--hgsdlc.application.role=api", "--spring.datasource.url=" + url)) {
+                assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isTrue();
+                assertThat(jdbc.queryForList("SELECT id, author, filename, md5sum FROM databasechangelog"))
+                        .containsAll(appliedChanges);
+                assertThat(jdbc.queryForObject("""
+                        SELECT setting_value FROM system_settings WHERE setting_key = 'runtime.prompt_language'
+                        """, String.class)).isEqualTo("en");
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers", Integer.class)).isZero();
+            }
         } finally {
             jdbc.execute("SHUTDOWN");
         }
@@ -132,13 +164,6 @@ class WorkerSchemaBootstrapTest {
         } finally {
             jdbc.execute("SHUTDOWN");
         }
-    }
-
-    private static void seedCutover(JdbcTemplate jdbc) {
-        jdbc.update("""
-                INSERT INTO system_settings(setting_key,setting_value,updated_at,updated_by)
-                VALUES ('_internal.worker_execution_v2_cutover', '1', CURRENT_TIMESTAMP, 'test')
-                """);
     }
 
     private static String newDatabase() {

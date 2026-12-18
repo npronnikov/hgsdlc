@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
 class AiClarificationMigrationPostgresTest {
+    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
     private static final String BEFORE_CLUSTER = "db/changelog/db.changelog-before-cluster.yaml";
     private static final String CLARIFICATION_INCLUDE = "  - include:\n      file: db/changelog/136-ai-clarification.sql\n";
 
@@ -36,7 +37,7 @@ class AiClarificationMigrationPostgresTest {
     Path tempDir;
 
     @Test
-    void upgradePreservesExistingRuntimeRowsAndMakesTurnsUniquePerAttempt() throws Exception {
+    void masterUpgradeMakesClarificationTurnsUniquePerAttempt() throws Exception {
         String before = "before-ai-clarification.yaml";
         try (var input = getClass().getClassLoader().getResourceAsStream(BEFORE_CLUSTER)) {
             assertThat(input).isNotNull();
@@ -55,23 +56,28 @@ class AiClarificationMigrationPostgresTest {
              var connection = dataSource.getConnection()) {
             var db = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase(before, resources, db).update(new Contexts());
-            jdbc.update("""
-                    INSERT INTO runs(id, project_id, target_branch, flow_canonical_name, flow_snapshot_json, status,
-                        current_node_id, feature_request, created_by, created_at, work_branch, gate_mode, launch_source)
-                    VALUES (?, ?, 'main', 'legacy@1', '{}', 'WAITING_GATE', 'review', 'test', 'test', now(),
-                        'work', 'REQUIRE_ALL_GATES', 'RUN_CONSOLE')
-                    """, runId, UUID.randomUUID());
-            insertExecution(jdbc, runId, gateExecution, "review", "human_input", 1);
-            for (int i = 0; i < 2; i++) {
-                jdbc.update("""
-                        INSERT INTO gate_instances(id, run_id, node_execution_id, node_id, gate_kind, status, opened_at)
-                        VALUES (?, ?, ?, 'review', 'HUMAN_INPUT', 'AWAITING_INPUT', now())
-                        """, UUID.randomUUID(), runId, gateExecution);
-            }
-
-            new Liquibase(BEFORE_CLUSTER, resources, db).update(new Contexts());
+            new Liquibase(MASTER, resources, db).update(new Contexts());
         }
 
+        jdbc.update("""
+                INSERT INTO run_workers(worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
+                    capacity, workspace_root, execution_profile_key)
+                VALUES ('clarification-owner', ?, 'http://worker.invalid', 'READY', now(), 1, '/fixture', 'fixture')
+                """, UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO runs(id, project_id, target_branch, flow_canonical_name, flow_snapshot_json, status,
+                    current_node_id, feature_request, created_by, created_at, work_branch, gate_mode,
+                    launch_source, worker_id, checkpoint_mode)
+                VALUES (?, ?, 'main', 'fixture@1', '{}', 'WAITING_GATE', 'review', 'test', 'test', now(),
+                    'work', 'REQUIRE_ALL_GATES', 'RUN_CONSOLE', 'clarification-owner', 'PER_ATTEMPT')
+                """, runId, UUID.randomUUID());
+        insertExecution(jdbc, runId, gateExecution, "review", "human_input", 1);
+        for (int i = 0; i < 2; i++) {
+            jdbc.update("""
+                    INSERT INTO gate_instances(id, run_id, node_execution_id, node_id, gate_kind, status, opened_at)
+                    VALUES (?, ?, ?, 'review', 'HUMAN_INPUT', 'AWAITING_INPUT', now())
+                    """, UUID.randomUUID(), runId, gateExecution);
+        }
         assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=? AND queued_gate_id IS NULL",
                 String.class, runId)).isEqualTo("WAITING_GATE");
         assertThat(jdbc.queryForObject("""

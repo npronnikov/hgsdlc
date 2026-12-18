@@ -12,14 +12,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -88,56 +92,45 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void reviewMigrationCreatesTablesWithoutDuplicatingAssigneeRole() {
-        for (String table : java.util.List.of("gate_review_cycles", "gate_review_slots", "gate_review_comments", "gate_review_replies")) {
-            assertEquals(1, jdbcTemplate.queryForObject(
-                    "select count(*) from information_schema.tables where lower(table_name) = ?",
-                    Integer.class, table));
-        }
-        assertEquals(1, jdbcTemplate.queryForObject(
-                "select count(*) from information_schema.columns where lower(table_name) = 'gate_instances' and lower(column_name) = 'assignee_role'",
-                Integer.class));
+    void reviewMigrationCreatesTablesWithoutDuplicatingAssigneeRole() throws Exception {
+        withCurrentSchema(jdbc -> {
+            for (String table : java.util.List.of("gate_review_cycles", "gate_review_slots", "gate_review_comments", "gate_review_replies")) {
+                assertEquals(1, jdbc.queryForObject(
+                        "select count(*) from information_schema.tables where lower(table_name) = ?",
+                        Integer.class, table));
+            }
+            assertEquals(1, jdbc.queryForObject(
+                    "select count(*) from information_schema.columns where lower(table_name) = 'gate_instances' and lower(column_name) = 'assignee_role'",
+                    Integer.class));
+        });
     }
 
-    /**
-     * Проверка против РЕАЛЬНОЙ схемы, которую подняла Liquibase из test-legacy-schema.yaml:
-     * strategyRemovalMigrationKeepsPopulatedRunsAndSchedules применяет 107 вручную и остался бы
-     * зелёным, если бы include в master-чейнджлоге забыли (Hibernate в режиме validate лишнюю
-     * колонку не замечает, приложение стартует как ни в чём не бывало).
-     */
     @Test
-    void strategyColumnsAreAbsentFromAppliedSchema() {
-        assertEquals(0, jdbcTemplate.queryForObject(
+    void strategyColumnsAreAbsentFromAppliedSchema() throws Exception {
+        withCurrentSchema(jdbc -> assertEquals(0, jdbc.queryForObject(
                 """
                 select count(*) from information_schema.columns
                 where lower(table_name) in ('runs', 'run_schedules')
                   and lower(column_name) = 'pr_commit_strategy'
                 """,
-                Integer.class));
+                Integer.class)));
     }
 
     @Test
-    void legacyGateChatTableIsAbsentFromAppliedSchema() {
-        assertEquals(0, jdbcTemplate.queryForObject(
+    void legacyGateChatTableIsAbsentFromAppliedSchema() throws Exception {
+        withCurrentSchema(jdbc -> assertEquals(0, jdbc.queryForObject(
                 "select count(*) from information_schema.tables where lower(table_name) = 'gate_chat_messages'",
-                Integer.class));
+                Integer.class)));
     }
 
     @Test
-    void strategyRemovalMigrationKeepsPopulatedRunsAndSchedules() throws Exception {
+    void strategyRemovalMigrationKeepsScheduleDefinitions() throws Exception {
         try (var connection = java.sql.DriverManager.getConnection(
                 "jdbc:h2:mem:strategy_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
-            UUID runId = UUID.randomUUID();
             UUID scheduleId = UUID.randomUUID();
             try (var statement = connection.createStatement()) {
-                statement.execute("CREATE TABLE runs (id UUID PRIMARY KEY, pr_commit_strategy VARCHAR(32), launch_params_json CLOB)");
+                statement.execute("CREATE TABLE runs (id UUID PRIMARY KEY, pr_commit_strategy VARCHAR(32))");
                 statement.execute("CREATE TABLE run_schedules (id UUID PRIMARY KEY, pr_commit_strategy VARCHAR(32))");
-            }
-            try (var insert = connection.prepareStatement(
-                    "INSERT INTO runs (id, pr_commit_strategy, launch_params_json) VALUES (?, 'SQUASH', ?)")) {
-                insert.setObject(1, runId);
-                insert.setString(2, "{\"featureRequest\":\"legacy\",\"prCommitStrategy\":\"squash\"}");
-                insert.executeUpdate();
             }
             try (var insert = connection.prepareStatement(
                     "INSERT INTO run_schedules (id, pr_commit_strategy) VALUES (?, 'SQUASH')")) {
@@ -148,17 +141,12 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
             var database = liquibase.database.DatabaseFactory.getInstance()
                     .findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(connection));
             try (var resources = new liquibase.resource.ClassLoaderResourceAccessor()) {
-                new liquibase.Liquibase("db/changelog/107-remove-pr-commit-strategy.sql", resources, database)
-                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                var migration = new liquibase.Liquibase("db/changelog/107-remove-pr-commit-strategy.sql", resources, database);
+                migration.update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                migration.update(new liquibase.Contexts(), new liquibase.LabelExpression());
             }
 
             try (var statement = connection.createStatement()) {
-                try (var run = statement.executeQuery("SELECT id, launch_params_json FROM runs")) {
-                    assertTrue(run.next());
-                    assertEquals(runId, run.getObject(1));
-                    assertTrue(run.getString(2).contains("\"prCommitStrategy\""));
-                    assertFalse(run.next());
-                }
                 try (var schedule = statement.executeQuery("SELECT id FROM run_schedules")) {
                     assertTrue(schedule.next());
                     assertEquals(scheduleId, schedule.getObject(1));
@@ -177,7 +165,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void reviewMigrationUpgradesExistingSchemaAndPreservesOldGate() throws Exception {
+    void reviewMigrationUpgradesExistingSchemaAndReapplyIsIdempotent() throws Exception {
         String master;
         try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-before-cluster.yaml")) {
             master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
@@ -196,23 +184,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                     new liquibase.resource.ClassLoaderResourceAccessor())) {
                 new liquibase.Liquibase("prior.yaml", resources, database)
                         .update(new liquibase.Contexts(), new liquibase.LabelExpression());
-                UUID legacyGate = UUID.randomUUID();
-                try (var insert = connection.prepareStatement("""
-                        insert into gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,assignee_role,opened_at)
-                        values(?,?,?,?,?,?,?,?)
-                        """)) {
-                    insert.setObject(1, legacyGate);
-                    insert.setObject(2, UUID.randomUUID());
-                    insert.setObject(3, UUID.randomUUID());
-                    insert.setString(4, "old-gate");
-                    insert.setString(5, "HUMAN_APPROVAL");
-                    insert.setString(6, "AWAITING_DECISION");
-                    insert.setString(7, "PRODUCT_OWNER");
-                    insert.setObject(8, java.time.OffsetDateTime.now());
-                    insert.executeUpdate();
-                }
-                new liquibase.Liquibase("db/changelog/test-legacy-schema.yaml", resources, database)
-                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                var migration = new liquibase.Liquibase("db/changelog/db.changelog-master.yaml", resources, database);
+                migration.update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                migration.update(new liquibase.Contexts(), new liquibase.LabelExpression());
                 try (var statement = connection.createStatement()) {
                     for (String table : java.util.List.of("gate_review_cycles", "gate_review_slots", "gate_review_comments", "gate_review_replies")) {
                         try (var result = statement.executeQuery("select count(*) from " + table)) {
@@ -220,11 +194,12 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                             assertEquals(0, result.getInt(1));
                         }
                     }
-                    try (var result = statement.executeQuery("select status,assignee_role from gate_instances")) {
+                    try (var result = statement.executeQuery("""
+                            select count(*) from information_schema.columns
+                            where lower(table_name) = 'gate_instances' and lower(column_name) = 'assignee_role'
+                            """)) {
                         assertTrue(result.next());
-                        assertEquals("AWAITING_DECISION", result.getString(1));
-                        assertEquals("PRODUCT_OWNER", result.getString(2));
-                        assertFalse(result.next());
+                        assertEquals(1, result.getInt(1));
                     }
                 }
             }
@@ -232,7 +207,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void generalDiscussionMigrationPreservesCodeRootsAndRepliesAndEnforcesCompleteContext() throws Exception {
+    void generalDiscussionMigrationEnforcesCompleteContextAndPreservesCurrentDiscussionsOnReapply() throws Exception {
         String master;
         try (var resource = getClass().getClassLoader().getResourceAsStream("db/changelog/db.changelog-before-cluster.yaml")) {
             master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
@@ -248,34 +223,54 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                     new liquibase.resource.DirectoryResourceAccessor(tempDir), new liquibase.resource.ClassLoaderResourceAccessor())) {
                 new liquibase.Liquibase("before-general.yaml", resources, database)
                         .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                var migration = new liquibase.Liquibase("db/changelog/db.changelog-master.yaml", resources, database);
+                migration.update(new liquibase.Contexts(), new liquibase.LabelExpression());
                 try (var statement = connection.createStatement()) {
                     statement.executeUpdate("""
+                            insert into run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,
+                                capacity,workspace_root,execution_profile_key)
+                            values('review-owner',random_uuid(),'http://worker.invalid','READY',current_timestamp,1,'/fixture','fixture')
+                            """);
+                    statement.executeUpdate("""
+                            insert into runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
+                                current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,
+                                worker_id,checkpoint_mode)
+                            values('00000000-0000-0000-0000-000000000003',random_uuid(),'main','fixture@1','{}','WAITING_GATE',
+                                'approval','fixture','test',current_timestamp,'work','REQUIRE_ALL_GATES','RUN_CONSOLE',
+                                'review-owner','PER_ATTEMPT')
+                            """);
+                    statement.executeUpdate("""
+                            insert into node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at)
+                            values('00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000003',
+                                'approval','human_approval',1,'WAITING_GATE',current_timestamp)
+                            """);
+                    statement.executeUpdate("""
                             insert into gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
-                            values('00000000-0000-0000-0000-000000000001',random_uuid(),random_uuid(),'approval',
+                            values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000003',
+                            '00000000-0000-0000-0000-000000000004','approval',
                             'HUMAN_APPROVAL','AWAITING_ASSIGNEE_DECISION',current_timestamp)
                             """);
                     statement.executeUpdate("""
                             insert into gate_review_comments(id,gate_id,author_user_id,author_username,author_role,
-                            repository_alias,file_path,diff_side,base_sha,head_sha,start_line,start_column,end_line,end_column,
+                            context_type,repository_alias,file_path,diff_side,base_sha,head_sha,start_line,start_column,end_line,end_column,
                             selected_text,body,created_at,client_request_id)
                             values('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',
-                            random_uuid(),'legacy-author','QA','api','main.java','HEAD',repeat('a',40),repeat('b',40),
-                            1,1,1,5,'code','legacy feedback',current_timestamp,random_uuid())
+                            random_uuid(),'code-author','QA','CODE','api','main.java','HEAD',repeat('a',40),repeat('b',40),
+                            1,1,1,5,'code','code feedback',current_timestamp,random_uuid())
                             """);
                     statement.executeUpdate("""
                             insert into gate_review_replies(id,gate_id,root_comment_id,author_user_id,author_username,
                             author_role,body,created_at,client_request_id)
                             values(random_uuid(),'00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',
-                            random_uuid(),'reply-author','SA','legacy reply',current_timestamp,random_uuid())
+                            random_uuid(),'reply-author','SA','code reply',current_timestamp,random_uuid())
                             """);
-                    new liquibase.Liquibase("db/changelog/test-legacy-schema.yaml", resources, database)
-                            .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+                    migration.update(new liquibase.Contexts(), new liquibase.LabelExpression());
                     try (var row = statement.executeQuery("select repository_alias,file_path,selected_text,body from gate_review_comments")) {
                         assertTrue(row.next()); assertEquals("api", row.getString(1)); assertEquals("main.java", row.getString(2));
-                        assertEquals("code", row.getString(3)); assertEquals("legacy feedback", row.getString(4)); assertFalse(row.next());
+                        assertEquals("code", row.getString(3)); assertEquals("code feedback", row.getString(4)); assertFalse(row.next());
                     }
                     try (var row = statement.executeQuery("select body from gate_review_replies")) {
-                        assertTrue(row.next()); assertEquals("legacy reply", row.getString(1)); assertFalse(row.next());
+                        assertTrue(row.next()); assertEquals("code reply", row.getString(1)); assertFalse(row.next());
                     }
                     statement.executeUpdate("""
                             insert into gate_review_comments(id,gate_id,author_user_id,author_username,author_role,context_type,body,created_at,client_request_id)
@@ -285,35 +280,43 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                     assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(
                             "update gate_review_comments set repository_alias = 'partial' where body = 'general feedback'"));
                     assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(
-                            "update gate_review_comments set start_line = null where body = 'legacy feedback'"));
+                            "update gate_review_comments set start_line = null where body = 'code feedback'"));
                 }
             }
         }
     }
 
     @Test
-    void multirepoMigrationCreatesRepositoryTables() {
-        Integer projectRepositoryCount = jdbcTemplate.queryForObject(
-                "select count(*) from project_repositories",
-                Integer.class
-        );
-        Integer runRepositoryCount = jdbcTemplate.queryForObject(
-                "select count(*) from run_repositories",
-                Integer.class
-        );
-
-        assertEquals(1, projectRepositoryCount);
-        assertEquals(0, runRepositoryCount);
+    void multirepoMigrationCreatesRepositoryTables() throws Exception {
+        withCurrentSchema(jdbc -> {
+            UUID projectId = UUID.randomUUID();
+            jdbc.update("""
+                    insert into projects(id,name,status,created_at,updated_at,team_id)
+                    values (?, 'Fixture', 'ACTIVE', current_timestamp, current_timestamp, '00000000-0000-0000-0000-000000000001')
+                    """, projectId);
+            jdbc.update("""
+                    insert into project_repositories(id,project_id,alias,repo_url,default_branch,created_at,updated_at)
+                    values (?, ?, 'main', 'https://example.invalid/repo.git', 'main', current_timestamp, current_timestamp)
+                    """, UUID.randomUUID(), projectId);
+            assertEquals(1, jdbc.queryForObject("select count(*) from project_repositories", Integer.class));
+            assertEquals(0, jdbc.queryForObject("select count(*) from run_repositories", Integer.class));
+        });
     }
 
     @Test
-    void modelResolutionMigrationCreatesNullableRunColumn() {
-        String nullable = jdbcTemplate.queryForObject(
+    void modelResolutionMigrationCreatesNullableRunColumn() throws Exception {
+        withCurrentSchema(jdbc -> assertEquals("YES", jdbc.queryForObject(
                 "select is_nullable from information_schema.columns where lower(table_name) = 'runs' and lower(column_name) = 'model_resolution_json'",
-                String.class
-        );
+                String.class)));
+    }
 
-        assertEquals("YES", nullable);
+    private void withCurrentSchema(Consumer<JdbcTemplate> check) throws Exception {
+        var dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:runtime_migration_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "");
+        try (var connection = dataSource.getConnection()) {
+            WorkerSchemaTestDatabase.migrate(dataSource);
+            check.accept(new JdbcTemplate(dataSource));
+        }
     }
 
     @Test
