@@ -1,7 +1,7 @@
 ---
 version: "0.3"
 status: implemented
-last_updated: 2026-12-12
+last_updated: 2026-12-18
 ---
 
 # Дизайн: Редактор кода прогона (Run Code Editor)
@@ -84,7 +84,7 @@ last_updated: 2026-12-12
 Изменённость файлов берётся из `RunGitReviewCore.listChanges(run, base)` один раз и кладётся
 в `Map<path, status>`; узлы дерева аннотируются без отдельного git-вызова на файл.
 
-### Новые эндпоинты (RuntimeController)
+### Эндпоинты (RunWorkspaceReadController)
 
 | Метод | Путь | Назначение |
 |-------|------|-----------|
@@ -93,15 +93,9 @@ last_updated: 2026-12-12
 | `GET` | `/runs/{runId}/diff?path=<file>` | Unified patch + original/modified content относительно Diff base |
 | `GET` | `/runs/{runId}/file?path=<file>` | Текущее содержимое файла (read-only) + метаданные |
 
-Авторизация (REQ-007): каждый из 4 эндпоинтов принимает `@AuthenticationPrincipal User` и
-делегирует в `RuntimeQueryService`, где `enforceRunCodeViewAccess(user)` требует
-аутентифицированного пользователя с операционной ролью, дающей право видеть прогон
-(`ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TECH_APPROVER`); иначе — `ForbiddenException` → **403**.
-Модель доступа ролевая (проектного членства в системе нет), поэтому «право видеть прогон»
-трактуется как наличие любой из этих ролей. Это **не** `enforceGateRole` (роли конкретного гейта) —
-редактор не привязан к открытому гейту.
+Авторизация (REQ-007): `RunWorkspaceReadController` передаёт `@AuthenticationPrincipal User` в `RunWorkspaceQueryService`. `RunAccess.requireRunView(runId, user)` проверяет актуальное право просмотра Run, включая проектный scope. После проверки чтение маршрутизируется к назначенному владельцу рабочего пространства через `RunOwnerWorkspaceReader` либо к встроенному `LocalRunCodeReader`. Редактор доступен независимо от наличия открытого гейта.
 
-### Response record'ы (внутри RuntimeController, по соглашению проекта)
+### Response record'ы RunWorkspaceReadController
 
 ```java
 record RunTreeResponse(boolean workspaceReady, String path, List<RunTreeNodeResponse> nodes) {}

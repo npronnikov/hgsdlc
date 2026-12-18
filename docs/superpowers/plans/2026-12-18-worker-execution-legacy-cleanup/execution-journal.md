@@ -6,15 +6,15 @@
 
 | Шаг | Статус | Коммит |
 |---|---|---|
-| 1. Исходное покрытие и инвентаризация | Завершён локально, native Linux gate ожидается в итоговой приёмке | `8fec3c641` |
+| 1. Исходное покрытие и инвентаризация | Завершён, native Linux gate подтверждён на шаге 9 | `8fec3c641` |
 | 2. Общие fixtures | Завершён | `672f5431f` |
 | 3. FOUNDATION и частичные схемы | Завершён | `9dfd844f1` |
 | 4. Run, workspace, External Gate | Завершён | `a97eda083` |
 | 5. Assistant, Benchmark, Scheduler и общие функции | Завершён | `d419901bb` |
 | 6. Единый runtime тестов | Завершён | `033417ccd` |
 | 7. Production business logic | Завершён | `2ebadf144` |
-| 8. Spring composition и архитектура | Завершён | Коммит шага 8 |
-| 9. Итоговая регрессия | Ожидается | — |
+| 8. Spring composition и архитектура | Завершён | `654779dd7` |
+| 9. Итоговая регрессия | Завершён | `test(runtime): complete current execution acceptance` (этот коммит) |
 
 ## Шаг 1 — Исходное покрытие
 
@@ -560,3 +560,84 @@ JAR verifier и RuntimeArchitectureTest проверяют 83 конкретны
 `./gradlew :control-plane:bootJar :worker:bootJar :standalone:bootJar` — `BUILD SUCCESSFUL` 6s, 77 tasks, фронтенд включён (up-to-date). Единственный Standalone artifact `human-guided-sdlc-0.0.1-SNAPSHOT.jar`; `python3 deploy/tests/verify-backend-jars.py --standalone-image backend/control-plane/build/libs/hgsdlc-control-plane.jar backend/worker/build/libs/hgsdlc-worker.jar backend/standalone/build/libs/human-guided-sdlc-0.0.1-SNAPSHOT.jar` — exit 0, Verified backend JAR contents for 0.0.1-SNAPSHOT. Проверены роли, SPA, shared schema hash, отсутствие test resources и retired runtime types; build содержит рабочую candidate tree шага 8. На шаге 9 проверяется конкретный commit.
 
 Реестр 2517 уникальных записей: перенести 1863, сохранить 527, объединить 95, удалить 32. Production schema files неизменны. Исторический режим и Scheduler полностью удалены, проверки шага завершены.
+
+## Шаг 9 — Итоговая регрессия
+
+Candidate `654779dd723fab69a41df05ee52897cdde0e00b7` — чистая рабочая ветка после восьмого коммита. Итоговая backend команда запущена на macOS с Java 21 и Docker PostgreSQL; результат ожидается. Native Linux проверки выполняются в изолированном aarch64 Linux runner с исходниками из `git archive` этой ревизии, актуальными Java tests и существующим реальным supervisor, собранным на исходной ревизии (`git diff 3ff8daebb -- native/process-supervisor` пуст). Использованы PostgreSQL16-alpine, отдельные БД `s7`, `s7_fence` и `s7_cleanup`, отдельные disposable workspace root для fence/cleanup, весь стенд удалён после выполнения.
+
+### Native Linux gate
+
+Команды с точными class filters из `.gitverse/workflows/ci.yml`, executable `HGSDLC_TEST_SUPERVISOR_BINARY=/usr/local/bin/hgsdlc-process-supervisor`, Java21.0.13.1 — три Gradle BUILD SUCCESSFUL: supervisor 1m38s, predecessor fence 20s, cleanup/cgroup 15s. Точные CI Python XML gates исполнены на свежих результатах: **Linux supervisor gate 179 Java tests, 0 skipped; Linux predecessor fence gate 1 Java test, 0 skipped** (OwnedLinuxSupervisorStopPostgresTest4/4 и OwnedLinuxWorkerFencePostgresTest1/1). Additional Linux regression WorkerPartialRetention15/15, WorkerWorkspaceCleanupExecutor13/13, WorkerWorkspaceCleanupPG2/2; LinuxCgroupProcessGroupsTest2/3 (1 ожидаемый opt-in skip `kernelStopsABackgroundChildThatSurvivedTheLeader` без делегированного cgroup `HGSDLC_TEST_DELEGATED_CGROUP`, отсутствует в обязательном CI gate). Ни одного failure/error. Evidence `/private/tmp/hgsdlc-step9-native-results.8f9gKx/`, log `/private/tmp/hgsdlc-step9-linux.log`. Запущены также native Rust checks в официальном Linux Rust1.84.0 container по неизменным Cargo.lock/source. Первые технические попытки остановились из-за login-shell PATH и отсутствующей в offline cache serde_json; исправлено в запуске (штатный PATH и pinned dependencies online).
+
+Rust Linux CI завершён на образе `rust:1.84.0-slim-bookworm` (linux/arm64). `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (36 passed, 0 failed/ignored: 4+3+13+8+8), `cargo build --locked --release` и `self-check` успешны. Первая online сборка также прошла fmt/clippy/tests/build, но self-check был запущен через shell как PID1 (последняя команда), что supervisor корректно отклонил. Запуск с `--init` и настоящим родителем прошёл; log `/private/tmp/hgsdlc-step9-rust-final.log`. SHA-256 собранного binary `7471181dc0fce7b20afb8be428fd23b6e9989b796b0a566ba59a171bf23a7b91`.
+
+На этом только что собранном candidate binary повторены все Java native filters на новых disposable PostgreSQL16 БД и workspace: Gradle BUILD SUCCESSFUL 1m36s, 18s, 13s; действующий CI Python XML gate снова 179/179 и отдельный predecessor fence 1/1, без skips/failures. Cleanup/cgroup 32 passed, один известный opt-in skip, 0 failures. Evidence `/private/tmp/hgsdlc-step9-native-results.t80nOL/`, log `/private/tmp/hgsdlc-step9-linux-fresh.log`. Все проверки native CI выполнены локальным Linux runner, а не удалённым запуском workflow.
+
+### Инвентаризация оставшихся ссылок
+
+Поиск по снятым типам из фактического списка JAR verifier, enum/profile/marker, старым fixtures и legacy-timers не обнаружил текущих Java consumers. Остались negative guards в RuntimeArchitectureTest/JAR verifier и неизменная история production schema. Исторический HTML дизайн (явно помечен «История проектирования», исходная ревизия 8c63d0349703) и раздел «Исходная основа до расширения» в external_gate_request_parameters сохраняют описание прежней реализации. В действующих onboarding/design инструкциях, Assistant skill resources и двух Java comments заменены obsolete ссылки на действующие owner admission/transition/retention/command implementations. Удалён исторический diagnostic code UNSUPPORTED_NODE_KIND из Assistant skill: Java emission отсутствует. Изменения этих файлов не затрагивают исполняемый Java-код; входы текущих skill resources будут проверены в итоговых сборках/тестах. Архитектурные решения и production changelogs неизменны.
+
+Предварительная сверка baseline XML, baseline-suite-results.tsv и полного Step8 XML: все 49 отсутствующих исходных suite names имеют записи в реестре. У 588 исчезнувших/переименованных уникальных XML display cases (из архивированных Step1 XML) отсутствуют незарегистрированные обычные методы. Шесть apparent differences вне registered classes — parameterized ScmRequestTimeoutTest с динамическими lambda JVM identity в display name, текущие шесть случаев присутствуют. Указанные 9 target methods, не объявленные в файле самого класса, унаследованы RunCreationPostgresTest от RunScheduleRuntimeIntegrationTest и AuditReadSelectionPostgresTest от AuditReadSelectionTest; фактические current XML подтверждают выполнение. Остальные названия target methods найдены в актуальных исходниках, включая top-level classes в AssistantChatServiceTest.java и nested StreamingHappyPathTest. Уникальность записей 2517, все решения классифицированы. Финальная сверка повторяется по Step9 XML.
+
+### Backend и PostgreSQL CI
+
+`./gradlew test :verifyBackendModuleGraph :standalone:postgresMigrationTest` на candidate 654779dd7 — BUILD SUCCESSFUL 26m40s, 169 tasks, 4253 normal cases (4220 passed, 33 ожидаемых skips, 0 failures/errors), migration suite18/18. Standalone3701 cases/3668 passed, Worker171/171, Control Plane41/41. Graph green. XML `/private/tmp/hgsdlc-step9-full-xml/`, log `/private/tmp/hgsdlc-step9-full.log`. Host skips: 29 native/OS-specific cases (Linux supervisor/Stop/fence, retention и cleanup, подтверждённые в отдельном Linux gate, кроме известного opt-in delegated cgroup) и 3 live credentials cases — GitVersePrLifecycleLiveTest2, AcpRealQwenCompletionTest1; суммарно 33 с cgroup. Все обязательные suites без пропусков.
+
+Точные PostgreSQL CI class filters из `.gitverse/workflows/ci.yml` (свежий `--rerun` на каждой test task, Java21, Docker PostgreSQL; macOS process adapter, native Linux отдельно): BUILD SUCCESSFUL 3m14s, 86 tasks. Выполнен Python XML gate из workflow: **PostgreSQL gate 132 tests, 0 skipped**, 0 failures/errors. Существенные suites: migrations18, WorkerSplitOwnerHttpPG11, OwnedExternalGateCallbackPG52, RunScheduleSchedulerPG2, WorkerModelCatalogPG16, OwnedRunStopPG14, ApiRolePG1, WorkerRolePG1, SchedulerJournalPG6, SchedulerRecoveryPG10, PostgresNotificationReceiver1. XML `/private/tmp/hgsdlc-step9-postgres-gate-xml/`, log `/private/tmp/hgsdlc-step9-postgres-gate.log`.
+
+| Конфигурация | Фактические результаты общего/CI focused прогона |
+|---|---|
+| Standalone H2 | ApiSmoke4/4, WorkerRuntimeH2Persistence7/7, WorkerSchemaBootstrap7/7, OwnedRuntimeH2Integration1/1 (реальный HTTP Run/ACP/command/rework/approval/Stop), StandaloneTestEnvironmentIntegration1/1 (изолированные контексты/рестарт тома). |
+| Standalone PostgreSQL | OwnedStandaloneRuntimePG3/3 на macOS+Docker, включая embedded owner/process и restart; ClusterConfigurationMigrationPG11/11, включая fresh/cutover/restart с новыми Run. |
+| Split PostgreSQL | ApiRolePG1/1, WorkerRolePG1/1, WorkerSplitOwnerHttpPG11/11, включая реальные role contexts, private Scheduler, grants, wake, accepted Run при закрытом Control Plane; RunScheduleSchedulerPG2/2, OwnedExternalGateCallbackPG52/52, WorkerBenchmarkPG56/56, WorkerOwnerIoPG2/2. |
+| Cluster 2×2 PostgreSQL | Реальные две API и два Worker на общем disposable PostgreSQL16 в WorkerSplitOwnerHttpPG, authenticated owner routing, replacement/fence, RBAC, PostgresNotificationReceiver1/1, SchedulerJournal6/6, SchedulerRecovery10/10, replacement callback exact once. Дополненная приёмка одного 2×2 стенда с параллельным HTTP admission, двумя доставками одного Scheduler invocation и terminal callback, SSE обеих API выполняется целевым повтором существующего теста. |
+| Native Linux | 179/179 + predecessor fence1/1 на binary, только что собранном Rust CI. Additional Linux cleanup/retention30/30. |
+
+### Дополнение 2×2 приёмки
+
+В исходном `WorkerSplitOwnerHttpPostgresTest#authenticatedApiRoutesToTwoOwnersAndRejectsRevokedAndUnavailableAccess` была настоящая конфигурация 2 API + 2 Worker, но concurrent admission, SSE обеих API и повтор одного Scheduler/callback не выполнялись на том же стенде. Сохранены все прежние assertions. Дополнено в этом же тесте с существующими helpers и Testcontainers PostgreSQL16: одновременные HTTP accept через две API с одним key/body — одинаковый receipt и ровно одна строка Run; два фактических private Scheduler delivery через route directories обеих API — SUCCEEDED, attemptGeneration=1; действующий HTTP External Gate callback через обе API с одним event ID — accepted/duplicate, одна callback row, один external_gate_resolved, один trigger POST и COMPLETED Run; два живых SSE соединения получают исходный snapshot и committed COMPLETED update. Затем Worker и API replica заменяются на той же БД/томе: новый incarnation, 409 старого fence, оба Run и точные workspace contents сохранены, replay запуска через новую API возвращает прежний Run, количество Run остаётся 1. Сохранены проверки revoked rights, owner routes и 503 отсутствующего Worker.
+
+Первый targeted run 30s — fixture adapter rejected 400 CALLBACK_PARAMETER_REQUIRED, ожидался 201. В новый тест добавлены обязательный RETURN_URL и настроенный public base URL по действующему E2E контракту. Второй targeted 26s — fixture Flow rejected 400 «Node gate: $.on_rework: is missing but it is required», ожидался 201; добавлен command prepare и обязательный on_rework на него, как предусматривает текущий Flow schema. Production code и assertions не изменялись. Третий `:standalone:test --rerun --tests '*.WorkerSplitOwnerHttpPostgresTest.authenticatedApiRoutesToTwoOwnersAndRejectsRevokedAndUnavailableAccess'` — BUILD SUCCESSFUL 32s, 1/1 без skips/failures. XML `/private/tmp/hgsdlc-step9-cluster-extended-xml/`, logs `/private/tmp/hgsdlc-step9-cluster-extended{,-second,-third}.log`. Подтверждена полная 2×2 матрица на общей БД с реальными role contexts, actual HTTP, current Scheduler journal и owner execution. Запущен повтор PostgreSQL CI gate с расширенным тестом.
+
+Повтор PostgreSQL CI gate с расширенной 2×2 приёмкой — BUILD SUCCESSFUL 3m20s, точный workflow Python XML gate 132/132, 0 skipped/failures/errors; XML `/private/tmp/hgsdlc-step9-postgres-gate-final-xml/`, log `/private/tmp/hgsdlc-step9-postgres-gate-final.log`.
+
+`./gradlew :control-plane:bootJar :worker:bootJar :standalone:bootJar -PbuildCommit=654779dd723fab69a41df05ee52897cdde0e00b7` — BUILD SUCCESSFUL 6s, 77 tasks, SPA included. Единственный `human-guided-sdlc-0.0.1-SNAPSHOT.jar`; `HGSDLC_EXPECTED_BUILD_COMMIT=654779dd723fab69a41df05ee52897cdde0e00b7 python3 deploy/tests/verify-backend-jars.py --standalone-image backend/control-plane/build/libs/hgsdlc-control-plane.jar backend/worker/build/libs/hgsdlc-worker.jar backend/standalone/build/libs/human-guided-sdlc-0.0.1-SNAPSHOT.jar` exit0, Verified backend JAR contents for 0.0.1-SNAPSHOT. Build metadata соответствует executable candidate, включая актуализированные Assistant skill resources; финальный commit Step9 проверяется после записи журнала. Log `/private/tmp/hgsdlc-step9-bootjar.log`.
+
+### Изменения действующего поведения, обнаруженные при переносе
+
+Помимо предусмотренного планом удаления исторической логики, следующие причины падений были исправлены в production и проверены без ослабления assertions.
+
+| Шаг | Исправление действующего поведения | Фактическая проверка |
+|---|---|---|
+| 4 | `RunPublishService` сохраняет успешный push receipt и FAILED PR status при ошибке создания PR для конкретного репозитория. | RunPublishServiceTest и реальные routed publish tests. |
+| 4 | `WorkspaceCleanupQueueImpl` применяет совместимый с H2 lock/insert для существующей durable cleanup queue, сохраняя transactional semantics PostgreSQL. | H2 purge/queue, PostgreSQL и native Linux cleanup. |
+| 4 | `OwnedRunCrashRecovery` возвращает точный `DEBUG_CONTINUATION_REQUIRED`, public Stop через `ApiRunCancellationConfiguration` проверяет existing DebugContinuationGuard под Run lock во время незавершённого Git restore. | DebugContinuationControllerTest10/10, DebugContinuationStopIntegrationTest5/5. |
+| 4 | Gate review replay сохраняет состояние receipt, а display names проецируются по текущим данным. Проверяется актуальный доступ и slot ownership перед replay; смена benchmark mode после accepted decision не ломает повтор receipt. Неполные обязательные selection fields возвращают 400, полный неподписанный контекст — 409. | Gate review Controller39, Concurrency6, Service33, Comment36 passed. |
+| 4 | Benchmark automatic system approval разрешает Git identity PLATFORM_USER через технический resolver для SYSTEM actor с корректным trailer/audit. | Точные draining/non-draining Git identity checks. |
+| 4 | `OwnedRunCreationRepositoryImpl` правильно записывает scheduledFor в H2 при timezone +03 (typed UTC OffsetDateTime); PostgreSQL сохраняет прежний UTC contract. | H2/PG exact roundtrip7/7. |
+| 5 | `AssistantConversationCleanupImpl` использует поддерживаемые H2 операции под owner/eligibility lock, с той же atomic durable cleanup queue, вместо неподдерживаемого PG UPDATE FROM RETURNING; PG unchanged. | H2 owner/path, rollback, retention repeat/dedup; PG3/3, GateChat13/13. |
+| 5 | `WorkerSchedulerConfiguration.workerBenchmarkDispatch` после обычной ошибки candidate scan проверяет lease и продолжает gate scan; потеря lease останавливает работу, original/suppressed error сохранены. | Red3/5 → green6/6 с точными взаимодействиями. |
+| 5 | `OwnedBenchmarkDispatchRepository` и `OwnedBenchmarkJudgeRepository` используют совместимый SQL interval с прежними DB-clock deadlines. | PostgreSQL56/56 и H2 Benchmark28/28. |
+| 5 | `OwnedRunScheduleStateImpl` сравнивает due cutoff с H2 session TIMESTAMP через типизированный UTC параметр, сохраняя PG AT TIME ZONE. | Non-UTC H2 regression red→green, schedule controller12/12 и PG failover. |
+| 7 | `RunPublishService` при retry пропускает alias, если уже есть подтверждённое merged покрытие pinned SHA и SUCCEEDED push intent. Остальные pending/failed intents продолжают reconciliation. | Red2/2 → green52/52: unit, Git history и real owner PG/H2. |
+| 7 | API broad component scan исключает четыре физические ACP/Assistant/Gate beans, которые по действующему role contract исполняются владельцем. | Role/Assistant targeted310/310 и полный suite. |
+
+Шаги 1–3 и 6 — перенос/fixture/schema проверки, без изменений production исполняемой логики. Шаг 8 — предусмотренные планом role composition, schema admission, scheduler и удаления. Шаг 9 — приёмка, обновление ссылок в документации и packaged Assistant skills, без изменения исполняемого Java-кода на момент записи. Внешние live GitVerse/Qwen checks требуют соответствующей конфигурации и сохранили предусмотренный исходными тестами opt-in.
+
+### Полный изолированный E2E
+
+Из корня репозитория выполнена команда `testing/e2e/scripts/run-local.sh` (Java21, свежий test encryption key передан через env; изолированная файловая H2, уникальный workspace, local backend 18080 и frontend preview 14173). Backend readiness и Vite production build успешны. Playwright Chromium, 2 workers, **109 passed, 0 failed, 0 skipped**, 9.4m; exit0. Все tests выполнены с настоящим standalone e2e runtime, включая External Gate poll/callback/rework, scheduled pinned adapter, Gate/Assistant, API-key, RBAC, UI и Run code editor. Teardown стенда завершён, PID и workspace изолированного запуска удалены runner. Log `/private/tmp/hgsdlc-step9-e2e.log`, штатный текстовый/HTML отчёт `testing/e2e/.run/inst-0/report/`; screenshot/video/trace выключены существующей конфигурацией. Отказов E2E не было, повторных запусков и исправлений для E2E не потребовалось.
+
+После расширения 2×2 теста и обновления packaged instructions запущен заключительный `./gradlew test :verifyBackendModuleGraph :standalone:postgresMigrationTest` на всей итоговой рабочей tree. До результата production/test sources заморожены.
+
+### Итоговая проверка шага 9
+
+Финальный повтор всего backend suite с изменённым кластерным тестом и packaged Assistant resources — `BUILD SUCCESSFUL` 27m10s, 169 tasks (41 executed). Normal XML 4253 cases: **4220 passed, 33 ожидаемых host/live skips, 0 failures/errors**. Standalone3701 cases/3668 passed, Worker171/171, Control Plane41/41; граф зелёный. Миграционный task UP-TO-DATE с результатом последнего fresh PostgreSQL CI gate18/18, исходники схемы неизменны. XML `/private/tmp/hgsdlc-step9-final-full-xml/`, log `/private/tmp/hgsdlc-step9-final-full.log`. Без новых compiler warnings; прежние сообщения OpenJDK о class sharing сохраняются. Native Linux subset, Rust и обязательные PostgreSQL suites подтверждены предыдущими fresh gates на той же executable candidate.
+
+Итоговая матрица проверена по конкретным XML methods: Standalone H2/PG, real split PostgreSQL, 2×2 cluster concurrency/replacement/permissions/owner fencing, exactly-once Scheduler и callback, события обеих API, native Stop и predecessor fence, чистый старт и новый Run после cutover/restart. Все обязательные suites выполнены без skips. Полный E2E109/109. JAR verifier проверил три role JAR со shared schema hash, отсутствием снятых runtime types и test resources, SPA и build metadata. Production changelogs: `git diff --exit-code 3ff8daebb -- backend/database-schema` exit0.
+
+Сравнение с базой шага 1: baseline regular backend4416 cases (4391 passed, 2 errors/failures, 23 skips), migrations21; итог regular4253 (4220 passed, 0 failures, 33 skips), migrations18. Вместе 4437→4271 cases (−166, из них −163 regular и −3 migration). Пропуски regular локального macOS покрыты native Linux gate, кроме явных opt-in delegated cgroup и внешних live GitVerse/Qwen. Финальная сверка baseline suite names и XML cases: 49 исчезнувших suite names имеют запись в реестре, незарегистрированных исчезнувших обычных методов 0. Registry 2517 уникальных records (включает исходные и явно добавленные регрессии): перенос 1863, сохранение 527, объединение 95, удаление 32; ни одной pending verification.
+
+Backend source delta относительно `3ff8daebb` +17597/−34111, итог **−16514 строк**; production `/src/main/` +927/−4723, −3796; tests `/src/test/` +16670/−29387, −12717; other backend −1. Увеличение целевых тестов обусловлено fixture transfer и обязательной 2×2 приёмкой, сокращение после удаления исторических реализаций подтверждено git diff. `git diff --check` exit0.
+
+Шаг 11 [исходного плана оптимизации](../2026-12-18-performance-and-dead-code/plan.md) отмечен выполненным. Все итоговые критерии текущего плана подтверждены фактическими проверками; CI workflows проверены локальными эквивалентами с реальным Docker PostgreSQL/Linux supervisor, удалённый workflow не запускался.

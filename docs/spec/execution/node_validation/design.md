@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-06-11
+last_updated: 2026-12-18
 ---
 
 # Дизайн: Node Validation (Валидация выходных артефактов ноды)
@@ -9,7 +9,7 @@ last_updated: 2026-06-11
 
 Валидация выходов ноды реализована как отдельный слой поверх выполнения AI- и command-нод. До запуска попытки система вычисляет policy попытки (`normal`, `rework keep`, `rework discard`, `retry`), при необходимости подготавливает carry-forward baseline для `run`-scoped артефактов, снимает snapshot файлов, а после выполнения делегирует проверку `produced_artifacts` выбранной стратегии валидации.
 
-За orchestration отвечают `AiNodeExecutionService` и `CommandNodeExecutionService`, за вычисление policy и baseline — `NodeExecutionSupportService` и support-сервисы, а за финальную проверку — `ArtifactMaterializer`.
+За orchestration отвечают `AiNodeExecutionService` и `OwnedCommandNodeExecutionService`, за вычисление policy и baseline — `NodeExecutionSupportService` и support-сервисы, а за финальную проверку — `ArtifactMaterializer`.
 
 ---
 
@@ -18,7 +18,7 @@ last_updated: 2026-06-11
 | Класс | Ответственность |
 |-------|----------------|
 | `AiNodeExecutionService` | Для AI-ноды вычисляет policy попытки, запускает carry-forward, снимает snapshots, затем валидирует outputs |
-| `CommandNodeExecutionService` | То же для command-ноды |
+| `OwnedCommandNodeExecutionService` | То же для command-ноды |
 | `NodeExecutionSupportService` | Фасад над support-слоем: policy, carry-forward, snapshots, validateNodeOutputs |
 | `ArtifactMaterializer` | Центральная реализация snapshots и post-run validation |
 | `AttemptArtifactPolicyResolver` | Вычисляет режим попытки на основе истории `NodeExecution` и step summary предыдущего шага |

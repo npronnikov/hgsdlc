@@ -621,8 +621,7 @@ public class FlowValidator {
                 nodesById.putIfAbsent(node.getId(), node);
             }
         }
-        // Ограничение общее для ЛЮБОГО on_rework, а не только гейтового: RevisitOrchestrationService
-        // (и revisit(), и revisitGateRework()) принимает только ai/command-цель. У ai-ноды
+        // Ограничение общее для ЛЮБОГО on_rework: текущий runtime принимает только ai/command-цель. У ai-ноды
         // on_rework — это route из step-summary, и он падает на живом прогоне ровно так же.
         for (NodeModel node : nodesById.values()) {
             String nodeKind = normalizeNodeKind(node);
@@ -637,7 +636,7 @@ public class FlowValidator {
 
     /**
      * Rework на гейте — это возврат к уже выполненной ai/command-ноде (см. gate_decision/spec.md, REQ-003),
-     * а не ветка «нет» на бинарном гейте. Рантайм (RevisitOrchestrationService.revisitGateRework) отвергает
+     * а не ветка «нет» на бинарном гейте. Рантайм (GateReworkWorkspacePreparation) отвергает
      * любую другую цель, поэтому такой флоу обязан отбраковываться на публикации, а не на живом прогоне.
      */
     private void assertReworkTargetKind(

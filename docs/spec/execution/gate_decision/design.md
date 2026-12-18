@@ -1,13 +1,13 @@
 ---
 version: "1.0"
-last_updated: 2026-11-22
+last_updated: 2026-12-18
 ---
 
 # Дизайн: Gate Decision (Решение гейта)
 
 ## Обзор
 
-Логика принятия решений по гейту разделена между `GateDecisionService` (точка входа), `GateDecisionPolicyService` (планирование доработки), `RevisitOrchestrationService` (откат рабочего пространства + повторный вход в ноду) и `GateTxService` (атомарные мутации состояния гейта). `RunStateTxService.applyTransition()` обрабатывает изменение состояния на уровне запуска.
+Решение принимается в `OwnedGateAdmission` под блокировками Run и гейта через `OperationGateway`. Принятая команда записывается вместе с receipt и пробуждением владельца. Файловые операции выполняет назначенный Worker, итоговые DB-переходы проверяют owner fence.
 
 ---
 
@@ -15,17 +15,16 @@ last_updated: 2026-11-22
 
 | Класс | Ответственность |
 |-------|----------------|
-| `GateDecisionService` | Точка входа: `approveGate()`, `requestRework()`, `submitInput()` |
+| `OwnedGateAdmission` | `acceptApproval()`, `acceptRework()`, `acceptInput()` — проверка доступа, состояния и версии, запись принятой команды |
 | `GateDecisionPolicyService` | `resolveReworkPlan()` — определяет целевую ноду, keepChanges, sessionPolicy |
-| `RevisitOrchestrationService` | Откат рабочего пространства + аннулирование downstream checkpoint'ов + `applyTransition()` |
-| `GateTxService` | Мутации состояния гейта (`openGate`, `approveGate`, `requestRework`, `markGateValidationFailed`) |
-| `RunStateTxService.submitGateInputDecision` | Атомарное принятие input: проверка версий гейта/ноды/запуска, сохранение решения, перехода и аудита |
-| `GateApproveCommitService` | Идемпотентный `git add -A` + approval commit с operation trailer; безопасный reuse чистого HEAD при retry |
-| `GateSubmissionValidator` | Валидирует и применяет версии артефактов human_input к рабочему пространству |
+| `OwnedGateApprovalApplier` | Применяет принятую approval/rework команду на рабочем пространстве владельца |
+| `GateDecisionPreparation` / `GateReworkWorkspacePreparation` | Approval commit, подготовка отката и downstream checkpoint'ов |
+| `OwnedGateApprovalTransitions` / `GateDecisionTxService` | Fenced завершение approval/rework, запись состояния, перехода и аудита |
+| `OwnedGateInputApplier` / `OwnedGateInputTransitions` | Применение принятых файлов, проверка и атомарное завершение input либо возврат к открытому гейту |
+| `GateTxService` | Мутации состояния гейта |
+| `GateApproveCommitService` | Идемпотентный approval commit с operation trailer |
 | `GateStepSummaryBuilder` | Формирует step summary JSON для выполнений нод гейта |
-| `GateTransitionService` | Вызывает `RunStateTxService.applyTransition()` для возобновления запуска |
-| `HumanApprovalNodeExecutor` | Вызывает `RunStepService.skipOrOpenGate(HUMAN_APPROVAL)` |
-| `HumanInputNodeExecutor` | Вызывает `RunStepService.skipOrOpenGate(HUMAN_INPUT)` |
+| `RunStepService` / `OwnedHumanGateOpening` | Открывают HUMAN_APPROVAL/HUMAN_INPUT в текущем owner execution |
 
 ---
 
@@ -50,74 +49,27 @@ last_updated: 2026-11-22
 
 ## Поток одобрения
 
-```
-GateDecisionService.approveGate(gateId, ApproveGateCommand, user)
-  1. Проверить: статус гейта = AWAITING_DECISION
-  2. Проверить: пользователь имеет assigneeRole
-  3. GateApproveCommitService.commitApprove():
-       проверить точный trailer `HGSDLC-Approval-Operation`
-       если чистый HEAD относится к той же операции → вернуть существующий SHA
-       иначе:
-       git add -A
-       git commit -m "<approval template>\n\nHGSDLC-Approval-Operation: <run>:<gate>:<session|direct>"
-       → возвращает commitSha
-  4. Аудит: gate_approve_commit_created
-  5. GateTxService.approveGate():
-       status = APPROVED, closedAt = now
-       payload = { comment, reviewed_artifact_version_ids }
-       аудит: gate_approved
-  6. finalizeGateDecision():
-       node_execution.status = SUCCEEDED
-       GateTransitionService.applyTransition(обработчик ON_APPROVE)
-       run.status = RUNNING
-```
+1. `OwnedGateAdmission.acceptApproval()` проверяет статус, права и версию гейта, фиксирует принятую команду с идентичностью автора и снимком ревью. После commit владелец получает wake.
+2. `OwnedGateApprovalApplier` проверяет текущего владельца и снимок ревью. `GateDecisionPreparation.prepareApproval()` выполняет approval commit через `GateApproveCommitService`. Повтор той же операции с чистым HEAD и совпадающим trailer переиспользует существующий SHA.
+3. `OwnedGateApprovalTransitions.finishApproval()` повторно проверяет fence и версию гейта. `GateDecisionTxService.completeAcceptedGateApproval()` сохраняет одобрение, завершение попытки, переход и аудит. При изменении снимка ревью команда получает conflict, Run возвращается к открытому гейту.
 
 ---
 
 ## Поток доработки
 
-```
-GateDecisionService.requestRework(gateId, ReworkGateCommand, user)
-  1. Проверить: статус гейта = AWAITING_DECISION
-  2. Проверить: переход on_rework существует в flow
-  3. GateDecisionPolicyService.resolveReworkPlan():
-       targetNodeId  из обработчика on_rework
-       keepChanges   из команды (по умолчанию false)
-       sessionPolicy RESUME_PREVIOUS_SESSION / START_NEW_SESSION
-  4. GateTxService.requestRework():
-       status = REWORK_REQUESTED, closedAt = now
-       payload = { mode, comment, instruction, session_policy_requested,
-                   session_policy_effective, reviewed_artifact_version_ids }
-       аудит: gate_rework_requested
-  5. node_execution.status = SUCCEEDED
-  6. RevisitOrchestrationService.revisit(...):
-       если keepChanges=false → git reset --hard <pre_attempt_sha> + git clean -fd
-       аннулировать downstream checkpoint'ы (удалить refs + очистить поля БД)
-       сохранить reworkInstruction в run.pendingReworkInstruction (или добавить к featureRequest)
-       applyTransition(targetNodeId) → run.status = RUNNING
-```
+1. `OwnedGateAdmission.acceptRework()` проверяет доступ и статус, разрешает переход с `GateDecisionPolicyService`, фиксирует целевую ноду, checkpoint, инструкцию, keepChanges и session policy в принятой команде.
+2. `OwnedGateApprovalApplier` сверяет замороженный checkpoint и сессию. `OwnedGateApprovalTransitions.armRework()` резервирует действие перед файловой операцией.
+3. `GateDecisionPreparation.prepareRework()` готовит откат через `GateReworkWorkspacePreparation`. При keepChanges=false восстанавливаются зафиксированные SHA и записывается прогресс по репозиториям.
+4. `OwnedGateApprovalTransitions.finishRework()` проверяет fence и завершает решение через `GateDecisionTxService.completeAcceptedGateRework()`, сохраняет переход и аудит.
 
 ---
 
 ## Поток отправки ввода
 
-```
-GateDecisionService.submitInput(gateId, SubmitInputCommand, user)
-  1. Под workflow-блокировкой запуска проверить роль, версию и статус гейта
-     (AWAITING_INPUT или FAILED_VALIDATION), заранее проверить переход ON_SUBMIT
-  2. GateSubmissionValidator.applyAndValidateHumanInputSubmission():
-       применить версии артефактов из формы к рабочему пространству
-       если невалидно → GateTxService.markGateValidationFailed()
-                        status = FAILED_VALIDATION → возврат (гейт остаётся открытым)
-  3. Сформировать step summary
-  4. RunStateTxService.submitGateInputDecision() — одна транзакция:
-       повторно проверить версии/связи и статус WAITING_GATE
-       gate.status = SUBMITTED, node_execution.status = SUCCEEDED
-       run.status = RUNNING, currentNodeId = целевой узел ON_SUBMIT
-       сохранить аудит gate_input_submitted, node_execution_succeeded, transition_applied
-       при конфликте откатить всё; устаревший или отменённый submit → Conflict
-  5. После commit и освобождения workflow-блокировок отправить GATE_DECIDED
-```
+1. `OwnedGateAdmission.acceptInput()` проверяет роль, версию, статус гейта и переход ON_SUBMIT, сохраняет принятые файлы и команду.
+2. `OwnedGateInputApplier` применяет файлы на рабочем пространстве назначенного владельца, проверяет их состояние и валидность.
+3. `OwnedGateInputTransitions.finishApplied()` в транзакции повторно проверяет fence, связи и принятый input. Записывает версии артефактов и вызывает `GateInputTxService.completeGateInput()` для завершения гейта и попытки, перехода и аудита.
+4. При конфликте или ошибке валидации `OwnedGateInputTransitions.returnToGate()` фиксирует результат и возвращает Run к открытому гейту. Повторная команда проходит действующие проверки доступа и версии.
 
 ---
 

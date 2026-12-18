@@ -1,13 +1,13 @@
 ---
 version: "2.0"
-last_updated: 2026-10-31
+last_updated: 2026-12-18
 ---
 
 # Дизайн: исходящие вебхуки проекта
 
 ## Поток отправки
 
-`RunStateTxService`, `GateTxService`, `PublishPipelineTxService` и сервис внешних гейтов регистрируют событие через `AfterCommitHookDispatcher`. После commit и освобождения workflow-блокировки он вызывает `HookDispatchService.dispatch(runId, event)`.
+`RunNodeTransitionTxService`, `GateTxService`, `PublishPipelineTxService` и сервисы внешних гейтов регистрируют событие через `AfterCommitHookDispatcher`. Он сохраняет задания доставки в текущей транзакции через `HookDispatchService.enqueue(runId, event)`, после commit и освобождения workflow-блокировки вызывает `deliver(ids)`. Незавершённые доставки обрабатывает текущий Scheduler.
 
 Диспетчер загружает запуск, берёт `run.projectId`, проверяет `projects.outbound_webhooks_enabled` и читает из `WebhookRepository` хуки по `(project_id, event)`. Для каждого совпадения он формирует payload, выполняет HTTP-запрос и отдельно сохраняет `outbound_hook_record`. Сбой сериализации, сети или записи истории не распространяется в движок выполнения и не останавливает остальные уведомления. Гейты не зависят от этого переключателя.
 

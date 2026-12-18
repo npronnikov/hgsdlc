@@ -1,13 +1,13 @@
 ---
 version: "1.0"
-last_updated: 2026-06-11
+last_updated: 2026-12-18
 ---
 
 # Дизайн: Артефакты
 
 ## Обзор
 
-Метаданные артефактов хранятся через `ArtifactVersionRepository` в единой таблице `artifact_versions`. Разрешение путей выполняет `ArtifactPathResolver`, который выбирает между стратегиями glob через БД и через ФС. Валидация артефактов (обязательные выходные данные, ожидаемые мутации) выполняется в `AiNodeExecutor.validateNodeOutputs()` после завершения выполнения агента.
+Метаданные артефактов хранятся через `ArtifactVersionRepository` в единой таблице `artifact_versions`. Разрешение путей выполняет `ArtifactPathResolver`, который выбирает между стратегиями glob через БД и через ФС. Валидация артефактов (обязательные выходные данные, ожидаемые мутации) выполняется в `NodeExecutionSupportService.validateNodeOutputs()` после завершения выполнения агента.
 
 ---
 
@@ -17,7 +17,7 @@ last_updated: 2026-06-11
 |-------|----------------|
 | `ArtifactPathResolver` | Разрешает `artifact_ref` в конкретный путь в файловой системе |
 | `ExecutionArtifactVersionRepository` | Порт (интерфейс) для запросов метаданных артефактов; внедряется в resolver |
-| `AiNodeExecutor` | Вызывает `validateNodeOutputs()` и `resolveExecutionContext()` |
+| `AiNodeExecutionService` | Выполняет AI-попытку с валидацией через `NodeExecutionSupportService` |
 | `RuntimeStepTxService` | `recordArtifact()` — сохраняет метаданные артефакта после выполнения ноды |
 
 ---
@@ -89,13 +89,13 @@ Files.walk(workspaceRoot)
 
 ---
 
-## Валидация — `AiNodeExecutor.validateNodeOutputs()`
+## Валидация — `NodeExecutionSupportService.validateNodeOutputs()`
 
 После завершения процесса агента:
 
 1. **`produced_artifacts`**: для каждой записи с `required: true` проверить существование файла на диске. Если отсутствует и `flow.fail_on_missing_declared_output = true` → завершить ноду с `NODE_VALIDATION_FAILED`.
 2. **`expected_mutations`**: для каждой записи с `required: true` собрать candidate-set до и после выполнения. Literal path даёт один candidate. Glob + `node_id` резолвится через DB-produced artifacts. Glob без `node_id` резолвится через filesystem glob. Успех определяется по `changed_any` semantics на union before/after.
-3. При успехе: вызвать `RuntimeStepTxService.recordArtifact()` для каждого подтверждённого выходного данного; аудит: `artifact_recorded`.
+3. При успехе `ArtifactMaterializer` записывает версию каждого подтверждённого выходного файла через audit service. Событие аудита — `artifact_recorded`.
 
 Snapshot `expected_mutations` хранится только в памяти текущей попытки и не сериализуется в run state. Для filesystem glob runtime дополнительно пишет audit payload с метриками candidate-set scan.
 
