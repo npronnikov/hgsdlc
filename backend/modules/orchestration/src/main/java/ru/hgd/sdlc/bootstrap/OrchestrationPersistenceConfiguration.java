@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.port.in.WorkerQueuedRunCounts;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
+import ru.hgd.sdlc.application.execution.service.WorkerOwnerAdmissionService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -52,7 +53,7 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 
 
 @Configuration(proxyBeanMethods = false)
-@Import({WorkerRegistryRepositoryImpl.class, RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
+@Import({WorkerRegistryRepositoryImpl.class, WorkerOwnerAdmissionService.class, RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
 public class OrchestrationPersistenceConfiguration {
     @Bean

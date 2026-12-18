@@ -3,15 +3,16 @@ package ru.hgd.sdlc.bootstrap.scheduling;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
+import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerDirectoryAdapter;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
-import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDirectory;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerAdmission;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
@@ -20,16 +21,9 @@ import java.time.Duration;
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
+@Import({SchedulerWorkerAdmissionAdapter.class, SchedulerWorkerDirectoryAdapter.class})
 @ConditionalOnProperty(name = "hgsdlc.scheduler.enabled", havingValue = "true")
 public class SchedulerReceiverConfiguration {
-    @Bean
-    SchedulerWorkerDirectory schedulerWorkerDirectory(WorkerRegistryRepository registry) {
-        return () -> registry.findRoutes().stream()
-                .map(route -> new SchedulerWorkerDirectory.Worker(route.identity().workerId(),
-                        route.identity().incarnationId(), route.state() == WorkerRegistryRepository.State.READY))
-                .toList();
-    }
-
     @Bean
     SchedulerTimingDefaults schedulerTimingDefaults() {
         return new SchedulerTimingDefaults(ExternalGateProperties.POLL_INTERVAL);
@@ -37,8 +31,8 @@ public class SchedulerReceiverConfiguration {
 
     @Bean
     JdbcSchedulerInvocationJournal schedulerInvocationJournal(JdbcTemplate jdbc, PlatformTransactionManager transactions,
-                                                             WorkerRegistryRepository registry) {
-        return new JdbcSchedulerInvocationJournal(jdbc, transactions, new SchedulerWorkerAdmissionAdapter(registry));
+                                                             SchedulerWorkerAdmission admission) {
+        return new JdbcSchedulerInvocationJournal(jdbc, transactions, admission);
     }
 
     @Bean(destroyMethod = "close")

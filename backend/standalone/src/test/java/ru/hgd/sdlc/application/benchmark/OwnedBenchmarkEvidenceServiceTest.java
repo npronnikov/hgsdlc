@@ -17,6 +17,8 @@ import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceOwnerAccess;
+import ru.hgd.sdlc.application.execution.service.WorkerOwnerAdmissionService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -186,9 +188,9 @@ public class OwnedBenchmarkEvidenceServiceTest {
         var settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 2));
         var paths = new RunWorkspacePaths(settings, null);
-        var workspaceAccess = new BenchmarkSourceWorkspace(new BenchmarkCaseOwnershipAdapter(registry, queue), local, paths, processes);
+        var workspaceAccess = new BenchmarkSourceWorkspace(new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, queue)), local, paths, processes);
         var tx = new DataSourceTransactionManager(jdbc.getDataSource());
-        var evidenceRepository = new OwnedBenchmarkEvidenceRepository(jdbc, tx, registry);
+        var evidenceRepository = new OwnedBenchmarkEvidenceRepository(jdbc, tx, new WorkerOwnerAdmissionService(registry));
         var collector = new WorkerBenchmarkEvidenceCollector(evidenceRepository, activityProvider, registry, workspaceAccess,
                 new BenchmarkSourceRunsService(runs, repositories), sourceReader, processes, json);
         evidence = new OwnedBenchmarkEvidenceService(evidenceRepository, local, activityProvider,
@@ -231,7 +233,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
                     dispatch_token=?, dispatch_lease_until=clock_timestamp()
                 WHERE id=?
                 """, UUID.randomUUID(), caseId);
-        var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects, registry, null);
+        var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects, new WorkerOwnerAdmissionService(registry), null);
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
 
         transaction.executeWithoutResult(ignored -> dispatch.cancelUnstartedCasesForArchivedProject(parentId, projectId, owner));

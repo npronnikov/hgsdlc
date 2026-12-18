@@ -8,13 +8,13 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceCleanupQueueAdapter;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkShutdownAdmission;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceOwnerAccess;
 
 @Configuration(proxyBeanMethods = false)
-@Import({BenchmarkCaseOwnershipAdapter.class, BenchmarkEvidenceCleanupQueueAdapter.class, BenchmarkJudgeLogLookup.class, BenchmarkSourceAccess.class})
+@Import({BenchmarkSourceOwnerAccess.class, BenchmarkCaseOwnershipAdapter.class, BenchmarkEvidenceCleanupQueueAdapter.class, BenchmarkJudgeLogLookup.class, BenchmarkSourceAccess.class})
 public class BenchmarkOwnerReadQueriesConfiguration {
     @Bean
-    BenchmarkShutdownAdmission benchmarkShutdownAdmission(WorkerRegistryRepository registry) {
-        return registry::lockOperatorShutdown;
+    BenchmarkShutdownAdmission benchmarkShutdownAdmission(BenchmarkSourceOwnerAccess access) {
+        return access::lockOperatorShutdown;
     }
 }

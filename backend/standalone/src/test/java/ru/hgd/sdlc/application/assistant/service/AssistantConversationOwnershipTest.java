@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission.PlacementRequirements;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
+import ru.hgd.sdlc.application.execution.service.AssistantExecutionOwnerAccess;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
@@ -84,8 +85,8 @@ class AssistantConversationOwnershipTest {
         when(local.getIfAvailable()).thenReturn(worker);
 
         ownership = new AssistantConversationOwnership(chats, store,
-                new AssistantOwnerRoutingBridge(store, authorization, runs, queue, registry,
-                        mock(WorkerPlacementService.class), mock(PlacementRequirements.class), mock(SettingsRepository.class), local),
+                new AssistantOwnerRoutingBridge(store, new AssistantExecutionOwnerAccess(authorization, runs, queue, registry,
+                        mock(WorkerPlacementService.class), mock(PlacementRequirements.class), mock(SettingsRepository.class), local)),
                 transactions);
     }
 

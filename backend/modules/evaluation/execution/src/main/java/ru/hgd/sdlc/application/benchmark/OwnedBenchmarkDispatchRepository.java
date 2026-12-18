@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerOwnerAdmission;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
@@ -29,7 +29,7 @@ import java.util.UUID;
 public class OwnedBenchmarkDispatchRepository {
     private final JdbcTemplate jdbc;
     private final ProjectTransactionQueries projects;
-    private final WorkerRegistryRepository registry;
+    private final WorkerOwnerAdmission admission;
     private final OwnedRunWorkspaceTxService runState;
 
     record PendingCase(UUID id, UUID benchmarkRunId, UUID sourceRunId, UUID candidateRunId, String manifestJson,
@@ -61,7 +61,7 @@ public class OwnedBenchmarkDispatchRepository {
     @Transactional
     public Optional<Claim> claim(PendingCase item, Identity owner, PreparedRunCreation creation) {
         var project = projects.lockById(item.projectId()).orElse(null);
-        if (project == null || !registry.lockReadyIncarnations(Set.of(owner))) {
+        if (project == null || !admission.lockReadyIncarnations(Set.of(owner))) {
             return Optional.empty();
         }
         boolean active = project.getStatus() == ProjectStatus.ACTIVE;
@@ -112,7 +112,7 @@ public class OwnedBenchmarkDispatchRepository {
     @Transactional
     public void cancelUnstartedCasesForArchivedProject(UUID benchmarkRunId, UUID projectId, Identity owner) {
         if (projects.lockById(projectId).filter(project -> project.getStatus() == ProjectStatus.ARCHIVED).isEmpty()
-                || !registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(benchmarkRunId, projectId)) {
+                || !admission.lockReadyIncarnations(Set.of(owner)) || !lockParent(benchmarkRunId, projectId)) {
             return;
         }
         jdbc.update("""
@@ -205,7 +205,7 @@ public class OwnedBenchmarkDispatchRepository {
     }
 
     private boolean lockClaim(Claim claim, RunWork work) {
-        if (!matchesWork(claim, work) || !registry.lockReadyIncarnations(Set.of(claim.owner()))
+        if (!matchesWork(claim, work) || !admission.lockReadyIncarnations(Set.of(claim.owner()))
                 || !lockParent(claim.benchmarkRunId(), null)) {
             return false;
         }
@@ -221,7 +221,7 @@ public class OwnedBenchmarkDispatchRepository {
 
     @Transactional
     public void failMissingSource(PendingCase item, Identity owner) {
-        if (!registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), item.projectId())) {
+        if (!admission.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), item.projectId())) {
             return;
         }
         int failed = jdbc.update("""
@@ -238,7 +238,7 @@ public class OwnedBenchmarkDispatchRepository {
 
     @Transactional
     public void failUnstartedPreparation(PendingCase item, Identity owner, String message) {
-        if (!registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), item.projectId())) {
+        if (!admission.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), item.projectId())) {
             return;
         }
         int failed = jdbc.update("""
@@ -269,7 +269,7 @@ public class OwnedBenchmarkDispatchRepository {
     @Transactional
     public void syncCandidate(ActiveCase item, Identity owner) {
         WorkerSchedulerFence.guardTransaction();
-        if (!registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), null)) {
+        if (!admission.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), null)) {
             return;
         }
         var observed = jdbc.query("""

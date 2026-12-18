@@ -6,9 +6,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerOwnerAdmission;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -35,7 +34,7 @@ public class BenchmarkGateOwnership {
             """;
 
     private final JdbcTemplate jdbc;
-    private final WorkerRegistryRepository registry;
+    private final WorkerOwnerAdmission admission;
 
     public record GateTarget(UUID caseId, UUID benchmarkRunId, UUID candidateId, UUID gateId,
                              long gateVersion, GateKind kind) {}
@@ -68,8 +67,7 @@ public class BenchmarkGateOwnership {
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockAutomaticCase(GateTarget target, Identity owner) {
         WorkerSchedulerFence.guardTransaction();
-        if (!registry.lockCurrentIncarnation(owner) || registry.findByWorkerId(owner.workerId())
-                .filter(row -> row.state() == State.READY || row.state() == State.DRAINING).isEmpty()) {
+        if (!admission.lockCurrentReadyOrDraining(owner)) {
             throw new RunWorkerUnavailableException("The benchmark case worker is unavailable");
         }
         var parent = jdbc.queryForList("""

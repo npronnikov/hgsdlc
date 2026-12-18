@@ -6,7 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerOwnerAdmission;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -30,7 +30,7 @@ public class OwnedBenchmarkJudgeRepository {
             """;
 
     private final JdbcTemplate jdbc;
-    private final WorkerRegistryRepository registry;
+    private final WorkerOwnerAdmission admission;
 
     record Pending(UUID caseId, UUID benchmarkId) {}
 
@@ -201,7 +201,7 @@ public class OwnedBenchmarkJudgeRepository {
     }
 
     private boolean lockOwnerAndParent(UUID benchmarkId, Identity owner) {
-        return registry.lockReadyIncarnations(Set.of(owner)) && !jdbc.queryForList("""
+        return admission.lockReadyIncarnations(Set.of(owner)) && !jdbc.queryForList("""
                 SELECT id FROM benchmark_runs WHERE id=? AND status='RUNNING' FOR UPDATE
                 """, UUID.class, benchmarkId).isEmpty();
     }

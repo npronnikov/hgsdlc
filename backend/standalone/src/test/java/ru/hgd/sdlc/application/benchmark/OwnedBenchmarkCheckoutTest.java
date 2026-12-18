@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceOwnerAccess;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
@@ -112,7 +113,7 @@ class OwnedBenchmarkCheckoutTest {
         when(runs.findById(sourceId)).thenReturn(Optional.of(source));
         var processes = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs));
         var paths = new RunWorkspacePaths(null, null);
-        var ownership = new BenchmarkCaseOwnershipAdapter(registry, queue);
+        var ownership = new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, queue));
         var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
                 beans.getBeanProvider(WorkerRegistrationSession.class), paths, request -> {
                     var result = processes.execute(request);

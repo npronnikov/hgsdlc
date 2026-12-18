@@ -15,11 +15,12 @@ import ru.hgd.sdlc.application.assistant.service.AssistantChatProperties;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
 import ru.hgd.sdlc.application.assistant.service.AssistantOwnerRoutingBridge;
+import ru.hgd.sdlc.application.execution.service.AssistantExecutionOwnerAccess;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantLocalEventSink;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 
 @Configuration(proxyBeanMethods = false)
-@Import({AssistantChatProperties.class, AssistantChatService.class, AssistantConversationOwnership.class, AssistantOwnerRoutingBridge.class,
+@Import({AssistantChatProperties.class, AssistantChatService.class, AssistantConversationOwnership.class, AssistantExecutionOwnerAccess.class, AssistantOwnerRoutingBridge.class,
         AssistantProposalService.class})
 public class AssistantConversationConfiguration {
     @Bean

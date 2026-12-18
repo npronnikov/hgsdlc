@@ -6,7 +6,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerOwnerAdmission;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 
 import java.util.ArrayList;
@@ -21,7 +21,7 @@ import java.util.UUID;
 public class OwnedBenchmarkEvidenceRepository {
     private final JdbcTemplate jdbc;
     private final PlatformTransactionManager transactions;
-    private final WorkerRegistryRepository registry;
+    private final WorkerOwnerAdmission admission;
 
     public record Case(UUID id, UUID benchmarkRunId, int ordinal, UUID projectId, UUID sourceId, UUID candidateId,
                        String manifestJson, String configJson) {}
@@ -72,7 +72,7 @@ public class OwnedBenchmarkEvidenceRepository {
     }
 
     private boolean lockOwnerAndParent(Claim claim) {
-        return registry.lockReadyIncarnations(Set.of(claim.owner())) && !jdbc.queryForList("""
+        return admission.lockReadyIncarnations(Set.of(claim.owner())) && !jdbc.queryForList("""
                 SELECT id FROM benchmark_runs WHERE id=? AND project_id=? AND status='RUNNING' FOR UPDATE
                 """, UUID.class, claim.item().benchmarkRunId(), claim.item().projectId()).isEmpty();
     }

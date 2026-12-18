@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.application.benchmark;
 
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceOwnerAccess;
+import ru.hgd.sdlc.application.execution.service.WorkerOwnerAdmissionService;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -275,7 +278,7 @@ class WorkerBenchmarkPostgresTest {
             return projectRow(" FOR NO KEY UPDATE");
         }).when(projects).lockById(project);
         var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), mock(OwnedRunWorkspaceTxService.class));
+                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))), mock(OwnedRunWorkspaceTxService.class));
         var preparation = mock(RunCreationPreparationService.class);
         when(preparation.prepareBenchmarkRun(any(), any())).thenReturn(candidateCreation(UUID.randomUUID()));
         var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
@@ -398,7 +401,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
                 .isEqualTo("RUNNING");
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
+                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
         var pending = judge.pending(workerId).getFirst();
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
@@ -877,7 +880,7 @@ class WorkerBenchmarkPostgresTest {
                 INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
                 VALUES (?,?,?,'done','AI_CLARIFICATION','AWAITING_INPUT',now())
                 """, gate, candidate, attempt);
-        var gates = new BenchmarkGateOwnership(jdbc, new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
+        var gates = new BenchmarkGateOwnership(jdbc, new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
         assertThat(gates.pending("other")).isEmpty();
         var target = gates.pending(workerId).getFirst();
         assertThat(target.gateId()).isEqualTo(gate);
@@ -901,7 +904,7 @@ class WorkerBenchmarkPostgresTest {
 
     private OwnedBenchmarkDispatchRepository candidateDispatch(OwnedRunWorkspaceTxService state) {
         return new OwnedBenchmarkDispatchRepository(jdbc, projectRepository(),
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), state);
+                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))), state);
     }
 
     private ProjectRepository projectRepository() {
@@ -986,7 +989,7 @@ class WorkerBenchmarkPostgresTest {
                     candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
+                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         assertThat(judge.pending(owner.workerId())).containsExactly(pending);
         assertThat(transaction.execute(ignored -> judge.claim(pending, other)).isEmpty()).isTrue();
@@ -1030,7 +1033,7 @@ class WorkerBenchmarkPostgresTest {
                     candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
+                new WorkerOwnerAdmissionService(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc))));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
@@ -1100,7 +1103,7 @@ class WorkerBenchmarkPostgresTest {
     private BenchmarkCaseOwnership ownership() {
         var named = new NamedParameterJdbcTemplate(jdbc);
         var registry = new WorkerRegistryRepositoryImpl(named);
-        return new BenchmarkCaseOwnershipAdapter(registry, new RunWorkerQueueRepositoryImpl(named, registry));
+        return new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, new RunWorkerQueueRepositoryImpl(named, registry)));
     }
 
     private BenchmarkRunService service() {
