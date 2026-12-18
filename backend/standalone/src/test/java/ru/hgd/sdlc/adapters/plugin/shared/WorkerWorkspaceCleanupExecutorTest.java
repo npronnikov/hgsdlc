@@ -42,6 +42,7 @@ import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,6 +52,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -123,6 +125,33 @@ class WorkerWorkspaceCleanupExecutorTest {
         assertThat(job.path()).doesNotExist();
         verify(queue).complete(job);
         verify(sessions, times(2)).clean(eq(job.path()), eq(digest), any());
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void refusesSessionAndDirectoryDeletionWhenRunsDirectoryIsReplaced() throws Exception {
+        var id = UUID.randomUUID();
+        var runs = volume.resolve("runs");
+        var moved = volume.resolve("old-runs");
+        var job = pending(Kind.RUN, id.toString(), runs.resolve(id.toString()));
+        String digest = "b".repeat(64);
+        var marker = Files.createFile(Files.createDirectories(job.path()).resolve(".opencode-shared-" + digest));
+        when(processes.noRetentionWriters(id, job.path())).thenReturn(true);
+        doAnswer(call -> {
+            var admitted = call.getArgument(2, BooleanSupplier.class);
+            assertThat(admitted.getAsBoolean()).isTrue();
+            Files.move(runs, moved);
+            write(job.path().resolve("replacement"));
+            assertThat(admitted.getAsBoolean()).isFalse();
+            return null;
+        }).when(sessions).clean(eq(job.path()), eq(digest), any());
+
+        executor.poll();
+
+        assertThat(moved.resolve(runs.relativize(marker))).exists();
+        assertThat(job.path().resolve("replacement")).hasContent("keep");
+        verify(queue, never()).complete(job);
+        verify(queue).recordError(eq(job), contains("IOException"));
     }
 
     @Test

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -52,11 +53,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -65,6 +69,7 @@ import static org.mockito.Mockito.when;
 class WorkerPartialRetentionPostgresTest {
     private static PostgreSQLContainer<?> database;
     private final OpenCodeSessionCleanup sessions = mock(OpenCodeSessionCleanup.class);
+    private Runnable afterLogSaved = () -> {};
 
     private static JdbcTemplate jdbc;
     private static JdbcTransactionManager transactions;
@@ -204,7 +209,7 @@ class WorkerPartialRetentionPostgresTest {
                         @Override public void close() throws IOException { directory.close(); }
 
                         @Override
-                        public void finishCleanup() throws IOException { directory.finishCleanup(); }
+                        public void finishCleanup(BooleanSupplier permit) throws IOException { directory.finishCleanup(permit); }
 
                         @Override
                         public Deletion deleteContents(BooleanSupplier permit,
@@ -337,6 +342,49 @@ class WorkerPartialRetentionPostgresTest {
     }
 
     @Test
+    void retriesFailedAuditWithOriginalBytesAndReasonAfterSessionCleanup() throws Exception {
+        try (var first = worker(volume("failed-audit"))) {
+            var id = run(first, "COMPLETED", 10);
+            var path = first.runPath(id);
+            String digest = "a".repeat(64);
+            var marker = Files.createFile(path.resolve(".opencode-shared-" + digest));
+            var service = retention(first, first.area(), 0, ignored -> new DiskSpacePort.DiskSpace(0, 0));
+
+            // PostgreSQL rejects a missing triggered_by when saving the cleanup log.
+            assertThatThrownBy(() -> service.cleanup(null, false)).isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(path.resolve("payload")).doesNotExist();
+            var pending = Path.of(marker + ".AGE.10");
+            assertThat(pending).exists();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workspace_cleanup_log WHERE run_id=?", Integer.class, id)).isZero();
+
+            var retry = service.cleanup("system", false);
+            assertThat(retry.deletedRunCount()).isEqualTo(1);
+            assertThat(retry.bytesFreed()).isZero();
+            assertThat(pending).doesNotExist();
+            verify(sessions, times(2)).clean(eq(path), eq(digest), any());
+            assertThat(jdbc.queryForList("SELECT size_bytes FROM run_workspace_cleanup_log WHERE run_id=? AND reason='AGE'",
+                    Long.class, id)).containsExactly(10L);
+        }
+    }
+
+    @Test
+    void retainsMarkerWithoutLosingSuccessWhenWorkerIsFencedAfterAudit() throws Exception {
+        try (var first = worker(volume("lost-owner"))) {
+            var id = run(first, "COMPLETED", 10);
+            var marker = Files.createFile(first.runPath(id).resolve(".opencode-shared-" + "c".repeat(64)));
+            var service = retention(first, first.area(), 0, ignored -> new DiskSpacePort.DiskSpace(0, 0));
+            afterLogSaved = () -> assertThat(registry.quarantine(first.session().identity())).isTrue();
+
+            var result = service.cleanup("system", false);
+
+            assertThat(result.deletedRunCount()).isEqualTo(1);
+            assertThat(result.bytesFreed()).isEqualTo(10);
+            assertThat(Path.of(marker + ".AGE.10")).exists();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workspace_cleanup_log WHERE run_id=?", Integer.class, id)).isEqualTo(1);
+        }
+    }
+
+    @Test
     void localDatabaseAndSidecarsAreRemovedWithoutStartingAnAgent() throws Exception {
         try (var first = worker(volume("local"))) {
             var id = run(first, "COMPLETED", 10);
@@ -419,6 +467,7 @@ class WorkerPartialRetentionPostgresTest {
                         """, entry.getId(), now, entry.getRunId(), entry.getRunStatus().name(), entry.getSizeBytes(),
                         entry.getReason().name(), entry.getTriggeredBy());
             }
+            afterLogSaved.run();
             return entries;
         });
         return new OwnedRunWorkspaceRetention(worker.session(), registry, worker.activities(),

@@ -176,19 +176,19 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
 
         private boolean admitted(BooleanSupplier permit) {
             try {
+                if (!permit.getAsBoolean() || !noNativeWriters(runId)) return false;
                 verifyRunDirectory();
                 checkEntry(run, marker.name(), marker.entry());
-                return permit.getAsBoolean() && noNativeWriters(runId);
+                return true;
             } catch (IOException unavailable) {
                 return false;
             }
         }
 
         @Override
-        public void finishCleanup() throws IOException {
+        public void finishCleanup(BooleanSupplier permit) throws IOException {
             if (marker != null) {
-                requireVolume(lease);
-                verifyRunDirectory();
+                if (!admitted(permit)) throw new IOException("Worker lost retention admission");
                 marker.remove(run);
             }
         }

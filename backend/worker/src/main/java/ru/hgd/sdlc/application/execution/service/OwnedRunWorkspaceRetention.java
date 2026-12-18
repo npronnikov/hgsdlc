@@ -160,8 +160,8 @@ public class OwnedRunWorkspaceRetention {
                         .cleanedAt(clock.now()).runId(candidate.runId()).runStatus(claimed.orElseThrow().status())
                         .sizeBytes(deletion.totalBytes()).reason(deletion.reason()).triggeredBy(actor).build()));
                 try {
-                    contents.finishCleanup();
-                } catch (IOException ex) {
+                    contents.finishCleanup(this::canUseWorkspace);
+                } catch (IOException | RuntimeException ex) {
                     log.warn("Failed to remove completed cleanup marker run_id={}", candidate.runId(), ex);
                 }
                 return Optional.of(deletion);

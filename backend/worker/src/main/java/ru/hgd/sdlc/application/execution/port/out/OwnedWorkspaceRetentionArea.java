@@ -26,8 +26,8 @@ public interface OwnedWorkspaceRetentionArea {
         /** Deletes direct children other than .hgsdlc from the opened Run directory. */
         Deletion deleteContents(BooleanSupplier permit, WorkspaceCleanupReason reason, boolean prelaunch) throws IOException;
 
-        /** Drop pending session metadata only after the cleanup log is durable. */
-        void finishCleanup() throws IOException;
+        /** Recheck admission before dropping session metadata after the cleanup log is durable. */
+        void finishCleanup(BooleanSupplier permit) throws IOException;
 
         @Override
         void close() throws IOException;

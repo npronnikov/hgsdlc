@@ -56,26 +56,20 @@ final class WorkspaceCleanupFilesystem {
         if (entry == null) {
             return;
         }
+        var bound = runAdmitted == null ? null : boundTo(runAdmitted, parent, name, entry);
         try (var child = openDirectory(parent, name, entry)) {
             if (remaining.getNameCount() == 1) {
                 var marker = deleteContents(child, path, store, runAdmitted != null);
                 if (marker != null) {
-                    checkEntry(parent, name, entry);
-                    sessions.clean(path, marker.digest(), () -> {
-                        try {
-                            checkEntry(parent, name, entry);
-                            checkEntry(child, marker.name(), marker.entry());
-                            return runAdmitted.getAsBoolean();
-                        } catch (IOException unavailable) {
-                            return false;
-                        }
-                    });
-                    if (!runAdmitted.getAsBoolean()) throw new IOException("Worker lost cleanup admission");
-                    checkEntry(parent, name, entry);
+                    var admitted = boundTo(bound, child, marker.name(), marker.entry());
+                    sessions.clean(path, marker.digest(), admitted);
+                    if (!admitted.getAsBoolean()) throw new IOException("Worker lost cleanup admission");
                     marker.remove(child);
+                    if (!bound.getAsBoolean()) throw new IOException("Worker lost cleanup admission");
                 }
             } else {
-                deleteTarget(child, path, remaining.subpath(1, remaining.getNameCount()), store, removeEmptyParent, runAdmitted);
+                deleteTarget(child, path, remaining.subpath(1, remaining.getNameCount()), store, removeEmptyParent, bound);
+                if (bound != null) checkEntry(parent, name, entry);
             }
         }
         if (remaining.getNameCount() == 1) {
@@ -89,6 +83,20 @@ final class WorkspaceCleanupFilesystem {
                 // A sibling may still be present, or another owner may have removed the empty parent.
             }
         }
+    }
+
+    // An open directory handle remains usable even after its name has been replaced.
+    private static BooleanSupplier boundTo(BooleanSupplier admitted, SecureDirectoryStream<Path> parent,
+            Path name, BasicFileAttributes entry) {
+        return () -> {
+            if (!admitted.getAsBoolean()) return false;
+            try {
+                checkEntry(parent, name, entry);
+                return true;
+            } catch (IOException unavailable) {
+                return false;
+            }
+        };
     }
 
     private OpenCodeRunMarker deleteContents(SecureDirectoryStream<Path> directory, Path path, FileStore store,
