@@ -13,9 +13,13 @@ class RunCodePathVisibilityTest {
     @Test
     void hidesRunLocalAgentOutputAndKeepsWorkspaceSettingsVisible() {
         for (String path : java.util.List.of(".qwen/runtime", ".gigacode/runtime/projects/session.jsonl",
-                ".claude-profile", ".claude-profile/.credentials.json", ".codex-home/auth.json")) {
+                ".claude-profile", ".claude-profile/.credentials.json", ".codex-home/auth.json",
+                ".opencode-run/opencode.db", ".opencode-run/opencode.db-wal", ".opencode-run/opencode.db-shm",
+                ".opencode-shared-" + "0".repeat(64))) {
             Assertions.assertTrue(RunCodePathVisibility.isHiddenWorkspacePath(path), path);
         }
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath("repo/.opencode-run/file.txt"));
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath("opencode.json"));
         Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath(".qwen/settings.json"));
         Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath("main/.qwen/runtime/source.txt"));
         Assertions.assertFalse(RunCodePathVisibility.isHidden(".qwen/runtime/source.txt"));

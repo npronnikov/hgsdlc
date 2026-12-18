@@ -9,6 +9,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
+import ru.hgd.sdlc.adapters.plugin.shared.OpenCodeRunMarker;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -107,7 +108,13 @@ public class AcpProcessLauncher {
             Duration initializationTimeout, boolean run) {
         try (var writer = enterWriter(contextId)) {
             return startAdmitted(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
-                    initializationTimeout, run);
+                    initializationTimeout, run, null);
+        }
+    }
+
+    StartedAcpProcess startOpenCodeCleanup(Path temp, UUID id, String expectedDigest, Duration timeout) {
+        try (var writer = enterWriter(id)) {
+            return startAdmitted("opencode", temp, id, List.of(), Map.of(), null, timeout, false, expectedDigest);
         }
     }
 
@@ -121,8 +128,9 @@ public class AcpProcessLauncher {
 
     private StartedAcpProcess startAdmitted(String codingAgent, Path workspaceRoot, UUID contextId,
             List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout, boolean run) {
-        String command = appendCliArgs(settings.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
+            Duration initializationTimeout, boolean run, String expectedDigest) {
+        String baseCommand = settings.getRuntimeAgentLaunchCommand(codingAgent);
+        String command = appendCliArgs(baseCommand, additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;
         Instant startedAt = null;
@@ -134,6 +142,13 @@ public class AcpProcessLauncher {
             // Resolve profiles against the worker environment before applying MCP overrides.
             Supplier<Map<String, Object>> sessionMeta = run
                     ? configureRunStorage(builder.environment(), overrides, codingAgent, workspaceRoot.toAbsolutePath().normalize())
+                    : null;
+            if (expectedDigest != null && !expectedDigest.equals(OpenCodeRunMarker.digest(baseCommand, builder.environment()))) {
+                throw new IOException("OpenCode profile changed since Run launch");
+            }
+            Path marker = run && "opencode".equals(TextUtil.normalize(codingAgent))
+                    ? OpenCodeRunMarker.prepare(workspaceRoot.toAbsolutePath().normalize(), baseCommand,
+                            builder.environment(), Boolean.parseBoolean(builder.environment().get("HGSDLC_OPENCODE_RUN_DB")))
                     : null;
             builder.environment().putAll(overrides);
             configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot, run);
@@ -150,6 +165,13 @@ public class AcpProcessLauncher {
                     workerProcesses == null ? null : () -> confirmManagedExit(startedProcess), sessionMeta);
             try {
                 connection.initialize(initializationTimeout);
+                if (marker != null) {
+                    connection.requireOpenCodeSessionCleanup();
+                    if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) Files.createFile(marker);
+                    if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) != 0) {
+                        throw new IOException("Invalid OpenCode marker");
+                    }
+                }
             } catch (RuntimeException failure) {
                 throw new InitializationFailure(failure);
             }
@@ -195,6 +217,8 @@ public class AcpProcessLauncher {
 
     private void rejectProfileOverrides(String agent, Map<String, String> environment) {
         List<String> protectedKeys = switch (agent) {
+            case "opencode" -> List.of("OPENCODE_DB", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+                    "HGSDLC_OPENCODE_RUN_DB");
             case "codex" -> List.of("CODEX_HOME");
             case "claude" -> List.of("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR");
             case "qwen" -> List.of("QWEN_HOME");
@@ -202,7 +226,8 @@ public class AcpProcessLauncher {
             default -> List.of();
         };
         for (String key : environment.keySet()) {
-            if ("HOME".equalsIgnoreCase(key) || protectedKeys.stream().anyMatch(key::equalsIgnoreCase)) {
+            String name = java.io.File.separatorChar == '\\' ? key.toUpperCase(java.util.Locale.ROOT) : key;
+            if ("HOME".equals(name) || protectedKeys.contains(name)) {
                 throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Cannot override worker profile paths");
             }
         }

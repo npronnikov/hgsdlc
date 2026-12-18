@@ -22,6 +22,7 @@ final class RunCodePathVisibility {
         String relative = path.replace('\\', '/');
         return isWithin(relative, ".claude-profile") || isWithin(relative, ".codex-home")
                 || isWithin(relative, ".qwen/runtime") || isWithin(relative, ".gigacode/runtime")
+                || isWithin(relative, ".opencode-run") || relative.startsWith(".opencode-shared-")
                 || isHidden(path);
     }
 

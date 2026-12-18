@@ -111,6 +111,24 @@ public class AcpClientSideConnection implements AutoCloseable {
         agentCapabilities = result.agentCapabilities();
     }
 
+    void requireOpenCodeSessionCleanup() {
+        var capabilities = agentCapabilities == null ? null : agentCapabilities.path("sessionCapabilities");
+        if (agentInfo == null || !"OpenCode".equalsIgnoreCase(agentInfo.path("name").asText())
+                || capabilities == null || !capabilities.path("list").isObject() || !capabilities.path("delete").isObject()) {
+            throw AcpCompletionBarrier.error("UNSUPPORTED", "OpenCode requires ACP session/list and session/delete");
+        }
+    }
+
+    JsonNode listSessions(Path cwd, String cursor, Duration timeout) {
+        var params = objectMapper.createObjectNode().put("cwd", cwd.toString());
+        if (cursor != null) params.put("cursor", cursor);
+        return await(client.call("session/list", params, JsonNode.class, timeout));
+    }
+
+    void deleteSession(String sessionId, Duration timeout) {
+        await(client.call("session/delete", Map.of("sessionId", sessionId), JsonNode.class, timeout));
+    }
+
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public SessionResult newSession(Path cwd, Duration timeout) {
         NewSessionResult result = await(client.call(

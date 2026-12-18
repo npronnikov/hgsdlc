@@ -191,6 +191,15 @@ class AcpProcessLauncherTest {
         Assertions.assertFalse(Files.exists(tempDir.resolve("peer/pid.txt")));
     }
 
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void posixRunKeepsUnrelatedCaseSensitiveMcpVariables() throws Exception {
+        Path root = tempDir.resolve("run");
+        var launcher = peer("qwen", "printf '%s' \"$home\" > value");
+        launcher.stop(launcher.start("qwen", root, UUID.randomUUID(), List.of(), Map.of("home", "unrelated"), (Path) null));
+        Assertions.assertEquals("unrelated", Files.readString(root.resolve("value")));
+    }
+
     @ParameterizedTest
     @CsvSource({"codex,HOME", "codex,CODEX_HOME", "claude,CLAUDE_CONFIG_DIR",
             "claude,CLAUDE_SECURESTORAGE_CONFIG_DIR", "qwen,QWEN_HOME", "gigacode,GIGACODE_HOME"})
@@ -383,6 +392,80 @@ class AcpProcessLauncherTest {
         }
     }
 
+    @Test
+    void openCodePreservesSharedProfileAndMarksBeforeNewEvenWithApiKey() throws Exception {
+        Path root = tempDir.resolve("run");
+        String setup = "printf '%s' \"$OPENCODE_DB\" > database";
+        var profile = Map.of("OPENCODE_DB", tempDir.resolve("shared.db").toString(),
+                "HGSDLC_OPENCODE_RUN_DB", "false", "OPENAI_API_KEY", "synthetic");
+        var launcher = peer("opencode", setup, profile);
+        var started = launcher.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        launcher.stop(started);
+        Assertions.assertEquals(profile.get("OPENCODE_DB"), Files.readString(root.resolve("database")));
+        Path marker;
+        try (var entries = Files.newDirectoryStream(root, ".opencode-shared-*")) {
+            marker = entries.iterator().next();
+        }
+        Assertions.assertEquals(0, Files.size(marker));
+        Assertions.assertFalse(Files.exists(root.resolve(".opencode-run")));
+        Assertions.assertEquals(1, Files.readAllLines(tempDir.resolve("peer/requests.jsonl")).size());
+
+        var switched = peer("opencode", setup, Map.of("OPENCODE_DB", profile.get("OPENCODE_DB"),
+                "HGSDLC_OPENCODE_RUN_DB", "true"));
+        switched.stop(switched.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        var changed = peer("opencode", setup, Map.of("OPENCODE_DB", tempDir.resolve("another.db").toString()));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> changed.start(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> changed.startOpenCodeCleanup(
+                tempDir.resolve("neutral"), UUID.randomUUID(), marker.getFileName().toString().substring(".opencode-shared-".length()),
+                Duration.ofSeconds(2)));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start("opencode", root,
+                UUID.randomUUID(), List.of(), Map.of("OPENCODE_DB", "injected"), (Path) null));
+        Files.delete(marker);
+        Files.createSymbolicLink(marker, Files.createFile(tempDir.resolve("other")));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+    }
+
+    @Test
+    void openCodeDatabaseOptInSticksToRunAndRejectsSidecarLinks() throws Exception {
+        Path root = tempDir.resolve("run");
+        Path database = root.resolve(".opencode-run/opencode.db");
+        for (String local : List.of("true", "false")) {
+            var launcher = peer("opencode", "printf '%s' \"$OPENCODE_DB\" > database",
+                    Map.of("HGSDLC_OPENCODE_RUN_DB", local, "OPENCODE_DB", ""));
+            launcher.stop(launcher.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+            Assertions.assertEquals(database.toString(), Files.readString(root.resolve("database")));
+            try (var entries = Files.newDirectoryStream(root, ".opencode-shared-*")) {
+                Assertions.assertFalse(entries.iterator().hasNext());
+            }
+        }
+        var conflict = peer("opencode", "true", Map.of("OPENCODE_DB", tempDir.resolve("global").toString()));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> conflict.start(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Files.createSymbolicLink(Path.of(database + "-wal"), tempDir.resolve("external"));
+        var launcher = peer("opencode", "true", Map.of("OPENCODE_DB", ""));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+    }
+
+    @Test
+    void openCodeWithoutDeleteCapabilityStopsBeforeCreatingSession() throws Exception {
+        var launcher = peer("opencode", "true", Map.of("HGSDLC_OPENCODE_RUN_DB", "false", "OPENCODE_DB", ""));
+        var script = tempDir.resolve("peer/agent.sh");
+        Files.writeString(script, Files.readString(script).replace("\"delete\":{}", "\"delete\":false"));
+        var error = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
+                "opencode", tempDir.resolve("run"), UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Assertions.assertEquals("ACP_COMPLETION_UNSUPPORTED", error.getErrorCode());
+        AcpShellFixture.assertStopped(tempDir.resolve("peer"));
+        Assertions.assertEquals(1, Files.readAllLines(tempDir.resolve("peer/requests.jsonl")).size());
+        var transientRoot = tempDir.resolve("transient");
+        launcher.stop(launcher.start("opencode", transientRoot, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5)));
+        try (var markers = Files.newDirectoryStream(transientRoot, ".opencode-shared-*")) {
+            Assertions.assertFalse(markers.iterator().hasNext());
+        }
+    }
+
     private AcpProcessLauncher peer(String agent, String setup) throws Exception {
         return peer(agent, setup, Map.of());
     }
@@ -390,7 +473,7 @@ class AcpProcessLauncherTest {
     private AcpProcessLauncher peer(String agent, String setup, Map<String, String> workerEnv) throws Exception {
         SettingsService settings = Mockito.mock(SettingsService.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand(agent))
-                .thenReturn(setup + "; " + AcpShellFixture.command(tempDir.resolve("peer"), "prompt-ok"));
+                .thenReturn(setup + "; " + AcpShellFixture.command(tempDir.resolve("peer"), "opencode".equals(agent) ? "opencode" : "prompt-ok"));
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
         Mockito.doAnswer(call -> {
             var builder = (ProcessBuilder) call.callRealMethod();

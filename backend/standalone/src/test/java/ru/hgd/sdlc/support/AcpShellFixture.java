@@ -53,6 +53,7 @@ public final class AcpShellFixture {
                                 sleep 1
                                 exit 0
                                 ;;
+                            opencode) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"OpenCode"},"agentCapabilities":{"sessionCapabilities":{"list":{},"delete":{}}}}}' ;;
                             silent) : ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
                         esac

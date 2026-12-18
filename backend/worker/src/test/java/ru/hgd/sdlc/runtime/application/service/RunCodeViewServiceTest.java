@@ -383,6 +383,24 @@ class RunCodeViewServiceTest {
     }
 
     @Test
+    void hidesOpenCodeStorageAndItsAliases() throws Exception {
+        RunEntity run = readyRun("base-sha");
+        String marker = ".opencode-shared-" + "a".repeat(64);
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        withRootChildren(run, ".opencode-run", marker, "opencode.json", "alias");
+        when(workspacePort.realPathIfExists(projectRoot)).thenReturn(projectRoot);
+        when(workspacePort.realPathIfExists(projectRoot.resolve("alias")))
+                .thenReturn(projectRoot.resolve(".opencode-run/opencode.db"));
+        assertEquals(List.of("opencode.json"), service.listTree(run.getId(), null).nodes().stream()
+                .map(RunCodeTreeResult.RunCodeTreeNode::name).toList());
+        for (String path : List.of(".opencode-run/opencode.db", marker, "alias")) {
+            when(core.sanitizePath(path)).thenReturn(path);
+            assertThrows(NotFoundException.class, () -> service.readFile(run.getId(), path));
+            assertThrows(NotFoundException.class, () -> service.buildFileDiff(run.getId(), path));
+        }
+    }
+
+    @Test
     void treeAlwaysHidesGit() {
         RunEntity run = readyRun("base-sha");
         when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
