@@ -15,7 +15,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRunProcess;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -71,7 +71,7 @@ class AcpDeadProcessEntryRetainedLeakReproTest {
     @Test
     @Timeout(15)
     void deadGateWaitEntryIsCollectedBySweepWhileLiveControlStillSweptByIdlePath() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -133,11 +133,10 @@ class AcpDeadProcessEntryRetainedLeakReproTest {
                 .acpProcessStatus(AcpProcessStatus.IDLE)
                 .build();
 
-        Mockito.when(settingsService.getAcpGateIdleTimeoutSeconds()).thenReturn(30);
         Mockito.when(runRepository.findById(leakedRunId)).thenReturn(Optional.of(gateWaitingRun));
         Mockito.when(runRepository.findById(controlRunId)).thenReturn(Optional.of(controlRun));
 
-        AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, settingsService::getAcpGateIdleTimeoutSeconds);
+        AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, () -> 30);
 
         // (1) Первопричина лика осталась задокументированной: liveProcesses() не отдаёт мёртвую
         // запись — поэтому фикс расширил вход свипа до trackedProcesses(), а не liveProcesses().

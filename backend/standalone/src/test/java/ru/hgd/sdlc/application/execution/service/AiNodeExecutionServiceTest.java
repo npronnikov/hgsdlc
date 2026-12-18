@@ -38,7 +38,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -62,7 +62,7 @@ class AiNodeExecutionServiceTest {
     private AuditTxService auditTxService;
     private ExecutionTraceBuilder executionTraceBuilder;
     private AcpRuntimePort acpRuntimePort;
-    private SettingsService settingsService;
+    private AiNodeExecutionSettings settingsService;
     private RunModelResolutionService runModelResolutionService;
     private RunWorkspacePaths runWorkspacePaths;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -84,7 +84,7 @@ class AiNodeExecutionServiceTest {
         auditTxService = Mockito.mock(AuditTxService.class);
         executionTraceBuilder = new ExecutionTraceBuilder();
         acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
-        settingsService = Mockito.mock(SettingsService.class);
+        settingsService = Mockito.mock(AiNodeExecutionSettings.class);
         runModelResolutionService = Mockito.mock(RunModelResolutionService.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);

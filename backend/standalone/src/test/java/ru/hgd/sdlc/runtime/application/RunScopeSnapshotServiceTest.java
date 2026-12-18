@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -46,7 +46,7 @@ class RunScopeSnapshotServiceTest {
     void listRunScopeChangesReturnsProducedArtifactsAndSkipsLogs() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), workspaceFs);
         RunScopeSnapshotService service = snapshotService(
                 paths,
                 workspacePort,
@@ -80,7 +80,7 @@ class RunScopeSnapshotServiceTest {
     void perAttemptRunScopeChangesExcludeFilesFromOldLine() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), workspaceFs);
         ExecutionNodeExecutionRepository executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
         RunScopeSnapshotService service = snapshotService(paths, workspacePort, workspaceFs,
                 executions, Mockito.mock(ExecutionGateInstanceRepository.class));
@@ -139,7 +139,7 @@ class RunScopeSnapshotServiceTest {
     void listRunScopeChangesForGateReturnsLatestSuccessfulAttemptsSincePreviousGate() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), workspaceFs);
         ExecutionNodeExecutionRepository nodeRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunScopeSnapshotService service = snapshotService(
@@ -209,7 +209,7 @@ class RunScopeSnapshotServiceTest {
     void listRunScopeChangesSkipsMalformedAttemptNumbers() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), workspaceFs);
         ExecutionNodeExecutionRepository nodeRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunScopeSnapshotService service = snapshotService(
@@ -254,7 +254,7 @@ class RunScopeSnapshotServiceTest {
     void gateIncludesOnlyExactActiveSourcesReferencedByReviewedStepsOrGate() throws Exception {
         WorkspacePort workspace = new DefaultWorkspaceAdapter();
         WorkspaceFs fs = new WorkspaceFs(workspace);
-        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), fs);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), fs);
         ExecutionNodeExecutionRepository executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionGateInstanceRepository gates = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository versions = Mockito.mock(ExecutionArtifactVersionRepository.class);

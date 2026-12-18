@@ -19,7 +19,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 
 class NodeLogServicePortTest {
 
@@ -29,7 +29,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -77,7 +77,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -127,7 +127,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -195,7 +195,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -255,7 +255,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -325,7 +325,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -381,7 +381,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -442,7 +442,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -500,7 +500,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -561,7 +561,7 @@ class NodeLogServicePortTest {
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(

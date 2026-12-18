@@ -9,6 +9,6 @@ import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 
 @Configuration(proxyBeanMethods = false)
 @Import({GateApproveCommitService.class, GateCommitIdentityResolver.class, ProjectCommitSettingsService.class,
-        UserAccountPolicy.class})
+        UserAccountPolicy.class, RunGitIdentityConfiguration.class})
 public class WorkerGateApprovalCommitConfiguration {
 }

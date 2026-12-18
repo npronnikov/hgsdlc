@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionJpaRepository;
@@ -22,6 +23,8 @@ import ru.hgd.sdlc.adapters.persistence.execution.AuditEventJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.AuditEventRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotOperationJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateReviewCommentRepositoryImpl;
@@ -48,6 +51,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
@@ -105,6 +109,12 @@ public class OrchestrationPersistenceConfiguration {
     @Bean
     public DebugContinuationRepository debugContinuationRepository(DebugContinuationJpaRepository repository) {
         return new DebugContinuationRepositoryImpl(repository);
+    }
+
+    @Bean
+    public FailureSnapshotRepository failureSnapshotRepository(FailureSnapshotOperationJpaRepository repository,
+            PlatformTransactionManager transactionManager) {
+        return new FailureSnapshotRepositoryImpl(repository, transactionManager);
     }
 
     @Bean

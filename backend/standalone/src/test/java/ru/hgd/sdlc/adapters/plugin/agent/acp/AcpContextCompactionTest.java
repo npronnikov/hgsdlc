@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
@@ -44,7 +44,7 @@ class AcpContextCompactionTest {
             throws Exception {
         var mapper = new ObjectMapper();
         var manager = mock(AcpProcessManager.class);
-        var settings = mock(SettingsService.class);
+        var settings = mock(AcpProcessSettings.class);
         var connection = mock(AcpClientSideConnection.class);
         var adapter = new AcpRuntimeAdapter(manager, settings, mapper);
         var run = RunEntity.builder().id(UUID.randomUUID()).modelResolutionJson("{}").build();

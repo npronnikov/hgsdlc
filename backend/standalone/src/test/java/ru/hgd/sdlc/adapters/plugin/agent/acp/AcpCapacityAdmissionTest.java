@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.*;
 
 import java.nio.file.Path;
@@ -26,7 +26,7 @@ import static org.mockito.Mockito.*;
 class AcpCapacityAdmissionTest {
     @TempDir Path root;
     final AtomicReference<AcpCapacityLimits> limits = new AtomicReference<>(new AcpCapacityLimits(4, 2, 1));
-    final SettingsService settings = mock(SettingsService.class);
+    final AcpProcessSettings settings = mock(AcpProcessSettings.class);
     final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     final AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
     final RunWorkspacePaths paths = mock(RunWorkspacePaths.class);

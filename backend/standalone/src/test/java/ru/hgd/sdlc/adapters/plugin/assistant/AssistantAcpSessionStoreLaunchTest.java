@@ -12,6 +12,7 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -40,13 +41,14 @@ class AssistantAcpSessionStoreLaunchTest {
     @Timeout(30)
     void launchesInRuntimeEnvironmentAndReusesInitializedSession() throws Exception {
         SettingsService settings = mock(SettingsService.class);
+        AcpProcessSettings acpSettings = mock(AcpProcessSettings.class);
         when(settings.getRuntimeCodingAgent()).thenReturn("claude");
-        when(settings.getRuntimeAgentLaunchCommand("claude"))
+        when(acpSettings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(tempDir, "success"));
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(3);
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(acpSettings, new ObjectMapper());
         AcpProcessManager manager = mock(AcpProcessManager.class);
         doAnswer(call -> {
             launcher.stopProcessTree(call.getArgument(0));

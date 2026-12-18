@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.Owned
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,11 +37,12 @@ import static org.mockito.Mockito.when;
 
 class AcpProcessSweeperTest {
     private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
-    private final SettingsService settings = mock(SettingsService.class);
+    private final AcpProcessSettings settings = mock(AcpProcessSettings.class);
+    private final IntSupplier gateIdleTimeout = mock(IntSupplier.class);
     private final AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
     private final AcpProcessManager manager = new AcpProcessManager(settings, mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(runs),
             new ObjectMapper(), event -> {}, launcher);
-    private final AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, settings::getAcpGateIdleTimeoutSeconds);
+    private final AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, gateIdleTimeout);
     private final UUID runId = UUID.randomUUID();
 
     @TempDir
@@ -48,7 +50,7 @@ class AcpProcessSweeperTest {
 
     @BeforeEach
     void configureIdleTimeout() {
-        when(settings.getAcpGateIdleTimeoutSeconds()).thenReturn(30);
+        when(gateIdleTimeout.getAsInt()).thenReturn(30);
     }
 
     @Test
@@ -60,7 +62,7 @@ class AcpProcessSweeperTest {
 
         assertThat(manager.trackedProcesses()).containsExactly(process);
         assertThat(run.getAcpProcessStatus()).isEqualTo(AcpProcessStatus.IDLE);
-        verify(settings).getAcpGateIdleTimeoutSeconds();
+        verify(gateIdleTimeout).getAsInt();
     }
 
     @Test

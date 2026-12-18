@@ -25,7 +25,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -125,7 +125,7 @@ class GitReviewServiceRunScopeDiffTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.spy(new DefaultWorkspaceAdapter());
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -212,7 +212,7 @@ class GitReviewServiceRunScopeDiffTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         RunGitReviewCore core = Mockito.mock(RunGitReviewCore.class);
@@ -298,7 +298,7 @@ class GitReviewServiceRunScopeDiffTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         RunGitReviewCore core = Mockito.mock(RunGitReviewCore.class);
@@ -1330,7 +1330,7 @@ class GitReviewServiceRunScopeDiffTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.spy(new DefaultWorkspaceAdapter());
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);

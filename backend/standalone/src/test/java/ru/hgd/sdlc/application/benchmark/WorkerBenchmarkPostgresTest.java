@@ -71,7 +71,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
@@ -729,7 +729,7 @@ class WorkerBenchmarkPostgresTest {
             }
             throw new IOException("Source Run workspace changed: frozen base differs");
         });
-        var settings = mock(SettingsService.class);
+        var settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         var dispatcher = new OwnedBenchmarkDispatcher(worker, mock(OwnedRunDispatcher.class), new RunActivityRegistry(),
                 dispatch, new BenchmarkWorkDispatcher(Runnable::run, settings), new BenchmarkSourceRunsService(runs, null),
@@ -1567,7 +1567,7 @@ class WorkerBenchmarkPostgresTest {
     private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
             RunCreationPreparationService preparation, OwnedBenchmarkCheckout checkout,
             BenchmarkCandidateWorkspace workspace, OwnedRunDispatcher ownerDispatcher) {
-        var settings = mock(SettingsService.class);
+        var settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         var transactions = new TransactionInterceptor();
         transactions.setTransactionManager(transaction.getTransactionManager());

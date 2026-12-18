@@ -7,7 +7,7 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -189,7 +189,7 @@ class ArtifactPathResolverTest {
             ExecutionNodeExecutionRepository nodeExecutionRepository) {
         var workspacePort = new DefaultWorkspaceAdapter();
         var workspaceFs = new WorkspaceFs(workspacePort);
-        var runWorkspacePaths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        var runWorkspacePaths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), workspaceFs);
         return new ArtifactPathResolver(
                 runWorkspacePaths,
                 workspaceFs,

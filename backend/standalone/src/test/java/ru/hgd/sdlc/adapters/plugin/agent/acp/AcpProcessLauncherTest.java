@@ -15,7 +15,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.io.FilterOutputStream;
@@ -43,7 +43,7 @@ class AcpProcessLauncherTest {
         Path workspace = Files.createDirectory(tempDir.resolve("workspace"));
         ProcessBuilder builder = new ProcessBuilder("bash");
         builder.environment().put("CODEX_HOME", source.toString());
-        AcpProcessLauncher launcher = new AcpProcessLauncher(Mockito.mock(SettingsService.class), new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(Mockito.mock(AcpProcessSettings.class), new ObjectMapper());
         UUID context = UUID.randomUUID();
 
         launcher.configureProcessEnvironment(builder, context, "codex", workspace);
@@ -59,7 +59,7 @@ class AcpProcessLauncherTest {
 
     @Test
     void stopCapturesDescendantsBeforeClosingConnection() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper());
         Process process = Mockito.mock(Process.class);
         ProcessHandle parent = liveHandle(10L);
@@ -82,7 +82,7 @@ class AcpProcessLauncherTest {
     @Test
     void runPathStartDelegatesWithDefaultHandshakeTimeout() {
         AcpProcessLauncher launcher = Mockito.spy(
-                new AcpProcessLauncher(Mockito.mock(SettingsService.class), new ObjectMapper()));
+                new AcpProcessLauncher(Mockito.mock(AcpProcessSettings.class), new ObjectMapper()));
         Path workspace = tempDir.resolve("ws");
         Path stderrDump = tempDir.resolve("agent.stderr.log");
         UUID contextId = UUID.randomUUID();
@@ -102,7 +102,7 @@ class AcpProcessLauncherTest {
     @Timeout(30)
     void handshakeTimeoutCapturesStderrAndStopsRealPeer() throws Exception {
         Path fixture = tempDir.resolve("fixture");
-        SettingsService settings = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(fixture, "silent"));
         AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
@@ -123,7 +123,7 @@ class AcpProcessLauncherTest {
     @Timeout(30)
     @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows process termination does not run a POSIX TERM trap")
     void handshakeTimeoutWritesStderrDumpAndKillsTree() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude")).thenReturn(
                 "trap 'touch handshake-killed.marker; exit 0' TERM; echo agent-crashed 1>&2; while :; do sleep 0.2; done");
         AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper());
@@ -242,7 +242,7 @@ class AcpProcessLauncherTest {
     private ManagedPeer managedPeer(String mode) throws Exception {
         Path fixture = tempDir.resolve("managed-peer");
         String command = AcpShellFixture.command(fixture, mode);
-        SettingsService settings = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand("claude")).thenReturn(command);
         WorkerRunProcesses owner = Mockito.mock(WorkerRunProcesses.class);
         Process process = Mockito.mock(Process.class);

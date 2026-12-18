@@ -33,7 +33,7 @@ class AcpSessionResumeTest {
 
     private AcpRuntimeAdapter adapter(AcpSessionResumeProperties properties) {
         AcpRuntimeAdapter real = new AcpRuntimeAdapter(
-                mock(AcpProcessManager.class), mock(ru.hgd.sdlc.application.settings.SettingsService.class),
+                mock(AcpProcessManager.class), mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings.class),
                 mock(com.fasterxml.jackson.databind.ObjectMapper.class), properties);
         AcpRuntimeAdapter spied = spy(real);
         // спим по-настоящему только там, где проверяем паузы отдельно

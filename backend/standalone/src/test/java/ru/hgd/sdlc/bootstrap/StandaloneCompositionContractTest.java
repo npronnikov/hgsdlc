@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockReset;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -57,6 +59,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -76,6 +80,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
     @Autowired ExecutionSettingsSnapshotReader snapshot;
     @Autowired WorkerSettingQueries workerSettings;
     @Autowired OwnedRunScheduleState calendar;
+    @SpyBean(reset = MockReset.NONE) RuntimeStartupAdmission startupAdmission;
 
     @Test
     void registersOneOwnerAndPublicSchedulerWithLocalDelivery() {
@@ -83,7 +88,8 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(OwnedRunStartupRecovery.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
-        assertThat(fixtureContext.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        assertThat(startupAdmission.isReady()).isTrue();
+        verify(startupAdmission, times(1)).applicationReady();
         assertThat(worker.acceptsWork()).isTrue();
         awaitWorkerSettingsApplied(worker.identity().workerId());
         assertThat(fixtureContext.getBeansOfType(SchedulerEngine.class)).hasSize(1);
@@ -112,10 +118,10 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
 
     @Test
     void eachExecutionPortHasOneBindingAndStoredWorkspaceWinsOverSettings() {
-        assertThat(fixtureContext.getBeansOfType(AcpProcessSettings.class).values()).singleElement().isSameAs(settingsService);
-        assertThat(fixtureContext.getBeansOfType(AiNodeExecutionSettings.class).values()).singleElement().isSameAs(settingsService);
-        assertThat(fixtureContext.getBeansOfType(RunGitIdentitySettings.class).values()).singleElement().isSameAs(settingsService);
-        assertThat(fixtureContext.getBeansOfType(WorkspaceRootProvider.class).values()).singleElement().isSameAs(settingsService);
+        assertThat(fixtureContext.getBeansOfType(AcpProcessSettings.class)).containsOnlyKeys("acpProcessSettings");
+        assertThat(fixtureContext.getBeansOfType(AiNodeExecutionSettings.class)).containsOnlyKeys("aiNodeExecutionSettings");
+        assertThat(fixtureContext.getBeansOfType(RunGitIdentitySettings.class)).containsOnlyKeys("runGitIdentitySettings");
+        assertThat(fixtureContext.getBeansOfType(WorkspaceRootProvider.class)).containsOnlyKeys("workspaceRootProvider");
         var provider = fixtureContext.getBean(WorkspaceRootProvider.class);
         var paths = fixtureContext.getBean(RunWorkspacePaths.class);
         UUID runId = UUID.randomUUID();
@@ -123,10 +129,32 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         Path stored = tempDir.resolve("saved-run").toAbsolutePath().normalize();
         withRawSetting(SettingsService.WORKSPACE_ROOT_KEY, configured.toString(), () -> {
             assertThat(worker.workspaceRoot()).isNotEqualTo(configured.toString()).isNotEqualTo(stored.toString());
-            // Baseline discrepancy: the physical provider follows DB settings, whereas Step 3 adopts the registered owner.
-            assertThat(provider.getWorkspaceRoot()).isEqualTo(configured.toString());
-            assertThat(paths.resolveRunRoot(null, runId)).isEqualTo(RunWorkspaceRoot.resolve(configured, runId));
+            assertThat(settingsService.getWorkspaceRoot()).isEqualTo(configured.toString());
+            assertThat(provider.getWorkspaceRoot()).isEqualTo(worker.workspaceRoot());
+            assertThat(paths.resolveRunRoot(null, runId)).isEqualTo(RunWorkspaceRoot.resolve(Path.of(worker.workspaceRoot()), runId));
             assertThat(paths.resolveRunRoot(stored.toString(), runId)).isEqualTo(stored);
+        });
+    }
+
+    @Test
+    void executionPortsReadTimeoutAndAgentSettingsIndependentlyOfCapacitySnapshot() {
+        var process = fixtureContext.getBean(AcpProcessSettings.class);
+        var ai = fixtureContext.getBean(AiNodeExecutionSettings.class);
+        var previous = snapshot.readAfter(-1).orElseThrow();
+        withRawSetting(SettingsService.AI_TIMEOUT_SECONDS_KEY, "420", () ->
+                withRawSetting(SettingsService.CODING_AGENT_KEY, " claude ", () ->
+                        withRawSetting(SettingsService.AGENT_LAUNCH_COMMAND_KEY_PREFIX + "claude", "claude --acp", () -> {
+                            assertThat(process.getAiTimeoutSeconds()).isEqualTo(420);
+                            assertThat(ai.getAiTimeoutSeconds()).isEqualTo(420);
+                            assertThat(ai.getRuntimeCodingAgent()).isEqualTo("claude");
+                            assertThat(process.getRuntimeAgentLaunchCommand("claude")).isEqualTo("claude --acp");
+                            assertThat(settingsService.getRuntimeSettings().aiTimeoutSeconds()).isEqualTo(420);
+                        })));
+        withRawSetting(SettingsService.AI_TIMEOUT_SECONDS_KEY, "invalid", () -> {
+            assertThatThrownBy(process::getAiTimeoutSeconds).isInstanceOf(NumberFormatException.class);
+            assertThatThrownBy(ai::getAiTimeoutSeconds).isInstanceOf(NumberFormatException.class);
+            assertThat(settingsService.getRuntimeSettings().aiTimeoutSeconds()).isEqualTo(900);
+            assertThat(snapshot.readAfter(-1)).contains(previous);
         });
     }
 
@@ -158,16 +186,17 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void baselineRejectsCorruptNonCapacitySettingsWhileWorkerCapacitySnapshotRemainsReadable() {
+    void corruptNonCapacitySettingsLeaveTheWorkerCapacitySnapshotReadable() {
         var narrowWorkerSnapshot = new ExecutionSettingsRevisions(workerSettings);
         ExecutionSettingsSnapshot previous = snapshot.readAfter(-1).orElseThrow();
+        var identity = fixtureContext.getBean(RunGitIdentitySettings.class).runtimeGitIdentity();
         for (String key : new String[]{SettingsService.PROMPT_LANGUAGE_KEY, SettingsService.CATALOG_PUBLISH_MODE_KEY,
                 SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY}) {
             withRawSetting(key, "invalid", () -> {
                 assertThatThrownBy(settingsService::getRuntimeSettings).isInstanceOf(ValidationException.class);
-                assertUnreadable(snapshot);
-                // Step 3 changes the Standalone reader to this narrow, quota-specific behaviour.
+                assertThat(snapshot.readAfter(-1)).contains(previous);
                 assertThat(narrowWorkerSnapshot.readAfter(-1)).contains(previous);
+                assertGitIdentity(identity);
             });
         }
         assertThat(snapshot.readAfter(-1)).contains(previous);

@@ -33,7 +33,7 @@ import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 
 class GitReviewServicePortTest {
@@ -45,7 +45,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -104,7 +104,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
@@ -142,7 +141,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -201,7 +200,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         // tracked name-status: реальный файл + внутренний .hgsdlc-снапшот ноды
         Mockito.when(processExecutionPort.execute(Mockito.any()))
@@ -242,7 +240,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -301,7 +299,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
@@ -335,7 +332,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -405,7 +402,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
@@ -459,7 +455,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -519,7 +515,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
@@ -578,7 +573,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -639,7 +634,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
@@ -678,7 +672,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -750,7 +744,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of(summaryArtifact));
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
@@ -794,7 +787,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -854,7 +847,6 @@ class GitReviewServicePortTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(

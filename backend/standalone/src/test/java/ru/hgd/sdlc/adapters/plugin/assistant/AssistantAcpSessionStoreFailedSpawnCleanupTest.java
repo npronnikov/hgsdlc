@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -40,9 +41,10 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
     @Timeout(30)
     void failedHandshakeStopsRealPeerAndDeletesWorkspace(String mode) throws Exception {
         SettingsService settings = settings();
-        when(settings.getRuntimeAgentLaunchCommand("claude"))
+        AcpProcessSettings acpSettings = mock(AcpProcessSettings.class);
+        when(acpSettings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(tempDir, mode));
-        AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        AcpProcessLauncher launcher = new AcpProcessLauncher(acpSettings, new ObjectMapper());
         AcpProcessManager manager = mock(AcpProcessManager.class);
         doAnswer(call -> {
             launcher.stopProcessTree(call.getArgument(0));

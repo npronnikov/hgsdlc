@@ -54,8 +54,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             OwnedExternalGateWork.class.getName(),
             OwnedExternalGateWorker.class.getName(),
             OwnedRunStartupRecovery.class.getName(),
-            RuntimeExecutorSizing.class.getName(),
-            RuntimeSchedulingConfig.class.getName());
+            RuntimeExecutorSizing.class.getName());
 
     private static final Set<String> API_CATALOG_COMPONENTS = Set.of(
             PublicationPrPollService.class.getName(),

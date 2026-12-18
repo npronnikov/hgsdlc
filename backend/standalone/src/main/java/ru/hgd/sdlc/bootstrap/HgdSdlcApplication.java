@@ -130,7 +130,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ExternalGateCallbackConfiguration.class
                 })
 })
-@Import({RuntimeCompositionConfiguration.class, ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
+@Import({RuntimeCompositionConfiguration.class, RuntimeStartupConfiguration.class,
+        ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
         ru.hgd.sdlc.bootstrap.analytics.OverviewReadModelAdapter.class,
         ru.hgd.sdlc.bootstrap.analytics.ProjectAutonomyFactsAdapter.class,
         ru.hgd.sdlc.bootstrap.analytics.AnalyticsContextAdapter.class,

@@ -31,7 +31,6 @@ import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRoleCandidates;
 import ru.hgd.sdlc.application.execution.support.ReviewDisplayNames;
-import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
@@ -50,6 +49,6 @@ import ru.hgd.sdlc.application.webhook.service.HookManagementService;
         GateReviewStateResultAssembler.class, GateReviewCommentResultAssembler.class, GateReviewRoleCandidates.class,
         ReviewDisplayNames.class,
         GateCommitIdentityResolver.class, GateReworkInstructionService.class, GateReviewInstructionBuilder.class,
-        GateReviewDiscussionSnapshot.class, SettingsNormalizer.class, OwnedGateInputRepositoryImpl.class})
+        GateReviewDiscussionSnapshot.class, RunGitIdentityConfiguration.class, OwnedGateInputRepositoryImpl.class})
 public class ApiGateCommandConfiguration {
 }

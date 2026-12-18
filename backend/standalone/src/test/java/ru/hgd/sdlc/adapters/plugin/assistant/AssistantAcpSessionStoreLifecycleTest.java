@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 
@@ -341,7 +342,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(worker.manages(process)).thenReturn(true);
         org.mockito.Mockito.doThrow(new java.io.IOException("no exit proof"))
                 .when(worker).stopAndConfirm(eq(process), any());
-        var launcher = new AcpProcessLauncher(mock(SettingsService.class), new com.fasterxml.jackson.databind.ObjectMapper(), worker);
+        var launcher = new AcpProcessLauncher(mock(AcpProcessSettings.class), new com.fasterxml.jackson.databind.ObjectMapper(), worker);
         var session = raw(connection, process);
         var store = newStore(2, manager, launcher, key -> session);
 

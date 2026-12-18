@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.benchmark;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import java.util.*;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -13,7 +13,7 @@ import static org.mockito.Mockito.*;
 class BenchmarkWorkDispatcherTest {
     @Test
     void boundsQueuedCandidateWorkAndKeepsRoomForAJudgeWithoutDuplicateSubmission() {
-        SettingsService settings = mock(SettingsService.class);
+        AcpProcessSettings settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         List<Runnable> queue = new ArrayList<>();
         BenchmarkWorkDispatcher work = new BenchmarkWorkDispatcher(queue::add, settings);
@@ -30,7 +30,7 @@ class BenchmarkWorkDispatcherTest {
 
     @Test
     void rejectionAndWorkerFailureReleaseAdmissionAndAllowRetry() {
-        SettingsService settings = mock(SettingsService.class);
+        AcpProcessSettings settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         AtomicBoolean reject = new AtomicBoolean(true);
         List<Runnable> queue = new ArrayList<>();

@@ -1,15 +1,10 @@
 package ru.hgd.sdlc.bootstrap.worker;
 
-import org.springframework.context.annotation.Bean;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.externalgate.JdkExternalHttpTransport;
 import ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabExternalGateProvider;
 import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
-import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretRepositoryImpl;
@@ -32,10 +27,6 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.TokenUsageTxService;
 import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
-import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
-import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
-import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.AiClarificationAccessPolicy;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
@@ -58,9 +49,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.RunTerminalService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
-import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
@@ -88,18 +77,13 @@ import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCompletionT
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
-import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
-import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
-import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerAssistantRuntimeConfiguration;
-import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.ExternalGateCallbackConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunRecoveryConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunStopCompletionConfiguration;
@@ -125,15 +109,10 @@ import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspaceFilesystemConfiguration;
-import ru.hgd.sdlc.domain.settings.SystemSetting;
-
-import java.util.stream.Collectors;
 
 @Configuration(proxyBeanMethods = false)
-@EnableScheduling
 @Import({
         ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
-        RuntimeSupportConfiguration.class,
         WorkerAssistantRuntimeConfiguration.class,
         WorkerSystemJobs.class, ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerConfiguration.class,
         WorkerProcessConfiguration.class,
@@ -206,7 +185,6 @@ import java.util.stream.Collectors;
         OwnedRunStartupRecovery.class,
         WorkerOwnedDispatchConfiguration.class,
         WorkerRuntimeTimersConfiguration.class,
-        FailureSnapshotRepositoryImpl.class,
         FailureSnapshotService.class,
         FailureSnapshotTxService.class,
         FailureSnapshotGitService.class,
@@ -245,65 +223,4 @@ import java.util.stream.Collectors;
         ProducedArtifactPaths.class
 })
 public class WorkerModuleConfiguration {
-    @Bean
-    ApplicationListener<ApplicationReadyEvent> workerLaunchAdmission(RuntimeStartupAdmission admission) {
-        return event -> admission.applicationReady();
-    }
-
-    @Bean
-    ExecutionSettingsRevisions executionSettingsRevisions(WorkerSettingQueries settings) {
-        return new ExecutionSettingsRevisions(settings);
-    }
-
-    @Bean
-    AiNodeExecutionSettings aiNodeExecutionSettings(AcpProcessSettings process, AgentWorkspaceSettings workspace) {
-        return new AiNodeExecutionSettings() {
-            @Override
-            public int getAiTimeoutSeconds() {
-                return process.getAiTimeoutSeconds();
-            }
-
-            @Override
-            public String getRuntimeCodingAgent() {
-                return workspace.getRuntimeCodingAgent();
-            }
-        };
-    }
-
-    @Bean
-    AcpProcessSettings acpProcessSettings(WorkerSettingQueries settings, AgentWorkspaceSettings agents) {
-        var execution = new WorkerExecutionSettings(settings::findById);
-        return new AcpProcessSettings() {
-            @Override
-            public AcpCapacityLimits getAcpCapacityLimits() {
-                return AcpCapacityLimits.fromSettings(settings.findAll());
-            }
-
-            @Override
-            public int getAiTimeoutSeconds() {
-                return execution.aiTimeoutSeconds();
-            }
-
-            @Override
-            public String getRuntimeAgentLaunchCommand(String codingAgent) {
-                return agents.getRuntimeAgentLaunchCommand(codingAgent);
-            }
-        };
-    }
-
-    @Bean
-    RunGitIdentitySettings runGitIdentitySettings(WorkerSettingQueries settings, SettingsNormalizer normalizer) {
-        return () -> {
-            var values = settings.findAll().stream()
-                    .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue));
-            return new RunGitIdentitySettings.Identity(
-                    normalizer.normalizeLocalGitUsername(values.get(RunGitIdentitySettings.USERNAME_KEY)),
-                    normalizer.normalizeLocalGitEmail(values.get(RunGitIdentitySettings.EMAIL_KEY)));
-        };
-    }
-
-    @Bean
-    WorkspaceRootProvider workspaceRootProvider(WorkerRegistrationSession registration) {
-        return registration::workspaceRoot;
-    }
 }

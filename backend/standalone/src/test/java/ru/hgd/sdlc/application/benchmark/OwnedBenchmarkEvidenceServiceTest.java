@@ -43,7 +43,8 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -81,7 +82,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
     BenchmarkSourceRunsService sourceRuns;
     BenchmarkJudgeOperations judgeOperations;
     DataSourceTransactionManager transactions;
-    SettingsService settings;
+    AcpProcessSettings settings;
     final AcpRuntimePort acp = mock(AcpRuntimePort.class);
     final CatalogExecutionSnapshots catalogSnapshots = mock(CatalogExecutionSnapshots.class);
     final AcpProcessLifecyclePort processes = mock(AcpProcessLifecyclePort.class);
@@ -219,9 +220,9 @@ public class OwnedBenchmarkEvidenceServiceTest {
             afterGit.run();
             return result;
         };
-        settings = mock(SettingsService.class);
+        settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 2));
-        var paths = new RunWorkspacePaths(settings, null);
+        var paths = new RunWorkspacePaths(mock(WorkspaceRootProvider.class), null);
         var workspaceAccess = new BenchmarkSourceWorkspace(ownership, registration, paths, processes);
         var evidenceRepository = new OwnedBenchmarkEvidenceRepository(jdbc, transactions, new WorkerOwnerAdmissionService(registry));
         var collector = new WorkerBenchmarkEvidenceCollector(evidenceRepository, activities, registry, workspaceAccess,

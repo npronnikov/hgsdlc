@@ -4,10 +4,7 @@ import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
-import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
-import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
@@ -28,9 +25,8 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
-        GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings, PromptLanguageSettings, GateAskSettings,
-        AiNodeExecutionSettings, AssistantSessionSettings {
+public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase,
+        GateConversationTimeoutSettings, PromptLanguageSettings, GateAskSettings, AssistantSessionSettings {
 
     public static final String WORKSPACE_ROOT_KEY = WorkerExecutionSettings.WORKSPACE_ROOT_KEY;
     public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
@@ -157,13 +153,11 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return runtimeSettingsAssembler.getRuntimeSettings();
     }
 
-    @Override
     public RunGitIdentitySettings.Identity runtimeGitIdentity() {
         var runtime = getRuntimeSettings();
         return new RunGitIdentitySettings.Identity(runtime.localGitUsername(), runtime.localGitEmail());
     }
 
-    @Override
     public String getWorkspaceRoot() {
         return systemSettingStore.getWorkspaceRoot();
     }
@@ -180,7 +174,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getRuntimeCodingAgentSetting();
     }
 
-    @Override
     public String getRuntimeAgentLaunchCommand(String codingAgent) {
         return systemSettingStore.getRuntimeAgentLaunchCommand(codingAgent);
     }
@@ -251,7 +244,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    @Override
     public AcpCapacityLimits getAcpCapacityLimits() {
         return systemSettingStore.getAcpCapacityLimits();
     }

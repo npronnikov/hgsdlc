@@ -7,9 +7,14 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.core.ResolvableType;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
+import org.springframework.scheduling.config.TaskManagementConfigUtils;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.util.ClassUtils;
 import org.springframework.web.servlet.function.RouterFunction;
@@ -22,6 +27,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
@@ -95,9 +101,26 @@ class RoleCompositionInventoryTest {
         var context = application.run(arguments.toArray(String[]::new));
         var resources = context.getBeanProvider(WorkerProcessConfiguration.WorkerProcessResources.class).getIfAvailable();
         try (context) {
+            assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
             assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+            assertThat(context.getBeanNamesForType(ResolvableType.forClassWithGenerics(
+                    ApplicationListener.class, ApplicationReadyEvent.class))).containsExactly("runtimeLaunchAdmission");
+            var admissionDefinition = context.getBeanFactory().getBeanDefinition("runtimeLaunchAdmission");
+            assertThat(context.getType(admissionDefinition.getFactoryBeanName())).isEqualTo(RuntimeStartupConfiguration.class);
             assertThat(context.getBeansOfType(EntityManagerFactory.class)).hasSize(1);
             assertThat(context.getBeansOfType(PlatformTransactionManager.class)).hasSize(1);
+            assertThat(context.getBeansOfType(FailureSnapshotRepository.class)).containsOnlyKeys("failureSnapshotRepository");
+            assertThat(context.getBeansOfType(JobRegistry.class)).hasSize(1);
+            String annotationProcessor = TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME;
+            assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).containsOnlyKeys(annotationProcessor);
+            var scheduledTasks = context.getBeansOfType(ScheduledTaskHolder.class);
+            assertThat(scheduledTasks.get(annotationProcessor).getScheduledTasks()).isEmpty();
+            if (role == ApplicationRole.API) {
+                assertThat(scheduledTasks).containsOnlyKeys(annotationProcessor);
+            } else {
+                assertThat(scheduledTasks).containsOnlyKeys(annotationProcessor, "ownedWorkerTimers");
+                assertThat(scheduledTasks.get("ownedWorkerTimers").getScheduledTasks()).hasSize(2);
+            }
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(scheduler && role != ApplicationRole.WORKER ? 1 : 0);

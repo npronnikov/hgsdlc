@@ -454,12 +454,13 @@ class ApiModuleContextTest {
         assertThat(context.getBeansOfType(PostgresNotificationReceiver.class)).hasSize(1);
         assertThat(context.getBeansOfType(RunEventFeed.class)).hasSize(1);
         assertThat(context.getBeansOfType(AssistantNotificationFeed.class)).hasSize(1);
-        // Baseline: SettingsService supplies these public-role bindings before execution wiring is unified.
-        var settings = context.getBean(SettingsService.class);
-        assertThat(context.getBeansOfType(AcpProcessSettings.class).values()).containsExactly(settings);
-        assertThat(context.getBeansOfType(AiNodeExecutionSettings.class).values()).containsExactly(settings);
-        assertThat(context.getBeansOfType(RunGitIdentitySettings.class).values()).containsExactly(settings);
-        assertThat(context.getBeansOfType(WorkspaceRootProvider.class).values()).containsExactly(settings);
+        assertThat(context.getBeansOfType(AcpProcessSettings.class)).isEmpty();
+        assertThat(context.getBeansOfType(AiNodeExecutionSettings.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunGitIdentitySettings.class)).containsOnlyKeys("runGitIdentitySettings");
+        var settings = context.getBean(SettingsService.class).getRuntimeSettings();
+        assertThat(context.getBean(RunGitIdentitySettings.class).runtimeGitIdentity())
+                .isEqualTo(new RunGitIdentitySettings.Identity(settings.localGitUsername(), settings.localGitEmail()));
+        assertThat(context.getBeansOfType(WorkspaceRootProvider.class)).isEmpty();
         assertThat(context.getBeansOfType(ExecutionSettingsSnapshotReader.class)).isEmpty();
         assertThat(context.getBeansOfType(ScheduledTaskHolder.class)).allSatisfy((name, holder) ->
                 assertThat(holder.getScheduledTasks()).isEmpty());

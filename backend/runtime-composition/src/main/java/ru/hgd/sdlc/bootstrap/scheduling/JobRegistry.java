@@ -171,7 +171,7 @@ public final class JobRegistry implements AutoCloseable {
             return;
         }
         started = true;
-        // The separate API entry point enables scheduling. The API role of the standalone entry point does not.
+        // Partial feature contexts without scheduling do not execute registered jobs.
         if (context.getBeanFactory().containsLocalBean(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME)) {
             try {
                 springJobs.values().stream().map(Supplier::get).toList().forEach(Runnable::run);

@@ -51,7 +51,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.settings.port.out.GateAskSettings;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
@@ -110,7 +111,7 @@ class GateAskProcessOwnershipTest {
     private ExecutionGateInstanceRepository gates;
 
     private void setUp(boolean withMcp) {
-        var settings = mock(SettingsService.class);
+        var settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 1, 1));
         when(settings.getAiTimeoutSeconds()).thenReturn(10);
         var workspacePaths = mock(RunWorkspacePaths.class);
@@ -179,7 +180,8 @@ class GateAskProcessOwnershipTest {
         when(store.resolveOwnedConversation(eq(worker), same(run), eq(historicalGate), eq(actor.getId()), any()))
                 .thenAnswer(call -> { call.getArgument(4, Runnable.class).run(); return historicalGateId; });
         gateAsk = new GateAskService(gates, executions, runs, store, users,
-                processes, adapter, mock(WorkspacePort.class), settings, mapper, workspacePaths, template, template);
+                processes, adapter, mock(WorkspacePort.class), mock(GateAskSettings.class), mapper,
+                workspacePaths, template, template);
         var registration = mock(WorkerRegistrationSession.class);
         when(registration.identity()).thenReturn(worker);
         when(registration.acceptsWork()).thenReturn(true);

@@ -3,12 +3,14 @@ package ru.hgd.sdlc.bootstrap;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -38,6 +40,8 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
@@ -56,6 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -74,7 +79,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @SpringBootTest(classes = ApiApplication.class, properties = "hgsdlc.application.role=api")
 @AutoConfigureMockMvc
-@Import(ExecutionSettingsConfiguration.class)
+@Import(WorkerSettingsPostgresTest.SnapshotFixture.class)
 class WorkerSettingsPostgresTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -112,6 +117,14 @@ class WorkerSettingsPostgresTest {
 
     @Autowired
     ObjectMapper json;
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class SnapshotFixture {
+        @Bean
+        ExecutionSettingsRevisions executionSettingsRevisions(WorkerSettingQueries settings) {
+            return new WorkerSettingsConfiguration().executionSettingsRevisions(settings);
+        }
+    }
 
     @Test
     void settingsValuesAndRevisionRollBackTogether() {
@@ -417,8 +430,8 @@ class WorkerSettingsPostgresTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"runtime.acp_max_live_processes", "runtime.prompt_language"})
-    void snapshotReadFailureRecordsTheDesiredRevision(String key) throws Exception {
+    @CsvSource({"runtime.acp_max_live_processes, false", "runtime.prompt_language, true"})
+    void snapshotAcknowledgmentDependsOnCapacitySettings(String key, boolean readableSnapshot) throws Exception {
         var session = registerWorker("bad-values", "/bad-values");
         long desired = revision();
         var previous = jdbc.queryForList("SELECT setting_value FROM system_settings WHERE setting_key = ?",
@@ -433,10 +446,19 @@ class WorkerSettingsPostgresTest {
         try {
             new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
             var current = registry.findByWorkerId(session.identity().workerId()).orElseThrow();
-            assertThat(current.settingsAppliedRevision()).isEqualTo(-1);
-            assertThat(current.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED");
-            assertThat(new ObjectMapper().readTree(current.settingsApplyJson()).path("revision").asLong(-1))
-                    .isEqualTo(desired);
+            if (readableSnapshot) {
+                assertThatThrownBy(settings::getRuntimeSettings).isInstanceOf(ValidationException.class);
+                assertThat(current.settingsAppliedRevision()).isEqualTo(desired);
+                assertThat(current.settingsApplyJson()).contains("applied_at").doesNotContain("SETTINGS_APPLY_FAILED");
+                assertThat(session.publishReady(desired, ignored -> true)).isTrue();
+            } else {
+                assertThatThrownBy(settings::getRuntimeSettings).isInstanceOf(NumberFormatException.class);
+                assertThat(current.settingsAppliedRevision()).isEqualTo(-1);
+                assertThat(current.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED");
+                assertThat(new ObjectMapper().readTree(current.settingsApplyJson()).path("revision").asLong(-1))
+                        .isEqualTo(desired);
+                assertThat(session.publishReady(desired, ignored -> true)).isFalse();
+            }
         } finally {
             if (previous.isEmpty()) {
                 jdbc.update("DELETE FROM system_settings WHERE setting_key = ?", key);

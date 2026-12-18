@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -96,7 +96,7 @@ class ManagedWorkerExecutionTest {
             var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
             var groups = new WorkerRunProcesses(lease, instanceId, worker, controller);
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
-            var settings = mock(SettingsService.class);
+            var settings = mock(AcpProcessSettings.class);
             Path peer = volume.resolve("acp-peer");
             when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
                     "(/bin/sleep 120) & echo $! > acp-child.pid; " + AcpShellFixture.command(peer, "normal"));
@@ -135,7 +135,7 @@ class ManagedWorkerExecutionTest {
             var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
             var groups = new WorkerRunProcesses(lease, instanceId, worker, controller);
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
-            var settings = mock(SettingsService.class);
+            var settings = mock(AcpProcessSettings.class);
             var runs = mock(ExecutionRunRepository.class);
             var workspace = mock(RunWorkspacePaths.class);
             var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
@@ -181,7 +181,7 @@ class ManagedWorkerExecutionTest {
             var groups = new WorkerRunProcesses(lease, instanceId, worker,
                     new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
-            var settings = mock(SettingsService.class);
+            var settings = mock(AcpProcessSettings.class);
             var runs = mock(ExecutionRunRepository.class);
             var workspace = mock(RunWorkspacePaths.class);
             var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
@@ -317,7 +317,7 @@ class ManagedWorkerExecutionTest {
                 assertFalse(Files.exists(lateOutput));
 
                 Path lateAcp = volume.resolve("late-acp");
-                var settings = mock(SettingsService.class);
+                var settings = mock(AcpProcessSettings.class);
                 when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn("/bin/true");
                 var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), groups);
                 assertThrows(AcpRuntimeException.class, () -> launcher.start("qwen", lateAcp, run,

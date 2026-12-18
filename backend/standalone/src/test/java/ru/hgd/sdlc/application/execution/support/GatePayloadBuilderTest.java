@@ -17,7 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionReposi
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -156,7 +156,7 @@ class GatePayloadBuilderTest {
         ObjectMapper objectMapper = new ObjectMapper();
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
         ExecutionArtifactVersionRepository artifactVersionRepository =
                 Mockito.mock(ExecutionArtifactVersionRepository.class);

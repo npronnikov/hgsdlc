@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.settings.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -12,7 +13,7 @@ import static org.mockito.Mockito.*;
 class RuntimeExecutorSizingTest {
     @Test
     void managedWorkerResizesTheRunPoolAndKeepsMvcSeparate() {
-        SettingsService settings = mock(SettingsService.class);
+        AcpProcessSettings settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(20, 2, 6));
         var mvc = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
         new RuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(mvc);
@@ -37,7 +38,7 @@ class RuntimeExecutorSizingTest {
     @Test
     @Timeout(15)
     void twentyBlockingTasksStartWithoutFillingQueueAndShrinkDoesNotInterruptWorkers() throws Exception {
-        SettingsService settings = mock(SettingsService.class);
+        AcpProcessSettings settings = mock(AcpProcessSettings.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(20, 2, 6));
         var executor = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
         new RuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(executor);

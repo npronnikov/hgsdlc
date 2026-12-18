@@ -29,6 +29,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.SchedulerReceiverConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
+        RuntimeSupportConfiguration.class,
         SystemJobConfiguration.class,
         SchedulerReceiverConfiguration.class,
         RuntimePersistenceConfiguration.class,

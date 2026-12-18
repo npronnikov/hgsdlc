@@ -72,6 +72,7 @@ import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
@@ -259,6 +260,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired RunStepService steps;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
+    @Autowired AcpProcessSettings acpProcessSettings;
     @Autowired AutowireCapableBeanFactory beans;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
@@ -4237,8 +4239,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertTrue(registration.publishReady(settingsRevision(), startupRecovery::reconcileBeforeReady));
             publishModelCatalog(worker, "qwen", "e2e-default");
 
-            var launcher = new AcpProcessLauncher(settingsService, objectMapper, processes);
-            var manager = new AcpProcessManager(settingsService, workspacePaths, new WorkerRunProcessStateService(runRepository), objectMapper,
+            var launcher = new AcpProcessLauncher(acpProcessSettings, objectMapper, processes);
+            var manager = new AcpProcessManager(acpProcessSettings, workspacePaths, new WorkerRunProcessStateService(runRepository), objectMapper,
                     event -> {}, launcher, Duration.ofSeconds(2));
             beans.autowireBean(manager);
             UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", "shared_run_session"))).path("run_id").asText());
@@ -4269,7 +4271,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             WorkerRunProcesses processes, AcpProcessManager manager, UUID runId) throws Exception {
         var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertTrue(preparation.prepare(created));
-        var adapter = spy(new AcpRuntimeAdapter(manager, settingsService, objectMapper));
+        var adapter = spy(new AcpRuntimeAdapter(manager, acpProcessSettings, objectMapper));
         doAnswer(call -> {
             List<String> methods = acpMethods(peer);
             assertTrue(List.of("session/new", "session/load").contains(methods.getLast()));
@@ -4339,7 +4341,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             WorkerRunProcesses processes, AcpProcessManager manager, UUID runId) throws Exception {
         var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertTrue(preparation.prepare(created));
-        var adapter = new AcpRuntimeAdapter(manager, settingsService, objectMapper);
+        var adapter = new AcpRuntimeAdapter(manager, acpProcessSettings, objectMapper);
         var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
         var clarification = new OwnedAcpClarification(clarifications, queue, manager, adapter);
         var stopHandler = new OwnedRunStopHandler(Runnable::run, processes, manager, stopFinalizer, Duration.ofSeconds(5));

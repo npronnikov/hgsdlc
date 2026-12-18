@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -34,7 +34,7 @@ class AcpRuntimeAdapterTest {
     @Test
     void executeAskTurnStopsProcessWhenAcpRuntimeTimeoutCodeIsThrown() {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService, new ObjectMapper());
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         Process process = Mockito.mock(Process.class);
@@ -312,7 +312,7 @@ class AcpRuntimeAdapterTest {
     @Test
     void executeAskTurnUsesEnsureRunProcessForSuspendedRun() {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService, new ObjectMapper());
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         Process process = Mockito.mock(Process.class);
@@ -399,7 +399,7 @@ class AcpRuntimeAdapterTest {
     @Test
     void executeAskTurnRejectsUnavailableRequestedModelForResolvedRun() {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService, new ObjectMapper());
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         UUID runId = UUID.randomUUID();
@@ -456,7 +456,7 @@ class AcpRuntimeAdapterTest {
     @Test
     void executeAskTurnKeepsCurrentModelFallbackForLegacyRun() {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService, new ObjectMapper());
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         UUID runId = UUID.randomUUID();
@@ -507,8 +507,8 @@ class AcpRuntimeAdapterTest {
                 .setModel(Mockito.anyString(), Mockito.anyString(), Mockito.any(Duration.class));
     }
 
-    private SettingsService settingsService() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+    private AcpProcessSettings settingsService() {
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         return settingsService;
     }
@@ -531,7 +531,7 @@ class AcpRuntimeAdapterTest {
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(
                 Mockito.mock(AcpProcessManager.class),
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(AcpProcessSettings.class),
                 new ObjectMapper()
         );
         AcpClientSideConnection.SessionResult session = new AcpClientSideConnection.SessionResult(
@@ -563,7 +563,7 @@ class AcpRuntimeAdapterTest {
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(
                 processManager,
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(AcpProcessSettings.class),
                 new ObjectMapper()
         );
         UUID runId = UUID.randomUUID();

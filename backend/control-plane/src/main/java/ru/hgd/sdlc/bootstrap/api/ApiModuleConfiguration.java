@@ -1,16 +1,11 @@
 package ru.hgd.sdlc.bootstrap.api;
 
 import ru.hgd.sdlc.application.execution.service.RunScheduleViews;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.ApplicationListener;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.eventstream.EventStreamConfiguration;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
-import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.external.ExternalRuntimeController;
 import ru.hgd.sdlc.adapters.rest.system.HealthController;
@@ -47,7 +42,6 @@ import ru.hgd.sdlc.application.execution.service.RoutedFailureSnapshots;
 import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
-import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
 import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
@@ -85,7 +79,6 @@ import ru.hgd.sdlc.bootstrap.ApiRuntimeSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerModelCatalogConfiguration;
-import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.McpRendererConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.RoleRunScheduleConfiguration;
@@ -101,10 +94,9 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSeedProperties;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 
 @Configuration(proxyBeanMethods = false)
-@EnableScheduling
 @Import({
         ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
-        EventStreamConfiguration.class, RuntimeSupportConfiguration.class,
+        EventStreamConfiguration.class,
         SchedulerRuntimeConfiguration.class, ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration.class,
         ApiSchedulerTransportConfiguration.class,
         WebMvcConfig.class, StrayAsyncDispatchInterceptor.class,
@@ -126,7 +118,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, ApiRunPurgeConfiguration.class, WorkerFailureSnapshotClient.class,
-        FailureSnapshotRepositoryImpl.class, RoutedFailureSnapshots.class,
+        RoutedFailureSnapshots.class,
         RoutedRunFailureSnapshotAvailability.class, RoutedRunContinuation.class,
         ApiFlowAuthoringConfiguration.class, FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,
         ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,
@@ -143,8 +135,4 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {
-    @Bean
-    ApplicationListener<ApplicationReadyEvent> apiLaunchAdmission(RuntimeStartupAdmission admission) {
-        return event -> admission.applicationReady();
-    }
 }

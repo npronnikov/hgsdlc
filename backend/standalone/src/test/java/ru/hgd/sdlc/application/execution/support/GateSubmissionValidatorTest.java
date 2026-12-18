@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -39,7 +39,7 @@ class GateSubmissionValidatorTest {
         ObjectMapper objectMapper = new ObjectMapper();
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), workspaceFs);
         ExecutionArtifactVersionRepository artifactVersionRepository =
                 Mockito.mock(ExecutionArtifactVersionRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository =

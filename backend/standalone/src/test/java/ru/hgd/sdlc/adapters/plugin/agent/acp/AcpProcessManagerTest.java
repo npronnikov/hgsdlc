@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -42,7 +42,7 @@ class AcpProcessManagerTest {
 
     @Test
     void poolSnapshotCountsEachOccupiedSlotOnce() {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(6, 2, 2));
         var runs = Mockito.mock(ExecutionRunRepository.class);
         var ordinary = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED).build();
@@ -74,7 +74,7 @@ class AcpProcessManagerTest {
     @Test
     @org.junit.jupiter.api.Timeout(30)
     void failedSpawnWritesStderrDumpBeforeRethrowing() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
@@ -88,8 +88,7 @@ class AcpProcessManagerTest {
                 java.time.Duration.ofMillis(300)
         );
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(64);
-        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(64, 2, 1));
         Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn("echo agent-crashed 1>&2; sleep 1");
         Mockito.when(runWorkspacePaths.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(tempDir);
@@ -107,7 +106,7 @@ class AcpProcessManagerTest {
     @Test
     @org.junit.jupiter.api.Timeout(25)
     void stoppingAnotherRunDoesNotWaitForAnInitializingAgent() throws Exception {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         var workspaces = Mockito.mock(RunWorkspacePaths.class);
         var runs = Mockito.mock(ExecutionRunRepository.class);
         var mapper = new ObjectMapper();
@@ -166,7 +165,7 @@ class AcpProcessManagerTest {
     @Test
     @org.junit.jupiter.api.Timeout(30)
     void slowInitializeKeepsTheProcessBirthTimeFromTheOsInTheRunAndMarker() throws Exception {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         var workspace = Mockito.mock(RunWorkspacePaths.class);
         var runs = Mockito.mock(ExecutionRunRepository.class);
         var mapper = new ObjectMapper();
@@ -197,7 +196,7 @@ class AcpProcessManagerTest {
 
     @Test
     void ensureRunProcessRejectsStaleSnapshotOfCancelledRun() {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         var runRepository = Mockito.mock(ExecutionRunRepository.class);
         var launcher = Mockito.mock(AcpProcessLauncher.class);
         var manager = new AcpProcessManager(
@@ -217,7 +216,7 @@ class AcpProcessManagerTest {
 
     @Test
     void transientModelProbeUsesSharedCapacityAndPublishesRelease() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
@@ -230,8 +229,7 @@ class AcpProcessManagerTest {
                 new AcpProcessLauncher(settingsService, new ObjectMapper()),
                 java.time.Duration.ofMillis(300)
         );
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
-        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 2, 1));
 
         UUID slot = manager.acquireTransientSlot();
 
@@ -246,7 +244,7 @@ class AcpProcessManagerTest {
 
     @Test
     void reservedContinuationKeepsItsSlotIfItsIdleProcessExitsBeforeResume() throws Exception {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         var runs = Mockito.mock(ExecutionRunRepository.class);
         var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(runs), new ObjectMapper(),
                 Mockito.mock(ApplicationEventPublisher.class), Mockito.mock(AcpProcessLauncher.class),
@@ -274,7 +272,7 @@ class AcpProcessManagerTest {
 
     @Test
     void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
@@ -308,8 +306,7 @@ class AcpProcessManagerTest {
                 .acpProcessPid(9001L)
                 .acpProcessStatus(AcpProcessStatus.IDLE)
                 .build();
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
-        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 2, 1));
         Mockito.when(runRepository.findById(idleGateRunId)).thenReturn(java.util.Optional.of(idleGateRun));
 
         boolean hasCapacity = manager.hasCapacity(UUID.randomUUID());
@@ -323,7 +320,7 @@ class AcpProcessManagerTest {
 
     @Test
     void ensureRunProcessFailsFastWhenLiveProcessLimitIsReached() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
@@ -350,8 +347,7 @@ class AcpProcessManagerTest {
                 Instant.parse("2026-07-15T00:00:00Z"),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-15T00:00:01Z"))
         ));
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
-        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 2, 1));
         RunEntity secondRun = RunEntity.builder().id(UUID.randomUUID()).build();
 
         AcpProcessLimitReachedException ex = Assertions.assertThrows(
@@ -372,7 +368,7 @@ class AcpProcessManagerTest {
     @Test
     void configureProcessEnvironmentUsesRunScopedCodexHomeForCodex() {
         AcpProcessManager manager = new AcpProcessManager(
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(AcpProcessSettings.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
                 new ObjectMapper()
@@ -392,7 +388,7 @@ class AcpProcessManagerTest {
     @Test
     void configureProcessEnvironmentCopiesCodexAuthIntoRunScopedCodexHome() throws Exception {
         AcpProcessManager manager = new AcpProcessManager(
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(AcpProcessSettings.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
                 new ObjectMapper()
@@ -415,7 +411,7 @@ class AcpProcessManagerTest {
     @Test
     void configureProcessEnvironmentLeavesCodexHomeUntouchedForOtherAgents() {
         AcpProcessManager manager = new AcpProcessManager(
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(AcpProcessSettings.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
                 new ObjectMapper()
@@ -431,7 +427,7 @@ class AcpProcessManagerTest {
 
     @Test
     void sweeperSuspendsIdleGateProcessWithoutChangingRunStatus() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         AcpProcessManager manager = new AcpProcessManager(
@@ -466,9 +462,8 @@ class AcpProcessManagerTest {
                 .acpProcessPid(1001L)
                 .acpProcessStatus(AcpProcessStatus.IDLE)
                 .build();
-        Mockito.when(settingsService.getAcpGateIdleTimeoutSeconds()).thenReturn(30);
         Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
-        AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, settingsService::getAcpGateIdleTimeoutSeconds);
+        AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, () -> 30);
 
         sweeper.sweepStaleProcesses();
 
@@ -482,7 +477,7 @@ class AcpProcessManagerTest {
 
     @Test
     void stopForceKillsDescendantThatSurvivesGracefulTermination() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         AcpProcessManager manager = new AcpProcessManager(
@@ -531,7 +526,7 @@ class AcpProcessManagerTest {
 
     @Test
     void unconfirmedStopRetainsSlotAndPreventsWorkspaceReuse() throws Exception {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         var repository = Mockito.mock(ExecutionRunRepository.class);
         var launcher = Mockito.mock(AcpProcessLauncher.class);
         var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(repository),
@@ -559,7 +554,7 @@ class AcpProcessManagerTest {
 
     @Test
     void failedManagedInitializeKeepsCapacityUntilASecondStopConfirmsExit() {
-        var settings = Mockito.mock(SettingsService.class);
+        var settings = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settings.getAcpCapacityLimits())
                 .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(3, 1, 1));
         var runs = Mockito.mock(ExecutionRunRepository.class);
@@ -593,7 +588,7 @@ class AcpProcessManagerTest {
 
     @Test
     void shutdownStopsIdleAndActiveTrackedProcesses() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
@@ -672,7 +667,7 @@ class AcpProcessManagerTest {
         var launcher = Mockito.mock(AcpProcessLauncher.class);
         Mockito.when(launcher.managedWorker()).thenReturn(
                 new ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity("worker", UUID.randomUUID()));
-        var manager = new AcpProcessManager(Mockito.mock(SettingsService.class), Mockito.mock(RunWorkspacePaths.class),
+        var manager = new AcpProcessManager(Mockito.mock(AcpProcessSettings.class), Mockito.mock(RunWorkspacePaths.class),
                 new WorkerRunProcessStateService(runs), new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
         var runId = UUID.randomUUID();
 
@@ -685,7 +680,7 @@ class AcpProcessManagerTest {
 
     @Test
     void cleanupOrphanForceKillsRecordedProcessTree() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         AcpProcessManager manager = new AcpProcessManager(
@@ -755,7 +750,7 @@ class AcpProcessManagerTest {
 
     @Test
     void cleanupOrphanSkipsLivePidWhenRecordedIdentityDoesNotMatch() throws Exception {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         AcpProcessManager manager = new AcpProcessManager(
@@ -796,7 +791,7 @@ class AcpProcessManagerTest {
 
     @Test
     void cleanupOrphanClearsStaleMetadataWhenPidDoesNotExist() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         AcpProcessManager manager = new AcpProcessManager(
