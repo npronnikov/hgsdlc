@@ -18,7 +18,7 @@ configMapGenerator:
       - cluster-domain=cluster.local
       - execution-profile-key=default
 images:
-  - name: hgsdlc-worker-v2/api-runtime
+  - name: hgsdlc/control-plane
     newTag: dev
   - name: hgsdlc-worker-v2/worker-runtime
     newTag: dev

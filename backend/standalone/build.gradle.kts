@@ -24,7 +24,7 @@ dependencies {
     implementation(project(":runtime-composition"))
     implementation(project(":event-stream"))
     implementation(project(":modules:catalog:authoring"))
-    implementation(project(":api"))
+    implementation(project(":control-plane"))
     implementation(project(":worker"))
 
     // Spring Boot
@@ -81,7 +81,7 @@ tasks.withType<Test>().configureEach {
     workingDir = rootProject.projectDir
 }
 
-evaluationDependsOn(":api")
+evaluationDependsOn(":control-plane")
 evaluationDependsOn(":worker")
 
 val postgresMigrationTests = listOf(
@@ -93,10 +93,10 @@ val postgresMigrationTests = listOf(
 
 tasks.named<Test>("test") {
     postgresMigrationTests.forEach { exclude("**/$it.class") }
-    listOf("api", "worker").forEach { role ->
-        val roleTestClasspath = project(":$role").extensions.getByType<SourceSetContainer>()
+    mapOf("api" to ":control-plane", "worker" to ":worker").forEach { (role, modulePath) ->
+        val roleTestClasspath = project(modulePath).extensions.getByType<SourceSetContainer>()
             .getByName("test").runtimeClasspath
-        dependsOn(":$role:testClasses")
+        dependsOn("$modulePath:testClasses")
         inputs.files(roleTestClasspath).withPropertyName("${role}WorkspaceFixtureClasspath")
             .withNormalizer(ClasspathNormalizer::class.java)
         doFirst {

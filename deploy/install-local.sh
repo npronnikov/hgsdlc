@@ -150,7 +150,7 @@ EOF
 
 apply_kubernetes() {
   kube kustomize "$1" |
-    sed -e "s|image: hgsdlc-worker-v2/api-runtime:dev|image: hgsdlc-worker-v2/api-runtime:$revision|" \
+    sed -e "s|image: hgsdlc/control-plane:dev|image: hgsdlc/control-plane:$revision|" \
       -e "s|image: hgsdlc-worker-v2/worker-runtime:dev|image: hgsdlc-worker-v2/worker-runtime:$revision|" \
       -e "s|image: hgsdlc-worker-v2/frontend:dev|image: hgsdlc-worker-v2/frontend-kubernetes:$revision|" |
     kube apply -f -
@@ -163,8 +163,8 @@ kube_secret() {
 install_kubernetes() {
   local platform image
   platform=linux/$(kube get node desktop-control-plane -o jsonpath='{.status.nodeInfo.architecture}')
-  for image in api-runtime worker-runtime frontend-kubernetes; do
-    dock image save --platform "$platform" "hgsdlc-worker-v2/$image:$revision" |
+  for image in hgsdlc/control-plane hgsdlc-worker-v2/worker-runtime hgsdlc-worker-v2/frontend-kubernetes; do
+    dock image save --platform "$platform" "$image:$revision" |
       dock exec -i desktop-control-plane ctr --namespace k8s.io images import --platform "$platform" -
   done
   echo "Kubernetes images imported in $((SECONDS - deploy_start)) s"

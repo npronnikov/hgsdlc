@@ -13,8 +13,8 @@ StatefulSet задаёт `HGSDLC_WORKER_ID` из `worker-id-prefix` в ConfigMap
 ```bash
 revision=$(git rev-parse HEAD)
 bash deploy/tests/verify-backend-images.sh
-docker build --target api-runtime -f deploy/backend.Dockerfile \
-  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/api-runtime:dev .
+docker build --target control-plane-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc/control-plane:dev .
 docker build --target worker-runtime -f deploy/backend.Dockerfile \
   --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/worker-runtime:dev .
 docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-v2/frontend:dev .
@@ -22,7 +22,7 @@ docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-
 
 Для приёмки или выпуска используйте неизменяемые теги и подставьте их через `images` в overlay для `deploy/k8s-bootstrap` и `deploy/k8s`. Можно использовать ту же проверенную пару API и worker, что в [раздельном Compose](../../docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker). Frontend для Kubernetes соберите с отдельным тегом. Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. После запуска сравните `imageID` Pod с импортированным образом его роли. Пример импорта на Docker Desktop приведён в [описании раздельного стенда](../k8s-split/README.md#публичный-frontend).
 
-Образ API содержит `hgsdlc-api.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.20.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
+Образ API содержит `hgsdlc-control-plane.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.20.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
 
 ## PostgreSQL, workspace и Secret
 

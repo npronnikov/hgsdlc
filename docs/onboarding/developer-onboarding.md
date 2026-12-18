@@ -1565,17 +1565,17 @@ cd frontend && npm ci && npm run dev
 # → http://localhost:5173   (admin / admin)
 ```
 
-Доменные модели, публичные Java-контракты и хранилища расположены в `backend/modules/`. Правила выполнения и транзакционные переходы Run принадлежат Orchestration. `:api` собирает Control Plane с Scheduler и Event Stream, `:worker` содержит физические адаптеры исполнения и workspace, `:standalone` связывает обе роли и раздаёт SPA. Общие миграции находятся в `:database-schema`. Выполняйте эти команды из каталога `backend`.
+Доменные модели, публичные Java-контракты и хранилища расположены в `backend/modules/`. Правила выполнения и транзакционные переходы Run принадлежат Orchestration. `:control-plane` собирает Control Plane с Scheduler и Event Stream, `:worker` содержит физические адаптеры исполнения и workspace, `:standalone` связывает обе роли и раздаёт SPA. Общие миграции находятся в `:database-schema`. Выполняйте эти команды из каталога `backend`.
 
 | Команда | Назначение |
 | --- | --- |
 | `./gradlew test` | Тесты всех проектов |
-| `./gradlew :standalone:test --tests '*ArchitectureTest'` | Выборка тестов по модулю. Для других модулей используйте `:api:test`, `:worker:test` или, например, `:modules:orchestration:test` |
+| `./gradlew :standalone:test --tests '*ArchitectureTest'` | Выборка тестов по модулю. Для других модулей используйте `:control-plane:test`, `:worker:test` или, например, `:modules:orchestration:test` |
 | `./gradlew :verifyBackendModuleGraph` | Проверка разрешённых compile, runtime и test зависимостей всех backend-модулей |
 | `./gradlew :standalone:postgresMigrationTest` | Миграционные тесты на PostgreSQL через Docker (адаптеры, AI clarification, очистка колонок Run, конфигурация кластера) |
-| `./gradlew :api:test --tests '*.ApiRolePostgresTest' :worker:test --tests '*.WorkerRolePostgresTest'` | Запуск обоих ролевых entrypoint на отдельных PostgreSQL через Docker |
+| `./gradlew :control-plane:test --tests '*.ApiRolePostgresTest' :worker:test --tests '*.WorkerRolePostgresTest'` | Запуск обоих ролевых entrypoint на отдельных PostgreSQL через Docker |
 | `./gradlew :standalone:bootJar` | Standalone JAR со SPA для хоста и CLI |
-| `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
+| `./gradlew :control-plane:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
 
 На Linux для тестов штатного standalone нужен нативный `hgsdlc-process-supervisor`. Если он установлен в `/usr/local/bin`, достаточно `./gradlew test`. Следующие команды собирают супервизор из репозитория и запускают тесты из каталога `backend`.
 
@@ -1603,11 +1603,11 @@ Playwright запускается из корня репозитория ком�
 | MCP snapshot и materialization | [McpRunSnapshotService.java](../../backend/modules/orchestration/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpRunSnapshotService.java), [McpWorkspaceMaterializer.java](../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpWorkspaceMaterializer.java) |
 | Multirepository workspace | [RunRepositoryWorkspaceService.java](../../backend/modules/orchestration/src/main/java/ru/hgd/sdlc/application/execution/support/RunRepositoryWorkspaceService.java) |
 | Исполнители нод прежнего runtime | [adapters/plugin/executor/](../../backend/standalone/src/test/java/ru/hgd/sdlc/adapters/plugin/executor/) |
-| Gate decisions | [GateCommandController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/GateCommandController.java) |
+| Gate decisions | [GateCommandController.java](../../backend/control-plane/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/GateCommandController.java) |
 | Gate chat / Ask Agent | [GateAskService.java](../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/GateAskService.java) |
 | Human Takeover | [HumanTakeoverService.java](../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java) |
 | Browser code view/edit | [RunCodeViewService.java](../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeViewService.java), [RunCodeEditService.java](../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeEditService.java) |
 | Publish pipeline | [RunPublishService.java](../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
-| Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
-| External run launch | [ExternalRuntimeController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
+| Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/control-plane/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
+| External run launch | [ExternalRuntimeController.java](../../backend/control-plane/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
 | Реальный Flow | [restore-architecture/FLOW.yaml](../aidlc/flows/restore-architecture/1.0/FLOW.yaml) |

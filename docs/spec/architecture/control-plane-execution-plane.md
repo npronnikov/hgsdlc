@@ -12,7 +12,7 @@ last_updated: 2026-12-18
 
 | Модуль Gradle | Ответственность |
 | --- | --- |
-| `:api` | Публичный REST, авторизация команд, owner routing, глобальное управление. Включает Scheduling и Event Stream |
+| `:control-plane` | Публичный REST, авторизация команд, owner routing, глобальное управление. Включает Scheduling и Event Stream |
 | `:worker` | Физические адаптеры ACP, Shell, Git, файловых операций и supervisor, приватный HTTP владельца и локальная диагностика |
 | `:standalone` | Композиция обеих ролей с локальным owner transport и SPA |
 | `:modules:identity`, `:modules:projects`, `:modules:integrations` | Хранение Identity/Projects/Integrations, чтение через публичные контракты, формирование параметров запуска |
@@ -27,6 +27,8 @@ last_updated: 2026-12-18
 | `:modules:configuration`, `:modules:runtime-settings` | Техническое хранилище system_settings, типизированные настройки и адаптеры чтения/команд |
 | `:shared-kernel`, `:modules:http-streaming` | Общие технические примитивы и транспорт SSE |
 | `:database-schema`, `:runtime-composition` | Единый Liquibase master, общая ролевая Spring-конфигурация и междоменные адаптеры |
+
+Control Plane собирается командой `:control-plane:bootJar` в `backend/control-plane/build/libs/hgsdlc-control-plane.jar`. Docker target `control-plane-runtime` используется для образа `hgsdlc/control-plane`. В конфигурации запуска этот компонент имеет `HGSDLC_APPLICATION_ROLE=api`, а в Kubernetes его Deployment называется `hgsdlc-api`.
 
 Разрешённый compile/runtime/test граф фиксируется в [Gradle-конфигурации](../../../backend/build.gradle.kts). [ArchUnit](../../../backend/standalone/src/test/java/ru/hgd/sdlc/ArchitectureTest.java) проверяет владельцев JPA-сущностей по фактическим артефактам и доступ к репозиториям через границы модулей. Локальные переходы Run/Gate/Node внутри Orchestration используют managed JPA state с единой транзакционной семантикой. Порты чтения, авторизации и команд для HTTP, Assistant и физического исполнения ACP передают detached records. Event Stream и Evaluation получают проекции и факты выполнения через публичные контракты владельца.
 

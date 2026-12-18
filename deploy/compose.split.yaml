@@ -88,11 +88,11 @@ services:
       start_period: 20s
 
   backend:
-    image: hgsdlc-worker-v2/api-runtime:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
+    image: hgsdlc/control-plane:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile
-      target: api-runtime
+      target: control-plane-runtime
       args: *build-args
     scale: 2
     restart: unless-stopped

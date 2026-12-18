@@ -44,7 +44,7 @@ set +a
 # Standalone JAR с frontend
 (cd backend && ./gradlew :standalone:bootJar)
 # Отдельные JAR для API и worker
-(cd backend && ./gradlew :api:bootJar :worker:bootJar)
+(cd backend && ./gradlew :control-plane:bootJar :worker:bootJar)
 ```
 
 Параметры БД задаются через `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`. Подробности: `docs/user-guide/getting-started/local-installation.md`; production bootstrap — `docs/user-guide/getting-started/docker-installation.md`.

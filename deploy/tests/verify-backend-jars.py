@@ -139,7 +139,7 @@ def inspect(path, launcher, title, spa=False):
 
 
 parser = ArgumentParser(description="Verify role isolation and standalone backend JAR contents.")
-parser.add_argument("api", metavar="API")
+parser.add_argument("control_plane", metavar="CONTROL_PLANE")
 parser.add_argument("worker", metavar="WORKER")
 parser.add_argument("standalone", metavar="STANDALONE_BACKEND")
 parser.add_argument("full_standalone", nargs="?", metavar="STANDALONE")
@@ -159,7 +159,7 @@ orchestration_api_name = f"orchestration-api-{version}.jar"
 configuration_name = f"configuration-{version}.jar"
 runtime_settings_name = f"runtime-settings-{version}.jar"
 http_streaming_name = f"http-streaming-{version}.jar"
-api_name = f"api-{version}.jar"
+control_plane_name = f"control-plane-{version}.jar"
 worker_name = f"worker-{version}.jar"
 event_stream_name = f"event-stream-{version}.jar"
 scheduling_name = f"scheduling-{version}.jar"
@@ -184,12 +184,12 @@ evaluation_workflow_name = f"evaluation-workflow-{version}.jar"
 evaluation_execution_name = f"evaluation-execution-{version}.jar"
 assistant_name = f"assistant-{version}.jar"
 shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, evaluation_workflow_name, assistant_name}
-require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name}
+require(({control_plane_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 composition_classes = standalone_libraries[composition_name]
 require(not any(name.startswith(PACKAGE + "domain/") or name.endswith("JpaRepository.class")
                 for name in composition_classes), "runtime composition: domain persistence class")
-api_classes = standalone_libraries[api_name]
+control_plane_classes = standalone_libraries[control_plane_name]
 worker_classes = standalone_libraries[worker_name]
 evaluation_execution_classes = standalone_libraries[evaluation_execution_name]
 require({PACKAGE + "application/benchmark/" + name for name in (
@@ -242,7 +242,7 @@ require(PACKAGE + "application/webhook/port/in/NotificationDispatch.class" in st
 require(PACKAGE + "application/analytics/TeamAnalyticsService.class" in standalone_libraries[analytics_name], "analytics: team analytics")
 require(PACKAGE + "application/serverstate/service/WorkerLiveObservability.class" in standalone_libraries[analytics_observability_name], "analytics observability: live worker state")
 require(PACKAGE + "domain/serverstate/ServerMetricSampleEntity.class" in standalone_libraries[analytics_metrics_name], "analytics metrics: sample entity")
-require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes, "api: RuntimeController")
+require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in control_plane_classes, "api: RuntimeController")
 require(PACKAGE + "application/settings/CatalogService.class" in authoring_classes, "catalog-authoring: catalog import")
 require(PACKAGE + "application/publication/PublicationPipeline.class" in authoring_classes, "catalog-authoring: catalog publication")
 require(PACKAGE + "application/publication/PublicationPrPollService.class" in authoring_classes, "catalog-authoring: catalog PR polling")
@@ -250,8 +250,8 @@ require({PACKAGE + name for name in WORKER_IMPLEMENTATION} <= worker_classes, "w
 require({PACKAGE + name for name in EVENT_STREAM_IMPLEMENTATION} <= event_stream_classes, "event-stream: implementation classes")
 
 for path, launcher, title, own_classes, foreign_classes in (
-    (args.api, "ApiApplication", "hgsdlc-api", api_classes, worker_classes),
-    (args.worker, "WorkerApplication", "hgsdlc-worker", worker_classes, api_classes),
+    (args.control_plane, "ApiApplication", "hgsdlc-control-plane", control_plane_classes, worker_classes),
+    (args.worker, "WorkerApplication", "hgsdlc-worker", worker_classes, control_plane_classes),
 ):
     packaged_version, own, dependencies, schema_resources = inspect(path, launcher, title)
     require(packaged_version == version, f"{path}: version differs from {standalone_path}")
@@ -261,11 +261,11 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(not foreign, f"{path}: foreign role classes {sorted(foreign)}")
     require(not packaged & standalone_classes, f"{path}: standalone classes")
     require(own == own_classes, f"{path}: BOOT-INF/classes differs from its role library")
-    require(not ({api_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
+    require(not ({control_plane_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
     require(dependencies[composition_name] == composition_classes, f"{path}: runtime composition classes differ")
     for library in shared_domain_libraries:
         require(dependencies.get(library) == standalone_libraries[library], f"{path}: {library} differs")
-    if path == args.api:
+    if path == args.control_plane:
         require(evaluation_execution_name not in dependencies and not packaged & evaluation_execution_classes,
                 f"{path}: worker evaluation execution present in API")
         require(execution_name not in dependencies and not packaged & execution_classes,
@@ -292,6 +292,6 @@ if args.full_standalone:
     full_version, _, full_libraries, full_schema = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
     require(full_schema == standalone_schema, f"{args.full_standalone}: database schema resources differ from {standalone_path}")
-    for name in {composition_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
+    for name in {composition_name, control_plane_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

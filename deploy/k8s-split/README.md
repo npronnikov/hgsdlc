@@ -8,13 +8,13 @@
 
 ## Образы и входные данные
 
-Из чистого checkout собрать `api-runtime` и `worker-runtime` с одной ревизией. Worker включает Qwen Code 0.20.1. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.
+Из чистого checkout собрать `control-plane-runtime` и `worker-runtime` с одной ревизией. Worker включает Qwen Code 0.20.1. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.
 
 ```sh
 revision=$(git rev-parse HEAD)
 bash deploy/tests/verify-backend-images.sh
-docker build --target api-runtime -f deploy/backend.Dockerfile \
-  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/api-runtime:d4-local .
+docker build --target control-plane-runtime -f deploy/backend.Dockerfile \
+  --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc/control-plane:d4-local .
 docker build --target worker-runtime -f deploy/backend.Dockerfile \
   --build-arg "HGSDLC_BUILD_COMMIT=$revision" -t hgsdlc-worker-v2/worker-runtime:d4-local .
 ```

@@ -45,7 +45,7 @@ jobs:
       - name: Build and verify backend JARs
         run: |
           revision=$(git rev-parse HEAD)
-          ./gradlew assemble testClasses :verifyBackendModuleGraph :api:bootJar :worker:bootJar :standalone:bootJar \
+          ./gradlew assemble testClasses :verifyBackendModuleGraph :control-plane:bootJar :worker:bootJar :standalone:bootJar \
             -PskipFrontend=true "-PbuildCommit=$revision" --no-daemon --stacktrace --build-cache
 
           shopt -s nullglob
@@ -55,7 +55,7 @@ jobs:
             exit 1
           fi
           HGSDLC_EXPECTED_BUILD_COMMIT="$revision" python3 ../deploy/tests/verify-backend-jars.py \
-            api/build/libs/hgsdlc-api.jar worker/build/libs/hgsdlc-worker.jar "${standalone_jars[0]}"
+            control-plane/build/libs/hgsdlc-control-plane.jar worker/build/libs/hgsdlc-worker.jar "${standalone_jars[0]}"
 
   backend-test:
     name: Backend (test)
@@ -127,7 +127,7 @@ jobs:
             -Dhgsdlc.process-supervisor.path="$supervisor" \
             :standalone:postgresMigrationTest --rerun \
             :standalone:test --rerun --tests '*.WorkerSplitOwnerHttpPostgresTest' \
-            :api:test --rerun --tests '*.ApiRolePostgresTest' \
+            :control-plane:test --rerun --tests '*.ApiRolePostgresTest' \
             :worker:test --rerun --tests '*.WorkerRolePostgresTest'
 
           python3 - <<'PY'

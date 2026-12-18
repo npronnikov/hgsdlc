@@ -20,7 +20,7 @@ COPY backend/modules/assistant/build.gradle.kts ./modules/assistant/
 COPY backend/database-schema/build.gradle.kts ./database-schema/
 COPY backend/runtime-composition/build.gradle.kts ./runtime-composition/
 COPY backend/event-stream/build.gradle.kts ./event-stream/
-COPY backend/api/build.gradle.kts ./api/
+COPY backend/control-plane/build.gradle.kts ./control-plane/
 COPY backend/worker/build.gradle.kts ./worker/
 COPY backend/standalone/build.gradle.kts ./standalone/
 COPY backend/modules/scheduling/build.gradle.kts ./modules/scheduling/
@@ -52,7 +52,7 @@ COPY backend/modules/assistant/src ./modules/assistant/src
 COPY backend/database-schema/src ./database-schema/src
 COPY backend/runtime-composition/src ./runtime-composition/src
 COPY backend/event-stream/src ./event-stream/src
-COPY backend/api/src ./api/src
+COPY backend/control-plane/src ./control-plane/src
 COPY backend/worker/src ./worker/src
 COPY backend/modules/scheduling/src ./modules/scheduling/src
 COPY backend/modules/scheduling/receiver/src ./modules/scheduling/receiver/src
@@ -72,8 +72,8 @@ COPY backend/modules/analytics-metrics/src ./modules/analytics-metrics/src
 
 ARG HGSDLC_BUILD_COMMIT
 
-FROM builder AS api-builder
-RUN ./gradlew --no-daemon :api:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
+FROM builder AS control-plane-builder
+RUN ./gradlew --no-daemon :control-plane:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
 
 FROM builder AS worker-builder
 RUN ./gradlew --no-daemon :worker:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
@@ -129,11 +129,11 @@ RUN useradd --create-home --uid 10001 --shell /bin/bash app \
 WORKDIR /app
 EXPOSE 8080
 
-FROM backend-base AS api-runtime
+FROM backend-base AS control-plane-runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=api-builder /workspace/api/build/libs/hgsdlc-api.jar /app/app.jar
+COPY --from=control-plane-builder /workspace/control-plane/build/libs/hgsdlc-control-plane.jar /app/app.jar
 ENV HGSDLC_APPLICATION_ROLE=api
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app

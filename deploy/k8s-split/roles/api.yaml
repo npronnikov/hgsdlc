@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: hgsdlc-worker-v2/api-runtime:d4-local
+          image: hgsdlc/control-plane:d4-local
           imagePullPolicy: Never
           securityContext:
             allowPrivilegeEscalation: false

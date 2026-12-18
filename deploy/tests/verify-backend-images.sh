@@ -19,7 +19,7 @@ work_dir="$(mktemp -d "${TMPDIR:-/tmp}/hgsdlc-backend-images.XXXXXX")"
 tag="verify-${revision:0:12}-${work_dir##*.}"
 
 cleanup() {
-  docker image rm "hgsdlc-verify-api-runtime:$tag" "hgsdlc-verify-worker-runtime:$tag" \
+  docker image rm "hgsdlc-verify-control-plane-runtime:$tag" "hgsdlc-verify-worker-runtime:$tag" \
     "hgsdlc-verify-runtime:$tag" >/dev/null 2>&1 || true
   rm -rf -- "$work_dir"
 }
@@ -37,7 +37,7 @@ printf 'Revision %s\n' "$revision"
 # Give every target the same committed build context, even in a dirty checkout.
 git archive --format=tar "$revision" > "$work_dir/context.tar"
 
-for target in api-runtime worker-runtime runtime; do
+for target in control-plane-runtime worker-runtime runtime; do
   image_tag="hgsdlc-verify-$target:$tag"
   docker build --file deploy/backend.Dockerfile --build-arg "HGSDLC_BUILD_COMMIT=$revision" \
     --target "$target" --tag "$image_tag" - < "$work_dir/context.tar"
@@ -52,10 +52,10 @@ for target in api-runtime worker-runtime runtime; do
   printf '%s image_id=%s app_jar_sha256=%s\n' "$target" "$image_id" "${checksum%% *}"
 
   case "$target" in
-    api-runtime)
+    control-plane-runtime)
       files="$(docker run --rm --pull=never --network none --entrypoint find "$image_id" /app \
         \( -name '*.jar' -o -name '*.class' \) -print)"
-      [[ "$files" == /app/app.jar ]] || fail "api-runtime expected only /app/app.jar among JARs and classes, found '$files'"
+      [[ "$files" == /app/app.jar ]] || fail "control-plane-runtime expected only /app/app.jar among JARs and classes, found '$files'"
       docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
         test "$HGSDLC_APPLICATION_ROLE" = api
         test ! -e /app/backend-entrypoint.sh
@@ -64,7 +64,7 @@ for target in api-runtime worker-runtime runtime; do
             exit 1
           fi
         done
-      ' || fail 'api-runtime has an incorrect role or includes worker tools'
+      ' || fail 'control-plane-runtime has an incorrect role or includes worker tools'
       ;;
     worker-runtime)
       worker_image_id="$image_id"
@@ -76,7 +76,7 @@ for target in api-runtime worker-runtime runtime; do
 done
 
 HGSDLC_EXPECTED_BUILD_COMMIT="$revision" python3 deploy/tests/verify-backend-jars.py --standalone-image \
-  "$work_dir/api.jar" "$work_dir/worker.jar" "$work_dir/runtime.jar"
+  "$work_dir/control-plane.jar" "$work_dir/worker.jar" "$work_dir/runtime.jar"
 
 for image_and_role in "$worker_image_id:worker" "$standalone_image_id:standalone"; do
   image_id="${image_and_role%:*}"

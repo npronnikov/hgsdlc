@@ -6,7 +6,7 @@
 - `backend/modules/` contains domain-owned models, use cases, persistence adapters, and public Java contracts. Orchestration owns Run state and execution rules, Evaluation owns benchmark state and execution rules.
 - `backend/shared-kernel/` contains cross-domain technical primitives. `backend/runtime-composition/` contains shared role wiring and cross-domain adapters.
 - `backend/database-schema/` contains the production Liquibase changelogs shared by all runtime roles.
-- `backend/api/` contains HTTP endpoints and the API entry point. `backend/worker/` supplies physical execution adapters, agent processes, and workspaces.
+- `backend/control-plane/` contains the Control Plane composition, HTTP endpoints, and API entry point. `backend/worker/` supplies physical execution adapters, agent processes, and workspaces.
 - `backend/standalone/` combines API and worker in one application, serves the SPA, and hosts cross-module integration and architecture tests. Module tests live under each module's `src/test/`.
 - `backend/app-resources/` holds shared application configuration. Schemas, templates, and runtime assets live under the owning module's `src/main/resources/`.
 - `frontend/`: React + TypeScript + Vite app (`src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
@@ -22,7 +22,7 @@
 - Prerequisites: Java 21 and Node/npm; set `JAVA_HOME` to Java 21. CI uses Node 22.
 - Local PostgreSQL: `docker compose -f deploy/compose.dev.yaml up -d --wait`.
 - Local backend: load the standalone environment, then `cd backend && ./gradlew :standalone:bootRun` (`local,postgres`). Setup for the key, persistent workspace, and Linux supervisor is in [Local installation](docs/user-guide/getting-started/local-installation.md).
-- Standalone JAR with frontend: `cd backend && ./gradlew :standalone:bootJar`. Separate role JARs: `./gradlew :api:bootJar :worker:bootJar`.
+- Standalone JAR with frontend: `cd backend && ./gradlew :standalone:bootJar`. Separate role JARs: `./gradlew :control-plane:bootJar :worker:bootJar`.
 - Backend tests: `cd backend && ./gradlew test`
 - Single backend test: `cd backend && ./gradlew :standalone:test --tests "ru.hgd.sdlc.api.ApiSmokeTest"`
 - PostgreSQL migration tests (Docker required): `cd backend && ./gradlew :standalone:postgresMigrationTest`.

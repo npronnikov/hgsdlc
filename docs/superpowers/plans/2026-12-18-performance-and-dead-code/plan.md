@@ -133,7 +133,7 @@ const DbmlPreview = lazy(() => import('./DbmlPreview'));
 - `backend/core/src/main/java/ru/hgd/sdlc/application/execution/port/out/ExecutionGateInstanceRepository.java`.
 - `backend/core/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/GateInstanceJpaRepository.java`, `GateInstanceRepositoryImpl.java`.
 - `backend/core/src/main/java/ru/hgd/sdlc/application/execution/port/in/ExecutionRunReadUseCase.java`, `backend/core/src/main/java/ru/hgd/sdlc/application/execution/service/RunReadQueryService.java`.
-- `backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java`, `RuntimeReadMapper.java`.
+- `backend/control-plane/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java`, `RuntimeReadMapper.java`.
 - `backend/standalone/src/test/java/ru/hgd/sdlc/adapters/persistence/execution/RunRepositoryRepositoryTest.java` — проверить пакетную выдачу репозиториев и порядок alias.
 - `backend/standalone/src/test/java/ru/hgd/sdlc/runtime/RuntimeControllerTest.java`, `backend/standalone/src/test/java/ru/hgd/sdlc/application/execution/service/RuntimeRoleReviewQueryTest.java` — проверить RBAC и состояния Gate.
 
@@ -207,7 +207,7 @@ List<AuditEventEntity> findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySeq
 |---|---|
 | `backend/core/src/main/java/ru/hgd/sdlc/domain/shared/util/SemverUtil.java` | Удалить после повторного поиска вызовов |
 | `backend/core/src/main/java/ru/hgd/sdlc/domain/execution/ReworkSessionPolicyConverter.java` | Проверить отсутствие ссылок в entity, `orm.xml` и persistence metadata, удалить конвертер с `autoApply = false` |
-| `backend/api/src/main/java/ru/hgd/sdlc/application/settings/CatalogValidationService.java` | Удалить `validateRule()` совместно с единственным потребляемым ею `backend/core/src/main/resources/schemas/rule.schema.json` после сверки оставшихся ссылок |
+| `backend/control-plane/src/main/java/ru/hgd/sdlc/application/settings/CatalogValidationService.java` | Удалить `validateRule()` совместно с единственным потребляемым ею `backend/core/src/main/resources/schemas/rule.schema.json` после сверки оставшихся ссылок |
 | `backend/core/src/main/java/ru/hgd/sdlc/application/settings/SystemSettingStore.java` | Удалить `getPromptLanguageSetting`, `getBenchJudgeFlow`, `getCatalogRepoUrlSetting`, `getCatalogDefaultBranchSetting`, `getCatalogVerifyChecksumSetting`, `getCatalogPublishModeSetting`, подтвердив отсутствие reflective callers |
 | `backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java` | Удалить неиспользуемый `capitalize()` |
 | `backend/standalone/build.gradle.kts` | Удалить `spring-shell-starter`, если нет команд и внешнего контракта CLI |
@@ -269,7 +269,7 @@ List<AuditEventEntity> findByRunIdAndEventTypeAndSequenceNoGreaterThanOrderBySeq
 
 **Файлы**
 
-- `backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/benchmark/BenchmarkDefinitionController.java` — дополнительный `GET /api/benchmark/benchmarks/registry`.
+- `backend/control-plane/src/main/java/ru/hgd/sdlc/adapters/rest/benchmark/BenchmarkDefinitionController.java` — дополнительный `GET /api/benchmark/benchmarks/registry`.
 - `backend/core/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDefinitionService.java`, `BenchmarkRunQueries.java` — пакетные read queries для реестра и вычисление итогов. Выделить локальный сервис чтения только если размер/ответственность текущего класса этого требуют.
 - `backend/core/src/main/java/ru/hgd/sdlc/application/authz/AuthorizationService.java` — существующий `listAccessibleProjects(User)` и проверки проектного scope.
 - `frontend/src/domains/benchmark/api/benchmarkApi.ts`, `frontend/src/domains/benchmark/model/benchmarkTypes.ts`, `frontend/src/domains/benchmark/hooks/useBenchmarkRegistry.ts`, `frontend/src/domains/benchmark/ui/BenchmarkRegistryPage.tsx` — новый компактный контракт и обновление списка.

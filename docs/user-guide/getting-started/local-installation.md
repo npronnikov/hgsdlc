@@ -122,7 +122,7 @@ set +a
 java -jar standalone/build/libs/human-guided-sdlc-0.0.1-SNAPSHOT.jar
 ```
 
-Встроенный интерфейс доступен на порту backend. Для раздельных ролей `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` создаёт `api/build/libs/hgsdlc-api.jar` и `worker/build/libs/hgsdlc-worker.jar`. Настройки PostgreSQL, адреса worker, общая область workspace и отдельный frontend описаны в инструкциях [Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) и [Kubernetes](../../../deploy/k8s/README.md).
+Встроенный интерфейс доступен на порту backend. Для раздельных ролей `./gradlew :control-plane:bootJar :worker:bootJar -PskipFrontend=true` создаёт `control-plane/build/libs/hgsdlc-control-plane.jar` и `worker/build/libs/hgsdlc-worker.jar`. Настройки PostgreSQL, адреса worker, общая область workspace и отдельный frontend описаны в инструкциях [Docker Compose](docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) и [Kubernetes](../../../deploy/k8s/README.md).
 
 ## Проверить установку
 
