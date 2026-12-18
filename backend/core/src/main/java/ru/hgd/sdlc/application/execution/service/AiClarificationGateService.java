@@ -24,7 +24,7 @@ import ru.hgd.sdlc.application.execution.support.RunFlowSnapshot;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -59,7 +59,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private final AuthorizationService authorization;
     private final AiClarificationAccessPolicy access;
     private final AuditTxService audits;
-    private final AfterCommitHookDispatcher hooks;
+    private final NotificationDispatch hooks;
     private final ClockPort clock;
     private final ObjectMapper mapper;
     private final RunWorkerQueueRepository workerQueue;

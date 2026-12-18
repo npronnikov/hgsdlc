@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -37,7 +37,7 @@ public class OwnedRunWorkspaceTxService {
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
     private final AuditTxService audit;
-    private final AfterCommitHookDispatcher hookDispatcher;
+    private final NotificationDispatch hookDispatcher;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean publishWorkspaceReady(RunWork work, RunWorkspaceManifest manifest) {

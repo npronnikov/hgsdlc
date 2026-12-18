@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.RunExecutionPool;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
@@ -24,7 +24,7 @@ import java.util.function.Supplier;
 public final class WorkerObservabilityProbe implements LocalWorkerObservability {
     private final WorkerRegistrationSession registration;
     private final WorkerRegistryRepository registry;
-    private final ServerMetricSampleRepository samples;
+    private final ServerMetricStore samples;
     private final AcpRuntimeStatusPort acp;
     private final ObjectProvider<ThreadPoolTaskExecutor> executor;
     private final ObjectProvider<RunExecutionPool> runPool;
@@ -33,14 +33,14 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     private final Supplier<List<SystemJobSchedule>> jobs;
 
     public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
-            ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
+            ServerMetricStore samples, AcpRuntimeStatusPort acp,
             ObjectProvider<ThreadPoolTaskExecutor> executor, DiskSpacePort disks, ClockPort clock,
             Supplier<List<SystemJobSchedule>> jobs) {
         this(registration, registry, samples, acp, executor, null, disks, clock, jobs);
     }
 
     public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
-            ServerMetricSampleRepository samples, AcpRuntimeStatusPort acp,
+            ServerMetricStore samples, AcpRuntimeStatusPort acp,
             ObjectProvider<ThreadPoolTaskExecutor> executor, ObjectProvider<RunExecutionPool> runPool,
             DiskSpacePort disks, ClockPort clock, Supplier<List<SystemJobSchedule>> jobs) {
         this.registration = registration;

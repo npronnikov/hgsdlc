@@ -21,12 +21,17 @@ val allowedModuleDependencies = mapOf(
     ":modules:integrations" to setOf(":shared-kernel", ":modules:identity"),
     ":modules:catalog" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations"),
     ":modules:catalog:authoring" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog"),
-    ":core" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog"),
-    ":api" to setOf(":core", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring"),
-    ":event-stream" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog"),
-    ":modules:scheduling" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog"),
-    ":worker" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog"),
-    ":standalone" to setOf(":core", ":api", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring"),
+    ":modules:notifications-api" to emptySet<String>(),
+    ":modules:analytics-api" to emptySet<String>(),
+    ":modules:notifications" to setOf(":shared-kernel", ":modules:notifications-api"),
+    ":modules:analytics" to setOf(":shared-kernel", ":modules:analytics-api"),
+    ":modules:analytics-metrics" to setOf(":shared-kernel", ":modules:analytics-api"),
+    ":core" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api"),
+    ":api" to setOf(":core", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics"),
+    ":event-stream" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api"),
+    ":modules:scheduling" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api"),
+    ":worker" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics-metrics"),
+    ":standalone" to setOf(":core", ":api", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics"),
 )
 val moduleClasspaths = listOf(
     "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
@@ -94,7 +99,7 @@ subprojects {
 val verifyBackendModuleGraph by tasks.registering {
     group = "verification"
     description = "Verifies resolved backend module dependencies on the main and test classpaths"
-    dependsOn(allowedModuleDependencies.keys.map { "$it:verifyBackendModuleGraph" })
+    dependsOn(allowedModuleDependencies.keys.filter { it != ":modules" }.map { "$it:verifyBackendModuleGraph" })
 }
 tasks.named("check") {
     dependsOn(verifyBackendModuleGraph)
@@ -177,7 +182,7 @@ configure(listOf(project(":api"), project(":worker"))) {
 tasks.register("test") {
     group = "verification"
     description = "Runs tests in all backend modules"
-    dependsOn(allowedModuleDependencies.keys.map { "$it:test" })
+    dependsOn(allowedModuleDependencies.keys.filter { it != ":modules" }.map { "$it:test" })
 }
 
 listOf("bootRun", "bootJar", "postgresMigrationTest").forEach { taskName ->

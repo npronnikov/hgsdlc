@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
+import ru.hgd.sdlc.application.dashboard.OverviewActors;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
@@ -29,7 +30,7 @@ public class DashboardPageContextResolver implements PageContextResolver {
 
     @Override
     public List<AssistantPageContextService.ContextBlock> resolve(AssistantScreen screen, ChatContext context, User user) {
-        OverviewResult data = overviewQueryUseCase.getOverview(user);
+        OverviewResult data = overviewQueryUseCase.getOverview(OverviewActors.from(user));
         Map<String, Object> root = new LinkedHashMap<>();
         OverviewResult.Metrics m = data.metrics();
         Map<String, Object> metrics = new LinkedHashMap<>();

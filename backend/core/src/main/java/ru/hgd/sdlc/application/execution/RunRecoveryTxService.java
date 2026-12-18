@@ -17,7 +17,7 @@ import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -67,7 +67,7 @@ public class RunRecoveryTxService implements OwnedRunRecoveryState {
     private final AuditTxService audit;
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
-    private final AfterCommitHookDispatcher hookDispatcher;
+    private final NotificationDispatch hookDispatcher;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunCrashed(UUID runId, String reason) {

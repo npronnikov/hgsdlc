@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot;
 import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
 import ru.hgd.sdlc.application.project.port.in.ProjectRepositoryQueries;
-import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.application.webhook.port.in.RunWebhookSelection;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -40,7 +40,7 @@ public class RunLaunchParamsService {
 
     private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepositoryRepository;
-    private final WebhookRepository webhookRepository;
+    private final RunWebhookSelection webhooks;
     private final ProjectRepositoryQueries projectRepositoryRefRepository;
     private final FlowVersionQueries workflowRepository;
     private final JsonPayloads jsonPayloads;
@@ -107,10 +107,7 @@ public class RunLaunchParamsService {
             }
         }
 
-        List<UUID> outboundHookIds = webhookRepository.findRunOutboundHooks(runId)
-                .stream()
-                .map(hook -> hook.getHookId())
-                .toList();
+        List<UUID> outboundHookIds = webhooks.outboundHookIds(runId);
 
         return new RunLaunchParams(
                 run.getId(),

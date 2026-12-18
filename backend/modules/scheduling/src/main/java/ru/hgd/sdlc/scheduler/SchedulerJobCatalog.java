@@ -32,6 +32,8 @@ public final class SchedulerJobCatalog {
                 () -> ExternalGateProperties.POLL_INTERVAL);
         cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SystemJobs.ASSISTANT_CHAT_EXPIRY.expression());
         cron(SchedulerJobName.WORKER_METRIC_PRUNE, SystemJobs.WORKER_METRIC_PRUNE.expression());
+        fixed(SchedulerJobName.NOTIFICATION_DELIVERY, () -> Duration.ZERO,
+                () -> configuredDelay("hgsdlc.notifications.delivery-interval", "10s"));
         fixed(SchedulerJobName.SCHEDULER_WORKER_SYNC, () -> Duration.ZERO,
                 () -> configuredDelay("hgsdlc.scheduler.worker-sync-interval", "10s"));
         fixed(SchedulerJobName.SCHEDULER_HISTORY_PRUNE, () -> Duration.ofMinutes(1),

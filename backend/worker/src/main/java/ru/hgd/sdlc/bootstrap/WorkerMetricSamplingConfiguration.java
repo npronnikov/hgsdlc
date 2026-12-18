@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.TaskScheduler;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultSystemMetricsAdapter;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
@@ -28,7 +28,7 @@ public class WorkerMetricSamplingConfiguration {
 
     @Bean
     ServerMetricSamplerService serverMetricSamplerService(SystemMetricsPort systemMetrics,
-            ServerMetricSampleRepository samples, ClockPort clock) {
+            ServerMetricStore samples, ClockPort clock) {
         return new ServerMetricSamplerService(systemMetrics, samples, clock);
     }
 

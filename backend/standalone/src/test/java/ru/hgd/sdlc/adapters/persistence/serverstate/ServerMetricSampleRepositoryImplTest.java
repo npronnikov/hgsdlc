@@ -7,7 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
@@ -21,7 +22,7 @@ import java.util.UUID;
 @ActiveProfiles("test")
 class ServerMetricSampleRepositoryImplTest {
     @Autowired
-    private ServerMetricSampleRepository repository;
+    private ServerMetricStore repository;
 
     @Autowired
     private ServerMetricSampleJpaRepository jpaRepository;
@@ -44,7 +45,8 @@ class ServerMetricSampleRepositoryImplTest {
         Instant now = Instant.now();
         ServerMetricSampleEntity sample = sample(now.minus(Duration.ofMinutes(5)), 42.5);
 
-        repository.save(sample);
+        repository.save(new MetricSample(sample.getId(), sample.getCapturedAt(), sample.getCpuPercent(),
+                sample.getMemUsedBytes(), sample.getMemTotalBytes()));
 
         Assertions.assertTrue(jpaRepository.existsById(sample.getId()));
     }

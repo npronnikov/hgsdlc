@@ -21,6 +21,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.serverstate.WorkerMetricSampleRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkerMetricOwnerFence;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -28,7 +30,9 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
-import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
+import ru.hgd.sdlc.application.serverstate.port.out.WorkerMetricBindings;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -45,6 +49,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.UUID;
 
@@ -84,7 +89,7 @@ class WorkerObservabilityPostgresTest {
         var sample = sample(outdatedLocalTime);
         transaction.executeWithoutResult(status -> writer.save(sample));
         assertThat(jdbc.queryForObject("SELECT captured_at FROM worker_metric_samples WHERE id = ?",
-                OffsetDateTime.class, sample.getId()).toInstant()).isAfter(Instant.now().minusSeconds(10));
+                OffsetDateTime.class, sample.id()).toInstant()).isAfter(Instant.now().minusSeconds(10));
 
         jdbc.update("UPDATE run_workers SET last_heartbeat_at = now() - interval '1 hour' WHERE worker_id = ?",
                 first.workerId());
@@ -497,8 +502,19 @@ class WorkerObservabilityPostgresTest {
     }
 
     private static WorkerMetricSampleRepositoryImpl workerRepository(Identity worker) {
-        return new WorkerMetricSampleRepositoryImpl(jdbc, () -> worker, () -> TIMEOUT,
-                () -> worker != null && registry.lockScheduleLeader(worker, TIMEOUT));
+        return new WorkerMetricSampleRepositoryImpl(jdbc, new WorkerMetricBindings() {
+            @Override public boolean workerScoped() { return true; }
+            @Override public Optional<Owner> localOwner() {
+                return Optional.ofNullable(worker).map(identity -> new Owner(identity.workerId(), identity.incarnationId()));
+            }
+            @Override public Duration heartbeatTimeout() { return TIMEOUT; }
+            @Override public Optional<Instant> lockSampleOwner(Owner owner) {
+                return new WorkerMetricOwnerFence(jdbc).lockReadyOrDraining(owner, TIMEOUT);
+            }
+            @Override public boolean lockRetentionLeader() { return worker != null && registry.lockScheduleLeader(worker, TIMEOUT); }
+            @Override public String legacyHistoryOwner() { return WorkerRegistryRepository.LEGACY_HISTORY_OWNER; }
+            @Override public Worker withRecovery(Worker value) { return value; }
+        });
     }
 
     private static void retainRegistrationAsOffline(Identity replacement) {
@@ -522,8 +538,7 @@ class WorkerObservabilityPostgresTest {
                 """, worker.workerId(), worker.incarnationId(), "/" + worker.workerId());
     }
 
-    private static ServerMetricSampleEntity sample(Instant capturedAt) {
-        return ServerMetricSampleEntity.builder().id(UUID.randomUUID()).capturedAt(capturedAt)
-                .cpuPercent(12.5).memUsedBytes(15).memTotalBytes(30).build();
+    private static MetricSample sample(Instant capturedAt) {
+        return new MetricSample(UUID.randomUUID(), capturedAt, 12.5, 15, 30);
     }
 }

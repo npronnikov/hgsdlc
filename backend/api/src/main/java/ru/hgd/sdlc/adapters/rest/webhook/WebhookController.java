@@ -6,13 +6,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
-import ru.hgd.sdlc.application.webhook.service.HookManagementService;
+import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
-import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
 
 import java.time.Instant;
 import java.util.List;
@@ -21,19 +17,16 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api")
 public class WebhookController {
-    private final HookManagementService managementService;
-    private final WebhookRepository webhookRepository;
+    private final WebhookUseCase managementService;
     private final ObjectMapper objectMapper;
     private final AuthorizationService authorizationService;
 
     public WebhookController(
-            HookManagementService managementService,
-            WebhookRepository webhookRepository,
+            WebhookUseCase managementService,
             ObjectMapper objectMapper,
             AuthorizationService authorizationService
     ) {
         this.managementService = managementService;
-        this.webhookRepository = webhookRepository;
         this.objectMapper = objectMapper;
         this.authorizationService = authorizationService;
     }
@@ -119,26 +112,15 @@ public class WebhookController {
     public List<OutboundHookRecordResponse> listRunOutboundRecords(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
-        return webhookRepository.findOutboundHookRecords(runId).stream()
+        return managementService.listRecords(runId).stream()
                 .map(this::toOutboundRecordResponse)
                 .toList();
     }
 
 
-    private OutboundHookRecordResponse toOutboundRecordResponse(OutboundHookRecordEntity entity) {
-        OutboundHookEntity hook = webhookRepository.findOutboundHookById(entity.getHookId())
-                .orElseThrow(() -> new NotFoundException("Outbound hook not found: " + entity.getHookId()));
-        return new OutboundHookRecordResponse(
-                entity.getId(),
-                entity.getRunId(),
-                entity.getHookId(),
-                hook.getName(),
-                entity.getEvent().name(),
-                parseJson(entity.getPayloadJson()),
-                entity.getHttpStatus(),
-                entity.getError(),
-                entity.getFiredAt()
-        );
+    private OutboundHookRecordResponse toOutboundRecordResponse(WebhookUseCase.DeliveryRecord record) {
+        return new OutboundHookRecordResponse(record.id(), record.runId(), record.hookId(), record.hookName(),
+                record.event(), parseJson(record.payloadJson()), record.httpStatus(), record.error(), record.firedAt());
     }
 
     private Object parseJson(String rawJson) {
@@ -159,7 +141,7 @@ public class WebhookController {
     public record WebhookSettingsResponse(
             @JsonProperty("outbound_enabled") boolean outboundEnabled
     ) {
-        static WebhookSettingsResponse from(HookManagementService.WebhookSettings settings) {
+        static WebhookSettingsResponse from(WebhookUseCase.WebhookSettings settings) {
             return new WebhookSettingsResponse(settings.outboundEnabled());
         }
     }
@@ -185,18 +167,9 @@ public class WebhookController {
             @JsonProperty("token_masked") boolean tokenMasked,
             @JsonProperty("created_at") Instant createdAt
     ) {
-        static OutboundHookResponse from(OutboundHookEntity entity) {
-            return new OutboundHookResponse(
-                    entity.getId(),
-                    entity.getName(),
-                    entity.getDisplayName(),
-                    entity.getUrl(),
-                    entity.getMethod(),
-                    entity.getEvent().name(),
-                    entity.getHeaderName(),
-                    entity.getToken() != null && !entity.getToken().isBlank(),
-                    entity.getCreatedAt()
-            );
+        static OutboundHookResponse from(WebhookUseCase.HookView hook) {
+            return new OutboundHookResponse(hook.id(), hook.name(), hook.displayName(), hook.url(), hook.method(),
+                    hook.event(), hook.headerName(), hook.tokenMasked(), hook.createdAt());
         }
     }
 

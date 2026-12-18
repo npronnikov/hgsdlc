@@ -33,3 +33,5 @@ databaseChangeLog:
       file: db/changelog/152-run-read-revisions.sql
   - include:
       file: db/changelog/153-scheduler-journal.sql
+  - include:
+      file: db/changelog/154-notification-deliveries.sql

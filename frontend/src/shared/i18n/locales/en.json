@@ -2782,6 +2782,10 @@
           "name": "Worker schedule synchronization",
           "description": "Reconciles scheduled tasks with ready workers."
         },
+        "notification-delivery": {
+          "name": "Notification delivery",
+          "description": "Retries committed outbound notifications that are due for delivery."
+        },
         "scheduler-history-prune": {
           "name": "Scheduler history cleanup",
           "description": "Removes expired completed scheduler history."

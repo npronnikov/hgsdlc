@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.dashboard.OverviewActors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -89,7 +90,7 @@ class RuntimeRoleReviewQueryTest extends GateReviewDecisionTestBase {
                 gate.setStatus(phase);
                 gateInstanceRepository.save(gate);
             }
-            var result = overview.getOverview(viewer);
+            var result = overview.getOverview(OverviewActors.from(viewer));
             assertEquals(1, result.metrics().awaitingDecisionGates());
             assertEquals(phase.name().toLowerCase(), result.gateInbox().getFirst().status());
         }

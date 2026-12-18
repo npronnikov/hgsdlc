@@ -129,7 +129,11 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ExternalGateCallbackConfiguration.class
                 })
 })
-@Import({CoreModuleConfiguration.class, EventStreamConfiguration.class, WorkerSystemJobs.class,
+@Import({CoreModuleConfiguration.class, ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
+        ru.hgd.sdlc.bootstrap.analytics.OverviewReadModelAdapter.class,
+        ru.hgd.sdlc.bootstrap.analytics.ProjectAutonomyFactsAdapter.class,
+        ru.hgd.sdlc.bootstrap.analytics.AnalyticsContextAdapter.class,
+        ru.hgd.sdlc.adapters.persistence.analytics.AnalyticsRunJdbcRepository.class, EventStreamConfiguration.class, WorkerSystemJobs.class,
         SchedulerRuntimeConfiguration.class, ApiSchedulerDomainConfiguration.class, WorkerSchedulerConfiguration.class,
         StandaloneSchedulerTransportConfiguration.class, ApiSchedulerTransportConfiguration.class,
         OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,

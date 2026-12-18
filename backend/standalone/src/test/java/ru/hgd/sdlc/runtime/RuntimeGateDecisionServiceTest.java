@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import static ru.hgd.sdlc.runtime.support.NotificationTestDeliveries.*;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -357,6 +358,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
+        stubEnqueue(hookDispatchService);
         var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
@@ -391,14 +393,14 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         List<String> observed = new CopyOnWriteArrayList<>();
         CountDownLatch hookReceived = new CountDownLatch(1);
         doAnswer(invocation -> {
-            UUID runId = invocation.getArgument(0);
+            UUID runId = invocation.<List<UUID>>getArgument(0).getFirst();
             observed.add(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
             observed.add(gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
                     runId, List.of(GateStatus.AWAITING_INPUT, GateStatus.AWAITING_ASSIGNEE_DECISION))
                     .orElseThrow().getStatus().name());
             hookReceived.countDown();
             return null;
-        }).when(hookDispatchService).dispatch(any(UUID.class), eq(WebhookEvent.GATE_WAITING));
+        }).when(hookDispatchService).deliver(org.mockito.ArgumentMatchers.argThat(ids -> event(ids) == WebhookEvent.GATE_WAITING));
         String name = "gate-waiting-hook";
         var flow = createPublishedFlow(name,
                 input ? humanInputFlowYaml(name) : humanApprovalFlowYaml(name, "WAITING_HOOK"),
@@ -408,7 +410,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
 
         Assertions.assertTrue(hookReceived.await(2, TimeUnit.SECONDS), "Gate waiting webhook was not received");
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_WAITING);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_WAITING));
         Assertions.assertEquals(List.of("WAITING_GATE", input ? "AWAITING_INPUT" : "AWAITING_ASSIGNEE_DECISION"), observed);
     }
 
@@ -429,7 +431,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 List.of(new SubmittedArtifact("questions", "questions.md", "run", encodeBase64("Q1: answered\n"))),
                 "Answered"), flowConfigurator);
 
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         Assertions.assertEquals(List.of("QUEUED", "SUBMITTED", "complete"), observed);
         var closed = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
         Assertions.assertEquals(payload.path("worker_commands"), closed.path("worker_commands"));
@@ -453,7 +455,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(GateStatus.CANCELLED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
-        verify(hookDispatchService, never()).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        verify(hookDispatchService, never()).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
     }
 
     @Test
@@ -500,7 +502,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         boolean secondRejected = second.get(10, TimeUnit.SECONDS);
         Assertions.assertFalse(preparedConcurrently, "Input workspace writes must be serialized");
         Assertions.assertTrue(secondRejected, "A stale second submission must conflict");
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         Assertions.assertEquals(1, auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter(event -> "gate_input_submitted".equals(event.getEventType())).count());
     }
@@ -518,7 +520,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
             observed.add(gateInstanceRepository.findById(gateId).orElseThrow().getStatus().name());
             observed.add(savedRun.getCurrentNodeId());
             return null;
-        }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        }).when(hookDispatchService).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         return observed;
     }
 
@@ -735,7 +737,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity updatedGate = gateInstanceRepository.findById(gate.getId())
                 .orElseThrow(() -> new IllegalStateException("Gate not found after validation"));
         Assertions.assertEquals(GateStatus.FAILED_VALIDATION, updatedGate.getStatus());
-        verify(hookDispatchService, never()).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        verify(hookDispatchService, never()).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
     }
 
     @Test
@@ -927,7 +929,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         List<String> observed = observeDecision(runId, gate.getId());
         gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
 
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         Assertions.assertEquals(List.of("QUEUED", "REWORK_REQUESTED", "implement-change"), observed);
 
         String afterRework = Files.readString(readmePath, StandardCharsets.UTF_8);
@@ -951,7 +953,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         List<String> observed = observeDecision(runId, gate.getId());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         Assertions.assertEquals(List.of("QUEUED", "APPROVED", "complete"), observed);
 
         String headSubject = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%s");

@@ -8,6 +8,10 @@ import ru.hgd.sdlc.adapters.rest.analytics.AnalyticsRestMapper;
 import ru.hgd.sdlc.adapters.rest.dashboard.OverviewController;
 import ru.hgd.sdlc.adapters.rest.dashboard.OverviewRestMapper;
 import ru.hgd.sdlc.application.analytics.AnalyticsErrorProperties;
+import ru.hgd.sdlc.adapters.persistence.analytics.AnalyticsRunJdbcRepository;
+import ru.hgd.sdlc.bootstrap.analytics.AnalyticsContextAdapter;
+import ru.hgd.sdlc.bootstrap.analytics.OverviewReadModelAdapter;
+import ru.hgd.sdlc.bootstrap.analytics.ProjectAutonomyFactsAdapter;
 import ru.hgd.sdlc.application.analytics.TeamAnalyticsService;
 import ru.hgd.sdlc.application.dashboard.OverviewService;
 import ru.hgd.sdlc.application.project.ProjectAutonomyService;
@@ -16,6 +20,7 @@ import ru.hgd.sdlc.application.project.ProjectAutonomyService;
 @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
 @Import({OverviewController.class, OverviewRestMapper.class, OverviewService.class,
         AnalyticsController.class, AnalyticsRestMapper.class, AnalyticsErrorProperties.class,
-        TeamAnalyticsService.class, ProjectAutonomyService.class})
+        TeamAnalyticsService.class, AnalyticsRunJdbcRepository.class, AnalyticsContextAdapter.class,
+        OverviewReadModelAdapter.class, ProjectAutonomyFactsAdapter.class, ProjectAutonomyService.class})
 public class ApiDashboardConfiguration {
 }

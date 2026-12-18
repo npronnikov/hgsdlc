@@ -8,9 +8,12 @@ springBoot {
 }
 
 dependencies {
+    implementation(project(":modules:scheduling"))
+    implementation(project(":modules:notifications"))
+    implementation(project(":modules:analytics"))
+    implementation(project(":modules:analytics-metrics"))
     implementation(project(":core"))
     implementation(project(":event-stream"))
-    implementation(project(":modules:scheduling"))
     implementation(project(":modules:catalog:authoring"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")

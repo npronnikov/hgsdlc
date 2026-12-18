@@ -31,6 +31,8 @@ import ru.hgd.sdlc.bootstrap.scheduling.CoreSchedulerConfiguration;
         SystemJobConfiguration.class,
         CoreSchedulerConfiguration.class,
         CorePersistenceConfiguration.class,
+        ru.hgd.sdlc.bootstrap.analytics.WorkerMetricBindingsConfiguration.class,
+        ru.hgd.sdlc.bootstrap.notifications.NotificationContextAdapter.class,
         BenchmarkOwnerReadQueriesConfiguration.class,
         ScmReadConfiguration.class,
         WorkerWriterFenceHealthIndicator.class,

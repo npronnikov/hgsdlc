@@ -130,6 +130,7 @@ import java.util.stream.Collectors;
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @Import({
+        ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
         CoreRuntimeSupportConfiguration.class,
         WorkerAssistantRuntimeConfiguration.class,
         WorkerSystemJobs.class, ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerConfiguration.class,

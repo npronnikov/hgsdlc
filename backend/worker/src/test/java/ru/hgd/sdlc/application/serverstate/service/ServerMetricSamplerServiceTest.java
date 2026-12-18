@@ -3,10 +3,10 @@ package ru.hgd.sdlc.application.serverstate.service;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
-import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
 
 import java.time.Instant;
 
@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 class ServerMetricSamplerServiceTest {
 
     private final SystemMetricsPort systemMetricsPort = Mockito.mock(SystemMetricsPort.class);
-    private final ServerMetricSampleRepository repository = Mockito.mock(ServerMetricSampleRepository.class);
+    private final ServerMetricStore repository = Mockito.mock(ServerMetricStore.class);
     private final ClockPort clockPort = Mockito.mock(ClockPort.class);
 
     private ServerMetricSamplerService service() {
@@ -37,12 +37,12 @@ class ServerMetricSamplerServiceTest {
 
         service().tick(7);
 
-        ArgumentCaptor<ServerMetricSampleEntity> saved = ArgumentCaptor.forClass(ServerMetricSampleEntity.class);
+        ArgumentCaptor<MetricSample> saved = ArgumentCaptor.forClass(MetricSample.class);
         verify(repository).save(saved.capture());
-        assertEquals(now, saved.getValue().getCapturedAt());
-        assertNull(saved.getValue().getCpuPercent());
-        assertEquals(7_000L, saved.getValue().getMemUsedBytes());
-        assertEquals(16_000L, saved.getValue().getMemTotalBytes());
+        assertEquals(now, saved.getValue().capturedAt());
+        assertNull(saved.getValue().cpuPercent());
+        assertEquals(7_000L, saved.getValue().memUsedBytes());
+        assertEquals(16_000L, saved.getValue().memTotalBytes());
     }
 
     @Test

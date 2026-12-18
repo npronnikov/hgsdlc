@@ -103,6 +103,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @Import({
+        ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
         EventStreamConfiguration.class, CoreRuntimeSupportConfiguration.class,
         SchedulerRuntimeConfiguration.class, ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration.class,
         ApiSchedulerTransportConfiguration.class,

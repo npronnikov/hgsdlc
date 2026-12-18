@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
@@ -29,13 +29,13 @@ import java.util.stream.Collectors;
 @Service
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerLiveObservability {
-    private final ServerMetricSampleRepository samples;
+    private final ServerMetricStore samples;
     private final WorkerRouteDirectory routes;
     private final RunWorkerQueueRepository queue;
     private final Optional<LocalWorkerObservability> local;
     private final WorkerObservabilityTransport transport;
 
-    public WorkerLiveObservability(ServerMetricSampleRepository samples, WorkerRouteDirectory routes,
+    public WorkerLiveObservability(ServerMetricStore samples, WorkerRouteDirectory routes,
             RunWorkerQueueRepository queue, Optional<LocalWorkerObservability> local,
             WorkerObservabilityTransport transport) {
         this.samples = samples;

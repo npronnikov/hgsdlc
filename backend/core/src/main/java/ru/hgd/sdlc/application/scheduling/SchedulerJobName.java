@@ -14,6 +14,7 @@ public enum SchedulerJobName {
     WORKER_EXTERNAL_GATE_POLL("worker-external-gate-poll", Scope.WORKER),
     ASSISTANT_CHAT_EXPIRY("assistant-chat-expiry", Scope.GLOBAL),
     WORKER_METRIC_PRUNE("worker-metric-prune", Scope.GLOBAL),
+    NOTIFICATION_DELIVERY("notification-delivery", Scope.GLOBAL),
     SCHEDULER_WORKER_SYNC("scheduler-worker-sync", Scope.GLOBAL),
     SCHEDULER_HISTORY_PRUNE("scheduler-history-prune", Scope.GLOBAL);
 

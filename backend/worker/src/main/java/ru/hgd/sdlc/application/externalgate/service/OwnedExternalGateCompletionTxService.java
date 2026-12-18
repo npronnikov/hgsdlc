@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
@@ -20,7 +20,7 @@ public class OwnedExternalGateCompletionTxService {
     private final ExternalGateExecutionRepository executionRepository;
     private final OwnedExternalGateCallbackRepository ownedCallbacks;
     private final ExternalGateExchangeJournal exchangeJournal;
-    private final AfterCommitHookDispatcher hookDispatcher;
+    private final NotificationDispatch hookDispatcher;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeOwnedCallback(ExternalGateExecutionEntity execution, String route, String summary, String errorCode) {

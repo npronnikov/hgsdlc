@@ -8,6 +8,8 @@ springBoot {
 }
 
 dependencies {
+    implementation(project(":modules:notifications"))
+    implementation(project(":modules:analytics-metrics"))
     implementation(project(":core"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")

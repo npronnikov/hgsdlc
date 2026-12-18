@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -58,7 +58,7 @@ public class RunNodeTransitionTxService {
     private final RunWorkerQueueRepository workerQueue;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
-    private final AfterCommitHookDispatcher hookDispatcher;
+    private final NotificationDispatch hookDispatcher;
 
     /** Publishes a validated AI or shell result and its ordinary Flow route together. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)

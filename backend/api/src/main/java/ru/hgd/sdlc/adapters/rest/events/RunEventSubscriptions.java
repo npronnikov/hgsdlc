@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.events;
 
+import ru.hgd.sdlc.application.dashboard.OverviewActors;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -338,7 +339,7 @@ public final class RunEventSubscriptions implements RunEventFeed.Sink, AutoClose
         UUID snapshotId = UUID.randomUUID();
         long sequence = snapshotSequence.incrementAndGet();
         if (subscription.overviewView) {
-            var data = overviewMapper.toOverviewResponse(overview.getOverview(subscription.access.actor()));
+            var data = overviewMapper.toOverviewResponse(overview.getOverview(OverviewActors.from(subscription.access.actor())));
             var part = new SnapshotPart(1, snapshotId, 0, true, List.of(), null, null, null, data);
             return new SnapshotPayload(sequence, List.of(hub.frame("run.snapshot", part)), List.of(), null, Map.of());
         }

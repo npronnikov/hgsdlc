@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.dashboard;
 
+import ru.hgd.sdlc.application.dashboard.OverviewActors;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,7 +26,7 @@ public class OverviewController {
 
     @GetMapping
     public OverviewResponse get(@AuthenticationPrincipal User user) {
-        return mapper.toOverviewResponse(overviewQueryUseCase.getOverview(user));
+        return mapper.toOverviewResponse(overviewQueryUseCase.getOverview(OverviewActors.from(user)));
     }
 
     public record OverviewResponse(

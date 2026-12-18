@@ -21,7 +21,7 @@ import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -74,7 +74,7 @@ class ClusterConfigurationMigrationPostgresTest {
             "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
     private static final List<String> ADDED = List.of(
             "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease",
-            "run_read_revisions", "scheduled_tasks", "scheduler_job_executions", "scheduler_delivery_attempts");
+            "run_read_revisions", "scheduled_tasks", "scheduler_job_executions", "scheduler_delivery_attempts", "notification_deliveries");
     private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
     private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
     private static final byte[] TEST_KEY = new byte[32];
@@ -311,7 +311,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 .run("--server.port=0", "--hgsdlc.application.role=api",
                         "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
                         "--spring.datasource.password=" + ds.getPassword())) {
-            var metrics = context.getBean(ServerMetricSampleRepository.class);
+            var metrics = context.getBean(ServerMetricStore.class);
             assertThat(metrics.findWorkers()).extracting(Worker::workerId)
                     .containsExactly(liveWorkers);
         }

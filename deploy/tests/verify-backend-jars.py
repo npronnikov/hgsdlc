@@ -18,6 +18,7 @@ CHANGELOGS = {
     "151-remove-worker-catalog-owner.sql",
     "152-run-read-revisions.sql",
     "153-scheduler-journal.sql",
+    "154-notification-deliveries.sql",
 }
 EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/RunEventFeed.class",
@@ -132,14 +133,23 @@ api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
 event_stream_name = f"event-stream-{version}.jar"
 scheduling_name = f"scheduling-{version}.jar"
-scheduler_dependency = "db-scheduler-17.0.0.jar"
 shared_kernel_name = f"shared-kernel-{version}.jar"
+notifications_api_name = f"notifications-api-{version}.jar"
+notifications_name = f"notifications-{version}.jar"
+analytics_api_name = f"analytics-api-{version}.jar"
+analytics_name = f"analytics-{version}.jar"
+analytics_metrics_name = f"analytics-metrics-{version}.jar"
+shared_domain_libraries = {shared_kernel_name, notifications_api_name, notifications_name, analytics_api_name,
+                           analytics_metrics_name}
+scheduler_dependency = "db-scheduler-17.0.0.jar"
 identity_name = f"identity-{version}.jar"
 projects_name = f"projects-{version}.jar"
 integrations_name = f"integrations-{version}.jar"
 catalog_name = f"catalog-{version}.jar"
 authoring_name = f"catalog-authoring-{version}.jar"
-require({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, shared_kernel_name, identity_name, projects_name, integrations_name, catalog_name, authoring_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
+shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name}
+require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name}
+         | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
 api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
@@ -156,6 +166,10 @@ require(PACKAGE + "domain/project/Project.class" in projects_classes, "projects:
 require(PACKAGE + "domain/shared/ValidationException.class" in shared_kernel_classes, "shared-kernel: ValidationException")
 require(PACKAGE + "domain/auth/User.class" in identity_classes, "identity: User")
 require(PACKAGE + "domain/execution/RunEntity.class" in core_classes, "core: RunEntity")
+require(PACKAGE + "domain/webhook/OutboundHookEntity.class" in standalone_libraries[notifications_name], "notifications: OutboundHookEntity")
+require(PACKAGE + "application/webhook/port/in/NotificationDispatch.class" in standalone_libraries[notifications_api_name], "notifications API: dispatch")
+require(PACKAGE + "application/analytics/TeamAnalyticsService.class" in standalone_libraries[analytics_name], "analytics: team analytics")
+require(PACKAGE + "domain/serverstate/ServerMetricSampleEntity.class" in standalone_libraries[analytics_metrics_name], "analytics metrics: sample entity")
 require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes, "api: RuntimeController")
 require(PACKAGE + "application/settings/CatalogService.class" in authoring_classes, "catalog-authoring: catalog import")
 require(PACKAGE + "application/publication/PublicationPipeline.class" in authoring_classes, "catalog-authoring: catalog publication")
@@ -176,29 +190,28 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(own == own_classes, f"{path}: BOOT-INF/classes differs from its role library")
     require(not ({api_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
     require(dependencies[core_name] == core_classes, f"{path}: core classes differ")
-    require(dependencies[shared_kernel_name] == shared_kernel_classes, f"{path}: shared kernel classes differ")
-    require(dependencies[identity_name] == identity_classes, f"{path}: identity classes differ")
-    require(dependencies[projects_name] == projects_classes, f"{path}: projects classes differ")
-    require(dependencies[integrations_name] == integrations_classes, f"{path}: integrations classes differ")
-    require(dependencies[catalog_name] == catalog_classes, f"{path}: catalog classes differ")
+    for library in shared_domain_libraries:
+        require(dependencies.get(library) == standalone_libraries[library], f"{path}: {library} differs")
     if path == args.api:
         require(dependencies.get(authoring_name) == authoring_classes, f"{path}: authoring classes differ")
+        require(dependencies.get(analytics_name) == standalone_libraries[analytics_name], f"{path}: analytics classes differ")
         require(dependencies.get(event_stream_name) == event_stream_classes, f"{path}: event stream classes differ")
         require(dependencies[scheduling_name] == standalone_libraries[scheduling_name], f"{path}: scheduling classes differ")
         require(scheduler_dependency in dependencies, f"{path}: missing db-scheduler")
     else:
         require(authoring_name not in dependencies and not packaged & authoring_classes, f"{path}: catalog authoring in worker")
+        require(analytics_name not in dependencies, f"{path}: Control Plane analytics present in Worker")
         require(event_stream_name not in dependencies, f"{path}: unexpected event stream library")
         require(not packaged & event_stream_classes, f"{path}: unexpected event stream classes")
         require(scheduling_name not in dependencies and scheduler_dependency not in dependencies,
                 f"{path}: control-plane scheduler engine present in worker")
     for library, classes in dependencies.items():
-        if library not in {core_name, shared_kernel_name, identity_name, projects_name, scheduling_name, event_stream_name, integrations_name, catalog_name, authoring_name}:
+        if library not in {core_name, scheduling_name, event_stream_name, analytics_name, authoring_name} | shared_domain_libraries:
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
     full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
-    for name in (core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, shared_kernel_name, identity_name, projects_name, integrations_name, catalog_name, authoring_name):
+    for name in {core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name} | shared_domain_libraries:
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

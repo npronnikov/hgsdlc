@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -52,7 +52,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
     private final ExecutionAuditEventRepository auditEventRepository;
     private final RunRepositoryRepository runRepositoryRepository;
     private final JsonPayloads jsonPayloads;
-    private final AfterCommitHookDispatcher hookDispatcher;
+    private final NotificationDispatch hookDispatcher;
     private final RunWorkerQueueRepository workerQueue;
 
     public PublishPipelineTxService(
@@ -62,7 +62,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
             ExecutionAuditEventRepository auditEventRepository,
             RunRepositoryRepository runRepositoryRepository,
             JsonPayloads jsonPayloads,
-            AfterCommitHookDispatcher hookDispatcher,
+            NotificationDispatch hookDispatcher,
             RunWorkerQueueRepository workerQueue
     ) {
         this.runRepository = runRepository;

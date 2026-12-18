@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -39,7 +39,7 @@ public class GateInputTxService {
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
     private final AuditTxService audit;
-    private final AfterCommitHookDispatcher hooks;
+    private final NotificationDispatch hooks;
     private final GateCommandStateWriter commandState;
 
     @Transactional(propagation = Propagation.MANDATORY)

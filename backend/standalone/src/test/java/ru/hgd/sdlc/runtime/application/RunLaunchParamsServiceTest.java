@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunLaunchSnapshot;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
-import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.application.webhook.port.in.RunWebhookSelection;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -33,7 +33,7 @@ class RunLaunchParamsServiceTest {
 
     private ExecutionRunRepository runRepository;
     private RunRepositoryRepository runRepositoryRepository;
-    private WebhookRepository webhookRepository;
+    private RunWebhookSelection webhookRepository;
     private ProjectRepositoryRefRepository projectRepositoryRefRepository;
     private WorkflowRepository workflowRepository;
     private JsonPayloads jsonPayloads;
@@ -44,7 +44,7 @@ class RunLaunchParamsServiceTest {
     void setUp() {
         runRepository = Mockito.mock(ExecutionRunRepository.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
-        webhookRepository = Mockito.mock(WebhookRepository.class);
+        webhookRepository = Mockito.mock(RunWebhookSelection.class);
         projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
         var mapper = new ObjectMapper().findAndRegisterModules()
@@ -131,7 +131,7 @@ class RunLaunchParamsServiceTest {
                         .build()));
         Mockito.when(projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(run.getProjectId()))
                 .thenReturn(List.of());
-        Mockito.when(webhookRepository.findRunOutboundHooks(runId)).thenReturn(List.of());
+        Mockito.when(webhookRepository.outboundHookIds(runId)).thenReturn(List.of());
         run.setFlowSnapshotJson("{\"id\":\"my-flow\"}");
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));

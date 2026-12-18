@@ -10,8 +10,8 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
-import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
 
 import javax.sql.DataSource;
 
@@ -120,13 +120,13 @@ class WorkerSchemaBootstrapTest {
                             "--spring.liquibase.enabled=false", "--spring.datasource.url=" + url)) {
                 assertThat(context.getBeansOfType(SpringLiquibase.class)).isEmpty();
                 assertThat(context.getBeansOfType(OwnedRunWorkspaceRetention.class)).isEmpty();
-                var metrics = context.getBean(ServerMetricSampleRepository.class);
+                var metrics = context.getBean(ServerMetricStore.class);
                 var history = metrics.findHistory("worker-1",
                         captured.toInstant().minusSeconds(1), captured.toInstant().plusSeconds(1), 10);
                 assertThat(history.workerId()).isEqualTo("worker-1");
                 assertThat(history.latest().incarnationId()).isEqualTo(incarnation);
                 assertThat(history.samples()).containsExactly(history.latest());
-                metrics.save(ServerMetricSampleEntity.builder().id(UUID.randomUUID()).capturedAt(Instant.now()).build());
+                metrics.save(new MetricSample(UUID.randomUUID(), Instant.now(), null, 0, 0));
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class)).isEqualTo(1);
             }
         } finally {

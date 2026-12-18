@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -48,7 +48,7 @@ public class HumanTakeoverTxService {
     private final RunWorkerQueueRepository workerQueue;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
-    private final AfterCommitHookDispatcher hookDispatcher;
+    private final NotificationDispatch hookDispatcher;
     private final HumanApprovalContract approvalContract;
     private final RunNodeTransitionTxService nodeTransitions;
     private final GateInputTxService gateInputTransactions;

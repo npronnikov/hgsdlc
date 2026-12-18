@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution;
 
+import static ru.hgd.sdlc.runtime.support.NotificationTestDeliveries.*;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -58,6 +59,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
     void setUp() {
         resetRuntimeData();
         reset(hookDispatchService, afterCommitHookDispatcher);
+        stubEnqueue(hookDispatchService);
         UUID projectId = createProject("file:///unused.git").getId();
         runId = UUID.randomUUID();
         runRepository.save(RunEntity.builder()
@@ -84,13 +86,13 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
         doAnswer(invocation -> {
             observed.add(jdbcTemplate.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, runId));
             return null;
-        }).when(hookDispatchService).dispatch(runId, WebhookEvent.WAITING_PUBLISH);
+        }).when(hookDispatchService).deliver(ids(runId, WebhookEvent.WAITING_PUBLISH));
 
         publishPipelineTxService.resetPublishForRetry(runId, "reviewer");
         publishPipelineTxService.resetPublishForRetry(runId, "reviewer");
 
         assertEquals(List.of("WAITING_PUBLISH"), observed);
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.WAITING_PUBLISH);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.WAITING_PUBLISH));
     }
 
     @Test
@@ -104,7 +106,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
 
         assertEquals(RunStatus.WAITING_PUBLISH, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
-        verify(hookDispatchService, never()).dispatch(any(), any());
+        verify(hookDispatchService, never()).deliver(org.mockito.ArgumentMatchers.anyList());
     }
 
     @Test
@@ -121,7 +123,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
         ));
 
         assertEquals(0L, auditEventRepository.countByRunId(runId));
-        verify(hookDispatchService, never()).dispatch(any(), any());
+        verify(hookDispatchService, never()).deliver(org.mockito.ArgumentMatchers.anyList());
     }
 
     @Test
@@ -130,7 +132,7 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
         List<String> observedStatuses = new ArrayList<>();
         List<Long> observedAuditCounts = new ArrayList<>();
         doAnswer(invocation -> {
-            observedOrder.add(invocation.getArgument(1));
+            observedOrder.add(event(invocation.getArgument(0)));
             observedStatuses.add(jdbcTemplate.queryForObject(
                     "SELECT status FROM runs WHERE id = ?",
                     String.class,
@@ -138,22 +140,22 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
             ));
             observedAuditCounts.add(auditEventRepository.countByRunId(runId));
             return null;
-        }).when(hookDispatchService).dispatch(org.mockito.ArgumentMatchers.eq(runId), any(WebhookEvent.class));
+        }).when(hookDispatchService).deliver(org.mockito.ArgumentMatchers.argThat(ids -> ids.getFirst().equals(runId)));
 
         publishPipelineTxService.markPublishCompleted(runId);
 
         assertEquals(List.of(WebhookEvent.PUBLISH_COMPLETED, WebhookEvent.RUN_COMPLETED), observedOrder);
         assertEquals(List.of("COMPLETED", "COMPLETED"), observedStatuses);
         assertEquals(List.of(1L, 1L), observedAuditCounts);
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.RUN_COMPLETED);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.PUBLISH_COMPLETED));
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.RUN_COMPLETED));
     }
 
     @Test
     void failedPublishHookDoesNotRollBackStateOrPreventLaterAuditHook() {
         AtomicReference<String> statusObservedByLaterHook = new AtomicReference<>();
         doThrow(new RuntimeException("simulated publish hook failure"))
-                .when(hookDispatchService).dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
+                .when(hookDispatchService).deliver(ids(runId, WebhookEvent.PUBLISH_COMPLETED));
         doAnswer(invocation -> {
             statusObservedByLaterHook.set(jdbcTemplate.queryForObject(
                     "SELECT status FROM runs WHERE id = ?",
@@ -161,14 +163,14 @@ class PublishPipelineTxServiceAfterCommitTest extends RuntimeIntegrationTestBase
                     runId
             ));
             return null;
-        }).when(hookDispatchService).dispatch(runId, WebhookEvent.RUN_COMPLETED);
+        }).when(hookDispatchService).deliver(ids(runId, WebhookEvent.RUN_COMPLETED));
 
         assertDoesNotThrow(() -> publishPipelineTxService.markPublishCompleted(runId));
 
         assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(1L, auditEventRepository.countByRunId(runId));
         assertEquals("COMPLETED", statusObservedByLaterHook.get());
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
-        verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.RUN_COMPLETED);
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.PUBLISH_COMPLETED));
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.RUN_COMPLETED));
     }
 }

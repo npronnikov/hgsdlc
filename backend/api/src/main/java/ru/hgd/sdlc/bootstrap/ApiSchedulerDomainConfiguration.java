@@ -19,9 +19,10 @@ import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
 import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
-import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 
 import java.util.function.Function;
 
@@ -53,7 +54,7 @@ public class ApiSchedulerDomainConfiguration {
     }
 
     @Bean
-    ScheduledJobHandler scheduledMetricPrune(ServerMetricSampleRepository samples, ServerMetricSettings settings,
+    ScheduledJobHandler scheduledMetricPrune(ServerMetricStore samples, ServerMetricSettings settings,
             ClockPort clock) {
         return new Handler(SchedulerJobName.WORKER_METRIC_PRUNE, invocation -> {
             int retention = settings.readSchedule().retentionDays();
@@ -73,6 +74,17 @@ public class ApiSchedulerDomainConfiguration {
             PlatformTransactionManager transactions, BenchmarkJudgeDefaults defaults) {
         var publication = new BenchmarkReportPublication(jdbc, json, runs, transactions, defaults);
         return new Handler(SchedulerJobName.BENCHMARK_REPORT, publication::publishScheduled);
+    }
+
+    @Bean
+    ScheduledJobHandler scheduledNotificationDelivery(NotificationDeliveryUseCase notifications) {
+        return new Handler(SchedulerJobName.NOTIFICATION_DELIVERY, invocation -> {
+            var result = notifications.deliverDue(10, () -> {
+                if (!invocation.ownsLease()) throw new SchedulerLeaseLostException();
+            });
+            return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(
+                    result.processed(), result.delivered(), result.deferred(), result.failed()));
+        });
     }
 
     private static SchedulerJobResult processed(long count) {
