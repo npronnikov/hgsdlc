@@ -68,8 +68,10 @@ class WorkerRuntimeH2PersistenceTest {
         var registration = new Registration(worker, URI.create("http://localhost:18080"), "/workspace", "default", 1);
         assertThat(registry.insertStarting(registration)).isTrue();
         assertThat(registry.insertStarting(registration)).isFalse();
+        assertThat(registry.findAssignableWorkers("default", 0, FRESHNESS)).doesNotContain(worker);
         assertThat(registry.recordSettingsApplyFailure(worker, 0)).isTrue();
         assertThat(registry.recordSettingsApplied(worker, 0, 1)).isTrue();
+        assertThat(registry.findAssignableWorkers("default", 0, FRESHNESS)).doesNotContain(worker);
         assertThat(registry.markReady(worker, 0)).isTrue();
         assertThat(registry.heartbeat(worker, 1)).isTrue();
 

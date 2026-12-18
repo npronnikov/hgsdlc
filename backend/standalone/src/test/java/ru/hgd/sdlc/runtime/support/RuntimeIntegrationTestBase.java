@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -51,6 +52,10 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.domain.team.Team;
@@ -104,6 +109,9 @@ public abstract class RuntimeIntegrationTestBase {
     @Autowired
     protected PasswordEncoder passwordEncoder;
 
+    @Autowired
+    protected ApplicationContext fixtureContext;
+
     @TempDir
     protected Path tempDir;
 
@@ -117,16 +125,15 @@ public abstract class RuntimeIntegrationTestBase {
      *  один раз на класс вместо каждого теста. */
     private static final Map<Class<?>, Path> REMOTE_REPO_PER_CLASS = new java.util.concurrent.ConcurrentHashMap<>();
 
-    // Токены переиспользуются всем прогоном: каждый login() — BCrypt-сверка
-    // (~десятки мс), а JUnit создаёт новый инстанс теста на каждый метод —
-    // инстансный кэш бесполезен. Токены лежат в БД (auth session), общий для
-    // всех контекстов прогона, и resetRuntimeData их не чистит.
-    private static final Map<String, String> LOGIN_TOKEN_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     // Хэш одного и того же пароля годен повторно: BCrypt-хэш самодостаточен,
     // соли не обязаны быть уникальными в тестовых данных.
     private static final Map<String, String> PASSWORD_HASH_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     protected void resetRuntimeData() {
+        if (fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
+            resetOwnedRuntimeData();
+            return;
+        }
         List<String> statements = List.of(
                 "DELETE FROM benchmark_user_decisions",
                 "DELETE FROM benchmark_recommendations",
@@ -175,7 +182,99 @@ public abstract class RuntimeIntegrationTestBase {
         jdbcTemplate.batchUpdate(statements.toArray(new String[0]));
     }
 
+    private void resetOwnedRuntimeData() {
+        var session = fixtureContext.getBeanProvider(WorkerRegistrationSession.class).getIfAvailable();
+        if (session != null) {
+            var stops = fixtureContext.getBean(OwnedRunStopService.class);
+            var active = jdbcTemplate.queryForList("SELECT id FROM runs WHERE worker_id=?", UUID.class,
+                            session.identity().workerId()).stream()
+                    .filter(id -> runRepository.findById(id).orElseThrow().getStatus().isActive()).toList();
+            for (UUID runId : active) {
+                stops.requestStop(runId, null, run -> {});
+                wakeOwnedRun(runId);
+                waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED, RunStatus.COMPLETED, RunStatus.FAILED);
+            }
+            var activities = fixtureContext.getBean(RunActivityRegistry.class);
+            try {
+                assertThat(activities.awaitWorkerLaunches(Duration.ofSeconds(10))).isTrue();
+                assertThat(activities.awaitWorkerWriters(Duration.ofSeconds(10))).isTrue();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while stopping fixture work", interrupted);
+            }
+        }
+        jdbcTemplate.batchUpdate(
+                "DELETE FROM scheduler_delivery_attempts",
+                "DELETE FROM scheduler_job_executions",
+                "DELETE FROM scheduled_tasks",
+                "DELETE FROM notification_deliveries",
+                "DELETE FROM workspace_cleanup_jobs",
+                "DELETE FROM worker_metric_samples",
+                "DELETE FROM run_read_revisions",
+                "DELETE FROM benchmark_user_decisions",
+                "DELETE FROM benchmark_recommendations",
+                "DELETE FROM benchmark_comparison_snapshots",
+                "DELETE FROM benchmark_evaluations",
+                "DELETE FROM benchmark_process_metrics",
+                "DELETE FROM benchmark_case_evidence",
+                "DELETE FROM benchmark_run_cases",
+                "UPDATE benchmark_runs SET judge_config_id=NULL",
+                "DELETE FROM benchmark_judge_configs",
+                "DELETE FROM benchmark_runs",
+                "DELETE FROM benchmarks",
+                "DELETE FROM benchmark_basket_cases",
+                "DELETE FROM benchmark_baskets",
+                "DELETE FROM run_purge_audit",
+                "DELETE FROM gate_conversation_link",
+                "DELETE FROM run_workspace_cleanup_log",
+                "DELETE FROM assistant_chat_messages",
+                "DELETE FROM assistant_proposals",
+                "DELETE FROM assistant_conversations",
+                "DELETE FROM publication_approvals",
+                "DELETE FROM publication_jobs",
+                "DELETE FROM publication_requests",
+                "DELETE FROM outbound_hook_record",
+                "DELETE FROM run_outbound_hook",
+                "DELETE FROM audit_events",
+                "DELETE FROM artifact_versions",
+                "DELETE FROM debug_continuations",
+                "DELETE FROM failure_snapshot_operations",
+                "DELETE FROM run_input_files",
+                "UPDATE runs SET pending_gate_id=NULL",
+                "UPDATE external_gate_execution SET terminal_exchange_id=NULL",
+                "DELETE FROM external_gate_callback",
+                "DELETE FROM external_gate_exchange",
+                "DELETE FROM external_gate_execution",
+                "DELETE FROM run_external_gate_binding",
+                "DELETE FROM gate_instances",
+                "DELETE FROM node_executions",
+                "DELETE FROM run_repositories",
+                "UPDATE projects SET last_run_id=NULL",
+                "UPDATE run_schedules SET last_run_id=NULL",
+                "DELETE FROM runs",
+                "DELETE FROM run_schedules",
+                "DELETE FROM outbound_hook",
+                "DELETE FROM flows",
+                "DELETE FROM external_adapter_config",
+                "DELETE FROM external_gate_secrets",
+                "DELETE FROM project_repositories",
+                "DELETE FROM projects",
+                "DELETE FROM scm_providers",
+                "DELETE FROM idempotency_keys",
+                "DELETE FROM sessions",
+                "DELETE FROM system_settings WHERE SUBSTRING(setting_key,1,10) <> '_internal.'"
+                        + " AND setting_key <> 'runtime.worker.queue-poll-interval'");
+    }
+
+    protected void wakeOwnedRun(UUID runId) {
+        fixtureContext.getBean(OwnedRunDispatcher.class).wake(runId);
+    }
+
     protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
+        var session = fixtureContext.getBeanProvider(WorkerRegistrationSession.class).getIfAvailable();
+        if (session != null && fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
+            workspaceRoot = Path.of(session.workspaceRoot());
+        }
         UUID catalogProviderId = scmProviderConfigService.create(
                 "Runtime Provider " + UUID.randomUUID(),
                 "github",
@@ -201,6 +300,9 @@ public abstract class RuntimeIntegrationTestBase {
                 "runtime-test@example.com",
                 "test"
         );
+        if (session != null && fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
+            awaitWorkerSettingsApplied(session.identity().workerId());
+        }
     }
 
     protected void awaitWorkerSettingsApplied(String workerId) {
@@ -224,13 +326,7 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected String login(String username, String password) throws Exception {
-        String cached = LOGIN_TOKEN_CACHE.get(username);
-        if (cached != null) {
-            return cached;
-        }
-        String token = loginFresh(username, password);
-        LOGIN_TOKEN_CACHE.put(username, token);
-        return token;
+        return loginFresh(username, password);
     }
 
     protected String loginFresh(String username, String password) throws Exception {

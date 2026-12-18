@@ -25,11 +25,14 @@ public final class WorkerSchemaTestDatabase {
     }
 
     static void setQueuePollInterval(DataSource dataSource, Duration interval) {
-        new JdbcTemplate(dataSource).update("""
-                INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
-                VALUES (?, ?, CURRENT_TIMESTAMP, 'test')
-                ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value
-                """, SystemJobs.QUEUE_INTERVAL.key(), interval.toString());
+        var jdbc = new JdbcTemplate(dataSource);
+        String key = SystemJobs.QUEUE_INTERVAL.key();
+        if (jdbc.update("UPDATE system_settings SET setting_value=? WHERE setting_key=?", interval.toString(), key) == 0) {
+            jdbc.update("""
+                    INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+                    VALUES (?, ?, CURRENT_TIMESTAMP, 'test')
+                    """, key, interval.toString());
+        }
     }
 
     static void apply(DataSource dataSource, String file, String context) throws LiquibaseException {

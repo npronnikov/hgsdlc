@@ -60,6 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api",
+        "hgsdlc.scheduler.legacy-timers=true",
         "hgsdlc.worker.execution-profile-key=calendar-test"
 })
 class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {

@@ -3,12 +3,11 @@ package ru.hgd.sdlc.bootstrap;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.DefaultApplicationArguments;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
@@ -17,6 +16,8 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
@@ -24,17 +25,18 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
+import ru.hgd.sdlc.scheduler.SchedulerEngine;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=worker",
-        "spring.datasource.url=jdbc:h2:mem:hgsdlc_worker_role;MODE=PostgreSQL"
+        "hgsdlc.application.role=worker"
 })
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class WorkerRoleContextTest {
     @Autowired
     ApplicationContext context;
@@ -43,31 +45,26 @@ class WorkerRoleContextTest {
     @Qualifier("requestMappingHandlerMapping")
     RequestMappingHandlerMapping mappings;
 
-    @Autowired
-    RuntimeRecoveryInitializer recovery;
-
-    @SpyBean
-    RuntimeCommandService commands;
-
-    @MockBean
-    ExternalGatePollingWorker gates;
-
     @Test
     void splitWorkerDoesNotRunGlobalStartupRecovery() {
-        recovery.run(new DefaultApplicationArguments());
-        verify(commands, never()).recoverActiveRuns();
-        verify(gates, never()).recoverAfterRestart();
+        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
+        assertThat(context.getBeansOfType(RuntimeCommandService.class)).isEmpty();
+        assertThat(context.getBeansOfType(ExternalGatePollingWorker.class)).isEmpty();
+        assertThat(context.getBeansOfType(OwnedRunStartupRecovery.class)).hasSize(1);
+        assertThat(context.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();
     }
 
     @Test
     void workerStartsRuntimeWithoutPublicRoutesOrDataSeeders() {
-        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).hasSize(1);
+        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        assertThat(context.getBeansOfType(SchedulerEngine.class)).isEmpty();
+        assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).isEmpty();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("assistant-chat-expiry", "pr-queue",
-                        "acp-deferred-cleanup", "acp-process-sweep",
-                        "assistant-acp-session-sweep", "server-metric-sample", "worker-metric-prune");
+                .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep",
+                        "assistant-acp-session-sweep", "server-metric-sample", "workspace-cleanup-queue",
+                        "worker-heartbeat", "worker-run-queue");
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(ExternalGateDispatchWorker.class)).isEmpty();

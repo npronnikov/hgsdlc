@@ -104,6 +104,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledOnOs({OS.LINUX, OS.MAC})
 @EnabledIf("hasProcessSupervisor")
 @Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
 @ActiveProfiles({"test", "test-v2"})
 @AutoConfigureMockMvc
 @SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -964,7 +965,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return new SpringApplicationBuilder(ApiApplication.class).profiles("test")
+        return new SpringApplicationBuilder(ApiApplication.class).profiles("test", "test-v2")
                 .run("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
@@ -1063,7 +1064,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 launchWorker ? "-Xmx512m" : "-Xmx384m", "-cp", classpath, "ru.hgd.sdlc.bootstrap." + mainClass,
                 "--server.address=127.0.0.1", "--server.port=" + port,
                 "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                "--spring.profiles.active=" + (launchWorker && !packagedRole ? "test" : "workspace-fixture"),
+                "--spring.profiles.active=" + (launchWorker && !packagedRole ? "test,test-v2" : "workspace-fixture"),
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-fixture.ready-file=" + readyFile));
         if ("worker".equals(role)) {
@@ -1155,7 +1156,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         boolean worker = "worker".equals(role);
         boolean macWorker = worker && OS.MAC.isCurrentOs();
         var application = new SpringApplicationBuilder(worker ? WorkerApplication.class : HgdSdlcApplication.class)
-                .profiles("test");
+                .profiles("test", "test-v2");
         ConfigurableApplicationContext context = null;
         WorkerWorkspaceLease lease = null;
         try {

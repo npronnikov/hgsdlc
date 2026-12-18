@@ -9,6 +9,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -28,8 +29,14 @@ import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
+import ru.hgd.sdlc.scheduler.SchedulerEngine;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -39,6 +46,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -55,7 +63,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
+        "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080",
+        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=benchmark-report,run-schedule-dispatch"
 })
 class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     private static final UUID VOLUME_ID = UUID.randomUUID();
@@ -89,6 +98,54 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     ApplicationContext context;
 
     @Test
+    void restartKeepsCurrentSchemaAndVolumeInADisposablePostgresDatabase() throws Exception {
+        String name = "restart_" + UUID.randomUUID().toString().replace("-", "");
+        var administrator = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(),
+                POSTGRES.getUsername(), POSTGRES.getPassword()));
+        administrator.execute("CREATE DATABASE " + name);
+        String database = POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/" + name);
+        var dataSource = new DriverManagerDataSource(database, POSTGRES.getUsername(), POSTGRES.getPassword());
+        var jdbc = new JdbcTemplate(dataSource);
+        Path workspace = Files.createDirectory(tempDir.resolve("restart-volume"));
+        try {
+            WorkerRegistryRepository.Identity original;
+            List<Map<String, Object>> markers;
+            String volumeMarker;
+            var first = StandaloneTestEnvironment.startPersistentContext(database, POSTGRES.getUsername(), POSTGRES.getPassword(), workspace);
+            var firstLease = first.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
+            try (first) {
+                assertThat(first.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+                original = first.getBean(WorkerRegistrationSession.class).identity();
+                assertThat(original.workerId()).isEqualTo("worker_solo");
+                assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isTrue();
+                markers = jdbc.queryForList("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE '%worker_execution_v2%' ORDER BY setting_key");
+                assertThat(markers).hasSize(3);
+                volumeMarker = Files.readString(workspace.resolve(".hgsdlc-volume-id"));
+            } finally {
+                firstLease.close();
+            }
+            var second = StandaloneTestEnvironment.startPersistentContext(database, POSTGRES.getUsername(), POSTGRES.getPassword(), workspace);
+            var secondLease = second.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
+            try (second) {
+                assertThat(second.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+                var replacement = second.getBean(WorkerRegistrationSession.class);
+                assertThat(replacement.acceptsWork()).isTrue();
+                assertThat(replacement.identity().workerId()).isEqualTo(original.workerId());
+                assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.incarnationId());
+                assertThat(jdbc.queryForList("SELECT worker_id FROM run_workers", String.class)).containsExactly("worker_solo");
+                assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isTrue();
+                assertThat(jdbc.queryForList("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE '%worker_execution_v2%' ORDER BY setting_key"))
+                        .isEqualTo(markers);
+                assertThat(Files.readString(workspace.resolve(".hgsdlc-volume-id"))).isEqualTo(volumeMarker);
+            } finally {
+                secondLease.close();
+            }
+        } finally {
+            administrator.execute("DROP DATABASE " + name);
+        }
+    }
+
+    @Test
     void benchmarkCommandsAndReportTimerUseSharedComponents() {
         var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
         assertThat(mappings.getHandlerMethods().entrySet().stream()
@@ -99,10 +156,13 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                         "/api/benchmark/runs/{id}/cases/{caseId}/cancel",
                         "/api/benchmark/runs/{id}/cases/{caseId}/judge/retry",
                         "/api/benchmark/runs/{id}/recommendations/{recommendationId}/decisions");
-        assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).hasSize(1);
+        assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).isEmpty();
+        assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                .filteredOn(handler -> handler.job() == SchedulerJobName.BENCHMARK_REPORT)
+                .hasSize(1);
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .contains("benchmark-judge").doesNotContain("benchmark-report");
+                .doesNotContain("benchmark-judge", "benchmark-report");
     }
 
     @Test
@@ -114,13 +174,14 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .contains("assistant-chat-expiry", "acp-process-sweep", "run-schedule-dispatch",
-                        "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-external-gate-poll",
-                        "pr-queue", "catalog-pr-queue")
+                .containsExactlyInAnyOrder("acp-process-sweep", "acp-deferred-cleanup", "assistant-acp-session-sweep",
+                        "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue")
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
                         "worker-external-gate-queue", "run-workspace-retention", "worker-operator-shutdown",
                         "worker-failure-snapshot-recovery", "external-adapter-secret-cleanup",
-                        "worker-settings-poll", "worker-model-discovery").hasSize(16);
+                        "worker-settings-poll", "worker-model-discovery");
+        assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(1);
+        assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).hasSize(1);
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class))
                 .containsOnlyKeys("workerWorkspaceCleanupJob");

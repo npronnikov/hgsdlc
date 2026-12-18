@@ -6,8 +6,8 @@
 
 | Шаг | Статус | Коммит |
 |---|---|---|
-| 1. Исходное покрытие и инвентаризация | Завершён локально, native Linux gate ожидается в итоговой приёмке | `test(runtime): record legacy cleanup baseline` |
-| 2. Общие fixtures | Ожидается | — |
+| 1. Исходное покрытие и инвентаризация | Завершён локально, native Linux gate ожидается в итоговой приёмке | `8fec3c641` |
+| 2. Общие fixtures | Завершён | `test(runtime): prepare current execution fixtures` |
 | 3. FOUNDATION и частичные схемы | Ожидается | — |
 | 4. Run, workspace, External Gate | Ожидается | — |
 | 5. Assistant, Benchmark, Scheduler и общие функции | Ожидается | — |
@@ -165,3 +165,41 @@ NO-SOURCE — `:database-schema`, `:modules:analytics-api`, `:modules:analytics-
 `BUILD SUCCESSFUL` за 3m 20s, 6 tasks выполнены. Затем выполнен непосредственно Python XML gate из `.gitverse/workflows/ci.yml` (из `backend/`), с результатом `PostgreSQL gate: 79 tests, 0 skipped`. Дополнительно сверены failures/errors в каждом отчёте — 0. Состав 79: 21 миграционный, 39 Standalone, 1 Control Plane, 1 Worker, 16 Scheduler, 1 Event Stream. Добавленный split сценарий входит в этот результат. YAML CI разобран, shell blocks обоих gates прошли `bash -n`. Это локальное подтверждение списка и XML gate. Фактический CI на Linux runner, включая predecessor fence, остаётся обязательной приёмкой шага 9.
 
 Итог шага 1 — baseline с фактическими отказами и skips сохранён, прямой/косвенный инвентарь и реестр подготовлены, исходные ошибки рассмотрены, отсутствующий split сценарий добавлен и исполнен. Production изменения отсутствуют. Коммит охватывает согласованные изменения CI и плана, инвентарь и необходимые test corrections.
+
+## Шаг 2 — Fixtures текущего runtime
+
+Начат после `8fec3c641`.
+
+- `test-v2` получает master Liquibase и `hgsdlc.scheduler.enabled=false`, `hgsdlc.scheduler.legacy-timers=false`; общая legacy H2 URL перенесена в исторический документ. H2 `StandaloneTestEnvironment` использует уникальные БД и volume на Spring context, применяет master, задаёт реальный интервал резервной локальной очереди, закрывает БД и filesystem после контекста. Контекст Worker для проверки композиции использует существующий физический resource stub из `CalendarWorkerFixture`.
+- `RuntimeIntegrationTestBase` оставляет переходный reset для предыдущей схемы и отдельную FK-safe очистку текущей схемы (durable cleanup, callbacks, revisions, scheduler journal, outbox, sessions). Локальные активные Run проходят текущий Stop и ожидание release; metadata schema markers, Worker registration, internal settings и интервал локальной очереди сохраняются. Общий кэш токенов снят в пользу `loginFresh`. `configureRuntime` для действующего встроенного владельца использует его реальный workspace и ожидает applied revision. `wakeOwnedRun` вызывает существующий dispatcher после commit.
+- `RuntimeIntegrationTestConfig` сохраняет физические ACP stubs и stub model probe; исторический `ControllableTaskExecutor` доступен только в переходных legacy contexts. V2 исполняет актуальный асинхронный tick.
+- Обнаруженное расхождение шага 2 с составом исходных `ApiRoleContextTest`, `WorkerRoleContextTest`, `OwnedStandaloneRuntimePostgresTest` — эти проверки требовали старые scheduler registrations. Минимальное решение в рамках шага 2: сменить их ожидания на текущие role contexts, enabled Scheduler у API/Standalone и disabled у Worker; сохранить реальные assertions о локальных физических задачах и отсутствии недопустимых beans. Старый `RunScheduleLeadershipPostgresTest` и единственный его fixture `CalendarWorkerFixture` явно выбирают legacy timers до переноса на шаге 5.
+- Добавлены `OwnedRuntimeH2IntegrationTest` (реальный HTTP launch, ACP stub, command, Gate/rework/approval, REST/SSE, Stop и reset) и `StandaloneTestEnvironmentIntegrationTest` (две изолированные H2 базы/сессии с одинаковыми пользователями и restart той же БД/volume, отдельный legacy/V2 сценарий).
+
+Первый focused запуск `:standalone:test --rerun` с фильтрами `ApiSmokeTest`, `ApiRoleContextTest`, `WorkerRoleContextTest`, `WorkerRuntimeH2PersistenceTest`, `OwnedStandaloneRuntimePostgresTest`, `OwnedRuntimeH2IntegrationTest` — 18/19, 0 skips, 1 failure у нового H2 теста. Все пять существующих suites прошли. Actual SSE `204` при выключенном persisted feature flag (ожидался `200`); fixture адаптирована через существующий `SettingsCommands` и `RunStreamAccess.ENABLED_KEY`, как в E2E seed. На следующем запуске SSE вернул правильный `run.snapshot` с Run и `WAITING_GATE` uppercase (публичный Run REST использует lowercase). Новая проверка исправлена согласно действующему SSE contract, с разбором JSON и точными assertions. `StandaloneTestEnvironmentIntegrationTest` прошёл исходный сценарий изоляции и restart. Остальные части нового focused теста ещё проверяются.
+
+После расширения `StandaloneTestEnvironment` исходный `WorkerSchemaTestDatabase#setQueuePollInterval` использовал PostgreSQL-specific `ON CONFLICT DO UPDATE`, которое H2 отвергает. Заменено на существующие JDBC update/insert для изолированной подготовки БД перед стартом, без изменения production SQL. Целевой H2 повтор прошёл 9/9 (39 с, 0 skips). Проверены HTTP запуск, реальный tick с ACP stub и командой, SSE snapshot, rework/approval, Stop, остановка перед reset, два reset, независимые сессии, clean boot/restart одной H2 БД и volume, отдельные последовательные legacy/V2 базы.
+
+Добавлен изолированный повторный старт актуального Standalone PostgreSQL в отдельной БД существующего disposable Testcontainers PostgreSQL, с тем же volume и маркерами, новым incarnation и `worker_solo`. У действующих PostgreSQL Spring fixtures, которые оставляли работающий cached context после Testcontainers, закреплено закрытие через `@DirtiesContext`. Сохранены current role/scheduler assertions и реальная ограниченная Worker DB роль.
+
+Команда полной проверки шага 2 (из `backend/`):
+
+```bash
+./gradlew :standalone:test --rerun \
+  --tests '*.ApiSmokeTest' --tests '*.ApiRoleContextTest' --tests '*.WorkerRoleContextTest' \
+  --tests '*.WorkerRuntimeH2PersistenceTest' --tests '*.OwnedStandaloneRuntimePostgresTest' \
+  --tests '*.OwnedRuntimeH2IntegrationTest' --tests '*.StandaloneTestEnvironmentIntegrationTest' \
+  --tests '*.RunScheduleControllerTest' --tests '*.RunScheduleLeadershipPostgresTest' \
+  --tests '*.RunScheduleSchedulerPostgresTest' --tests '*.WorkerSplitOwnerHttpPostgresTest' \
+  --tests '*.OwnedExternalGateCallbackPostgresTest' --tests '*.OwnedCleanupAdmissionPostgresTest' \
+  --tests '*.AssistantCleanupProducerPostgresTest' --tests '*.CatalogPublicationGuardPostgresTest' \
+  --tests '*.AuditReadSelectionPostgresTest' --tests '*.RunListReadPostgresTest' \
+  --tests '*.GateChatBindingPostgresTest' --tests '*.RuntimeRegressionFlowTest' \
+  --tests '*.WorkerSchemaBootstrapTest' :verifyBackendModuleGraph
+```
+
+`BUILD SUCCESSFUL` за 2m 32s. 135/135 XML cases (20 suites), без failures/errors/skips. Среди них обязательные `ApiSmokeTest` (4), `ApiRoleContextTest` (2), `WorkerRoleContextTest` (2), `WorkerRuntimeH2PersistenceTest` (8), `OwnedStandaloneRuntimePostgresTest` (3), `OwnedRuntimeH2IntegrationTest` (1) и `StandaloneTestEnvironmentIntegrationTest` (2); current Scheduler, callback и restricted Worker grants, legacy Run regression (30) также прошли. Граф модулей подтверждён.
+
+После полного focused прогона дополнительно проверены неизменность Liquibase changesets/checksums и текущей ревизии settings после reset, предикат невозможности выбора Worker до READY и текущие split process/context fixtures с профилями `test,test-v2`. `./gradlew :standalone:test --rerun --tests '*.OwnedRuntimeH2IntegrationTest' --tests '*.WorkerRuntimeH2PersistenceTest' --tests '*.WorkerSplitOwnerHttpPostgresTest'` — 20/20 XML cases, без skips/failures, 1m 52s. Общий профиль V2 отключает старые регистрации. Прежняя election семантика прямых конструкторов и отдельная legacy calendar fixture сохраняются как явно переходные до шага 5. Приёмочная матрица дополнена именами новых тестов; реестр содержит их результаты и решение об удалении переходного legacy/V2 test на шаге 6.
+
+Коммит шага 2 содержит общие fixtures, соответствующие проверки и корректировки зависимых runtime contexts. Production sources и production changelogs сохранены.

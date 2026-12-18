@@ -15,6 +15,7 @@ import java.util.Map;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 
@@ -29,6 +30,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
@@ -39,6 +41,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 @TestConfiguration
 public class RuntimeIntegrationTestConfig {
     @Bean
+    @Profile("!test-v2")
     public ControllableTaskExecutor taskExecutor() {
         return new ControllableTaskExecutor();
     }
@@ -61,6 +64,12 @@ public class RuntimeIntegrationTestConfig {
         public void acceptSubmissions() {
             rejectionMessage = null;
         }
+    }
+
+    @Bean
+    @Profile("test-v2")
+    public AcpModelCatalogProbe stubModelCatalogProbe() {
+        return agent -> List.of(new AcpModelInfo("stub-acp-model", "Stub ACP Model", "Integration test runtime model"));
     }
 
     @Bean
