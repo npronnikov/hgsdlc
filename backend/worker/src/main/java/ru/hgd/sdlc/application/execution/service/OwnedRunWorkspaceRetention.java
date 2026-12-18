@@ -27,6 +27,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -48,7 +49,7 @@ public class OwnedRunWorkspaceRetention {
     private final ClockPort clock;
     private final RunWorkspaceCleanupLogRepository logs;
     private final TransactionTemplate claimTransaction;
-    private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean cleaningFiles = new AtomicBoolean();
 
     public OwnedRunWorkspaceRetention(WorkerRegistrationSession session, WorkerRegistryRepository registry,
             RunActivityRegistry activities, OwnedWorkspaceRetentionStore store, OwnedWorkspaceRetentionArea area,
@@ -70,36 +71,47 @@ public class OwnedRunWorkspaceRetention {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CleanupWorkspaceResult cleanup(String actor, boolean onlyWhenLowDisk) {
-        if (!running.compareAndSet(false, true)) {
+        if (!cleaningFiles.compareAndSet(false, true)) {
             return skipped();
         }
+        var pending = new ArrayList<Candidate>();
+        CleanupWorkspaceResult files;
+        Retention retention;
+        Instant now;
         try {
-            return cleanupWorkspace(actor, onlyWhenLowDisk);
+            if (!canUseWorkspace()) return skipped();
+            long minimumFree = settings.getDiskMinFreeGb() * BYTES_PER_GB;
+            if (onlyWhenLowDisk && (minimumFree <= 0 || !belowLimit(minimumFree))) return skipped();
+            now = clock.now();
+            retention = new Retention(now.minus(settings.getWorkspaceRetentionDaysTerminal(), ChronoUnit.DAYS),
+                    now.minus(settings.getWorkspaceRetentionDaysActive(), ChronoUnit.DAYS));
+            files = cleanupFiles(actor, now, retention, minimumFree, pending);
         } finally {
-            running.set(false);
+            cleaningFiles.set(false);
         }
+        // Never hold the disk cleanup lock across ACP calls. Reclaim each Run under a fresh permit.
+        if (onlyWhenLowDisk || pending.isEmpty()) return files;
+        int cleaned = files.deletedRunCount();
+        for (Candidate candidate : pending) {
+            if (!canUseWorkspace()) break;
+            // A committed cleared_at qualifies for an AGE retry. The marker retains the original reason.
+            if (clean(candidate, actor, WorkspaceCleanupReason.AGE, now, retention, true)
+                    .filter(Deletion::complete).isPresent()) cleaned++;
+        }
+        return new CleanupWorkspaceResult(cleaned, files.bytesFreed());
     }
 
-    private CleanupWorkspaceResult cleanupWorkspace(String actor, boolean onlyWhenLowDisk) {
-        if (!canUseWorkspace()) {
-            return skipped();
-        }
-        long minimumFree = settings.getDiskMinFreeGb() * BYTES_PER_GB;
-        if (onlyWhenLowDisk && (minimumFree <= 0 || !belowLimit(minimumFree))) {
-            return skipped();
-        }
-
-        Instant now = clock.now();
-        var retention = new Retention(now.minus(settings.getWorkspaceRetentionDaysTerminal(), ChronoUnit.DAYS),
-                now.minus(settings.getWorkspaceRetentionDaysActive(), ChronoUnit.DAYS));
+    private CleanupWorkspaceResult cleanupFiles(String actor, Instant now, Retention retention, long minimumFree,
+            List<Candidate> pending) {
         var candidates = store.findCandidates(session.identity().workerId());
         int cleaned = 0;
         long bytes = 0;
         for (Candidate candidate : candidates) {
             if (retention.expired(candidate)) {
-                var removed = clean(candidate, actor, WorkspaceCleanupReason.AGE, now, retention, onlyWhenLowDisk);
+                var removed = clean(candidate, actor, WorkspaceCleanupReason.AGE, now, retention, false);
                 if (removed.isPresent()) {
                     if (removed.get().complete()) cleaned++;
+                    else pending.add(candidate);
                     bytes += removed.get().freedNow();
                 }
             }
@@ -112,9 +124,10 @@ public class OwnedRunWorkspaceRetention {
                 if (!belowLimit(minimumFree)) {
                     break;
                 }
-                var removed = clean(candidate, actor, WorkspaceCleanupReason.LOW_SPACE, now, retention, onlyWhenLowDisk);
+                var removed = clean(candidate, actor, WorkspaceCleanupReason.LOW_SPACE, now, retention, false);
                 if (removed.isPresent()) {
                     if (removed.get().complete()) cleaned++;
+                    else pending.add(candidate);
                     bytes += removed.get().freedNow();
                 }
             }
@@ -130,7 +143,7 @@ public class OwnedRunWorkspaceRetention {
     }
 
     private Optional<Deletion> clean(Candidate candidate, String actor, WorkspaceCleanupReason reason,
-            Instant now, Retention retention, boolean prelaunch) {
+            Instant now, Retention retention, boolean sessionsOnly) {
         Path expected = RunWorkspaceRoot.resolve(area.root(), candidate.runId());
         if (!expected.toString().equals(candidate.workspacePath())) {
             return Optional.empty();
@@ -149,11 +162,12 @@ public class OwnedRunWorkspaceRetention {
                     return Optional.empty();
                 }
                 var claimed = Objects.requireNonNull(claimTransaction.execute(status ->
-                        claim(candidate, reason, now, retention, hasContents)));
+                        claim(candidate, reason, now, retention, hasContents && !sessionsOnly)));
                 if (claimed.isEmpty() || !canUseWorkspace() || !area.noNativeWriters(candidate.runId())) {
                     return Optional.empty();
                 }
-                var deletion = contents.deleteContents(this::canUseWorkspace, reason, prelaunch);
+                var deletion = sessionsOnly ? contents.deleteSessions(this::canUseWorkspace)
+                        : contents.deleteContents(this::canUseWorkspace, reason);
                 if (!deletion.complete()) return Optional.of(deletion);
                 if (!canUseWorkspace() || !area.noNativeWriters(candidate.runId())) return Optional.empty();
                 logs.saveAll(List.of(RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID())

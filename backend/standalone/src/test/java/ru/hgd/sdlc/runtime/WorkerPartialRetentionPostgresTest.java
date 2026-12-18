@@ -213,14 +213,19 @@ class WorkerPartialRetentionPostgresTest {
 
                         @Override
                         public Deletion deleteContents(BooleanSupplier permit,
-                                WorkspaceCleanupReason reason, boolean prelaunch) throws IOException {
+                                WorkspaceCleanupReason reason) throws IOException {
                             if (failed.compareAndSet(false, true)) {
                                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                                 assertThat(clearedAt(id)).isNotNull();
                                 Files.delete(first.runPath(id).resolve("payload"));
                                 throw new IOException("injected partial deletion");
                             }
-                            return directory.deleteContents(permit, reason, prelaunch);
+                            return directory.deleteContents(permit, reason);
+                        }
+
+                        @Override
+                        public Deletion deleteSessions(BooleanSupplier permit) throws IOException {
+                            return directory.deleteSessions(permit);
                         }
                     });
                 }
@@ -299,6 +304,32 @@ class WorkerPartialRetentionPostgresTest {
             assertThat(retention.cleanup("test", false).deletedRunCount()).isZero();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workspace_cleanup_log WHERE run_id=?",
                     Integer.class, run)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void slowSessionCleanupDoesNotBlockDiskRecoveryForNewRuns() throws Exception {
+        try (var worker = worker(volume("concurrent"))) {
+            var id = run(worker, "COMPLETED", 10);
+            var path = worker.runPath(id);
+            String digest = "d".repeat(64);
+            Files.createFile(path.resolve(".opencode-shared-" + digest));
+            var other = run(worker, "COMPLETED", 1);
+            var service = retention(worker, worker.area(), 1, ignored -> new DiskSpacePort.DiskSpace(0, 100000));
+            org.mockito.Mockito.doAnswer(call -> {
+                assertThat(worker.runPath(other).resolve("payload")).doesNotExist();
+                var recent = run(worker, "COMPLETED", 1);
+                var result = service.cleanup("prelaunch", true);
+                assertThat(result.skipped()).isFalse();
+                assertThat(result.bytesFreed()).isEqualTo(10);
+                assertThat(worker.runPath(recent).resolve("payload")).doesNotExist();
+                assertThat(call.getArgument(2, BooleanSupplier.class).getAsBoolean()).isTrue();
+                return null;
+            }).when(sessions).clean(eq(path), eq(digest), any());
+            var result = service.cleanup("system", false);
+            assertThat(result.deletedRunCount()).isEqualTo(2);
+            assertThat(result.bytesFreed()).isEqualTo(20);
+            verify(sessions).clean(eq(path), eq(digest), any());
         }
     }
 

@@ -52,10 +52,10 @@ public record OpenCodeRunMarker(Path name, BasicFileAttributes entry, String dig
         Path marker = null;
         try (var markers = Files.newDirectoryStream(root, PREFIX + "*")) {
             for (Path found : markers) {
-                if (marker != null || hasLocal || !Files.isRegularFile(found, NOFOLLOW_LINKS)
-                        || Files.size(found) != 0 || !found.getFileName().toString().equals(PREFIX + digest(command, env))) {
+                if (marker != null || hasLocal || !found.getFileName().toString().equals(PREFIX + digest(command, env))) {
                     throw new IOException("OpenCode Run profile changed");
                 }
+                read(null, found.getFileName(), Files.readAttributes(found, BasicFileAttributes.class, NOFOLLOW_LINKS));
                 marker = found;
             }
         }
@@ -78,11 +78,17 @@ public record OpenCodeRunMarker(Path name, BasicFileAttributes entry, String dig
         return null;
     }
 
+    public static void confirm(Path marker) throws IOException {
+        if (Files.notExists(marker, NOFOLLOW_LINKS)) Files.createFile(marker);
+        read(null, marker.getFileName(), Files.readAttributes(marker, BasicFileAttributes.class, NOFOLLOW_LINKS));
+    }
+
     static boolean matches(Path name) {
         return name.toString().startsWith(PREFIX);
     }
 
-    static OpenCodeRunMarker read(Path name, BasicFileAttributes entry) throws IOException {
+    static OpenCodeRunMarker read(OpenCodeRunMarker previous, Path name, BasicFileAttributes entry) throws IOException {
+        if (previous != null) throw new IOException("Multiple OpenCode markers");
         var match = NAME.matcher(name.toString());
         if (!match.matches() || entry == null || !entry.isRegularFile() || entry.size() != 0) {
             throw new IOException("Invalid OpenCode marker");

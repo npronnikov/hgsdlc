@@ -117,8 +117,7 @@ final class WorkspaceCleanupFilesystem {
             Path target = path.resolve(name);
             var entry = inspect(directory, name, target, store);
             if (runRoot && OpenCodeRunMarker.matches(name)) {
-                if (marker != null) throw new IOException("Multiple OpenCode markers");
-                marker = OpenCodeRunMarker.read(name, entry);
+                marker = OpenCodeRunMarker.read(marker, name, entry);
                 continue;
             }
             if (entry == null) {

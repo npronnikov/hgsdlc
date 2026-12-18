@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
@@ -28,7 +26,6 @@ import static ru.hgd.sdlc.adapters.plugin.shared.WorkspaceCleanupFilesystem.open
 import static ru.hgd.sdlc.adapters.plugin.shared.WorkspaceCleanupFilesystem.requireVolume;
 
 public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceRetentionArea {
-    private static final Logger log = LoggerFactory.getLogger(OwnedRunWorkspaceRetentionArea.class);
     private final Path root;
     private final WorkerWorkspaceLease lease;
     private final WorkerRunProcesses processes;
@@ -133,8 +130,7 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
             for (Path child : run) {
                 Path name = child.getFileName();
                 if (OpenCodeRunMarker.matches(name)) {
-                    if (marker != null) throw new IOException("Multiple OpenCode markers");
-                    marker = OpenCodeRunMarker.read(name, inspect(run, name, path.resolve(name), store));
+                    marker = OpenCodeRunMarker.read(marker, name, inspect(run, name, path.resolve(name), store));
                 } else if (!".hgsdlc".equals(name.toString())) {
                     children.add(name);
                 }
@@ -147,7 +143,7 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
         }
 
         @Override
-        public Deletion deleteContents(BooleanSupplier permit, WorkspaceCleanupReason reason, boolean prelaunch)
+        public Deletion deleteContents(BooleanSupplier permit, WorkspaceCleanupReason reason)
                 throws IOException {
             verifyRunDirectory();
             long bytes = 0;
@@ -162,16 +158,16 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
             verifyRunDirectory();
             if (!permit.getAsBoolean()) throw new IOException("Worker lost retention admission");
             marker = marker.account(run, reason, bytes);
-            boolean complete = false;
-            if (!prelaunch) {
-                try {
-                    sessions.clean(path, marker.digest(), () -> admitted(permit));
-                    complete = true;
-                } catch (IOException failure) {
-                    log.warn("OpenCode cleanup deferred run_id={}", runId, failure);
-                }
+            return new Deletion(bytes, marker.bytes(), marker.reason(), false);
+        }
+
+        @Override
+        public Deletion deleteSessions(BooleanSupplier permit) throws IOException {
+            if (marker == null || marker.reason() == null || !children.isEmpty() || !admitted(permit)) {
+                throw new IOException("Run is not ready for session cleanup");
             }
-            return new Deletion(bytes, marker.bytes(), marker.reason(), complete);
+            sessions.clean(path, marker.digest(), () -> admitted(permit));
+            return new Deletion(0, marker.bytes(), marker.reason(), true);
         }
 
         private boolean admitted(BooleanSupplier permit) {
