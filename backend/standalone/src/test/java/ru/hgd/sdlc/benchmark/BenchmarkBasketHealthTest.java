@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -34,8 +35,7 @@ class BenchmarkBasketHealthTest {
 
     @Test
     void comparesManifestContentsAcrossDifferentJsonKeyOrders() {
-        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null,
-                null, new ObjectMapper());
+        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null, new ObjectMapper());
         var health = new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null,
                 Map.of("repositories", Map.of("api", Map.of("base_sha", "base", "head_sha", "head")),
                         "source_run_uuid", "source"));
@@ -79,11 +79,11 @@ class BenchmarkBasketHealthTest {
         RunWorkspacePaths paths = mock(RunWorkspacePaths.class);
         when(runs.findById(id)).thenReturn(Optional.of(run));
         when(bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(id)).thenReturn(List.of(binding));
-        when(paths.resolveRunWorkspaceRoot(run)).thenReturn(root);
-        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), runs,
-                bindings, new ObjectMapper());
+        when(paths.resolveRunRoot(run.getWorkspaceRoot(), id)).thenReturn(root);
+        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class),
+                new BenchmarkSourceRunsService(runs, bindings), new ObjectMapper());
         ReflectionTestUtils.invokeMethod(service, "setLocalSourceReader",
-                new BenchmarkSourceInspector(runs, bindings, paths, null, null));
+                new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, bindings), paths, null, null));
 
         var healthy = service.health(id, List.of("api"));
         assertEquals("HEALTHY", healthy.status());

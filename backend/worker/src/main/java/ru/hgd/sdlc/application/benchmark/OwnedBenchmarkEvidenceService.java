@@ -13,8 +13,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
@@ -24,9 +23,9 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.io.IOException;
@@ -63,8 +62,7 @@ public class OwnedBenchmarkEvidenceService {
     private final ObjectProvider<RunActivityRegistry> activities;
     private final WorkerRegistryRepository registry;
     private final BenchmarkSourceWorkspace sourceWorkspace;
-    private final ExecutionRunRepository runs;
-    private final RunRepositoryRepository repositories;
+    private final BenchmarkSourceRuns runs;
     private final BenchmarkLocalSourceReader sourceReader;
     private final ProcessExecutionPort processes;
     private final BenchmarkWorkDispatcher dispatcher;
@@ -174,15 +172,15 @@ public class OwnedBenchmarkEvidenceService {
         if (item.sourceId() == null || item.candidateId() == null) {
             throw new IOException("Source or candidate Run was explicitly purged");
         }
-        RunEntity source = requireCompletedRun(item.sourceId(), item.projectId());
-        RunEntity candidate = requireCompletedRun(item.candidateId(), item.projectId());
-        if (source.getId().equals(candidate.getId()) || candidate.getLaunchSource() != RunLaunchSource.BENCHMARK
-                || !candidate.isBenchmarkProtected()) {
+        Source source = requireCompletedRun(item.sourceId(), item.projectId());
+        Source candidate = requireCompletedRun(item.candidateId(), item.projectId());
+        if (source.id().equals(candidate.id()) || candidate.launchSource() != RunLaunchSource.BENCHMARK
+                || !candidate.benchmarkProtected()) {
             throw new IOException("Invalid candidate Run for evidence collection");
         }
 
-        try (var sourceWriter = activities.getObject().enterWriter(source.getId());
-                var candidateWriter = activities.getObject().enterWriter(candidate.getId())) {
+        try (var sourceWriter = activities.getObject().enterWriter(source.id());
+                var candidateWriter = activities.getObject().enterWriter(candidate.id())) {
             var owner = claim.owner();
             Path workspace = registry.findByWorkerId(owner.workerId())
                     .filter(row -> row.state() == State.READY && row.registration().identity().equals(owner))
@@ -191,8 +189,8 @@ public class OwnedBenchmarkEvidenceService {
             requireCurrent.run();
             Path sourceRoot = sourceWorkspace.workspace(source, owner);
             Path candidateRoot = sourceWorkspace.workspace(candidate, owner);
-            if (!sourceRoot.toString().equals(source.getWorkspaceRoot())
-                    || !candidateRoot.toString().equals(candidate.getWorkspaceRoot())) {
+            if (!sourceRoot.toString().equals(source.workspaceRoot())
+                    || !candidateRoot.toString().equals(candidate.workspaceRoot())) {
                 throw new IOException("Benchmark Run workspace does not match the registered worker");
             }
             requireRealDirectory(sourceRoot.resolve(".hgsdlc"));
@@ -260,26 +258,26 @@ public class OwnedBenchmarkEvidenceService {
         }
     }
 
-    private RunEntity requireCompletedRun(UUID id, UUID projectId) throws IOException {
-        var run = runs.findById(id).orElseThrow(() -> new IOException("Benchmark Run is unavailable"));
-        if (!projectId.equals(run.getProjectId()) || run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
+    private Source requireCompletedRun(UUID id, UUID projectId) throws IOException {
+        var run = runs.find(id).orElseThrow(() -> new IOException("Benchmark Run is unavailable"));
+        if (!projectId.equals(run.projectId()) || run.status() != RunStatus.COMPLETED || run.clearedAt() != null) {
             throw new IOException("Benchmark Run is incomplete or its workspace is unavailable");
         }
         return run;
     }
 
-    private List<String> requireAliases(Case item, RunEntity candidate) throws IOException {
+    private List<String> requireAliases(Case item, Source candidate) throws IOException {
         var type = json.getTypeFactory().constructCollectionType(List.class, String.class);
         List<String> aliases = BenchmarkSourceAccess.normalizeAliases(
                 json.convertValue(json.readTree(item.configJson()).path("repository_aliases"), type));
-        var configured = repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(candidate.getId());
-        if (!configured.stream().map(RunRepositoryEntity::getAlias).sorted().toList().equals(aliases)) {
+        var configured = runs.repositories(candidate.id());
+        if (!configured.stream().map(Repository::alias).sorted().toList().equals(aliases)) {
             throw new IOException("Candidate Run repository aliases differ from the case");
         }
         var frozen = json.readTree(item.manifestJson()).path("repositories");
         for (var repo : configured) {
-            if (!frozen.path(repo.getAlias()).path("base_sha").asText("").equalsIgnoreCase(repo.getBaseHeadSha())) {
-                throw new IOException("Candidate Run base differs from the case: " + repo.getAlias());
+            if (!frozen.path(repo.alias()).path("base_sha").asText("").equalsIgnoreCase(repo.baseHeadSha())) {
+                throw new IOException("Candidate Run base differs from the case: " + repo.alias());
             }
         }
         return aliases;
@@ -393,7 +391,7 @@ public class OwnedBenchmarkEvidenceService {
         }
     }
 
-    private void publish(Claim claim, FrozenEvidence frozen, RunEntity source, RunEntity candidate) {
+    private void publish(Claim claim, FrozenEvidence frozen, Source source, Source candidate) {
         new TransactionTemplate(transactions).executeWithoutResult(ignored -> {
             if (!lockCurrent(claim)) return;
             UUID caseId = claim.item().id();
@@ -423,9 +421,9 @@ public class OwnedBenchmarkEvidenceService {
                           AND status='COMPLETED' AND cleared_at IS NULL AND resource_version=? AND workspace_root=?)
                       AND EXISTS(SELECT 1 FROM runs WHERE id=? AND worker_id=? AND project_id=?
                           AND status='COMPLETED' AND cleared_at IS NULL AND resource_version=? AND workspace_root=?)
-                    """, caseId, source.getId(), claim.owner().workerId(), claim.item().projectId(),
-                    source.getResourceVersion(), source.getWorkspaceRoot(), candidate.getId(), claim.owner().workerId(),
-                    claim.item().projectId(), candidate.getResourceVersion(), candidate.getWorkspaceRoot());
+                    """, caseId, source.id(), claim.owner().workerId(), claim.item().projectId(),
+                    source.resourceVersion(), source.workspaceRoot(), candidate.id(), claim.owner().workerId(),
+                    claim.item().projectId(), candidate.resourceVersion(), candidate.workspaceRoot());
             if (updated != 1) throw new RunWorkerUnavailableException("The benchmark evidence claim is no longer current");
         });
     }

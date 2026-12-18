@@ -3,13 +3,12 @@ package ru.hgd.sdlc.application.benchmark;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -34,16 +33,14 @@ import java.util.concurrent.TimeUnit;
 
 /** Checks the actual Git objects, runtime artifacts, and project tree on a source workspace. */
 public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
-    private final ExecutionRunRepository runs;
-    private final RunRepositoryRepository runRepositories;
+    private final BenchmarkSourceRuns runs;
     private final RunWorkspacePaths paths;
     private final BenchmarkSourceAccess access;
     private final BenchmarkSourceWorkspace ownedWorkspace;
 
-    public BenchmarkSourceInspector(ExecutionRunRepository runs, RunRepositoryRepository runRepositories,
+    public BenchmarkSourceInspector(BenchmarkSourceRuns runs,
             RunWorkspacePaths paths, BenchmarkSourceAccess access, BenchmarkSourceWorkspace ownedWorkspace) {
         this.runs = runs;
-        this.runRepositories = runRepositories;
         this.paths = paths;
         this.access = access;
         this.ownedWorkspace = ownedWorkspace;
@@ -54,10 +51,10 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
         if (ownedWorkspace == null) {
             throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
         }
-        RunEntity run = runs.findById(runId)
+        Source run = runs.find(runId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + runId));
-        access.requireCurrentProjectAccess(run.getProjectId(), actor.getId());
-        if (run.getResourceVersion() != sourceVersion) {
+        access.requireCurrentProjectAccess(run.projectId(), actor.getId());
+        if (run.resourceVersion() != sourceVersion) {
             throw new ConflictException("Benchmark source changed before verification");
         }
         if (!BenchmarkSourceAccess.isProductionSource(run)) {
@@ -74,24 +71,24 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
     }
 
     @Override
-    public BenchmarkSourceHealth inspect(RunEntity run, List<String> aliases, Identity owner) {
+    public BenchmarkSourceHealth inspect(Source run, List<String> aliases, Identity owner) {
         Instant checkedAt = Instant.now();
         try {
-            if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
+            if (run.status() != RunStatus.COMPLETED || run.clearedAt() != null) {
                 throw new ConflictException("Source Run is not complete or workspace was cleaned");
             }
-            Path root = owner == null ? paths.resolveRunWorkspaceRoot(run) : requireOwnedWorkspace().workspace(run, owner);
+            Path root = owner == null ? paths.resolveRunRoot(run.workspaceRoot(), run.id()) : requireOwnedWorkspace().workspace(run, owner);
             Path runtime = root.resolve(".hgsdlc");
             if (!Files.isDirectory(runtime, LinkOption.NOFOLLOW_LINKS)) {
                 throw new ConflictException("Source Run .hgsdlc directory is missing");
             }
-            List<RunRepositoryEntity> repositories = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
-            if (!repositories.stream().map(RunRepositoryEntity::getAlias).sorted().toList().equals(aliases)) {
+            List<Repository> repositories = runs.repositories(run.id());
+            if (!repositories.stream().map(Repository::alias).sorted().toList().equals(aliases)) {
                 throw new ConflictException("Source Run repository aliases changed");
             }
             Map<String, Object> repositoryManifest = new LinkedHashMap<>();
-            for (RunRepositoryEntity repository : repositories) {
-                String alias = repository.getAlias();
+            for (Repository repository : repositories) {
+                String alias = repository.alias();
                 Path repo = root.resolve(alias).normalize();
                 Path git = repo.resolve(".git");
                 if (!repo.startsWith(root)) {
@@ -105,15 +102,15 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
                         || Files.exists(git.resolve("objects/info/alternates"))) {
                     throw new ConflictException("Missing or non-self-contained local Git checkout: " + alias);
                 }
-                String base = repository.getBaseHeadSha();
+                String base = repository.baseHeadSha();
                 if (base == null || !base.matches("[0-9a-fA-F]{40,64}")) {
                     throw new ConflictException("Missing B[" + alias + "] base SHA");
                 }
-                git(run.getId(), repo, owner, "cat-file", "-e", base + "^{commit}");
-                String head = git(run.getId(), repo, owner, "rev-parse", "HEAD");
-                git(run.getId(), repo, owner, "cat-file", "-e", head + "^{commit}");
-                git(run.getId(), repo, owner, "fsck", "--full", "--no-reflogs", "--no-dangling");
-                if (!"false".equals(git(run.getId(), repo, owner, "rev-parse", "--is-shallow-repository"))) {
+                git(run.id(), repo, owner, "cat-file", "-e", base + "^{commit}");
+                String head = git(run.id(), repo, owner, "rev-parse", "HEAD");
+                git(run.id(), repo, owner, "cat-file", "-e", head + "^{commit}");
+                git(run.id(), repo, owner, "fsck", "--full", "--no-reflogs", "--no-dangling");
+                if (!"false".equals(git(run.id(), repo, owner, "rev-parse", "--is-shallow-repository"))) {
                     throw new ConflictException("Shallow Git checkout is unsupported: " + alias);
                 }
                 repositoryManifest.put(alias, Map.of("base_sha", base, "head_sha", head,
@@ -121,8 +118,8 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
                         "project_tree_sha256", checksumProjectTree(repo)));
             }
             Map<String, Object> manifest = new LinkedHashMap<>();
-            manifest.put("source_run_uuid", run.getId().toString());
-            manifest.put("flow_snapshot_sha256", sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)));
+            manifest.put("source_run_uuid", run.id().toString());
+            manifest.put("flow_snapshot_sha256", sha256(run.flowSnapshotJson().getBytes(StandardCharsets.UTF_8)));
             manifest.put("repositories", repositoryManifest);
             manifest.put("runtime_artifacts_sha256", checksumTree(runtime));
             return new BenchmarkSourceHealth(checkedAt, "HEALTHY", null, manifest);

@@ -17,6 +17,8 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository;
 import ru.hgd.sdlc.application.execution.service.GateReworkInstructionService;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
+import ru.hgd.sdlc.application.execution.support.BenchmarkCandidateWorkspace;
+import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewInstructionBuilder;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
@@ -25,6 +27,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 @Import({BenchmarkJudgeCatalog.class, BenchmarkJudgeExecution.class, BenchmarkJudgeResources.class, BenchmarkWorkDispatcher.class,
         OwnedBenchmarkJudgeRepository.class, OwnedBenchmarkJudge.class, OwnedBenchmarkEvidenceService.class,
         OwnedBenchmarkCheckout.class, OwnedBenchmarkDispatchRepository.class, OwnedBenchmarkDispatcher.class,
+        BenchmarkCandidateWorkspace.class, BenchmarkJudgeAcpTurn.class,
         BenchmarkJudgeDefaults.class, WorkerBenchmarkReportReadsConfiguration.class, WorkerBenchmarkReportConfiguration.class,
         BenchmarkGateOwnership.class, OwnedBenchmarkGateDispatch.class, OwnedGateAdmission.class,
         GateReworkInstructionService.class, GateReviewInstructionBuilder.class, GateReviewDiscussionSnapshot.class})

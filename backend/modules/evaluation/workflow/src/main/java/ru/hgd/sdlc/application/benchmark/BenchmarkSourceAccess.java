@@ -4,10 +4,11 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import org.springframework.beans.factory.annotation.Qualifier;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -23,16 +24,16 @@ public class BenchmarkSourceAccess {
             RunLaunchSource.PRODUCT_UI, RunLaunchSource.RUN_CONSOLE,
             RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
 
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
     private final UserIdentityQueries users;
 
-    public BenchmarkSourceAccess(AuthorizationService authorization, UserIdentityQueries users) {
+    public BenchmarkSourceAccess(@Qualifier("projectAuthorization") ProjectAccess authorization, UserIdentityQueries users) {
         this.authorization = authorization;
         this.users = users;
     }
 
-    static boolean isProductionSource(RunEntity run) {
-        return !run.isDebugMode() && SOURCE_TYPES.contains(run.getLaunchSource());
+    static boolean isProductionSource(Source run) {
+        return !run.debugMode() && SOURCE_TYPES.contains(run.launchSource());
     }
 
     static List<String> normalizeAliases(List<String> aliases) {
@@ -59,10 +60,10 @@ public class BenchmarkSourceAccess {
         return "Source Run workspace contents changed since the manifest was saved";
     }
 
-    static String flowRepositoryAlias(ObjectMapper json, RunEntity source, List<String> aliases) throws IOException {
+    static String flowRepositoryAlias(ObjectMapper json, Source source, List<String> aliases) throws IOException {
         String saved = null;
-        if (source.getLaunchParamsJson() != null && !source.getLaunchParamsJson().isBlank()) {
-            JsonNode launch = json.readTree(source.getLaunchParamsJson());
+        if (source.launchParamsJson() != null && !source.launchParamsJson().isBlank()) {
+            JsonNode launch = json.readTree(source.launchParamsJson());
             saved = launch.path("flowRepositoryAlias").asText(null);
             if (saved == null || saved.isBlank()) saved = launch.path("flow_repository_alias").asText(null);
         }

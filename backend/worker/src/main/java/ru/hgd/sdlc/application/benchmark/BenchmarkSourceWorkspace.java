@@ -7,7 +7,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -33,15 +33,15 @@ public class BenchmarkSourceWorkspace {
         this.processes = processes;
     }
 
-    Path workspace(RunEntity source, Identity identity) throws IOException {
+    Path workspace(Source source, Identity identity) throws IOException {
         var local = localWorkers.getIfAvailable();
         if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {
             throw unavailable();
         }
-        ownership.requireRunOwner(source.getId(), identity);
-        var registered = ownership.requireReadyRegistration(identity).registration();
-        var expected = paths.resolveRunWorkspaceRoot(registered.workspaceRoot(), source.getId());
-        if (!expected.equals(paths.resolveRunWorkspaceRoot(source))) {
+        ownership.requireRunOwner(source.id(), identity);
+        String registeredRoot = ownership.requireReadyWorkspaceRoot(identity);
+        var expected = paths.resolveRunWorkspaceRoot(registeredRoot, source.id());
+        if (!expected.equals(paths.resolveRunRoot(source.workspaceRoot(), source.id()))) {
             throw new IOException("Source Run workspace does not match the registered worker");
         }
         requireCanonicalDirectory(expected);

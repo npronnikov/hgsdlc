@@ -35,6 +35,8 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
@@ -241,7 +243,7 @@ class WorkerBenchmarkPostgresTest {
         assertThatThrownBy(() -> launch(service))
                 .isInstanceOf(RunWorkerUnavailableException.class);
         assertNoLaunch();
-        verify(baskets).checkSource(any(RunEntity.class), eq(List.of("api")),
+        verify(baskets).checkSource(any(Source.class), eq(List.of("api")),
                 eq(new Identity(workerId, incarnation)), isNull());
         verify(baskets, times(1)).checkSource(any(), any(), any(), any());
         verifyNoInteractions(processes);
@@ -303,7 +305,7 @@ class WorkerBenchmarkPostgresTest {
         if (alreadyArchived) {
             setProjectStatus(ProjectStatus.ARCHIVED);
         } else {
-            when(baskets.checkSource(any(RunEntity.class), eq(List.of("api")), eq(local), isNull()))
+            when(baskets.checkSource(any(Source.class), eq(List.of("api")), eq(local), isNull()))
                     .thenAnswer(call -> {
                         assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                         setProjectStatus(ProjectStatus.ARCHIVED);
@@ -544,7 +546,7 @@ class WorkerBenchmarkPostgresTest {
 
     @Test
     void apiWithoutAnOwnerTransportCannotProbeTheLocalWorkspace() {
-        var service = new BenchmarkBasketService(jdbc, runs, mock(RunRepositoryRepository.class),
+        var service = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)),
                 new ObjectMapper());
         service.setCaseOwnership(ownership());
 
@@ -571,13 +573,13 @@ class WorkerBenchmarkPostgresTest {
             var value = arguments.contains("--is-shallow-repository") ? "false" : sha;
             return new ProcessExecutionResult(0, value, "", null, null);
         });
-        var service = new BenchmarkBasketService(jdbc, runs, repositories, new ObjectMapper());
+        var service = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, repositories), new ObjectMapper());
         var ownership = ownership();
         service.setCaseOwnership(ownership);
         var beans = new StaticListableBeanFactory(Map.of("worker", worker));
         var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
                 beans.getBeanProvider(WorkerRegistrationSession.class), paths(), processes);
-        var authorization = mock(AuthorizationService.class);
+        var authorization = mock(ru.hgd.sdlc.application.project.port.in.ProjectAccess.class);
         var users = mock(UserRepository.class);
         var actor = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.FLOW_CONFIGURATOR).enabled(true).build();
         var run = sourceRun();
@@ -585,7 +587,7 @@ class WorkerBenchmarkPostgresTest {
         run.setLaunchSource(RunLaunchSource.RUN_CONSOLE);
         when(runs.findById(source)).thenReturn(Optional.of(run));
         when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
-        var inspector = new BenchmarkSourceInspector(runs, repositories, paths(),
+        var inspector = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, repositories), paths(),
                 new BenchmarkSourceAccess(authorization, users), workspaceAccess);
         service.setLocalSourceReader(inspector);
 
@@ -706,7 +708,7 @@ class WorkerBenchmarkPostgresTest {
         beans.registerSingleton("activities", new RunActivityRegistry());
         var dispatcher = new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
                 beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
-                dispatch, new BenchmarkWorkDispatcher(Runnable::run, settings), runs, null, null, checkout, null,
+                dispatch, new BenchmarkWorkDispatcher(Runnable::run, settings), new BenchmarkSourceRunsService(runs, null), null, checkout, null,
                 new ObjectMapper());
         var work = new RunWork(candidate, workerId, incarnation, 0, "done", null);
         when(state.failOwnedWorkspacePreparation(eq(work), eq("BENCHMARK_PREPARATION_FAILED"), any())).thenAnswer(call ->
@@ -745,7 +747,7 @@ class WorkerBenchmarkPostgresTest {
         var claim = transaction.execute(ignored -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
         var named = new NamedParameterJdbcTemplate(jdbc);
         var registry = new WorkerRegistryRepositoryImpl(named);
-        var shutdown = new OwnedBenchmarkShutdownRepository(named, registry);
+        var shutdown = new OwnedBenchmarkShutdownRepository(named, registry::lockOperatorShutdown);
         var other = new Identity("shutdown-sibling-" + incarnation, UUID.randomUUID());
         jdbc.update("""
                 INSERT INTO run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,capacity,
@@ -943,7 +945,7 @@ class WorkerBenchmarkPostgresTest {
         return new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
                 beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
                 (OwnedBenchmarkDispatchRepository) proxy.getProxy(), new BenchmarkWorkDispatcher(Runnable::run, settings),
-                runs, mock(RunRepositoryRepository.class), preparation, checkout, null, new ObjectMapper());
+                new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)), preparation, checkout, null, new ObjectMapper());
     }
 
     private PreparedRunCreation candidateCreation(UUID candidate) {
@@ -1057,10 +1059,10 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private void mockHealthySource(UUID runId, Identity identity) {
-        when(baskets.checkSource(any(RunEntity.class), eq(List.of("api")), eq(identity), isNull()))
+        when(baskets.checkSource(any(Source.class), eq(List.of("api")), eq(identity), isNull()))
                 .thenAnswer(call -> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-                    assertThat(call.<RunEntity>getArgument(0).getId()).isEqualTo(runId);
+                    assertThat(call.<Source>getArgument(0).id()).isEqualTo(runId);
                     return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of());
                 });
     }
@@ -1098,7 +1100,7 @@ class WorkerBenchmarkPostgresTest {
     private BenchmarkCaseOwnership ownership() {
         var named = new NamedParameterJdbcTemplate(jdbc);
         var registry = new WorkerRegistryRepositoryImpl(named);
-        return new BenchmarkCaseOwnership(registry, new RunWorkerQueueRepositoryImpl(named, registry));
+        return new BenchmarkCaseOwnershipAdapter(registry, new RunWorkerQueueRepositoryImpl(named, registry));
     }
 
     private BenchmarkRunService service() {
@@ -1120,7 +1122,7 @@ class WorkerBenchmarkPostgresTest {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return List.of(new AcpModelInfo("model", "Model", ""));
         });
-        var service = new BenchmarkRunService(jdbc, baskets, runs, flows, parser, paths, json,
+        var service = new BenchmarkRunService(jdbc, baskets, new BenchmarkSourceRunsService(runs, null), flows, parser, paths, json,
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeCatalog.class), models, env, gates,
                 projectRepository());
         service.setCaseOwnership(ownership());

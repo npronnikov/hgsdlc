@@ -9,8 +9,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
-import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -28,11 +26,11 @@ public class BenchmarkDeletionService {
     private final JdbcTemplate jdbc;
     private final Optional<BenchmarkLocalEvidenceCleanup> evidenceCleanup;
 
-    private WorkspaceCleanupQueue queue;
+    private BenchmarkEvidenceCleanupQueue queue;
 
     @Autowired
     void configureQueue(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2,
-            ObjectProvider<WorkspaceCleanupQueue> queues) {
+            ObjectProvider<BenchmarkEvidenceCleanupQueue> queues) {
         queue = schemaV2 ? queues.getObject() : null;
     }
 
@@ -89,7 +87,7 @@ public class BenchmarkDeletionService {
                 throw new ConflictException("Benchmark case ownership changed before deletion");
             }
             String targetKey = runId + "/" + item.id() + "/" + item.ordinal();
-            queue.enqueue(item.workerId(), Kind.BENCHMARK_EVIDENCE, targetKey, evidencePath(runId, item));
+            queue.enqueue(item.workerId(), targetKey, evidencePath(runId, item));
         }
     }
 

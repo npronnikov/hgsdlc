@@ -6,17 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
+import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
 import org.springframework.beans.factory.annotation.Autowired;
-import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,11 +20,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /** Runs and validates the Final Judge with the caller's ownership guard around workspace and ACP operations. */
@@ -40,7 +32,7 @@ public class BenchmarkJudgeExecution {
     private enum SchemaShape { COMPARATIVE, LEGACY_DUAL, CANDIDATE_ONLY }
 
     private final ObjectMapper json;
-    private final AcpRuntimePort acp;
+    private final BenchmarkJudgeAcpTurn acp;
     private final BenchmarkJudgeResources resources;
 
     @Autowired
@@ -58,11 +50,11 @@ public class BenchmarkJudgeExecution {
         boolean valid() { return error == null; }
     }
 
-    Result execute(Configuration config, String featureRequest, RunEntity candidate, UUID contextId, int attempt,
+    Result execute(Configuration config, String featureRequest, Source candidate, UUID contextId, int attempt,
                    Path judgeRoot, BenchmarkJudgeWorkspace.Inputs inputs, Runnable requireCurrent) {
         String raw = null;
         try {
-            String codingAgent = json.readTree(candidate.getFlowSnapshotJson()).path("coding_agent").asText("qwen");
+            String codingAgent = json.readTree(candidate.flowSnapshotJson()).path("coding_agent").asText("qwen");
             List<String> skillRefs = json.readValue(config.skillsJson(), new TypeReference<List<String>>() {});
             List<String> subagentRefs = json.readValue(config.subagentsJson(), new TypeReference<List<String>>() {});
             Path resultFile = judgeRoot.resolve("attempt-" + attempt + "-result.json");
@@ -106,20 +98,10 @@ public class BenchmarkJudgeExecution {
                 requireCurrent.run();
                 Files.writeString(promptFile, prompt, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
             }
-            RunEntity judgeRun = RunEntity.builder().id(contextId).workspaceRoot(judgeRoot.toString())
-                    .flowSnapshotJson("{}").modelResolutionJson("{}")
-                    .launchSource(RunLaunchSource.BENCHMARK).build();
-            NodeModel judgeNode = NodeModel.builder().id("final-judge").nodeKind("ai")
-                    .type("ai").model(config.model()).skillRefs(skillRefs).subagentRefs(subagentRefs)
-                    .instruction(prompt).build();
-            NodeExecutionEntity execution = NodeExecutionEntity.builder().id(UUID.randomUUID())
-                    .runId(contextId).nodeId("final-judge").nodeKind("ai").attemptNo(attempt)
-                    .startedAt(Instant.now()).build();
             if (requireCurrent != null) requireCurrent.run();
-            AcpTurnResult turn = acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
-                    codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, config.model(),
-                    AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
-                    null, null, null, List.of(), Map.of(), "", inputs.readOnlyRoots()));
+            String turnText = acp.execute(new BenchmarkJudgeAcpTurn.Request(contextId, attempt, codingAgent,
+                    config.model(), prompt, judgeRoot, promptFile, stdoutFile, stderrFile,
+                    skillRefs, subagentRefs, inputs.readOnlyRoots()));
             if (requireCurrent != null) {
                 requireCurrent.run();
                 BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
@@ -127,7 +109,7 @@ public class BenchmarkJudgeExecution {
                     BenchmarkJudgeWorkspace.requireFile(resultFile);
                 }
             }
-            raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turn.text();
+            raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turnText;
             JsonNode result = json.readTree(raw);
             List<String> errors = validate(config.schema(), result);
             if (!errors.isEmpty()) throw new InvalidResult(String.join("; ", errors));

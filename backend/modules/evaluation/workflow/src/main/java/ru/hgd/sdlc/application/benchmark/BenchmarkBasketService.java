@@ -11,12 +11,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -37,8 +36,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkBasketService {
     private final JdbcTemplate jdbc;
-    private final ExecutionRunRepository runs;
-    private final RunRepositoryRepository runRepositories;
+    private final BenchmarkSourceRuns runs;
     private final ObjectMapper json;
 
     private BenchmarkCaseOwnership ownership;
@@ -85,10 +83,10 @@ public class BenchmarkBasketService {
     public List<SourceOption> eligibleSources(UUID projectId, String flow, List<String> aliases) {
         List<String> normalized = normalizeAliases(aliases);
         if (flow == null || flow.isBlank()) throw new ValidationException("reference_flow is required");
-        return runs.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
+        return runs.listForProject(projectId).stream()
                 .filter(run -> isEligible(run, projectId, flow, normalized))
-                .map(run -> new SourceOption(run.getId(), run.getFeatureRequest(), run.getFinishedAt(),
-                        run.getFlowCanonicalName(), normalized, run.isBenchmarkProtected()))
+                .map(run -> new SourceOption(run.id(), run.featureRequest(), run.finishedAt(),
+                        run.flowCanonicalName(), normalized, run.benchmarkProtected()))
                 .toList();
     }
 
@@ -127,12 +125,12 @@ public class BenchmarkBasketService {
         if (ownership != null) {
             var basket = get(basketId);
             requireUnassigned(basketId);
-            var run = runs.findById(sourceRunId)
+            var run = runs.find(sourceRunId)
                     .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
             requireEligible(run, basket);
             var owner = ownership.sourceOwner(sourceRunId);
             var health = requireHealthy(checkSource(run, basket.aliases(), owner, callerCredential));
-            prepared = new PreparedSource(basket.resourceVersion(), run.getResourceVersion(), owner, health);
+            prepared = new PreparedSource(basket.resourceVersion(), run.resourceVersion(), owner, health);
         }
         var checked = prepared;
         return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, actor, checked));
@@ -145,7 +143,7 @@ public class BenchmarkBasketService {
         lockBasket(basketId);
         requireUnassigned(basketId);
         Basket basket = get(basketId);
-        RunEntity run = runs.findByIdForUpdate(sourceRunId)
+        Source run = runs.findForUpdate(sourceRunId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
         requireEligible(run, basket);
         BenchmarkSourceHealth health;
@@ -154,7 +152,7 @@ public class BenchmarkBasketService {
         } else {
             requireCurrentProjectAccess(basket.projectId(), actor.getId());
             ownership.requireRunOwner(sourceRunId, prepared.owner());
-            if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.getResourceVersion()) {
+            if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.resourceVersion()) {
                 throw new ConflictException("Benchmark basket or source changed before adding the case");
             }
             health = prepared.health();
@@ -162,18 +160,16 @@ public class BenchmarkBasketService {
         String manifest = encode(health.manifest());
         Instant now = Instant.now();
         jdbc.update("INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json, feature_request, checked_at, health_status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                UUID.randomUUID(), basketId, run.getId(), run.getId(), sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)),
-                manifest, run.getFeatureRequest(), Timestamp.from(now), "HEALTHY", Timestamp.from(now));
-        if (!run.isBenchmarkProtected()) {
-            run.setBenchmarkProtected(true);
-            runs.save(run);
-            runs.flush();
+                UUID.randomUUID(), basketId, run.id(), run.id(), sha256(run.flowSnapshotJson().getBytes(StandardCharsets.UTF_8)),
+                manifest, run.featureRequest(), Timestamp.from(now), "HEALTHY", Timestamp.from(now));
+        if (!run.benchmarkProtected()) {
+            runs.protect(run.id());
         }
         jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(now), basketId);
         return get(basketId);
     }
 
-    private void requireEligible(RunEntity run, Basket basket) {
+    private void requireEligible(Source run, Basket basket) {
         if (!isEligible(run, basket.projectId(), basket.referenceFlow(), basket.aliases())) {
             throw new ValidationException("Source Run is outside basket scope or is not a completed production Run");
         }
@@ -202,16 +198,16 @@ public class BenchmarkBasketService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public BenchmarkSourceHealth health(UUID sourceRunId, List<String> aliases, String callerCredential) {
-        RunEntity run = runs.findById(sourceRunId).orElse(null);
+        Source run = runs.find(sourceRunId).orElse(null);
         if (run == null) return new BenchmarkSourceHealth(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
         List<String> normalized = normalizeAliases(aliases);
         return ownership == null ? inspect(run, normalized, null)
                 : checkSource(run, normalized, ownership.sourceOwner(sourceRunId), callerCredential);
     }
 
-    BenchmarkSourceHealth checkSource(RunEntity run, List<String> aliases, Identity owner, String callerCredential) {
+    BenchmarkSourceHealth checkSource(Source run, List<String> aliases, Identity owner, String callerCredential) {
         return sourceReader == null ? inspect(run, aliases, owner)
-                : sourceReader.inspectSource(run.getId(), owner, run.getResourceVersion(), aliases, callerCredential);
+                : sourceReader.inspectSource(run.id(), owner, run.resourceVersion(), aliases, callerCredential);
     }
 
     void requireCurrentProjectAccess(UUID projectId, UUID actorId) {
@@ -266,16 +262,16 @@ public class BenchmarkBasketService {
         }
     }
 
-    private boolean isEligible(RunEntity run, UUID projectId, String flow, List<String> aliases) {
-        if (!run.getProjectId().equals(projectId) || !flow.equals(run.getFlowCanonicalName())
-                || run.getStatus() != RunStatus.COMPLETED
-                || !BenchmarkSourceAccess.isProductionSource(run) || run.getClearedAt() != null) return false;
-        List<String> actual = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId()).stream()
-                .map(RunRepositoryEntity::getAlias).sorted().toList();
+    private boolean isEligible(Source run, UUID projectId, String flow, List<String> aliases) {
+        if (!run.projectId().equals(projectId) || !flow.equals(run.flowCanonicalName())
+                || run.status() != RunStatus.COMPLETED
+                || !BenchmarkSourceAccess.isProductionSource(run) || run.clearedAt() != null) return false;
+        List<String> actual = runs.repositories(run.id()).stream()
+                .map(Repository::alias).sorted().toList();
         return actual.equals(aliases);
     }
 
-    BenchmarkSourceHealth inspect(RunEntity run, List<String> aliases, Identity owner) {
+    BenchmarkSourceHealth inspect(Source run, List<String> aliases, Identity owner) {
         if (localSourceReader == null) {
             throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
         }

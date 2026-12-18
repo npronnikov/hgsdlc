@@ -18,9 +18,10 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkLocalSourceReader;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceWorkspace;
-import ru.hgd.sdlc.application.execution.RunWork;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 
@@ -50,9 +51,11 @@ class BenchmarkOwnerReadModuleTest {
     }
 
     @Test
-    void coreOwnsDurableBenchmarkReads() {
-        assertThat(location(BenchmarkJudgeLogLookup.class)).isEqualTo(location(RunWork.class));
-        assertThat(location(BenchmarkCaseOwnership.class)).isEqualTo(location(RunWork.class));
+    void evaluationWorkflowOwnsDurableBenchmarkReads() {
+        assertThat(location(BenchmarkJudgeLogLookup.class)).isEqualTo(location(BenchmarkBasketService.class));
+        assertThat(location(BenchmarkCaseOwnership.class)).isEqualTo(location(BenchmarkBasketService.class));
+        assertThat(location(BenchmarkDefinitionService.class)).isEqualTo(location(BenchmarkBasketService.class));
+        assertThat(location(BenchmarkRunService.class)).isEqualTo(location(BenchmarkBasketService.class));
     }
 
     @Test
@@ -77,8 +80,7 @@ class BenchmarkOwnerReadModuleTest {
                 .withBean(BenchmarkJudgeLogLookup.class, () -> mock(BenchmarkJudgeLogLookup.class))
                 .withBean(BenchmarkSourceAccess.class, () -> mock(BenchmarkSourceAccess.class))
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
-                .withBean(ExecutionRunRepository.class, () -> mock(ExecutionRunRepository.class))
-                .withBean(RunRepositoryRepository.class, () -> mock(RunRepositoryRepository.class))
+                .withBean(BenchmarkSourceRuns.class, () -> mock(BenchmarkSourceRuns.class))
                 .withBean(RunWorkspacePaths.class, () -> mock(RunWorkspacePaths.class))
                 .run(context -> assertThat(context).hasSingleBean(BenchmarkJudgeLogController.class)
                         .hasSingleBean(BenchmarkLocalJudgeLogReader.class)

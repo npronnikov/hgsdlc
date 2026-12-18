@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -34,20 +34,20 @@ public class OwnedBenchmarkCheckout {
     private final BenchmarkLocalSourceReader sourceReader;
     private final ObjectMapper json;
 
-    Map<String, String> prepare(Identity owner, RunEntity source, RunEntity candidate, String frozenManifestJson,
+    Map<String, String> prepare(Identity owner, Source source, Source candidate, String frozenManifestJson,
             List<String> aliases, Runnable requireCurrentClaim) throws IOException {
-        if (!candidate.isBenchmarkProtected() || candidate.getLaunchSource() != RunLaunchSource.BENCHMARK
-                || candidate.getStatus() != RunStatus.CREATED || candidate.getClearedAt() != null
-                || candidate.getId().equals(source.getId()) || !candidate.getProjectId().equals(source.getProjectId())) {
+        if (!candidate.benchmarkProtected() || candidate.launchSource() != RunLaunchSource.BENCHMARK
+                || candidate.status() != RunStatus.CREATED || candidate.clearedAt() != null
+                || candidate.id().equals(source.id()) || !candidate.projectId().equals(source.projectId())) {
             throw new IOException("Candidate Run cannot be prepared");
         }
         var normalizedAliases = BenchmarkSourceAccess.normalizeAliases(aliases);
         requireCurrentClaim.run();
-        ownership.requireRunOwner(candidate.getId(), owner);
+        ownership.requireRunOwner(candidate.id(), owner);
         Path sourceRoot = sourceWorkspace.workspace(source, owner);
-        Path candidateRoot = sourceRoot.resolveSibling(candidate.getId().toString());
-        if (!sourceRoot.toString().equals(source.getWorkspaceRoot())
-                || !candidateRoot.toString().equals(candidate.getWorkspaceRoot())) {
+        Path candidateRoot = sourceRoot.resolveSibling(candidate.id().toString());
+        if (!sourceRoot.toString().equals(source.workspaceRoot())
+                || !candidateRoot.toString().equals(candidate.workspaceRoot())) {
             throw new IOException("Benchmark Run workspace does not match the registered worker");
         }
 
@@ -90,7 +90,7 @@ public class OwnedBenchmarkCheckout {
         return Map.copyOf(bases);
     }
 
-    private void prepareAlias(RunEntity candidate, Path source, Path destination, String base,
+    private void prepareAlias(Source candidate, Path source, Path destination, String base,
             Runnable requireCurrentClaim) throws IOException {
         if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
             requirePrepared(candidate, destination, base, requireCurrentClaim);
@@ -108,7 +108,7 @@ public class OwnedBenchmarkCheckout {
             git(candidate, staged, requireCurrentClaim, "fetch", "--no-tags", "--no-recurse-submodules",
                     "--no-write-fetch-head", "--no-auto-gc", "--", source.toString(), base + ":" + LAUNCH_BASE_REF);
             git(candidate, staged, requireCurrentClaim, "checkout", "--no-track", "--no-recurse-submodules", "-b",
-                    candidate.getWorkBranch(), base);
+                    candidate.workBranch(), base);
             requirePrepared(candidate, staged, base, requireCurrentClaim);
             requireCurrentClaim.run();
             sourceWorkspace.requireCanonicalDirectory(destination.getParent());
@@ -123,7 +123,7 @@ public class OwnedBenchmarkCheckout {
         }
     }
 
-    private void requirePrepared(RunEntity candidate, Path repo, String base, Runnable requireCurrentClaim)
+    private void requirePrepared(Source candidate, Path repo, String base, Runnable requireCurrentClaim)
             throws IOException {
         requireCurrentClaim.run();
         requireLocalObjectStore(repo);
@@ -136,7 +136,7 @@ public class OwnedBenchmarkCheckout {
             throw new IOException("Candidate HEAD or launch pin differs from frozen B: " + repo.getFileName());
         }
         String branch = git(candidate, repo, requireCurrentClaim, "symbolic-ref", "HEAD");
-        if (!branch.equals("refs/heads/" + candidate.getWorkBranch())) {
+        if (!branch.equals("refs/heads/" + candidate.workBranch())) {
             throw new IOException("Candidate branch differs from the Run: " + repo.getFileName());
         }
         if (!git(candidate, repo, requireCurrentClaim, "status", "--porcelain", "--untracked-files=all").isEmpty()) {
@@ -162,12 +162,12 @@ public class OwnedBenchmarkCheckout {
         }
     }
 
-    private String git(RunEntity candidate, Path repo, Runnable requireCurrentClaim, String... args) throws IOException {
+    private String git(Source candidate, Path repo, Runnable requireCurrentClaim, String... args) throws IOException {
         requireCurrentClaim.run();
         String[] localOptions = {"-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
                 "-c", "core.hooksPath=" + repo.resolve(".git/disabled-hooks")};
         var arguments = new ArrayList<>(List.of(localOptions));
         arguments.addAll(List.of(args));
-        return sourceWorkspace.git(candidate.getId(), repo, 120, true, arguments.toArray(String[]::new));
+        return sourceWorkspace.git(candidate.id(), repo, 120, true, arguments.toArray(String[]::new));
     }
 }

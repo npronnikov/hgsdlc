@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
@@ -101,7 +102,7 @@ class BenchmarkRunLaunchTest {
         var projects = mock(ProjectRepository.class);
         when(projects.lockById(projectId)).thenReturn(Optional.of(Project.builder().id(projectId)
                 .status(ProjectStatus.ACTIVE).build()));
-        var service = new BenchmarkRunService(jdbc, baskets, sourceRuns, flows, parser, paths, json,
+        var service = new BenchmarkRunService(jdbc, baskets, new BenchmarkSourceRunsService(sourceRuns, null), flows, parser, paths, json,
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeCatalog.class), models, envVars,
                 mock(ExternalGateBindingService.class), projects);
         var config = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",

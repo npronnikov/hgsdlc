@@ -65,7 +65,7 @@ public class OwnedBenchmarkDispatchRepository {
             return Optional.empty();
         }
         boolean active = project.getStatus() == ProjectStatus.ACTIVE;
-        var persist = active && creation != null ? creation.persistenceWithLockedWorkers() : null;
+        var persist = active && creation != null ? creation.persistenceIdWithLockedWorkers() : null;
         if (!lockParent(item.benchmarkRunId(), item.projectId())) {
             return Optional.empty();
         }
@@ -93,7 +93,7 @@ public class OwnedBenchmarkDispatchRepository {
             if (!active) {
                 throw new ProjectArchivedException(item.projectId());
             }
-            candidate = persist.get().getId();
+            candidate = persist.get();
         } else if (!candidate.equals(current.candidateRunUuid()) || !candidateCreatedOnOwner(candidate, item, owner)) {
             return Optional.empty();
         }

@@ -4,6 +4,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaConstructor;
@@ -19,6 +20,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 
 import java.util.Arrays;
+import java.util.Set;
 
 class ArchitectureTest {
     private static final JavaClasses CLASSES = new ClassFileImporter()
@@ -33,6 +35,24 @@ class ArchitectureTest {
         assertTrue(CLASSES.contain(RunEntity.class));
         assertTrue(CLASSES.contain(WorkerHttpClient.class));
         assertTrue(CLASSES.contain(RunCodeViewService.class));
+    }
+
+    @Test
+    void benchmarkUsesDetachedRunFactsAndNotExecutionPersistence() {
+        Set<String> executionPersistence = Set.of(
+                "ru.hgd.sdlc.domain.execution.RunEntity",
+                "ru.hgd.sdlc.domain.execution.RunRepositoryEntity",
+                "ru.hgd.sdlc.domain.execution.NodeExecutionEntity",
+                "ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository",
+                "ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository");
+        noClasses()
+                .that().resideInAPackage("ru.hgd.sdlc.application.benchmark..")
+                .should().dependOnClassesThat(new DescribedPredicate<JavaClass>("Run persistence contracts") {
+                    @Override public boolean test(JavaClass type) {
+                        return executionPersistence.contains(type.getName());
+                    }
+                })
+                .check(CLASSES);
     }
 
     @Test

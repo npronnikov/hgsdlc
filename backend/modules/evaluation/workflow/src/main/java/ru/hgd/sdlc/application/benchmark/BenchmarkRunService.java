@@ -14,12 +14,12 @@ import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
 public class BenchmarkRunService extends BenchmarkRunQueries {
     private final JdbcTemplate jdbc;
     private final BenchmarkBasketService baskets;
-    private final ExecutionRunRepository sourceRuns;
+    private final BenchmarkSourceRuns sourceRuns;
     private final FlowVersionQueries flows;
     private final FlowYamlParser flowParser;
     private final MultirepoFlowPathService paths;
@@ -65,7 +65,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     @Autowired
     private CatalogExecutionSnapshots catalogSnapshots;
 
-    public BenchmarkRunService(JdbcTemplate jdbc, BenchmarkBasketService baskets, ExecutionRunRepository sourceRuns,
+    public BenchmarkRunService(JdbcTemplate jdbc, BenchmarkBasketService baskets, BenchmarkSourceRuns sourceRuns,
             FlowVersionQueries flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
             BenchmarkJudgeDefaults judgeDefaults, BenchmarkJudgeCatalog judgeCatalog,
             RunModelResolutionService modelResolution, AiInstructionEnvVarScanner envVarScanner,
@@ -140,12 +140,12 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         Map<UUID, PreparedCase> prepared = new LinkedHashMap<>();
         for (var item : basket.cases()) {
             Identity owner = ownership.sourceOwner(item.sourceRunId());
-            var run = sourceRuns.findById(item.sourceRunId())
+            var run = sourceRuns.find(item.sourceRunId())
                     .orElseThrow(() -> new ConflictException("Source Run was explicitly purged: " + item.sourceRunId()));
             String manifest = sourceManifest(item.id());
             var health = baskets.checkSource(run, basket.aliases(), owner, callerCredential);
             requireUnchangedManifest(item, manifest, health);
-            prepared.put(item.id(), new PreparedCase(run.getId(), run.getResourceVersion(), owner, manifest,
+            prepared.put(item.id(), new PreparedCase(run.id(), run.resourceVersion(), owner, manifest,
                     health.checkedAt()));
         }
         validateDraft(request);
@@ -331,14 +331,14 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         for (var item : ordered) {
             var checked = prepared.cases().get(item.id());
             if (checked == null || !checked.sourceId().equals(item.sourceRunId())
-                    || lockSourceRun(item.sourceRunId()).getResourceVersion() != checked.sourceVersion()) {
+                    || lockSourceRun(item.sourceRunId()).resourceVersion() != checked.sourceVersion()) {
                 throw new ConflictException("Benchmark source changed before launch: " + item.sourceRunId());
             }
         }
     }
 
-    private RunEntity lockSourceRun(UUID sourceId) {
-        return sourceRuns.findByIdForUpdate(sourceId)
+    private Source lockSourceRun(UUID sourceId) {
+        return sourceRuns.findForUpdate(sourceId)
                 .orElseThrow(() -> new ConflictException("Source Run was explicitly purged: " + sourceId));
     }
 

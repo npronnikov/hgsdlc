@@ -6,7 +6,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
@@ -66,7 +66,7 @@ class BenchmarkJudgeLogServiceTest {
         var workers = new StaticListableBeanFactory();
         var registry = mock(WorkerRegistryRepository.class);
         var session = mock(WorkerRegistrationSession.class);
-        var auth = mock(AuthorizationService.class);
+        var auth = mock(ProjectAccess.class);
         var actor = mock(User.class);
         var remote = mock(BenchmarkJudgeLogReader.class);
         workers.addBean("localOwner", session);

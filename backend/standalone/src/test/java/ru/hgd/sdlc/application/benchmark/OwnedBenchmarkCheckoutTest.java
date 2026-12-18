@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -110,7 +111,7 @@ class OwnedBenchmarkCheckoutTest {
         when(runs.findById(sourceId)).thenReturn(Optional.of(source));
         var processes = new DefaultProcessExecutionAdapter(runs);
         var paths = new RunWorkspacePaths(null, null);
-        var ownership = new BenchmarkCaseOwnership(registry, queue);
+        var ownership = new BenchmarkCaseOwnershipAdapter(registry, queue);
         var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
                 beans.getBeanProvider(WorkerRegistrationSession.class), paths, request -> {
                     var result = processes.execute(request);
@@ -120,9 +121,9 @@ class OwnedBenchmarkCheckoutTest {
                     }
                     return result;
                 });
-        var baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), runs, runRepositories, json);
+        var baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), new BenchmarkSourceRunsService(runs, runRepositories), json);
         baskets.setCaseOwnership(ownership);
-        var sourceReader = new BenchmarkSourceInspector(runs, runRepositories, paths, null, workspaceAccess);
+        var sourceReader = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, runRepositories), paths, null, workspaceAccess);
         baskets.setLocalSourceReader(sourceReader);
         var health = baskets.health(sourceId, ALIASES);
         assertThat(health.status()).as(health.reason()).isEqualTo("HEALTHY");
@@ -214,7 +215,7 @@ class OwnedBenchmarkCheckoutTest {
     }
 
     private Map<String, String> prepare() throws IOException {
-        return checkout.prepare(owner, source, candidate, frozen, ALIASES, () -> {
+        return checkout.prepare(owner, BenchmarkSourceFixtures.snapshot(source), BenchmarkSourceFixtures.snapshot(candidate), frozen, ALIASES, () -> {
             if (expired.get()) {
                 throw new IllegalStateException("Claim expired");
             }

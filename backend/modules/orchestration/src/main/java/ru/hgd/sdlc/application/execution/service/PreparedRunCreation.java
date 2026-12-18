@@ -28,6 +28,12 @@ public record PreparedRunCreation(UUID runId, Function<Consumer<RunEntity>, RunE
         return () -> persistence.apply(insertRun);
     }
 
+    /** A caller linking the created Run by ID keeps the managed Run inside execution. */
+    public Supplier<UUID> persistenceIdWithLockedWorkers() {
+        var persist = persistenceWithLockedWorkers();
+        return () -> persist.get().getId();
+    }
+
     @Override
     public void close() {
         cleanup.run();

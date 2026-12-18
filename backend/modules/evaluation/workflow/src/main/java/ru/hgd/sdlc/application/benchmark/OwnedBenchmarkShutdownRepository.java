@@ -4,7 +4,6 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunStopReason;
@@ -22,11 +21,11 @@ public class OwnedBenchmarkShutdownRepository {
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
-    private final WorkerRegistryRepository registry;
+    private final BenchmarkShutdownAdmission admission;
 
-    public OwnedBenchmarkShutdownRepository(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry) {
+    public OwnedBenchmarkShutdownRepository(NamedParameterJdbcTemplate jdbc, BenchmarkShutdownAdmission admission) {
         this.jdbc = jdbc;
-        this.registry = registry;
+        this.admission = admission;
     }
 
     public record Case(UUID id, UUID benchmarkId) {}
@@ -53,7 +52,7 @@ public class OwnedBenchmarkShutdownRepository {
     @Transactional
     public void cancel(Identity owner, Case item) {
         var args = parameters(owner).addValue("caseId", item.id()).addValue("benchmarkId", item.benchmarkId());
-        if (!registry.lockOperatorShutdown(owner) || jdbc.queryForList("""
+        if (!admission.lockOperatorShutdown(owner) || jdbc.queryForList("""
                 SELECT id FROM benchmark_runs WHERE id = :benchmarkId AND status = 'RUNNING' FOR UPDATE
                 """, args, UUID.class).isEmpty()) {
             return;

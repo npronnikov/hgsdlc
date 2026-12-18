@@ -34,7 +34,7 @@ public class BenchmarkJudgeService extends BenchmarkJudgeExecution {
     public BenchmarkJudgeService(JdbcTemplate jdbc, ObjectMapper json, AcpRuntimePort acp,
             AcpProcessLifecyclePort processes, ExecutionRunRepository runs, BenchmarkBasketService baskets,
             BenchmarkJudgeResources resources, PlatformTransactionManager transactionManager, BenchmarkWorkDispatcher work) {
-        super(json, acp, resources);
+        super(json, new ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn(acp), resources);
         this.jdbc = jdbc;
         this.json = json;
         this.processes = processes;
@@ -150,7 +150,7 @@ public class BenchmarkJudgeService extends BenchmarkJudgeExecution {
                     .orElseThrow(() -> new IllegalStateException("Candidate Run was explicitly purged"));
             Path root = Path.of(item.root());
             var inputs = BenchmarkJudgeWorkspace.prepare(root, json);
-            result = execute(item.config(), item.featureRequest(), candidate, evaluationId, nextAttempt[0],
+            result = execute(item.config(), item.featureRequest(), BenchmarkSourceFixtures.snapshot(candidate), evaluationId, nextAttempt[0],
                     root.resolve("judge"), inputs, null);
         } catch (Exception ex) {
             result = failure(item.caseId(), null, ex);

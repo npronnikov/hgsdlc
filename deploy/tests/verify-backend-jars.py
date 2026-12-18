@@ -177,8 +177,9 @@ integrations_name = f"integrations-{version}.jar"
 catalog_name = f"catalog-{version}.jar"
 authoring_name = f"catalog-authoring-{version}.jar"
 evaluation_name = f"evaluation-{version}.jar"
+evaluation_workflow_name = f"evaluation-workflow-{version}.jar"
 assistant_name = f"assistant-{version}.jar"
-shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, assistant_name}
+shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, evaluation_workflow_name, assistant_name}
 require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
@@ -200,6 +201,9 @@ projects_classes = standalone_libraries[projects_name]
 integrations_classes = standalone_libraries[integrations_name]
 catalog_classes = standalone_libraries[catalog_name]
 authoring_classes = standalone_libraries[authoring_name]
+require(PACKAGE + "application/benchmark/BenchmarkBasketService.class" in standalone_libraries[evaluation_workflow_name], "evaluation workflow: basket")
+require(PACKAGE + "application/benchmark/BenchmarkRunService.class" in standalone_libraries[evaluation_workflow_name], "evaluation workflow: run")
+require(PACKAGE + "application/benchmark/BenchmarkDefinitionService.class" in standalone_libraries[evaluation_workflow_name], "evaluation workflow: definition")
 require(PACKAGE + "application/benchmark/BenchmarkReportPublication.class" in standalone_libraries[evaluation_name], "evaluation: report publication")
 require(PACKAGE + "application/scheduling/SchedulerInvocationExecutor.class" in standalone_libraries[scheduler_receiver_name], "scheduler receiver: executor")
 require(PACKAGE + "adapters/persistence/scheduling/JdbcSchedulerInvocationJournal.class" in standalone_libraries[scheduler_receiver_name], "scheduler receiver: journal")

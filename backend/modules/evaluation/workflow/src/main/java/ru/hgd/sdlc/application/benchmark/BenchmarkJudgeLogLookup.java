@@ -2,7 +2,8 @@ package ru.hgd.sdlc.application.benchmark;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import org.springframework.beans.factory.annotation.Qualifier;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -14,12 +15,12 @@ import java.util.UUID;
 /** Relational scope and authorization for judge-log reads. */
 public class BenchmarkJudgeLogLookup {
     private final JdbcTemplate jdbc;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
 
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean ownerSchemaEnabled;
 
-    public BenchmarkJudgeLogLookup(JdbcTemplate jdbc, AuthorizationService authorization) {
+    public BenchmarkJudgeLogLookup(JdbcTemplate jdbc, @Qualifier("projectAuthorization") ProjectAccess authorization) {
         this.jdbc = jdbc;
         this.authorization = authorization;
     }

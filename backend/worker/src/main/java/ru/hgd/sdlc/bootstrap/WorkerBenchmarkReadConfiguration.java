@@ -16,8 +16,7 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceWorkspace;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -35,9 +34,9 @@ public class WorkerBenchmarkReadConfiguration {
     }
 
     @Bean
-    BenchmarkSourceInspector benchmarkSourceInspector(ExecutionRunRepository runs, RunRepositoryRepository repositories,
+    BenchmarkSourceInspector benchmarkSourceInspector(BenchmarkSourceRuns runs,
             RunWorkspacePaths paths, BenchmarkSourceAccess access, ObjectProvider<BenchmarkSourceWorkspace> workspaces) {
-        return new BenchmarkSourceInspector(runs, repositories, paths, access, workspaces.getIfAvailable());
+        return new BenchmarkSourceInspector(runs, paths, access, workspaces.getIfAvailable());
     }
 
     @Bean

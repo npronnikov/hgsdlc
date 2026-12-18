@@ -17,21 +17,20 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
-import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.BenchmarkCandidateWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -54,11 +53,10 @@ public class OwnedBenchmarkDispatcher {
     private final ObjectProvider<RunActivityRegistry> activities;
     private final OwnedBenchmarkDispatchRepository dispatch;
     private final BenchmarkWorkDispatcher workDispatcher;
-    private final ExecutionRunRepository runs;
-    private final RunRepositoryRepository repositories;
+    private final BenchmarkSourceRuns runs;
     private final RunCreationPreparationService runCreationPreparation;
     private final OwnedBenchmarkCheckout checkout;
-    private final RunWorkspaceBootstrap workspace;
+    private final BenchmarkCandidateWorkspace workspace;
     private final ObjectMapper json;
 
     @Autowired
@@ -115,7 +113,7 @@ public class OwnedBenchmarkDispatcher {
             dispatch.failMissingSource(item, local.identity());
             return;
         }
-        RunEntity source = runs.findById(item.sourceRunId()).orElse(null);
+        Source source = runs.find(item.sourceRunId()).orElse(null);
         if (source == null) {
             return;
         }
@@ -164,15 +162,15 @@ public class OwnedBenchmarkDispatcher {
         }
     }
 
-    private void prepareClaim(WorkerRegistrationSession local, Claim claim, RunEntity source,
+    private void prepareClaim(WorkerRegistrationSession local, Claim claim, Source source,
             String manifestJson, FrozenConfig config) {
-        var candidate = runs.findById(claim.candidateRunId()).orElse(null);
-        if (candidate == null || candidate.getStatus() != RunStatus.CREATED) {
+        var candidate = runs.find(claim.candidateRunId()).orElse(null);
+        if (candidate == null || candidate.status() != RunStatus.CREATED) {
             return;
         }
         var owner = claim.owner();
-        var work = new RunWork(candidate.getId(), owner.workerId(), owner.incarnationId(), candidate.getResourceVersion(),
-                candidate.getCurrentNodeId(), null);
+        var work = new RunWork(candidate.id(), owner.workerId(), owner.incarnationId(), candidate.resourceVersion(),
+                candidate.currentNodeId(), null);
         Runnable requireClaim = () -> {
             if (!local.acceptsWork() || !dispatch.isCurrent(claim, work)) {
                 throw new RunWorkerUnavailableException("The benchmark preparation claim is no longer current");
@@ -180,7 +178,7 @@ public class OwnedBenchmarkDispatcher {
         };
 
         boolean ready;
-        try (var writer = activities.getObject().enterWriter(candidate.getId())) {
+        try (var writer = activities.getObject().enterWriter(candidate.id())) {
             requireClaim.run();
             if (config == null) {
                 dispatch.failPreparation(claim, work, INVALID_CONFIGURATION);
@@ -190,7 +188,7 @@ public class OwnedBenchmarkDispatcher {
             try {
                 var baseShas = checkout.prepare(owner, source, candidate, manifestJson, config.aliases(), requireClaim);
                 requireClaim.run();
-                manifest = workspace.completeBenchmarkWorkspace(work, candidate, baseShas);
+                manifest = workspace.complete(work, baseShas);
             } catch (IOException | NodeFailureException | ValidationException failure) {
                 dispatch.failPreparation(claim, work,
                         failure.getMessage() == null ? "Candidate preparation failed" : failure.getMessage());
@@ -200,15 +198,15 @@ public class OwnedBenchmarkDispatcher {
             ready = dispatch.ready(claim, work, manifest);
         }
         if (ready) {
-            dispatcher.ifAvailable(ownerDispatcher -> ownerDispatcher.wake(owner, candidate.getId()));
+            dispatcher.ifAvailable(ownerDispatcher -> ownerDispatcher.wake(owner, candidate.id()));
         }
     }
 
-    private CreateRunCommand command(PendingCase item, RunEntity source, FrozenConfig config) throws IOException {
+    private CreateRunCommand command(PendingCase item, Source source, FrozenConfig config) throws IOException {
         String flowAlias = BenchmarkSourceAccess.flowRepositoryAlias(json, source, config.aliases());
-        var branches = repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(source.getId()).stream()
-                .collect(Collectors.toMap(RunRepositoryEntity::getAlias, RunRepositoryEntity::getTargetBranch));
-        return new CreateRunCommand(item.projectId(), source.getTargetBranch(), item.challengerFlow(),
+        var branches = runs.repositories(source.id()).stream()
+                .collect(Collectors.toMap(Repository::alias, Repository::targetBranch));
+        return new CreateRunCommand(item.projectId(), source.targetBranch(), item.challengerFlow(),
                 item.featureRequest(), RunLaunchSource.BENCHMARK.apiValue(), "isolated_attempt_sessions",
                 "local", "require_all_gates", "benchmark/" + item.id(), config.env(), List.of(), false, null, null,
                 config.aliases(), Map.of(), flowAlias, branches, config.runModel(), false, List.of(),

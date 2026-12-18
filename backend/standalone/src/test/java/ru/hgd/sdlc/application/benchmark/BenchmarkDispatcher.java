@@ -200,7 +200,7 @@ public class BenchmarkDispatcher {
                         item.challengerFlow(), item.featureRequest(), RunLaunchSource.BENCHMARK.apiValue(),
                         "isolated_attempt_sessions", "local", "require_all_gates", branch(item.id()),
                         env, List.of(), false, null, null, aliases, Map.of(),
-                        BenchmarkSourceAccess.flowRepositoryAlias(json, source, aliases), branches, config.path("run_model").asText(null),
+                        BenchmarkSourceAccess.flowRepositoryAlias(json, BenchmarkSourceFixtures.snapshot(source), aliases), branches, config.path("run_model").asText(null),
                         false, List.of(), List.of(), externalGateBindings);
                 candidateId = execution.createRun(command, null).getId();
             }

@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Claim;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Pending;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
@@ -24,7 +24,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
@@ -48,7 +48,7 @@ public class OwnedBenchmarkJudge {
     private final BenchmarkJudgeExecution judge;
     private final AcpProcessLifecyclePort acp;
     private final ProcessExecutionPort processes;
-    private final ExecutionRunRepository runs;
+    private final BenchmarkSourceRuns runs;
     private final RunWorkerQueueRepository queue;
     private final RunWorkspacePaths paths;
     private final ObjectMapper json;
@@ -152,8 +152,8 @@ public class OwnedBenchmarkJudge {
         }
         JsonNode manifest = json.readTree(savedManifest);
         if (manifest == null || !"RUN_WORKSPACES".equals(manifest.path("storage_mode").asText())
-                || !source.getId().toString().equals(manifest.path("source_run_uuid").asText())
-                || !candidate.getId().toString().equals(manifest.path("candidate_run_uuid").asText())
+                || !source.id().toString().equals(manifest.path("source_run_uuid").asText())
+                || !candidate.id().toString().equals(manifest.path("candidate_run_uuid").asText())
                 || !sourceRoot.toString().equals(manifest.path("source_workspace").asText())
                 || !candidateRoot.toString().equals(manifest.path("candidate_workspace").asText())) {
             throw new IOException("Frozen evidence does not match the case Run workspaces");
@@ -209,25 +209,25 @@ public class OwnedBenchmarkJudge {
         BenchmarkEvidenceFiles.requireChecksum(file, hash);
     }
 
-    private RunEntity requireRun(UUID id, Claim claim) throws IOException {
+    private Source requireRun(UUID id, Claim claim) throws IOException {
         if (id == null) {
             throw new IOException("Source or candidate Run was explicitly purged");
         }
-        var run = runs.findById(id).orElseThrow(() -> new IOException("Judge input Run is unavailable"));
-        if (!Objects.equals(claim.projectId(), run.getProjectId()) || queue.findOwner(id).filter(claim.owner().workerId()::equals).isEmpty()
-                || run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.COMPLETED || run.getClearedAt() != null) {
+        var run = runs.find(id).orElseThrow(() -> new IOException("Judge input Run is unavailable"));
+        if (!Objects.equals(claim.projectId(), run.projectId()) || queue.findOwner(id).filter(claim.owner().workerId()::equals).isEmpty()
+                || run.status() != ru.hgd.sdlc.domain.execution.RunStatus.COMPLETED || run.clearedAt() != null) {
             throw new IOException("Judge input Run is unavailable on the case owner");
         }
         return run;
     }
 
-    private Path workspaceRoot(RunEntity run, String ownerRoot) throws IOException {
-        Path expected = paths.resolveRunWorkspaceRoot(ownerRoot, run.getId());
-        if (!expected.toString().equals(run.getWorkspaceRoot())) {
+    private Path workspaceRoot(Source run, String ownerRoot) throws IOException {
+        Path expected = paths.resolveRunWorkspaceRoot(ownerRoot, run.id());
+        if (!expected.toString().equals(run.workspaceRoot())) {
             throw new IOException("Judge input Run workspace does not match the registered worker");
         }
         return expected;
     }
 
-    private record Verified(Path judgeRoot, Path sourceRoot, Path candidateRoot, RunEntity candidate) {}
+    private record Verified(Path judgeRoot, Path sourceRoot, Path candidateRoot, Source candidate) {}
 }
