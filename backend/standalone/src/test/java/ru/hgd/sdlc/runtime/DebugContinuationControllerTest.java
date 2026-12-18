@@ -81,6 +81,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
         when(workers.isQuiescent(run.getId())).thenReturn(true);
         when(compatibility.check(any(RunEntity.class), eq(draftVersion))).thenReturn(
                 new DebugFlowCompatibilityService.CompatibilityResult(draftVersion, Map.of()));
+        doCallRealMethod().when(continuations).currentView(any(), any());
     }
 
     @Test
