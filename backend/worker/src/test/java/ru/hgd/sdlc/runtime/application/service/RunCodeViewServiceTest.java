@@ -393,6 +393,7 @@ class RunCodeViewServiceTest {
                 .thenReturn(projectRoot.resolve(".opencode-run/opencode.db"));
         assertEquals(List.of("opencode.json"), service.listTree(run.getId(), null).nodes().stream()
                 .map(RunCodeTreeResult.RunCodeTreeNode::name).toList());
+        org.mockito.Mockito.verify(workspacePort).realPathIfExists(projectRoot);
         for (String path : List.of(".opencode-run/opencode.db", marker, "alias")) {
             when(core.sanitizePath(path)).thenReturn(path);
             assertThrows(NotFoundException.class, () -> service.readFile(run.getId(), path));

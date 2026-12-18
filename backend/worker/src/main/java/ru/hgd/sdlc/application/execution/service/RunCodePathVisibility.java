@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 final class RunCodePathVisibility {
 
@@ -27,14 +28,25 @@ final class RunCodePathVisibility {
     }
 
     static boolean isHiddenTarget(WorkspacePort workspace, Path root, Path target) {
+        return hiddenTargets(workspace, root).test(target);
+    }
+
+    static Predicate<Path> hiddenTargets(WorkspacePort workspace, Path root) {
         try {
-            Path realTarget = workspace.realPathIfExists(target);
-            if (realTarget == null) return false; // Deleted paths can still have a Git diff.
             Path realRoot = workspace.realPathIfExists(root);
-            return realRoot == null || !realTarget.startsWith(realRoot)
-                    || isHiddenWorkspacePath(realRoot.relativize(realTarget).toString());
+            return target -> {
+                if (target.equals(root)) return false;
+                try {
+                    Path realTarget = workspace.realPathIfExists(target);
+                    if (realTarget == null) return false; // Deleted paths can still have a Git diff.
+                    return realRoot == null || !realTarget.startsWith(realRoot)
+                            || isHiddenWorkspacePath(realRoot.relativize(realTarget).toString());
+                } catch (IOException ex) {
+                    return true;
+                }
+            };
         } catch (IOException ex) {
-            return true;
+            return target -> true;
         }
     }
 
