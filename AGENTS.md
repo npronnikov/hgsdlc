@@ -3,7 +3,8 @@
 ## Project Structure & Module Organization
 
 - `backend/` is the Spring Boot and Java 21 Gradle build.
-- `backend/core/` contains shared domain and application code, persistence adapters, and production Liquibase changelogs.
+- `backend/core/` contains shared domain and application code and persistence adapters.
+- `backend/database-schema/` contains the production Liquibase changelogs shared by all runtime roles.
 - `backend/api/` contains HTTP endpoints and the API entry point. `backend/worker/` owns execution, agent processes, and workspaces.
 - `backend/standalone/` combines API and worker in one application, serves the SPA, and hosts cross-module integration and architecture tests. Module tests live under each module's `src/test/`.
 - `backend/app-resources/` holds shared application configuration. Schemas, templates, and runtime assets live under the owning module's `src/main/resources/`.

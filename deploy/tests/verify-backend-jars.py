@@ -1,5 +1,7 @@
 from argparse import ArgumentParser
 from io import BytesIO
+from hashlib import sha256
+from re import MULTILINE, findall
 from os import environ
 from zipfile import ZipFile
 
@@ -96,8 +98,12 @@ def inspect(path, launcher, title, spa=False):
         if not spa:
             require(not any(name.startswith("static/") for name in own), f"{path}: static/")
         verify_no_fixtures(path, own)
+        require(not any(entry.startswith("db/changelog/") and not entry.endswith("/") for entry in own),
+                f"{path}: database changelogs in BOOT-INF/classes")
         libraries = {}
         core = f"core-{version}.jar"
+        database_schema = f"database-schema-{version}.jar"
+        schema_resources = {}
         for name in paths:
             if not (name.startswith(LIBRARIES) and name.endswith(".jar")):
                 continue
@@ -109,12 +115,25 @@ def inspect(path, launcher, title, spa=False):
                         f"{path}: static/ in {library}")
                 verify_no_fixtures(f"{path}/{library}", files)
                 require(not APP_RESOURCES & files, f"{path}: duplicate app resources in {library}")
-                if library == core:
+                changelogs = {entry for entry in files if entry.startswith("db/changelog/") and not entry.endswith("/")}
+                if library == database_schema:
+                    require(not any(entry.endswith(".class") for entry in files), f"{path}: classes in {database_schema}")
                     missing = {f"db/changelog/{entry}" for entry in CHANGELOGS} - files
-                    require(not missing, f"{path}: {core} is missing {sorted(missing)}")
+                    require(not missing, f"{path}: {database_schema} is missing {sorted(missing)}")
+                    for entry in changelogs:
+                        if entry.endswith((".yaml", ".yml")):
+                            includes = set(findall(
+                                r"^\s*file:\s*(db/changelog/[^\s]+)", dependency.read(entry).decode(), flags=MULTILINE))
+                            require(includes <= changelogs,
+                                    f"{path}: {entry} includes missing changelogs {sorted(includes - changelogs)}")
+                    schema_resources = {entry: sha256(dependency.read(entry)).hexdigest()
+                                        for entry in files if entry.startswith("db/") and not entry.endswith("/")}
+                else:
+                    require(not changelogs, f"{path}: database changelogs in {library}")
                 libraries[library] = project_classes(files)
         require(core in libraries, f"{path}: missing {core}")
-    return version, project_classes(own), libraries
+        require(database_schema in libraries and schema_resources, f"{path}: missing {database_schema}")
+    return version, project_classes(own), libraries, schema_resources
 
 
 parser = ArgumentParser(description="Verify role isolation and standalone backend JAR contents.")
@@ -128,9 +147,10 @@ args = parser.parse_args()
 if args.standalone_image and args.full_standalone:
     parser.error("--standalone-image requires a single standalone JAR")
 standalone_path = args.standalone
-version, standalone_classes, standalone_libraries = inspect(
+version, standalone_classes, standalone_libraries, standalone_schema = inspect(
     standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
 core_name = f"core-{version}.jar"
+database_schema_name = f"database-schema-{version}.jar"
 execution_name = f"execution-{version}.jar"
 orchestration_name = f"orchestration-{version}.jar"
 orchestration_api_name = f"orchestration-api-{version}.jar"
@@ -148,7 +168,7 @@ notifications_name = f"notifications-{version}.jar"
 analytics_api_name = f"analytics-api-{version}.jar"
 analytics_name = f"analytics-{version}.jar"
 analytics_metrics_name = f"analytics-metrics-{version}.jar"
-shared_domain_libraries = {shared_kernel_name, notifications_api_name, notifications_name, analytics_api_name,
+shared_domain_libraries = {database_schema_name, shared_kernel_name, notifications_api_name, notifications_name, analytics_api_name,
                            analytics_metrics_name, scheduler_receiver_name, orchestration_name, orchestration_api_name, configuration_name, http_streaming_name, runtime_settings_name}
 scheduler_dependency = "db-scheduler-17.0.0.jar"
 identity_name = f"identity-{version}.jar"
@@ -212,8 +232,9 @@ for path, launcher, title, own_classes, foreign_classes in (
     (args.api, "ApiApplication", "hgsdlc-api", api_classes, worker_classes),
     (args.worker, "WorkerApplication", "hgsdlc-worker", worker_classes, api_classes),
 ):
-    packaged_version, own, dependencies = inspect(path, launcher, title)
+    packaged_version, own, dependencies, schema_resources = inspect(path, launcher, title)
     require(packaged_version == version, f"{path}: version differs from {standalone_path}")
+    require(schema_resources == standalone_schema, f"{path}: database schema resources differ from {standalone_path}")
     packaged = own.union(*dependencies.values())
     foreign = packaged & foreign_classes
     require(not foreign, f"{path}: foreign role classes {sorted(foreign)}")
@@ -244,8 +265,9 @@ for path, launcher, title, own_classes, foreign_classes in (
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
-    full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
+    full_version, _, full_libraries, full_schema = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
+    require(full_schema == standalone_schema, f"{args.full_standalone}: database schema resources differ from {standalone_path}")
     for name in {core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name} | shared_domain_libraries:
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

@@ -232,7 +232,7 @@ normally require new tests, but all commands and examples must be verified.
 If a change modifies the database schema:
 
 - add a new Liquibase migration under
-  `backend/core/src/main/resources/db/changelog/`;
+  `backend/database-schema/src/main/resources/db/changelog/`;
 - choose a filename number that is unused in the target branch;
 - register it in `db.changelog-master.yaml`;
 - do not rewrite a migration that may already have been applied;

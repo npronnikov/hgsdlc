@@ -15,6 +15,7 @@ version = "0.0.1-SNAPSHOT"
 
 val testcontainersBom = "org.testcontainers:testcontainers-bom:1.21.4"
 val allowedModuleDependencies = mapOf(
+    ":database-schema" to emptySet<String>(),
     ":shared-kernel" to emptySet<String>(),
     ":modules:identity" to setOf(":shared-kernel"),
     ":modules:assistant" to setOf(":shared-kernel", ":modules:identity"),
@@ -34,13 +35,16 @@ val allowedModuleDependencies = mapOf(
     ":modules:orchestration" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
     ":modules:http-streaming" to emptySet<String>(),
     ":modules:runtime-settings" to setOf(":modules:orchestration", ":modules:assistant", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
-    ":core" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
-    ":api" to setOf(":core", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
+    ":core" to setOf(":database-schema", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
+    ":api" to setOf(":database-schema", ":core", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
     ":event-stream" to setOf(":modules:orchestration-api", ":modules:http-streaming", ":modules:assistant", ":shared-kernel", ":modules:identity"),
-    ":modules:scheduling" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
+    ":modules:scheduling" to setOf(":database-schema", ":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
     ":modules:orchestration:execution" to setOf(":modules:orchestration", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
-    ":worker" to setOf(":modules:orchestration:execution", ":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
-    ":standalone" to setOf(":modules:orchestration:execution", ":core", ":api", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
+    ":worker" to setOf(":database-schema", ":modules:orchestration:execution", ":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
+    ":standalone" to setOf(":database-schema", ":modules:orchestration:execution", ":core", ":api", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings"),
+)
+val allowedTestModuleDependencies = mapOf(
+    ":modules:notifications" to setOf(":database-schema"),
 )
 val moduleClasspaths = listOf(
     "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
@@ -97,8 +101,11 @@ subprojects {
                 val actual = resolution.allComponents
                     .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
                     .toSet() - modulePath
-                check(actual == allowed) {
-                    "$modulePath/$classpath: expected project dependencies $allowed, got $actual"
+                val expected = if (classpath.startsWith("test")) {
+                    allowed + allowedTestModuleDependencies[modulePath].orEmpty()
+                } else allowed
+                check(actual == expected) {
+                    "$modulePath/$classpath: expected project dependencies $expected, got $actual"
                 }
             }
         }

@@ -5,6 +5,7 @@ plugins {
 dependencies {
     api(project(":modules:runtime-settings"))
     api(project(":modules:http-streaming"))
+    api(project(":database-schema"))
     api(project(":modules:configuration"))
     api(project(":modules:orchestration"))
     api(project(":shared-kernel"))
