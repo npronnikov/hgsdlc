@@ -42,7 +42,9 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             update RunEntity r
             set r.acpProcessStatus = :status, r.acpProcessPid = :pid, r.acpProcessStartedAt = :startedAt,
                 r.acpProcessLastSeenAt = :lastSeenAt, r.acpProcessCommand = :command
-            where r.id = :runId
+            where r.id = :runId and (r.acpProcessStatus is distinct from :status or r.acpProcessPid is distinct from :pid
+                or r.acpProcessStartedAt is distinct from :startedAt or r.acpProcessLastSeenAt is distinct from :lastSeenAt
+                or r.acpProcessCommand is distinct from :command)
             """)
     int recordAcpProcess(@Param("runId") UUID runId, @Param("status") AcpProcessStatus status, @Param("pid") Long pid,
             @Param("startedAt") Instant startedAt, @Param("lastSeenAt") Instant lastSeenAt, @Param("command") String command);
@@ -51,14 +53,15 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     @Query("""
             update RunEntity r
             set r.acpProcessStatus = :status, r.acpProcessPid = null, r.acpProcessLastSeenAt = :lastSeenAt
-            where r.id = :runId
+            where r.id = :runId and (r.acpProcessStatus is distinct from :status or r.acpProcessPid is not null
+                or r.acpProcessLastSeenAt is distinct from :lastSeenAt)
             """)
     int clearAcpProcess(@Param("runId") UUID runId, @Param("status") AcpProcessStatus status,
             @Param("lastSeenAt") Instant lastSeenAt);
 
     @Modifying
-    @Query("update RunEntity r set r.tokenUsageJson = :usage where r.id = :runId")
-    void recordOwnedTokenUsage(@Param("runId") UUID runId, @Param("usage") String usage);
+    @Query("update RunEntity r set r.tokenUsageJson = :usage where r.id = :runId and r.tokenUsageJson is distinct from :usage")
+    int recordOwnedTokenUsage(@Param("runId") UUID runId, @Param("usage") String usage);
 
     @Modifying
     @Query("""

@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionStore;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -38,9 +40,11 @@ public final class OwnedWorkspaceRetentionStoreImpl implements OwnedWorkspaceRet
     };
 
     private final JdbcTemplate jdbc;
+    private final RunChangeRecorder changes;
 
-    public OwnedWorkspaceRetentionStoreImpl(JdbcTemplate jdbc) {
+    public OwnedWorkspaceRetentionStoreImpl(JdbcTemplate jdbc, RunChangeRecorder changes) {
         this.jdbc = jdbc;
+        this.changes = changes;
     }
 
     @Override
@@ -62,9 +66,13 @@ public final class OwnedWorkspaceRetentionStoreImpl implements OwnedWorkspaceRet
 
     @Override
     public boolean markCleared(UUID runId, Instant clearedAt) {
-        return jdbc.update("""
+        boolean cleared = jdbc.update("""
                 UPDATE runs SET cleared_at = ?, resource_version = resource_version + 1
                 WHERE id = ? AND cleared_at IS NULL
                 """, clearedAt.atOffset(ZoneOffset.UTC), runId) == 1;
+        if (cleared) {
+            changes.record(runId, RunChangeKind.RUN_CHANGED);
+        }
+        return cleared;
     }
 }

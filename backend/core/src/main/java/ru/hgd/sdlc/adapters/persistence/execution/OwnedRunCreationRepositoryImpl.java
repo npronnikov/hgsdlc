@@ -6,6 +6,8 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -21,6 +23,7 @@ import java.util.UUID;
 @Transactional(propagation = Propagation.MANDATORY)
 public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepository {
     private final NamedParameterJdbcTemplate jdbc;
+    private final RunChangeRecorder changes;
 
     @Override
     public void insertRun(RunEntity run, String workerId) {
@@ -74,6 +77,7 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                 .addValue("createdAt", Timestamp.from(run.getCreatedAt()))
                 .addValue("gateMode", run.getGateMode().name())
                 .addValue("debugMode", run.isDebugMode()));
+        changes.record(run.getId(), RunChangeKind.CREATED);
     }
 
     @Override

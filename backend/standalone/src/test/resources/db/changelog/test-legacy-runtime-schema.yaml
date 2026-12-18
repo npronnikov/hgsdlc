@@ -6,3 +6,5 @@ databaseChangeLog:
       file: db/changelog/149-catalog-execution-snapshots.sql
   - include:
       file: db/changelog/150-catalog-operation-lease.sql
+  - include:
+      file: db/changelog/152-run-read-revisions.sql

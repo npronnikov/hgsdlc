@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 
@@ -17,6 +19,7 @@ import java.util.UUID;
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedExternalGateCallbackRepositoryImpl implements OwnedExternalGateCallbackRepository {
     private final JdbcTemplate jdbc;
+    private final RunChangeRecorder changes;
 
     @Override
     public Instant databaseNow() {
@@ -39,10 +42,14 @@ public class OwnedExternalGateCallbackRepositoryImpl implements OwnedExternalGat
 
     @Override
     public boolean saveFirstResult(UUID executionId, UUID exchangeId, String resultJson) {
-        return jdbc.update("""
+        boolean changed = jdbc.update("""
                 UPDATE external_gate_execution SET terminal_exchange_id = ?, callback_result_json = ?,
                     resource_version = resource_version + 1, updated_at = clock_timestamp()
                 WHERE id = ? AND callback_result_json IS NULL
                 """, exchangeId, resultJson, executionId) == 1;
+        if (changed) {
+            changes.record(findRunId(executionId).orElseThrow(), RunChangeKind.GATE_CHANGED);
+        }
+        return changed;
     }
 }

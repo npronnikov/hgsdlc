@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -15,8 +17,11 @@ import java.util.UUID;
 @Transactional
 public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionRepository {
     private final NodeExecutionJpaRepository repository;
-    public NodeExecutionRepositoryImpl(NodeExecutionJpaRepository repository) {
+    private final RunChangeRecorder changes;
+
+    public NodeExecutionRepositoryImpl(NodeExecutionJpaRepository repository, RunChangeRecorder changes) {
         this.repository = repository;
+        this.changes = changes;
     }
     @Override
     public Optional<NodeExecutionEntity> findById(UUID id) {
@@ -36,7 +41,12 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
     }
     @Override
     public boolean incrementResourceVersion(UUID executionId, long expectedResourceVersion) {
-        return repository.incrementResourceVersion(executionId, expectedResourceVersion) == 1;
+        boolean incremented = repository.incrementResourceVersion(executionId, expectedResourceVersion) == 1;
+        if (incremented) {
+            var runId = repository.findById(executionId).orElseThrow().getRunId();
+            changes.record(runId, RunChangeKind.ATTEMPT_CHANGED);
+        }
+        return incremented;
     }
     @Override
     public List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions) {

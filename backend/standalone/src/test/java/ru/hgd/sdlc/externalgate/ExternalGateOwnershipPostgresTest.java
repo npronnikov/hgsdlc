@@ -15,6 +15,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
@@ -245,7 +246,7 @@ class ExternalGateOwnershipPostgresTest {
         }
 
         @Bean ExternalGateDispatchRecoveryRepository dispatches(NamedParameterJdbcTemplate jdbc) {
-            return spy(new ExternalGateDispatchRecoveryRepositoryImpl(jdbc));
+            return spy(new ExternalGateDispatchRecoveryRepositoryImpl(jdbc, mock(RunChangeRecorder.class)));
         }
 
         @Bean AuditTxService audit() { return mock(AuditTxService.class); }

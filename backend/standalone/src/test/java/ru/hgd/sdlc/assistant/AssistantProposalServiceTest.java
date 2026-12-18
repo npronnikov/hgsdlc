@@ -8,7 +8,9 @@ import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
+import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
+import ru.hgd.sdlc.application.assistant.service.LocalAssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
@@ -17,6 +19,7 @@ import ru.hgd.sdlc.domain.assistant.ProposalStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -61,12 +64,32 @@ class AssistantProposalServiceTest {
         when(conversationRepository.findById(any()))
                 .thenAnswer(inv -> Optional.of(mock(AssistantConversationEntity.class)));
         eventBus = new AssistantEventBus();
-        service = new AssistantProposalService(proposalRepository, conversationRepository, eventBus, objectMapper);
+        service = new AssistantProposalService(proposalRepository, conversationRepository, new LocalAssistantEventPublisher(eventBus), objectMapper);
 
         owner = UUID.randomUUID();
         conversationId = UUID.randomUUID();
         events = new CopyOnWriteArrayList<>();
         eventBus.subscribe(owner, events::add);
+    }
+
+    @Test
+    void splitEventRehydratesOnlyCurrentOwnerProposalAndHandlesLaterDecision() throws Exception {
+        UUID proposalId = UUID.randomUUID();
+        var proposal = AssistantProposalEntity.builder().id(proposalId).conversationId(conversationId)
+                .ownerUserId(owner).type(ProposalKind.FLOW_EDIT).status(ProposalStatus.PENDING)
+                .title("Edit").payloadJson("{\"flowId\":\"flow\",\"yaml\":\"nodes: []\"}").createdAt(Instant.now()).build();
+        when(proposalRepository.findById(proposalId)).thenReturn(Optional.of(proposal));
+        var signal = new AssistantChangedEvent(AssistantChangedEvent.SCHEMA_VERSION, owner, proposalId, AssistantEventType.PROPOSAL);
+        var event = service.eventFor(signal).orElseThrow();
+        assertEquals(AssistantEventType.PROPOSAL, event.type());
+        assertEquals(proposalId.toString(), objectMapper.readTree(event.json()).path("id").asText());
+        assertTrue(service.eventFor(new AssistantChangedEvent(AssistantChangedEvent.SCHEMA_VERSION,
+                UUID.randomUUID(), proposalId, AssistantEventType.PROPOSAL)).isEmpty());
+        proposal.setStatus(ProposalStatus.ACCEPTED);
+        proposal.setDecidedAt(Instant.now());
+        assertEquals(AssistantEventType.PROPOSAL_DECIDED, service.eventFor(signal).orElseThrow().type());
+        when(conversationRepository.findById(conversationId)).thenReturn(Optional.empty());
+        assertTrue(service.eventFor(signal).isEmpty());
     }
 
     @Test

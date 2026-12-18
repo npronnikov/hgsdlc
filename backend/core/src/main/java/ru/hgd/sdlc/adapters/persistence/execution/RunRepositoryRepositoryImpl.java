@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -14,9 +16,11 @@ import java.util.UUID;
 @Transactional
 public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
     private final RunRepositoryJpaRepository repository;
+    private final RunChangeRecorder changes;
 
-    public RunRepositoryRepositoryImpl(RunRepositoryJpaRepository repository) {
+    public RunRepositoryRepositoryImpl(RunRepositoryJpaRepository repository, RunChangeRecorder changes) {
         this.repository = repository;
+        this.changes = changes;
     }
 
     @Override
@@ -47,7 +51,9 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
 
     @Override
     public void recordBaseHeadSha(UUID runId, String alias, String baseHeadSha) {
-        repository.recordBaseHeadShaIfAbsent(runId, alias, baseHeadSha, Instant.now());
+        if (repository.recordBaseHeadShaIfAbsent(runId, alias, baseHeadSha, Instant.now()) == 1) {
+            changes.record(runId, RunChangeKind.REPOSITORY_CHANGED);
+        }
     }
 
     @Override
@@ -61,7 +67,7 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
             String prUrl,
             Integer prNumber
     ) {
-        repository.updatePublishState(
+        int updated = repository.updatePublishState(
                 runId,
                 alias,
                 publishStatus,
@@ -72,6 +78,9 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
                 prNumber,
                 Instant.now()
         );
+        if (updated == 1) {
+            changes.record(runId, RunChangeKind.REPOSITORY_CHANGED);
+        }
     }
 
     @Override
@@ -91,12 +100,20 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
 
     @Override
     public boolean reservePush(UUID runId, String alias, String commitSha, String expectedRemoteSha, long repositoryVersion) {
-        return repository.reservePush(runId, alias, commitSha, expectedRemoteSha, repositoryVersion, Instant.now()) == 1;
+        boolean reserved = repository.reservePush(runId, alias, commitSha, expectedRemoteSha, repositoryVersion, Instant.now()) == 1;
+        if (reserved) {
+            changes.record(runId, RunChangeKind.REPOSITORY_CHANGED);
+        }
+        return reserved;
     }
 
     @Override
     public boolean finishPush(UUID runId, String alias, PushIntent intent, RunPublishStatus outcome) {
-        return repository.finishPush(runId, alias, intent.commitSha(), intent.expectedRemoteSha(), intent.status().name(),
+        boolean finished = repository.finishPush(runId, alias, intent.commitSha(), intent.expectedRemoteSha(), intent.status().name(),
                 intent.repositoryVersion(), outcome.name(), Instant.now()) == 1;
+        if (finished) {
+            changes.record(runId, RunChangeKind.REPOSITORY_CHANGED);
+        }
+        return finished;
     }
 }

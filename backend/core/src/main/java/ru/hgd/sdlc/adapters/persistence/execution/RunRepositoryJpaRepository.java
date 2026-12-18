@@ -47,7 +47,10 @@ public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryE
                 repo.prNumber = :prNumber,
                 repo.updatedAt = :updatedAt
             where repo.runId = :runId
-              and repo.alias = :alias
+              and repo.alias = :alias and (repo.publishStatus is distinct from :publishStatus
+                or repo.pushStatus is distinct from :pushStatus or repo.prStatus is distinct from :prStatus
+                or repo.publishCommitSha is distinct from :commitSha or repo.prUrl is distinct from :prUrl
+                or repo.prNumber is distinct from :prNumber)
             """)
     int updatePublishState(
             @Param("runId") UUID runId,

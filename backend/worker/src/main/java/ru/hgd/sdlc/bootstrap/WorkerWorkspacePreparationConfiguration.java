@@ -9,6 +9,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
 import ru.hgd.sdlc.adapters.plugin.shared.OwnedRunWorkspaceRetentionArea;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -52,8 +53,8 @@ public class WorkerWorkspacePreparationConfiguration {
             WorkerRegistryRepository registry, RunActivityRegistry activities, JdbcTemplate jdbc,
             WorkerProcessConfiguration.WorkerProcessResources resources, WorkspaceRetentionSettings settings,
             DiskSpacePort disks, ClockPort clock, RunWorkspaceCleanupLogRepository logs,
-            PlatformTransactionManager transactions) {
-        return new OwnedRunWorkspaceRetention(registration, registry, activities, new OwnedWorkspaceRetentionStoreImpl(jdbc),
+            PlatformTransactionManager transactions, RunChangeRecorder changes) {
+        return new OwnedRunWorkspaceRetention(registration, registry, activities, new OwnedWorkspaceRetentionStoreImpl(jdbc, changes),
                 new OwnedRunWorkspaceRetentionArea(resources.root(), resources.lease(), resources.processes()), settings,
                 disks, clock, logs, transactions);
     }

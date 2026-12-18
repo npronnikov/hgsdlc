@@ -14,6 +14,7 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunScheduleStateImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
@@ -181,7 +182,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     @Test
     void externalGateDeadlinesUseDatabaseTime() {
-        var callbacks = new OwnedExternalGateCallbackRepositoryImpl(JDBC);
+        var callbacks = new OwnedExternalGateCallbackRepositoryImpl(JDBC, org.mockito.Mockito.mock(RunChangeRecorder.class));
         assertThat(callbacks.databaseNow()).isBetween(Instant.now().minusSeconds(10), Instant.now().plusSeconds(10));
     }
 

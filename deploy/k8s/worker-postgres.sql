@@ -29,7 +29,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   external_adapter_config, external_gate_callback, external_gate_exchange, external_gate_execution,
   external_gate_secrets, failure_snapshot_operations, gate_conversation_link,
   gate_instances, gate_review_comments, gate_review_cycles, gate_review_replies, gate_review_slots,
-  idempotency_keys, node_executions, outbound_hook_record, run_external_gate_binding, run_input_files, run_outbound_hook, run_repositories,
+  idempotency_keys, node_executions, outbound_hook_record, run_external_gate_binding, run_input_files, run_outbound_hook, run_repositories, run_read_revisions,
   run_schedules, run_workspace_cleanup_log, runs, tags,
   worker_metric_samples, workspace_cleanup_jobs
 TO hgsdlc_worker;

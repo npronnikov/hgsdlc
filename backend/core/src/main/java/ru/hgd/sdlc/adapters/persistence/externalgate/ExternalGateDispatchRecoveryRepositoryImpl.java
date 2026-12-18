@@ -3,6 +3,8 @@ package ru.hgd.sdlc.adapters.persistence.externalgate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository;
@@ -15,9 +17,11 @@ import java.util.UUID;
 @Repository
 public class ExternalGateDispatchRecoveryRepositoryImpl implements ExternalGateDispatchRecoveryRepository {
     private final NamedParameterJdbcTemplate jdbc;
+    private final RunChangeRecorder changes;
 
-    public ExternalGateDispatchRecoveryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
+    public ExternalGateDispatchRecoveryRepositoryImpl(NamedParameterJdbcTemplate jdbc, RunChangeRecorder changes) {
         this.jdbc = jdbc;
+        this.changes = changes;
     }
 
     @Override
@@ -52,7 +56,7 @@ public class ExternalGateDispatchRecoveryRepositoryImpl implements ExternalGateD
         var fence = interrupted.fence();
         // A callback or another transaction may already have settled this dispatch. Increment the
         // JPA version as well so an execution loaded before this update cannot overwrite it.
-        return jdbc.update("""
+        boolean changed = jdbc.update("""
                 UPDATE external_gate_execution e
                 SET status = 'DELIVERY_UNKNOWN', error_code = 'DELIVERY_UNKNOWN', next_dispatch_at = NULL,
                     resource_version = e.resource_version + 1, updated_at = clock_timestamp()
@@ -62,5 +66,9 @@ public class ExternalGateDispatchRecoveryRepositoryImpl implements ExternalGateD
                   AND e.debug_continuation_epoch = r.debug_continuation_epoch
                 """, Map.of("executionId", interrupted.executionId(), "runId", fence.runId(),
                 "attemptId", fence.attemptId())) == 1;
+        if (changed) {
+            changes.record(fence.runId(), RunChangeKind.GATE_CHANGED);
+        }
+        return changed;
     }
 }

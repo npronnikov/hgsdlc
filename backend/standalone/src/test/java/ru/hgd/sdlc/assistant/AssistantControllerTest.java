@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
+import ru.hgd.sdlc.application.assistant.service.LocalAssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
@@ -92,7 +93,7 @@ class AssistantControllerTest {
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         var ndjson = new AssistantNdjson(objectMapper);
         streamHandler = new AssistantStreamHandler(ndjson, chatService, new AssistantProposalService(
-                proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
+                proposalRepository, conversationRepository, new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper));
         var turns = new AssistantTurnExecution(adapter, chatService, streamHandler, mock(AuthorizationService.class),
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
         controller = new AssistantController(adapter, chatService, Optional.of(turns));

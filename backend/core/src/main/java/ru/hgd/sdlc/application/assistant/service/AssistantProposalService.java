@@ -9,9 +9,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
+import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -44,7 +45,7 @@ public class AssistantProposalService implements AssistantProposalText {
 
     private final AssistantProposalRepository proposalRepository;
     private final AssistantConversationRepository conversationRepository;
-    private final AssistantEventBus eventBus;
+    private final AssistantEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
 
     @Value(WorkerExecutionMode.V2_EXPRESSION)
@@ -129,7 +130,8 @@ public class AssistantProposalService implements AssistantProposalText {
         proposal.setStatus(accept ? ProposalStatus.ACCEPTED : ProposalStatus.DECLINED);
         proposal.setDecidedAt(Instant.now());
         AssistantProposalEntity saved = proposalRepository.save(proposal);
-        publishAfterCommit(callerUserId, new AssistantEventBus.Event(AssistantEventType.PROPOSAL_DECIDED, decidedEventJson(saved)));
+        eventPublisher.publish(new AssistantChangedEvent(AssistantChangedEvent.SCHEMA_VERSION, callerUserId,
+                saved.getId(), AssistantEventType.PROPOSAL_DECIDED), decidedEventJson(saved));
         return saved;
     }
 
@@ -145,22 +147,22 @@ public class AssistantProposalService implements AssistantProposalText {
                 .status(ProposalStatus.PENDING)
                 .createdAt(Instant.now())
                 .build());
-        publishAfterCommit(ownerUserId, new AssistantEventBus.Event(AssistantEventType.PROPOSAL, proposalEventJson(saved)));
+        eventPublisher.publish(new AssistantChangedEvent(AssistantChangedEvent.SCHEMA_VERSION, ownerUserId,
+                saved.getId(), AssistantEventType.PROPOSAL), proposalEventJson(saved));
     }
 
-    // SSE must not announce a row the surrounding transaction may still roll back (ghost card,
-    // then decide 404): publish only after commit; without an active tx publish immediately.
-    private void publishAfterCommit(UUID ownerUserId, AssistantEventBus.Event event) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            eventBus.publish(ownerUserId, event);
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                eventBus.publish(ownerUserId, event);
-            }
-        });
+    /** Rehydrates a split-transport signal from committed records, with the original owner scope. */
+    @Transactional(readOnly = true)
+    public Optional<AssistantEventBus.Event> eventFor(AssistantChangedEvent change) {
+        return proposalRepository.findById(change.proposalId())
+                .filter(p -> change.ownerUserId().equals(p.getOwnerUserId()))
+                .filter(p -> conversationRepository.findById(p.getConversationId()).isPresent())
+                .map(p -> {
+                    if (p.getStatus() != ProposalStatus.PENDING) {
+                        return new AssistantEventBus.Event(AssistantEventType.PROPOSAL_DECIDED, decidedEventJson(p));
+                    }
+                    return new AssistantEventBus.Event(AssistantEventType.PROPOSAL, proposalEventJson(p));
+                });
     }
 
     private Parsed parse(String json) {

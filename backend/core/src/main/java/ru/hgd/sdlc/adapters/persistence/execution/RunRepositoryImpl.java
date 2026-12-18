@@ -8,6 +8,8 @@ import jakarta.persistence.criteria.Root;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.RunListCounts;
 import ru.hgd.sdlc.application.execution.result.RunListFilter;
@@ -30,9 +32,12 @@ import java.util.UUID;
 public class RunRepositoryImpl implements ExecutionRunRepository {
     private final RunJpaRepository repository;
     private final EntityManager entityManager;
-    public RunRepositoryImpl(RunJpaRepository repository, EntityManager entityManager) {
+    private final RunChangeRecorder changes;
+
+    public RunRepositoryImpl(RunJpaRepository repository, EntityManager entityManager, RunChangeRecorder changes) {
         this.repository = repository;
         this.entityManager = entityManager;
+        this.changes = changes;
     }
     @Override
     public Optional<RunEntity> findById(UUID id) {
@@ -54,17 +59,28 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     @Override
     public int recordAcpProcess(UUID runId, AcpProcessStatus status, Long pid, Instant startedAt, Instant lastSeenAt,
             String command) {
-        return repository.recordAcpProcess(runId, status, pid, startedAt, lastSeenAt, command);
+        return recordAcpChange(runId, repository.recordAcpProcess(runId, status, pid, startedAt, lastSeenAt, command));
     }
 
     @Override
     public int clearAcpProcess(UUID runId, AcpProcessStatus status, Instant lastSeenAt) {
-        return repository.clearAcpProcess(runId, status, lastSeenAt);
+        return recordAcpChange(runId, repository.clearAcpProcess(runId, status, lastSeenAt));
     }
 
     @Override
     public void recordOwnedTokenUsage(UUID runId, String tokenUsageJson) {
-        repository.recordOwnedTokenUsage(runId, tokenUsageJson);
+        if (repository.recordOwnedTokenUsage(runId, tokenUsageJson) == 1) {
+            changes.record(runId, RunChangeKind.RUN_CHANGED);
+        }
+    }
+
+    // A replay of unchanged ACP state still succeeds if Run admission accepted the operation.
+    private int recordAcpChange(UUID runId, int updated) {
+        if (updated == 1) {
+            changes.record(runId, RunChangeKind.RUN_CHANGED);
+            return 1;
+        }
+        return repository.existsById(runId) ? 1 : 0;
     }
 
     @Override
@@ -106,7 +122,11 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
                         ru.hgd.sdlc.domain.execution.GateInstanceEntity.class)
                 .setParameter("runId", id).setMaxResults(1)
                 .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
-        return repository.markCleared(id, clearedAt) == 1;
+        boolean cleared = repository.markCleared(id, clearedAt) == 1;
+        if (cleared) {
+            changes.record(id, RunChangeKind.RUN_CHANGED);
+        }
+        return cleared;
     }
     @Override
     public List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable) {
@@ -257,6 +277,9 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
 
     @Override
     public void deleteByIdIn(Collection<UUID> runIds) {
+        for (UUID runId : runIds.stream().distinct().sorted().toList()) {
+            repository.findByIdForUpdate(runId).ifPresent(run -> changes.removed(runId, run.getProjectId()));
+        }
         repository.deleteByIdIn(runIds);
     }
 

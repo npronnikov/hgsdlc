@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.DockerClientFactory;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
@@ -359,7 +360,7 @@ class WorkerPartialRetentionPostgresTest {
             return entries;
         });
         return new OwnedRunWorkspaceRetention(worker.session(), registry, worker.activities(),
-                new OwnedWorkspaceRetentionStoreImpl(jdbc), area, settings, disk, () -> now.toInstant().truncatedTo(ChronoUnit.SECONDS),
+                new OwnedWorkspaceRetentionStoreImpl(jdbc, mock(RunChangeRecorder.class)), area, settings, disk, () -> now.toInstant().truncatedTo(ChronoUnit.SECONDS),
                 logs, transactions);
     }
 

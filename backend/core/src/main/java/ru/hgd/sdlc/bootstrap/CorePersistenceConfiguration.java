@@ -59,6 +59,7 @@ import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -78,7 +79,7 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 @EntityScan(basePackages = "ru.hgd.sdlc.domain")
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
 @Import({AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
-        WorkerRegistryRepositoryImpl.class,
+        WorkerRegistryRepositoryImpl.class, RunEventPublicationConfiguration.class,
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
 public class CorePersistenceConfiguration {
@@ -129,9 +130,9 @@ public class CorePersistenceConfiguration {
 
     @Bean
     public ExecutionNodeExecutionRepository executionNodeExecutionRepository(
-            NodeExecutionJpaRepository nodeExecutionRepository
+            NodeExecutionJpaRepository nodeExecutionRepository, RunChangeRecorder changes
     ) {
-        return new NodeExecutionRepositoryImpl(nodeExecutionRepository);
+        return new NodeExecutionRepositoryImpl(nodeExecutionRepository, changes);
     }
 
     @Bean
@@ -147,8 +148,9 @@ public class CorePersistenceConfiguration {
     }
 
     @Bean
-    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository, EntityManager entityManager) {
-        return new RunRepositoryImpl(runRepository, entityManager);
+    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository, EntityManager entityManager,
+            RunChangeRecorder changes) {
+        return new RunRepositoryImpl(runRepository, entityManager, changes);
     }
 
     @Bean
@@ -190,7 +192,7 @@ public class CorePersistenceConfiguration {
     }
 
     @Bean
-    public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository) {
-        return new RunRepositoryRepositoryImpl(runRepository);
+    public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository, RunChangeRecorder changes) {
+        return new RunRepositoryRepositoryImpl(runRepository, changes);
     }
 }

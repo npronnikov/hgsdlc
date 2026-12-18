@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
+import ru.hgd.sdlc.application.assistant.service.LocalAssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
@@ -79,7 +80,7 @@ class AssistantStreamHandlerTest {
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         handler = new AssistantStreamHandler(new AssistantNdjson(objectMapper), chatService, new AssistantProposalService(
-                proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
+                proposalRepository, conversationRepository, new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper));
     }
 
     @Test

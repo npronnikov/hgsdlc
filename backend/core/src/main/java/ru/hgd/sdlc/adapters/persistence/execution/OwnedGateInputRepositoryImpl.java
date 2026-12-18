@@ -6,6 +6,8 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 
 import java.util.List;
@@ -17,6 +19,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class OwnedGateInputRepositoryImpl implements OwnedGateInputRepository {
     private final NamedParameterJdbcTemplate jdbc;
+    private final RunChangeRecorder changes;
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
@@ -46,17 +49,25 @@ public class OwnedGateInputRepositoryImpl implements OwnedGateInputRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean clearPendingGate(UUID runId, UUID gateId) {
-        return jdbc.update("""
+        boolean changed = jdbc.update("""
                 UPDATE runs SET pending_gate_id = NULL WHERE id = :runId AND pending_gate_id = :gateId
                 """, Map.of("runId", runId, "gateId", gateId)) == 1;
+        if (changed) {
+            changes.record(runId, RunChangeKind.GATE_CHANGED);
+        }
+        return changed;
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean markPendingGate(UUID runId, UUID gateId) {
-        return jdbc.update("""
+        boolean changed = jdbc.update("""
                 UPDATE runs SET pending_gate_id = :gateId WHERE id = :runId AND pending_gate_id IS NULL
                 """, Map.of("runId", runId, "gateId", gateId)) == 1;
+        if (changed) {
+            changes.record(runId, RunChangeKind.GATE_CHANGED);
+        }
+        return changed;
     }
 
     @Override
