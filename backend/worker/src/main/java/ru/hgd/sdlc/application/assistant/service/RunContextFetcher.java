@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.in.RunAttemptContextQueries;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
@@ -66,30 +66,30 @@ public class RunContextFetcher {
     private final AuthorizeUseCase authorizationService;
     private final RunContextReadUseCase runReads;
     private final AssistantRunWorkspaceContext workspace;
-    private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private final RunAttemptContextQueries attempts;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Autowired
     public RunContextFetcher(AuthorizeUseCase authorizationService, ExecutionRunReadUseCase runReads,
-            AssistantRunWorkspaceContext workspace, ExecutionNodeExecutionRepository nodeExecutionRepository,
+            AssistantRunWorkspaceContext workspace, RunAttemptContextQueries attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        this(authorizationService, (RunContextReadUseCase) runReads, workspace, nodeExecutionRepository, objectMapper);
+        this(authorizationService, (RunContextReadUseCase) runReads, workspace, attempts, objectMapper);
     }
 
     private RunContextFetcher(AuthorizeUseCase authorizationService, RunContextReadUseCase runReads,
-            AssistantRunWorkspaceContext workspace, ExecutionNodeExecutionRepository nodeExecutionRepository,
+            AssistantRunWorkspaceContext workspace, RunAttemptContextQueries attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.authorizationService = authorizationService;
         this.runReads = runReads;
         this.workspace = workspace;
-        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.attempts = attempts;
         this.objectMapper = objectMapper;
     }
 
     public <T extends RunContextReadUseCase & AssistantRunWorkspaceContext> RunContextFetcher(
-            AuthorizeUseCase authorizationService, T runtime, ExecutionNodeExecutionRepository nodeExecutionRepository,
+            AuthorizeUseCase authorizationService, T runtime, RunAttemptContextQueries attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        this(authorizationService, runtime, runtime, nodeExecutionRepository, objectMapper);
+        this(authorizationService, runtime, runtime, attempts, objectMapper);
     }
 
     private String toJson(Map<String, Object> m) {
@@ -259,7 +259,7 @@ public class RunContextFetcher {
         try {
             // Newest bounded window: keeps the list at the cap AND the last-failure scan
             // (appendNodeLogBlock) aimed at recent executions, which is where failures are.
-            execs = nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(runId, NODE_EXEC_LIST_CAP + 1);
+            execs = attempts.findRecentByRunIdOrderByStartedAtAsc(runId, NODE_EXEC_LIST_CAP + 1);
             if (execs != null && !execs.isEmpty()) {
                 PageDataFence.appendBlock(blocks, "NODE_EXECUTIONS", String.valueOf(runId),
                         nodeExecutionsJson(execs), budget, dedup);
@@ -355,11 +355,11 @@ public class RunContextFetcher {
         NodeExecutionEntity execution = null;
         if (executionId != null) {
             // Never read an execution/log from a different run, even for forged client state.
-            execution = nodeExecutionRepository.findByIdAndRunId(executionId, run.getId()).orElse(null);
+            execution = attempts.findByIdAndRunId(executionId, run.getId()).orElse(null);
             if (execution != null && selection.selectedNodeId() != null
                     && !selection.selectedNodeId().equals(execution.getNodeId())) execution = null;
         } else if (selection.selectedNodeExecutionId() == null && selection.selectedNodeId() != null) {
-            execution = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(
+            execution = attempts.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(
                     run.getId(), selection.selectedNodeId()).filter(e -> !Boolean.FALSE.equals(e.getCurrentLine())).orElse(null);
         }
         if (execution == null) {
@@ -409,7 +409,7 @@ public class RunContextFetcher {
             return;
         }
         try {
-            nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, currentNodeId)
+            attempts.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, currentNodeId)
                     .filter(e -> !Boolean.FALSE.equals(e.getCurrentLine()))
                     .ifPresent(nodeExec -> {
                         String content = readNodeLogContent(runId, nodeExec);

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.application.execution.port.in.GateRunLookup;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 
@@ -8,10 +9,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface ExecutionGateInstanceRepository {
+public interface ExecutionGateInstanceRepository extends GateRunLookup {
     Optional<GateInstanceEntity> findById(UUID id);
-
-    Optional<UUID> findRunIdByGateId(UUID id);
 
     Optional<GateInstanceEntity> findByNodeExecutionIdAndClarificationTurn(UUID executionId, int turn);
 

@@ -5,8 +5,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.in.GateRunLookup;
+import ru.hgd.sdlc.application.execution.port.in.OwnedRunWorkspaceQueries;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -21,11 +21,11 @@ import java.util.UUID;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 public final class WorkerRunAccess {
     private final ObjectProvider<WorkerRegistrationSession> registration;
-    private final RunWorkerQueueRepository queue;
-    private final ExecutionGateInstanceRepository gates;
+    private final OwnedRunWorkspaceQueries queue;
+    private final GateRunLookup gates;
 
-    public WorkerRunAccess(ObjectProvider<WorkerRegistrationSession> registration, RunWorkerQueueRepository queue,
-            ExecutionGateInstanceRepository gates) {
+    public WorkerRunAccess(ObjectProvider<WorkerRegistrationSession> registration, OwnedRunWorkspaceQueries queue,
+            GateRunLookup gates) {
         this.registration = registration;
         this.queue = queue;
         this.gates = gates;

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.application.execution.port.in.RunAttemptContextQueries;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 
@@ -8,10 +9,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface ExecutionNodeExecutionRepository {
+public interface ExecutionNodeExecutionRepository extends RunAttemptContextQueries {
     Optional<NodeExecutionEntity> findById(UUID id);
-
-    Optional<NodeExecutionEntity> findByIdAndRunId(UUID id, UUID runId);
 
     List<NodeExecutionEntity> findByRunIdAndIdIn(UUID runId, Collection<UUID> ids);
 
@@ -20,8 +19,6 @@ public interface ExecutionNodeExecutionRepository {
     boolean incrementResourceVersion(UUID executionId, long expectedResourceVersion);
 
     List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions);
-
-    Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
 
     List<NodeExecutionEntity> findByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
 
@@ -52,9 +49,6 @@ public interface ExecutionNodeExecutionRepository {
     int countByRunIdAndNodeIdAndStatus(UUID runId, String nodeId, NodeExecutionStatus status);
 
     List<NodeExecutionEntity> findByRunIdOrderByStartedAtAsc(UUID runId);
-
-    // The most recent `limit` executions of the run, oldest-first (bounded window).
-    List<NodeExecutionEntity> findRecentByRunIdOrderByStartedAtAsc(UUID runId, int limit);
 
     List<NodeExecutionEntity> findByRunIdAndStatusInOrderByStartedAtDesc(UUID runId, List<NodeExecutionStatus> statuses);
 
