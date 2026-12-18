@@ -7,7 +7,7 @@ import ru.hgd.sdlc.application.auth.port.in.UserManagementCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.auth.result.UserResult;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.List;
@@ -21,14 +21,14 @@ public class UserManagementController {
     private final UserManagementCommandUseCase userManagementCommandUseCase;
     private final UserManagementRestMapper mapper;
     private final AuthorizationService authorizationService;
-    private final TeamRepository teamRepository;
+    private final TeamIdentityQueries teamRepository;
 
     public UserManagementController(
             UserManagementQueryUseCase userManagementQueryUseCase,
             UserManagementCommandUseCase userManagementCommandUseCase,
             UserManagementRestMapper mapper,
             AuthorizationService authorizationService,
-            TeamRepository teamRepository
+            TeamIdentityQueries teamRepository
     ) {
         this.userManagementQueryUseCase = userManagementQueryUseCase;
         this.userManagementCommandUseCase = userManagementCommandUseCase;

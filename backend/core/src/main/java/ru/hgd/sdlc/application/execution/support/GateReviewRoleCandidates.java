@@ -4,7 +4,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.execution.result.GateReviewReadResult.RoleCandidate;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -13,10 +13,10 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 /** Eligible team members for an authorized review read; this never claims a role slot. */
 @Component
 public class GateReviewRoleCandidates {
-    private final UserRepository users;
+    private final UserIdentityQueries users;
     private final ProjectRepository projects;
 
-    public GateReviewRoleCandidates(UserRepository users, ProjectRepository projects) {
+    public GateReviewRoleCandidates(UserIdentityQueries users, ProjectRepository projects) {
         this.users = users;
         this.projects = projects;
     }

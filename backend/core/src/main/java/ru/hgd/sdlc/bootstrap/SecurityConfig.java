@@ -7,7 +7,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
@@ -23,12 +22,11 @@ import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter;
 import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.adapters.http.auth.JwtAuthFilter;
 import ru.hgd.sdlc.adapters.http.auth.TokenAuthFilter;
-import ru.hgd.sdlc.adapters.persistence.auth.WorkerSessionAuthenticator;
 import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -38,10 +36,10 @@ import ru.hgd.sdlc.domain.auth.User;
 public class SecurityConfig {
     @Bean
     public TokenAuthFilter tokenAuthFilter(AuthQueryUseCase authQueryUseCase, Environment environment,
-            ObjectProvider<JdbcTemplate> jdbc, ObjectProvider<UserRepository> users) {
+            ObjectProvider<WorkerSessionQuery> workerSessions) {
         if (ApplicationRole.read(environment) == ApplicationRole.WORKER
                 && environment.getProperty("hgsdlc.worker.operator-recovery-enabled", Boolean.class, false)) {
-            return new TokenAuthFilter(new WorkerSessionAuthenticator(jdbc.getObject(), users.getObject()));
+            return new TokenAuthFilter(workerSessions.getObject()::authenticate);
         }
         return new TokenAuthFilter(authQueryUseCase);
     }

@@ -5,7 +5,7 @@ import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
@@ -25,11 +25,11 @@ public class GateAssigneePolicy {
     private final AuthorizeUseCase authorization;
     private final BenchGatePolicyService benchmarkPolicy;
     private final ProjectRepository projects;
-    private final TeamRepository teams;
+    private final TeamIdentityQueries teams;
     private final ObjectMapper objectMapper;
 
     public GateAssigneePolicy(AuthorizeUseCase authorization, BenchGatePolicyService benchmarkPolicy,
-            ProjectRepository projects, TeamRepository teams, ObjectMapper objectMapper) {
+            ProjectRepository projects, TeamIdentityQueries teams, ObjectMapper objectMapper) {
         this.authorization = authorization;
         this.benchmarkPolicy = benchmarkPolicy;
         this.projects = projects;

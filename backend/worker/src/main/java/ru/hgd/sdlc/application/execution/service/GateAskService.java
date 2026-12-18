@@ -17,7 +17,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
@@ -81,7 +81,7 @@ public class GateAskService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionRunRepository runRepository;
     private final GateChatStore gateChatStore;
-    private final UserRepository userRepository;
+    private final UserIdentityQueries userRepository;
     private final AcpProcessLifecyclePort acpProcesses;
     private final AcpRuntimePort acpRuntimePort;
     private final WorkspacePort workspacePort;
@@ -132,7 +132,7 @@ public class GateAskService {
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
             GateChatStore gateChatStore,
-            UserRepository userRepository,
+            UserIdentityQueries userRepository,
             AcpProcessLifecyclePort acpProcesses,
             AcpRuntimePort acpRuntimePort,
             WorkspacePort workspacePort,

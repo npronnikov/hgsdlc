@@ -97,6 +97,32 @@ class ArchitectureTest {
     }
 
     @Test
+    void publicIdentityModelsAreIndependentOfJpa() {
+        noClasses().that().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.User")
+                .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.AuthSession")
+                .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.ApiKeyEntity")
+                .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.team.Team")
+                .should().dependOnClassesThat().resideInAPackage("jakarta.persistence..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void identityPersistenceIsPrivateToIdentity() {
+        noClasses().that().resideOutsideOfPackages(
+                        "ru.hgd.sdlc.application.auth..",
+                        "ru.hgd.sdlc.application.team..",
+                        "ru.hgd.sdlc.adapters.persistence.auth..",
+                        "ru.hgd.sdlc.adapters.persistence.team..",
+                        "ru.hgd.sdlc.bootstrap.identity..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "ru.hgd.sdlc.application.auth.port.out..",
+                        "ru.hgd.sdlc.application.team.port.out..",
+                        "ru.hgd.sdlc.adapters.persistence.auth..",
+                        "ru.hgd.sdlc.adapters.persistence.team..")
+                .check(CLASSES);
+    }
+
+    @Test
     void securityConfigurationUsesTheAuthorizationPort() {
         noClasses()
                 .that().haveFullyQualifiedName("ru.hgd.sdlc.bootstrap.SecurityConfig")

@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -11,9 +11,9 @@ import java.util.UUID;
 /** Current profile labels only; each caller retains the username recorded with its own entry. */
 @Component
 public class ReviewDisplayNames {
-    private final UserRepository users;
+    private final UserIdentityQueries users;
 
-    public ReviewDisplayNames(UserRepository users) { this.users = users; }
+    public ReviewDisplayNames(UserIdentityQueries users) { this.users = users; }
 
     public Map<UUID, String> resolve(Set<UUID> ids) {
         if (ids.isEmpty()) return Map.of();

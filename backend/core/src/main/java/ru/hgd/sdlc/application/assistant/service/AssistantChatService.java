@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStor
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
-import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
+import ru.hgd.sdlc.application.auth.port.in.SessionIdentityQueries;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
@@ -62,7 +62,7 @@ public class AssistantChatService implements AssistantTurnHistory {
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository chatMessageRepository;
     private final AssistantPromptConstruction assistantPromptBuilder;
-    private final AuthSessionRepository authSessionRepository;
+    private final SessionIdentityQueries authSessionRepository;
     private final AssistantChatProperties chatProperties;
     private final AssistantProposalService assistantProposalService;
     @Autowired(required = false)
@@ -80,7 +80,7 @@ public class AssistantChatService implements AssistantTurnHistory {
 
     public AssistantChatService(AssistantConversationRepository conversationRepository,
             AssistantChatMessageRepository chatMessageRepository, @Nullable AssistantPromptConstruction assistantPromptBuilder,
-            AuthSessionRepository authSessionRepository, AssistantChatProperties chatProperties,
+            SessionIdentityQueries authSessionRepository, AssistantChatProperties chatProperties,
             AssistantProposalService assistantProposalService) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;

@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    api(project(":shared-kernel"))
+    api(project(":modules:identity"))
     // Legacy OLE2 attachment extraction (.doc/.xls); .docx/.xlsx use the JDK extractor.
     implementation("org.apache.poi:poi:5.5.1")
     implementation("org.apache.poi:poi-scratchpad:5.5.1")

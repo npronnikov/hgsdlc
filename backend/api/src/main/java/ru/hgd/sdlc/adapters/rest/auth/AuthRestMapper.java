@@ -4,7 +4,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.auth.command.LoginCommand;
 import ru.hgd.sdlc.application.auth.result.LoginResult;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.team.Team;
@@ -14,10 +14,10 @@ import java.util.List;
 
 @Component("authRestMapper")
 public class AuthRestMapper {
-    private final TeamRepository teamRepository;
+    private final TeamIdentityQueries teamRepository;
     private final AuthorizationService authorization;
 
-    public AuthRestMapper(TeamRepository teamRepository, AuthorizationService authorization) {
+    public AuthRestMapper(TeamIdentityQueries teamRepository, AuthorizationService authorization) {
         this.teamRepository = teamRepository;
         this.authorization = authorization;
     }

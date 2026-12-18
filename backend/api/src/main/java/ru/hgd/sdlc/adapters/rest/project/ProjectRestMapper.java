@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
@@ -29,12 +29,12 @@ import java.util.UUID;
 
 @Component
 public class ProjectRestMapper {
-    private final TeamRepository teamRepository;
+    private final TeamIdentityQueries teamRepository;
     private final ProjectRepositoryRefRepository repositoryRefs;
     private final RepositoryRulesBootstrapSection repositoryRulesBootstrapSection;
 
     public ProjectRestMapper(
-            TeamRepository teamRepository,
+            TeamIdentityQueries teamRepository,
             ProjectRepositoryRefRepository repositoryRefs,
             RepositoryRulesBootstrapSection repositoryRulesBootstrapSection
     ) {

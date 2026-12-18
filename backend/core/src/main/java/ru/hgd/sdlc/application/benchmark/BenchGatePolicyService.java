@@ -1,16 +1,13 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.domain.auth.GlobalRole;
-import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.SystemActorIdentity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
-import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -22,8 +19,8 @@ import java.util.UUID;
 @Service("benchGatePolicyService")
 public class BenchGatePolicyService {
 
-    public static final String SYSTEM_USERNAME = "benchmark-system";
-    public static final UUID SYSTEM_USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    public static final String SYSTEM_USERNAME = SystemActorIdentity.BENCHMARK_USERNAME;
+    public static final UUID SYSTEM_USER_ID = SystemActorIdentity.BENCHMARK_USER_ID;
 
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
@@ -33,17 +30,7 @@ public class BenchGatePolicyService {
 
     /** Суррогатный актор авто-аппрува: живёт только в памяти диспетчера. */
     public static User benchmarkSystemUser() {
-        return User.builder()
-                .id(SYSTEM_USER_ID)
-                .username(SYSTEM_USERNAME)
-                .displayName("Benchmark System")
-                .globalRole(GlobalRole.ADMIN)
-                .role(Role.ADMIN)
-                .roles(Set.of(Role.ADMIN))
-                .passwordHash("")
-                .enabled(true)
-                .createdAt(Instant.EPOCH)
-                .build();
+        return SystemActorIdentity.benchmarkUser();
     }
 
     public boolean isSystemDecision(RunEntity run, User actor) {
@@ -52,7 +39,7 @@ public class BenchGatePolicyService {
     }
 
     public static boolean isSystemIdentity(UUID id, String username) {
-        return SYSTEM_USER_ID.equals(id) && SYSTEM_USERNAME.equals(username);
+        return SystemActorIdentity.isBenchmarkIdentity(id, username);
     }
 
     public boolean isManualAllowed(UUID runId) {

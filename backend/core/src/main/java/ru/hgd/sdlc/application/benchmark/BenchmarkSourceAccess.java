@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
@@ -24,9 +24,9 @@ public class BenchmarkSourceAccess {
             RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
 
     private final AuthorizationService authorization;
-    private final UserRepository users;
+    private final UserIdentityQueries users;
 
-    public BenchmarkSourceAccess(AuthorizationService authorization, UserRepository users) {
+    public BenchmarkSourceAccess(AuthorizationService authorization, UserIdentityQueries users) {
         this.authorization = authorization;
         this.users = users;
     }

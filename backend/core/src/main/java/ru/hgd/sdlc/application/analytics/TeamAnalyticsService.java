@@ -16,8 +16,8 @@ import ru.hgd.sdlc.application.analytics.result.AnalyticsInterventionCounts;
 import ru.hgd.sdlc.application.analytics.result.AnalyticsHumanWaitPercentile;
 import ru.hgd.sdlc.application.analytics.result.TeamAnalyticsResult;
 import ru.hgd.sdlc.application.analytics.result.TeamAnalyticsResult.*;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
+import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -38,9 +38,9 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
-    private final TeamRepository teamRepository;
+    private final TeamIdentityQueries teamRepository;
     private final ProjectRepository projects;
-    private final UserRepository users;
+    private final UserIdentityQueries users;
     private final AnalyticsRunRepository runs;
     private final ObjectMapper mapper;
     private final AnalyticsErrorProperties errorProperties;

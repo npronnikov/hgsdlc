@@ -6,18 +6,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import ru.hgd.sdlc.bootstrap.identity.IdentityPersistenceConfiguration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.CatalogOperationLeaseStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionRepositoryImpl;
@@ -51,13 +42,6 @@ import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
-import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
-import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
-import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
-import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
-import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
@@ -73,12 +57,12 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 
 @Configuration(proxyBeanMethods = false)
-@EntityScan(basePackages = "ru.hgd.sdlc.domain")
+@EntityScan(basePackages = {"ru.hgd.sdlc.domain", "ru.hgd.sdlc.adapters.persistence.auth",
+        "ru.hgd.sdlc.adapters.persistence.team"})
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
-@Import({AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
+@Import({IdentityPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
         WorkerRegistryRepositoryImpl.class, RunEventPublicationConfiguration.class,
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
@@ -94,38 +78,8 @@ public class CorePersistenceConfiguration {
     }
 
     @Bean
-    public AuthSessionRepository authSessionRepository(AuthSessionJpaRepository authSessionRepository) {
-        return new AuthSessionRepositoryImpl(authSessionRepository);
-    }
-
-    @Bean
-    public UserRepository userRepository(UserJpaRepository userRepository) {
-        return new UserRepositoryImpl(userRepository);
-    }
-
-    @Bean
-    public IdentityLinkRepository identityLinkRepository(IdentityLinkJpaRepository identityLinkJpaRepository) {
-        return new IdentityLinkRepositoryImpl(identityLinkJpaRepository);
-    }
-
-    @Bean
-    public AuthBootstrapStateRepository authBootstrapStateRepository(AuthBootstrapStateJpaRepository repository) {
-        return new AuthBootstrapStateRepositoryImpl(repository);
-    }
-
-    @Bean
-    public ApiKeyRepository apiKeyRepository(ApiKeyJpaRepository apiKeyJpaRepository) {
-        return new ApiKeyRepositoryImpl(apiKeyJpaRepository);
-    }
-
-    @Bean
     public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
         return new ProjectRepositoryImpl(projectRepository);
-    }
-
-    @Bean
-    public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
-        return new TeamRepositoryImpl(teamRepository);
     }
 
     @Bean
