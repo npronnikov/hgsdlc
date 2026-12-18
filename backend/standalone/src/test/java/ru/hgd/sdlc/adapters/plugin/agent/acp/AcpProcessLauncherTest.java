@@ -102,10 +102,16 @@ class AcpProcessLauncherTest {
                 "claude", workspace, contextId, List.of(), Map.of(), stderrDump, Duration.ofSeconds(240));
     }
 
-    @Test
-    void codexRunsShareOnlyTheOriginalAuthFile() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void codexRunsShareOnlyTheOriginalAuthFile(boolean linked) throws Exception {
         Path source = Files.createDirectory(tempDir.resolve("worker profile"));
-        Path auth = Files.writeString(source.resolve("auth.json"), "{}");
+        Path auth = source.resolve("auth.json");
+        Path credential = linked ? tempDir.resolve("worker-auth.json") : auth;
+        Files.writeString(credential, "{}");
+        if (linked) {
+            Files.createSymbolicLink(auth, credential);
+        }
         Files.writeString(source.resolve("config.toml"), "model = \"fixture\"");
         var launcher = peer("codex", "printf '%s' \"$CODEX_HOME\" > profile", Map.of("CODEX_HOME", source.toString()));
         Path runA = tempDir.resolve("run-a");
@@ -124,7 +130,7 @@ class AcpProcessLauncherTest {
 
         String refreshed = "{\"fixture\":\"refreshed\"}";
         Path replacement = Files.writeString(source.resolve("replacement"), refreshed);
-        Files.move(replacement, auth, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        Files.move(replacement, credential, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         Assertions.assertEquals(refreshed, Files.readString(runB.resolve(".codex-home/auth.json")));
         launcher.stop(launcher.start("codex", runA, idA, List.of(), Map.of(), (Path) null));
         Assertions.assertTrue(Files.isSameFile(auth, runA.resolve(".codex-home/auth.json")));

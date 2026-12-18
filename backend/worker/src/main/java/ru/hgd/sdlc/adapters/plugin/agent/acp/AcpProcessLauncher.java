@@ -516,7 +516,7 @@ public class AcpProcessLauncher {
         if (Files.notExists(source, LinkOption.NOFOLLOW_LINKS) && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        if (!source.isAbsolute() || source.startsWith(runRoot) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+        if (!source.isAbsolute() || source.startsWith(runRoot) || !Files.isRegularFile(source)
                 || source.toRealPath().startsWith(runRoot.toRealPath())) {
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Invalid Codex auth source");
         }
