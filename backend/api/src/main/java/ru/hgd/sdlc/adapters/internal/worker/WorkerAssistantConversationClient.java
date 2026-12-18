@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns.Reply;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerAddress;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -47,15 +47,15 @@ public class WorkerAssistantConversationClient {
         this.caller = caller;
     }
 
-    public Reply chat(Registration owner, UUID id, ChatContext context, String key) {
+    public Reply chat(OwnerAddress owner, UUID id, ChatContext context, String key) {
         return read(owner, id, "chat", context, key, Reply.class);
     }
 
-    public AssistantChatModels models(Registration owner, UUID id) {
+    public AssistantChatModels models(OwnerAddress owner, UUID id) {
         return read(owner, id, "models", null, null, AssistantChatModels.class);
     }
 
-    public StreamingResponseBody stream(Registration owner, UUID id, ChatContext context, String key) {
+    public StreamingResponseBody stream(OwnerAddress owner, UUID id, ChatContext context, String key) {
         InputStream upstream = request(owner, id, "stream", context, key,
                 MediaType.APPLICATION_NDJSON_VALUE + ", " + MediaType.APPLICATION_JSON_VALUE);
         try {
@@ -93,7 +93,7 @@ public class WorkerAssistantConversationClient {
         };
     }
 
-    private <T> T read(Registration owner, UUID id, String path, ChatContext context, String key, Class<T> type) {
+    private <T> T read(OwnerAddress owner, UUID id, String path, ChatContext context, String key, Class<T> type) {
         try (InputStream body = request(owner, id, path, context, key, MediaType.APPLICATION_JSON_VALUE)) {
             return mapper.readValue(body, type);
         } catch (IOException failure) {
@@ -101,7 +101,7 @@ public class WorkerAssistantConversationClient {
         }
     }
 
-    private InputStream request(Registration owner, UUID id, String action, ChatContext context, String key, String accept) {
+    private InputStream request(OwnerAddress owner, UUID id, String action, ChatContext context, String key, String accept) {
         String credential = caller.getHeader(HttpHeaders.AUTHORIZATION);
         if (credential == null || credential.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");

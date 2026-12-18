@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantChats;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
@@ -48,7 +48,7 @@ public class ApiSchedulerDomainConfiguration {
     }
 
     @Bean
-    ScheduledJobHandler scheduledChatExpiry(AssistantChatService chats) {
+    ScheduledJobHandler scheduledChatExpiry(AssistantChats chats) {
         return new Handler(SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                 invocation -> processed(invocation.transaction(chats::sweepExpiredConversations)));
     }

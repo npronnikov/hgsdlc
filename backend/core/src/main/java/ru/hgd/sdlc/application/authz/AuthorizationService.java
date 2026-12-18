@@ -4,6 +4,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -37,7 +38,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Service("authorizationService")
-public class AuthorizationService implements AuthorizeUseCase, ProjectAccess {
+public class AuthorizationService implements AuthorizeUseCase, ProjectAccess, AssistantTurnAuthorization {
     private final ProjectQueries projectRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionAuditEventRepository auditEventRepository;

@@ -18,6 +18,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
@@ -96,7 +97,7 @@ class WorkerAssistantStreamHttpTest {
                 }
                 assertThat(events).containsExactly("message", "done");
                 assertThat(response.getContentAsString()).contains("Assistant reply");
-                verify(access, times(2)).requireLocal(eq(conversation), eq(user), eq(worker), any(ChatContext.class));
+                verify(access, times(2)).requireLocal(eq(conversation), eq(user), eq(new OwnerIdentity(worker.workerId(), worker.incarnationId())), any(ChatContext.class));
                 verify(history).persistOwnedUserMessage(conversation, user.getId(), "Hello", "async-turn");
                 verify(history).saveAgentReply(conversation, "Assistant reply", false, "async-turn");
                 verify(acp).releaseUserTurn(user.getId().toString());

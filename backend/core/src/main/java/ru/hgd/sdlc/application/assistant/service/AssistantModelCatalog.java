@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantModelCatalogQuery;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
@@ -12,7 +13,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 
 @Component
-public class AssistantModelCatalog {
+public class AssistantModelCatalog implements AssistantModelCatalogQuery {
     private static final Logger log = LoggerFactory.getLogger(AssistantModelCatalog.class);
 
     private final AgentWorkspaceSettings agents;

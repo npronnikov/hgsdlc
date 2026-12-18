@@ -7,6 +7,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerAddress;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -81,14 +83,15 @@ class AssistantConversationOwnershipTest {
         ObjectProvider<WorkerRegistrationSession> local = mock(ObjectProvider.class);
         when(local.getIfAvailable()).thenReturn(worker);
 
-        ownership = new AssistantConversationOwnership(chats, store, authorization, runs, queue, registry,
-                mock(WorkerPlacementService.class), mock(PlacementRequirements.class), mock(SettingsRepository.class),
-                local, transactions);
+        ownership = new AssistantConversationOwnership(chats, store,
+                new AssistantOwnerRoutingBridge(store, authorization, runs, queue, registry,
+                        mock(WorkerPlacementService.class), mock(PlacementRequirements.class), mock(SettingsRepository.class), local),
+                transactions);
     }
 
     @Test
     void existingBindingRoutesToDrainingOwnerAndChecksIncarnation() {
-        assertThat(ownership.bind(conversationId, user, context).identity()).isEqualTo(owner);
+        assertThat(ownership.bind(conversationId, user, context).identity()).isEqualTo(assistantOwner(owner));
 
         verify(registry).lockCurrentIncarnation(owner);
         verify(registry, never()).lockReadyIncarnations(any());
@@ -97,8 +100,8 @@ class AssistantConversationOwnershipTest {
 
     @Test
     void modelsAndLocalTurnsKeepUsingDrainingOwner() {
-        assertThat(ownership.ownerForModels(conversationId, user)).map(Registration::identity).contains(owner);
-        ownership.requireLocal(conversationId, user, owner, context);
+        assertThat(ownership.ownerForModels(conversationId, user)).map(OwnerAddress::identity).contains(assistantOwner(owner));
+        ownership.requireLocal(conversationId, user, assistantOwner(owner), context);
 
         verify(registry, times(2)).lockCurrentIncarnation(owner);
     }
@@ -116,7 +119,7 @@ class AssistantConversationOwnershipTest {
         when(registry.findByWorkerId(WORKER_ID)).thenReturn(Optional.of(entry(owner, State.READY, NOW)));
         when(registry.lockReadyIncarnations(Set.of(owner))).thenReturn(true);
 
-        assertThat(ownership.bind(conversationId, user, context).identity()).isEqualTo(owner);
+        assertThat(ownership.bind(conversationId, user, context).identity()).isEqualTo(assistantOwner(owner));
         verify(store).bind(conversationId, user.getId(), binding);
     }
 
@@ -136,18 +139,22 @@ class AssistantConversationOwnershipTest {
     void staleDrainingHeartbeatAndLocalShutdownStillRejectTurns() {
         when(registry.findByWorkerId(WORKER_ID)).thenReturn(Optional.of(entry(owner, State.DRAINING, NOW.minusSeconds(3600))));
 
-        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, owner, context))
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), context))
                 .isInstanceOf(RunWorkerUnavailableException.class);
 
         when(worker.acceptsWork()).thenReturn(false);
         when(registry.findByWorkerId(WORKER_ID)).thenReturn(Optional.of(entry(owner, State.DRAINING, NOW)));
 
-        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, owner, context))
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), context))
                 .isInstanceOf(RunWorkerUnavailableException.class);
     }
 
     private Entry entry(Identity identity, State state, Instant heartbeat) {
         var registration = new Registration(identity, URI.create("http://worker-0:8080"), "/workspace", "default", 1);
         return new Entry(registration, state, heartbeat, 1, false, null);
+    }
+
+    private static OwnerIdentity assistantOwner(Identity identity) {
+        return new OwnerIdentity(identity.workerId(), identity.incarnationId());
     }
 }

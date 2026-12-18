@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.application.execution.port.out.GateChatBacklinkReader;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantGateLinks;
 import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
 import ru.hgd.sdlc.domain.execution.GateConversationLink;
 
@@ -15,7 +16,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 // Execution-owned link repo; lives here because GateChatStoreImpl bridges execution and assistant tables.
-public interface GateConversationLinkJpaRepository extends JpaRepository<GateConversationLink, UUID>, GateChatBacklinkReader {
+public interface GateConversationLinkJpaRepository extends JpaRepository<GateConversationLink, UUID>, GateChatBacklinkReader, AssistantGateLinks {
 
     Optional<GateConversationLink> findByGateId(UUID gateId);
 

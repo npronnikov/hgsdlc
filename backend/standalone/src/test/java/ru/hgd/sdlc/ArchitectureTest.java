@@ -97,6 +97,28 @@ class ArchitectureTest {
     }
 
     @Test
+    void publicAssistantModelsAreIndependentOfJpa() {
+        noClasses().that().haveFullyQualifiedName("ru.hgd.sdlc.domain.assistant.AssistantConversationEntity")
+                .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity")
+                .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.assistant.AssistantProposalEntity")
+                .should().dependOnClassesThat().resideInAPackage("jakarta.persistence..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void assistantPersistenceIsPrivateToAssistant() {
+        for (String repository : java.util.List.of("AssistantConversationRepository", "AssistantChatMessageRepository",
+                "AssistantProposalRepository", "AssistantConversationOwnerStore", "AssistantConversationCleanup")) {
+            noClasses().that().resideOutsideOfPackages(
+                            "ru.hgd.sdlc.application.assistant..",
+                            "ru.hgd.sdlc.adapters.persistence.assistant..",
+                            "ru.hgd.sdlc.bootstrap.assistant..")
+                    .should().dependOnClassesThat().haveFullyQualifiedName("ru.hgd.sdlc.application.assistant.port.out." + repository)
+                    .check(CLASSES);
+        }
+    }
+
+    @Test
     void publicProjectModelsAreIndependentOfJpa() {
         noClasses().that().haveFullyQualifiedName("ru.hgd.sdlc.domain.project.Project")
                 .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.project.ProjectRepositoryEntity")

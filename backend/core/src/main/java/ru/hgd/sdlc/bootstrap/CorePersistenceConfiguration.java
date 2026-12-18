@@ -55,7 +55,7 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 @EntityScan(basePackages = {"ru.hgd.sdlc.domain", "ru.hgd.sdlc.adapters.persistence.auth",
         "ru.hgd.sdlc.adapters.persistence.team", "ru.hgd.sdlc.adapters.persistence.project",
         "ru.hgd.sdlc.adapters.persistence.settings", "ru.hgd.sdlc.adapters.persistence.externalgate", "ru.hgd.sdlc.adapters.persistence.catalog",
-        "ru.hgd.sdlc.adapters.persistence.publication"})
+        "ru.hgd.sdlc.adapters.persistence.publication", "ru.hgd.sdlc.adapters.persistence.assistant"})
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
 @Import({IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, CatalogRuntimePersistenceConfiguration.class, ScmPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
         WorkerRegistryRepositoryImpl.class, RunEventPublicationConfiguration.class,

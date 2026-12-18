@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.service.AssistantNdjson;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.util.Optional;
@@ -26,7 +26,7 @@ import java.util.Optional;
 public class WorkerAssistantExecutionConfiguration {
     @Bean
     AssistantTurnExecution assistantTurnExecution(AssistantAcpPort acp, AssistantTurnHistory history,
-            AssistantStreamHandler stream, AuthorizationService authorization, Optional<AssistantTurnArtifacts> artifacts) {
+            AssistantStreamHandler stream, AssistantTurnAuthorization authorization, Optional<AssistantTurnArtifacts> artifacts) {
         return new AssistantTurnExecution(acp, history, stream, authorization, artifacts.orElse(null));
     }
 

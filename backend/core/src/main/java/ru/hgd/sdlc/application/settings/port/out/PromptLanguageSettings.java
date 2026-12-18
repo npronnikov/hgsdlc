@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.settings.port.out;
 
+import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptLanguage;
+
 @FunctionalInterface
-public interface PromptLanguageSettings {
+public interface PromptLanguageSettings extends AssistantPromptLanguage {
     String getPromptLanguage();
 }

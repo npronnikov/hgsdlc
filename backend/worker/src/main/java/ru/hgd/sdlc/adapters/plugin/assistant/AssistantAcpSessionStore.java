@@ -9,7 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationLookup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -76,7 +76,7 @@ public class AssistantAcpSessionStore {
     @Autowired
     private ObjectProvider<WorkerRegistrationSession> worker;
     @Autowired
-    private AssistantConversationRepository conversations;
+    private AssistantConversationLookup conversations;
     @Autowired
     private ObjectProvider<RunActivityRegistry> activities;
     @Value(WorkerExecutionMode.V2_EXPRESSION)

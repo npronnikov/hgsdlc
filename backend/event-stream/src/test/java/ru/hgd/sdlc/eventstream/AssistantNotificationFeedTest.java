@@ -2,6 +2,7 @@ package ru.hgd.sdlc.eventstream;
 
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
+import ru.hgd.sdlc.application.assistant.model.AssistantWireEvent;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
@@ -37,7 +38,7 @@ class AssistantNotificationFeedTest {
             when(proposals.eventFor(first)).thenAnswer(call -> {
                 entered.countDown();
                 assertTrue(release.await(3, TimeUnit.SECONDS));
-                return Optional.of(wire);
+                return Optional.of(new AssistantWireEvent(wire.type(), wire.json()));
             });
             feed.accept(first);
             assertTrue(entered.await(2, TimeUnit.SECONDS));
@@ -51,7 +52,7 @@ class AssistantNotificationFeedTest {
 
             var unsubscribe = bus.subscribe(owner, frames::add, () -> {});
             var next = event(owner);
-            when(proposals.eventFor(next)).thenReturn(Optional.of(wire));
+            when(proposals.eventFor(next)).thenReturn(Optional.of(new AssistantWireEvent(wire.type(), wire.json())));
             feed.accept(next);
             assertEquals(wire, frames.poll(2, TimeUnit.SECONDS));
             unsubscribe.run();

@@ -147,7 +147,19 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
             }
         }
 
-        return promptAssembler.assemble(history, context, authorized, gateByRun, blocks, dedup,
+        return promptAssembler.assemble(history, context, workingContext(authorized, gateByRun), blocks, dedup,
                 authorizationService.canViewAppLogs(user));
+    }
+
+    private PromptAssembler.WorkingContext workingContext(RunContextFetcher.Authorized authorized,
+                                                          Map<UUID, GateInstanceEntity> gateByRun) {
+        var run = authorized.firstRun();
+        if (run == null) return null;
+        var gate = gateByRun.get(run.getId());
+        var project = authorized.projectsById().get(run.getProjectId());
+        return new PromptAssembler.WorkingContext(run.getId(), run.getStatus() == null ? null : run.getStatus().name(),
+                run.getCurrentNodeId(), run.getFlowCanonicalName(),
+                gate == null || gate.getStatus() == null ? null : gate.getStatus().name(),
+                project == null ? null : project.getId(), project == null ? null : project.getName());
     }
 }

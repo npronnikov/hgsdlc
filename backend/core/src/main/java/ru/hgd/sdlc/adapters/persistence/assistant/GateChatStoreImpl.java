@@ -8,8 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.in.GateConversationRecords;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -19,9 +18,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
-import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
-import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
-import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.execution.GateConversationLink;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -45,8 +41,7 @@ public class GateChatStoreImpl implements GateChatStore {
     private static final int TITLE_MAX_LENGTH = 120;
 
     private final GateConversationLinkJpaRepository linkRepository;
-    private final AssistantConversationRepository conversationRepository;
-    private final AssistantChatMessageRepository messageRepository;
+    private final GateConversationRecords conversations;
     private final ObjectMapper objectMapper;
     private final WorkerRegistryRepository registry;
     private final JdbcTemplate jdbc;
@@ -56,7 +51,7 @@ public class GateChatStoreImpl implements GateChatStore {
         Optional<GateConversationLink> existingLinkToGate = linkRepository.findByGateId(gateId);
         if (existingLinkToGate.isPresent()) {
             UUID conversationId = existingLinkToGate.get().getConversationId();
-            boolean isNotDeleted = conversationRepository.findById(conversationId).isPresent();
+            boolean isNotDeleted = conversations.active(conversationId);
             if (isNotDeleted) {
                 return conversationId;
             }
@@ -64,21 +59,13 @@ public class GateChatStoreImpl implements GateChatStore {
             linkRepository.flush();
         }
         Instant now = Instant.now();
-        AssistantConversationEntity conversation = conversationRepository.save(
-                AssistantConversationEntity.builder()
-                        .id(UUID.randomUUID())
-                        .ownerUserId(ownerUserId)
-                        .title(resolveChatTitle(flowSnapshotJson, nodeId))
-                        .conversationKind(ConversationKind.GATE)
-                        .createdAt(now)
-                        .updatedAt(now)
-                        .build());
+        UUID conversationId = conversations.create(ownerUserId, resolveChatTitle(flowSnapshotJson, nodeId), now);
         linkRepository.save(GateConversationLink.builder()
                 .gateId(gateId)
-                .conversationId(conversation.getId())
+                .conversationId(conversationId)
                 .createdAt(now)
                 .build());
-        return conversation.getId();
+        return conversationId;
     }
 
     @Override
@@ -107,13 +94,7 @@ public class GateChatStoreImpl implements GateChatStore {
         UUID conversationId = resolveOrCreateConversation(
                 gate.getId(), ownerUserId, run.getFlowSnapshotJson(), gate.getNodeId());
         linkRepository.flush();
-        if (jdbc.update("""
-                UPDATE assistant_conversations SET worker_id=?, bound_run_id=?
-                WHERE id=? AND deleted_at IS NULL AND conversation_kind='GATE'
-                    AND ((worker_id IS NULL AND bound_run_id IS NULL) OR (worker_id=? AND bound_run_id=?))
-                """, owner.workerId(), runId, conversationId, owner.workerId(), runId) != 1) {
-            throw new ConflictException("The Gate conversation binding changed");
-        }
+        conversations.bind(conversationId, owner.workerId(), runId);
         return conversationId;
     }
 
@@ -166,24 +147,14 @@ public class GateChatStoreImpl implements GateChatStore {
 
     @Override
     public void writeMessage(UUID conversationId, String role, String content) {
-        messageRepository.save(AssistantChatMessageEntity.builder()
-                .id(UUID.randomUUID())
-                .conversationId(conversationId)
-                .role(role)
-                .content(content)
-                .createdAt(Instant.now())
-                .build());
-        conversationRepository.findById(conversationId).ifPresent(conversation -> {
-            conversation.setUpdatedAt(Instant.now());
-            conversationRepository.save(conversation);
-        });
+        conversations.append(conversationId, role, content);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<GateChatMessageView> findMessagesByGateId(UUID gateId) {
         return linkRepository.findByGateId(gateId)
-                .map(link -> messageRepository.findByConversationIdOrderByCreatedAtAsc(link.getConversationId()))
+                .map(link -> conversations.messages(link.getConversationId()))
                 .orElse(List.of())
                 .stream()
                 .map(message -> new GateChatMessageView(
@@ -200,7 +171,7 @@ public class GateChatStoreImpl implements GateChatStore {
         if (links.isEmpty()) {
             return;
         }
-        conversationRepository.deleteByIds(links.stream().map(GateConversationLink::getConversationId).toList());
+        conversations.delete(links.stream().map(GateConversationLink::getConversationId).toList());
         linkRepository.deleteAllInBatch(links);
     }
 

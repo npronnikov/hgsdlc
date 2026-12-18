@@ -4,7 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
-import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantProposalEvents;
 
 import java.util.ArrayDeque;
 
@@ -15,7 +15,7 @@ public final class AssistantNotificationFeed implements AutoCloseable {
     public record Diagnostics(int queuedNotifications, long overflows, long projectionFailures, long resyncs) {}
 
     private final AssistantEventBus bus;
-    private final AssistantProposalService proposals;
+    private final AssistantProposalEvents proposals;
     private final int capacity;
     private final ArrayDeque<AssistantChangedEvent> pending = new ArrayDeque<>();
     private final Thread worker;
@@ -26,7 +26,7 @@ public final class AssistantNotificationFeed implements AutoCloseable {
     private long projectionFailures;
     private long resyncs;
 
-    public AssistantNotificationFeed(AssistantEventBus bus, AssistantProposalService proposals, int capacity) {
+    public AssistantNotificationFeed(AssistantEventBus bus, AssistantProposalEvents proposals, int capacity) {
         if (capacity < 1) {
             throw new IllegalArgumentException("Assistant notification queue capacity must be positive");
         }

@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.hgd.sdlc.adapters.http.sse.SseStreamHub;
-import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantProposals;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
@@ -43,14 +43,14 @@ public class AssistantProposalController {
     private final SseStreamHub sse = SseStreamHub.named("assistant");
     private BoundedSseHub boundedSse;
 
-    private final AssistantProposalService proposalService;
+    private final AssistantProposals proposalService;
     private final AssistantEventBus eventBus;
     private final ObjectMapper objectMapper;
 
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean chatOnly;
 
-    public AssistantProposalController(AssistantProposalService proposalService, AssistantEventBus eventBus,
+    public AssistantProposalController(AssistantProposals proposalService, AssistantEventBus eventBus,
             ObjectMapper objectMapper) {
         this.proposalService = proposalService;
         this.eventBus = eventBus;

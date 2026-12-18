@@ -92,7 +92,10 @@ class WorkerHttpClientProtocolTest {
                     session -> Duration.ofSeconds(2)).models(runId, UUID.randomUUID(), null, AUTH))
                     .isInstanceOf(GateWorkerCallException.class);
             case ASSISTANT -> assertThatThrownBy(() ->
-                    new WorkerAssistantConversationClient(mapper, caller).models(owner, UUID.randomUUID()))
+                    new WorkerAssistantConversationClient(mapper, caller).models(
+                            new ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerAddress(
+                                    new ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity(
+                                            owner.identity().workerId(), owner.identity().incarnationId()), owner.endpoint()), UUID.randomUUID()))
                     .isInstanceOf(AuthException.class);
             case OBSERVABILITY -> {
                 var transport = new WorkerObservabilityHttpClient(mapper);

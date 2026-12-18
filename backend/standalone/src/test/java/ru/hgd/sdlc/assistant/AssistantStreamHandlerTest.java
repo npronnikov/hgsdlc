@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -641,7 +642,12 @@ class AssistantStreamHandlerTest {
     private static Set<String> thrownAcpCodesFromSources() throws IOException {
         Path backend = backendRoot();
         Set<String> codes = new TreeSet<>();
-        for (Path module : List.of(backend.resolve("standalone"), backend.resolve("core"), backend.resolve("api"), backend.resolve("worker"))) {
+        List<Path> modules = new ArrayList<>(List.of(backend.resolve("standalone"), backend.resolve("core"),
+                backend.resolve("api"), backend.resolve("worker"), backend.resolve("shared-kernel"), backend.resolve("event-stream")));
+        try (Stream<Path> domains = Files.list(backend.resolve("modules"))) {
+            modules.addAll(domains.filter(Files::isDirectory).toList());
+        }
+        for (Path module : modules) {
             Path source = module.resolve("src/main/java");
             if (!Files.isDirectory(source)) {
                 continue;

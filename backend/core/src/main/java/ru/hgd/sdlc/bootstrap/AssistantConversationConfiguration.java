@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
@@ -13,20 +14,22 @@ import ru.hgd.sdlc.application.assistant.service.LocalAssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatProperties;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
-import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
+import ru.hgd.sdlc.application.assistant.service.AssistantOwnerRoutingBridge;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantLocalEventSink;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 
 @Configuration(proxyBeanMethods = false)
-@Import({AssistantChatProperties.class, AssistantChatService.class, AssistantConversationOwnership.class,
-        AssistantEventBus.class, AssistantProposalService.class})
+@Import({AssistantChatProperties.class, AssistantChatService.class, AssistantConversationOwnership.class, AssistantOwnerRoutingBridge.class,
+        AssistantProposalService.class})
 public class AssistantConversationConfiguration {
     @Bean
     AssistantEventPublisher assistantEventPublisher(JdbcTemplate jdbc, Environment environment,
-            ObjectMapper mapper, AssistantEventBus bus) {
+            ObjectMapper mapper, ObjectProvider<AssistantLocalEventSink> localSink) {
         if (EventPublicationTopology.splitPostgres(jdbc, environment)) {
             var postgres = new PostgresTransactionalNotifications(jdbc, mapper);
             return (change, localWireData) -> postgres.publish(AssistantChangedEvent.CHANNEL, change);
         }
-        return new LocalAssistantEventPublisher(bus);
+        // Historical isolated Worker fixtures have no subscriber transport.
+        return new LocalAssistantEventPublisher(localSink.getIfAvailable(() -> (owner, event) -> {}));
     }
 }

@@ -14,6 +14,7 @@ COPY backend/modules/evaluation/build.gradle.kts ./modules/evaluation/
 COPY backend/modules/integrations/build.gradle.kts ./modules/integrations/
 COPY backend/modules/catalog/build.gradle.kts ./modules/catalog/
 COPY backend/modules/catalog/authoring/build.gradle.kts ./modules/catalog/authoring/
+COPY backend/modules/assistant/build.gradle.kts ./modules/assistant/
 COPY backend/core/build.gradle.kts ./core/
 COPY backend/event-stream/build.gradle.kts ./event-stream/
 COPY backend/api/build.gradle.kts ./api/
@@ -34,6 +35,7 @@ COPY backend/modules/evaluation/src ./modules/evaluation/src
 COPY backend/modules/integrations/src ./modules/integrations/src
 COPY backend/modules/catalog/src ./modules/catalog/src
 COPY backend/modules/catalog/authoring/src ./modules/catalog/authoring/src
+COPY backend/modules/assistant/src ./modules/assistant/src
 COPY backend/core/src ./core/src
 COPY backend/event-stream/src ./event-stream/src
 COPY backend/api/src ./api/src

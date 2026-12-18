@@ -25,6 +25,7 @@ EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/BoundedSseHub.class",
     "eventstream/PostgresNotificationReceiver.class",
     "eventstream/EventStreamConfiguration.class",
+    "application/assistant/service/AssistantEventBus.class",
 }
 WORKER_IMPLEMENTATION = {
     "application/execution/service/RunStepService.class",
@@ -33,6 +34,8 @@ WORKER_IMPLEMENTATION = {
     "adapters/plugin/agent/acp/AcpProcessManager.class",
     "adapters/plugin/agent/acp/AcpProcessSweeper.class",
     "bootstrap/WorkerRuntimeLifecycle.class",
+    "adapters/plugin/assistant/AssistantAcpAdapter.class",
+    "adapters/plugin/assistant/AssistantAcpSessionStore.class",
     "bootstrap/worker/WorkerModuleConfiguration.class",
 }
 APP_RESOURCES = {
@@ -148,7 +151,8 @@ integrations_name = f"integrations-{version}.jar"
 catalog_name = f"catalog-{version}.jar"
 authoring_name = f"catalog-authoring-{version}.jar"
 evaluation_name = f"evaluation-{version}.jar"
-shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name}
+assistant_name = f"assistant-{version}.jar"
+shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, assistant_name}
 require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
@@ -164,6 +168,9 @@ authoring_classes = standalone_libraries[authoring_name]
 require(PACKAGE + "application/benchmark/BenchmarkReportPublication.class" in standalone_libraries[evaluation_name], "evaluation: report publication")
 require(PACKAGE + "domain/catalog/workflow/FlowVersion.class" in catalog_classes, "catalog: FlowVersion")
 require(PACKAGE + "domain/settings/ScmProviderConfig.class" in integrations_classes, "integrations: provider config")
+assistant_classes = standalone_libraries[assistant_name]
+require(PACKAGE + "application/assistant/service/AssistantChatService.class" in assistant_classes, "assistant: chat state")
+require(PACKAGE + "application/assistant/service/AssistantTurnExecution.class" in assistant_classes, "assistant: owner turn")
 require(PACKAGE + "domain/project/Project.class" in projects_classes, "projects: Project")
 require(PACKAGE + "domain/shared/ValidationException.class" in shared_kernel_classes, "shared-kernel: ValidationException")
 require(PACKAGE + "domain/auth/User.class" in identity_classes, "identity: User")

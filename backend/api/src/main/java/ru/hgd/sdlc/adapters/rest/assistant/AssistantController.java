@@ -19,10 +19,10 @@ import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
-import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
-import ru.hgd.sdlc.application.assistant.service.AssistantModelCatalog;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantChats.Cursor;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantChats;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantModelCatalogQuery;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -36,17 +36,17 @@ import java.util.UUID;
 @RequestMapping("/api/assistant")
 public class AssistantController {
     private final AssistantAcpPort assistantAcpPort;
-    private final AssistantChatService chatService;
+    private final AssistantChats chatService;
     private final Optional<AssistantTurns> localTurns;
     @Autowired(required = false)
-    private AssistantConversationOwnership ownership;
+    private AssistantConversationAccess ownership;
     @Autowired(required = false)
     private WorkerAssistantConversationClient workerClient;
 
     @Autowired(required = false)
-    private AssistantModelCatalog workerCatalog;
+    private AssistantModelCatalogQuery workerCatalog;
 
-    public AssistantController(@Nullable AssistantAcpPort assistantAcpPort, AssistantChatService chatService,
+    public AssistantController(@Nullable AssistantAcpPort assistantAcpPort, AssistantChats chatService,
             Optional<AssistantTurns> localTurns) {
         this.assistantAcpPort = assistantAcpPort;
         this.chatService = chatService;
@@ -63,7 +63,7 @@ public class AssistantController {
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         Cursor before = parseCursor(cursor);
-        AssistantChatService.ConversationPage page =
+        AssistantChats.ConversationPage page =
                 chatService.listConversations(user.getId(), limit, before, contextKey);
         List<ConversationListItem> items = page.rows().stream()
                 .map(c -> new ConversationListItem(
@@ -101,7 +101,7 @@ public class AssistantController {
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         Cursor before = parseCursor(cursor);
-        AssistantChatService.MessagePage page = chatService.getMessages(id, user.getId(), limit, before);
+        AssistantChats.MessagePage page = chatService.getMessages(id, user.getId(), limit, before);
         List<ChatMessageResponse> items = page.rows().stream()
                 .map(m -> new ChatMessageResponse(
                         m.getId().toString(),

@@ -19,7 +19,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import ru.hgd.sdlc.adapters.http.sse.SseStreamHub;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
-import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantProposalEvents;
 
 import javax.sql.DataSource;
 import java.sql.SQLException;
@@ -67,8 +67,13 @@ public class EventStreamConfiguration {
         return new LocalRunEventReceiver(feed, mode == Mode.LOCAL);
     }
 
+    @Bean
+    AssistantEventBus assistantEventBus() {
+        return new AssistantEventBus();
+    }
+
     @Bean(destroyMethod = "close")
-    AssistantNotificationFeed assistantNotificationFeed(AssistantEventBus bus, AssistantProposalService proposals,
+    AssistantNotificationFeed assistantNotificationFeed(AssistantEventBus bus, AssistantProposalEvents proposals,
             @Value("${hgsdlc.events.assistant.queue-capacity:512}") int queueCapacity) {
         return new AssistantNotificationFeed(bus, proposals, queueCapacity);
     }

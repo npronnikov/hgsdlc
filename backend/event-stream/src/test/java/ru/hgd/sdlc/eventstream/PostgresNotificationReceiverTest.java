@@ -7,6 +7,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
+import ru.hgd.sdlc.application.assistant.model.AssistantWireEvent;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
@@ -67,12 +68,12 @@ class PostgresNotificationReceiverTest {
             var wire = new AssistantEventBus.Event(AssistantEventType.PROPOSAL, "{\"id\":\"proposal\"}");
             for (var reader : new Reader[] {first, second}) {
                 when(reader.assistantBus.hasSubscribers(assistantChange.ownerUserId())).thenReturn(true);
-                when(reader.proposals.eventFor(assistantChange)).thenReturn(Optional.of(wire));
+                when(reader.proposals.eventFor(assistantChange)).thenReturn(Optional.of(new AssistantWireEvent(wire.type(), wire.json())));
             }
             notify(writer, AssistantChangedEvent.CHANNEL, mapper.writeValueAsString(assistantChange));
             writer.commit();
-            verify(first.assistantBus, timeout(2000)).publish(assistantChange.ownerUserId(), wire);
-            verify(second.assistantBus, timeout(2000)).publish(assistantChange.ownerUserId(), wire);
+            verify(first.assistantBus, timeout(2000)).publish(assistantChange.ownerUserId(), new AssistantWireEvent(wire.type(), wire.json()));
+            verify(second.assistantBus, timeout(2000)).publish(assistantChange.ownerUserId(), new AssistantWireEvent(wire.type(), wire.json()));
 
             long generation = first.feed.state().generation();
             int oldPid = first.pid.get();
