@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.acp.AcpRunLaunch;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -89,7 +89,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                         : operation;
                 Duration backoff = sessionResumeProperties.backoffForAttempt(attempt);
                 log.warn("acp_session_resume_retry runId={} nodeExecutionId? attempt={}/{} errorCode={} backoff={}ms resume={} sessionId={}",
-                        request.run().getId(), attempt, maxAttempts, ex.getErrorCode(), backoff.toMillis(),
+                        request.run().id(), attempt, maxAttempts, ex.getErrorCode(), backoff.toMillis(),
                         nextOperation == AcpSessionOperation.LOAD_SESSION, savedSessionId);
                 sleepBeforeRetry(backoff);
                 operation = nextOperation;
@@ -124,7 +124,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             throw capacity;
         } catch (RuntimeException preparationFailure) {
             try {
-                processManager.stop(request.run().getId(), "ACP attempt preparation failed");
+                processManager.stop(request.run().id(), "ACP attempt preparation failed");
             } catch (RuntimeException stopFailure) {
                 if (stopFailure != preparationFailure) {
                     stopFailure.addSuppressed(preparationFailure);
@@ -214,7 +214,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 isReplyTurn(request)
         )) {
             if (!checkTrackedProcess) {
-                processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+                processManager.markStatus(request.run().id(), AcpProcessStatus.ACTIVE);
             }
             Duration promptTimeout = nodeTurnTimeout(request);
             AcpClientSideConnection connection = process.connection();
@@ -229,7 +229,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 if (checkTrackedProcess) {
                     processManager.stopPreparedProcess(process, "ACP attempt completion failed");
                 } else {
-                    processManager.stop(request.run().getId(), "ACP attempt completion failed");
+                    processManager.stop(request.run().id(), "ACP attempt completion failed");
                 }
             }
             throw ex;
@@ -237,7 +237,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             if (checkTrackedProcess) {
                 processManager.finishPreparedPrompt(process);
             } else {
-                processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
+                processManager.markStatus(request.run().id(), AcpProcessStatus.IDLE);
             }
         }
     }
@@ -284,7 +284,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                     objectMapper
             )) {
                 AcpTurnListener turnListener = fanOut(fileListener, listener);
-                processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+                processManager.markStatus(request.run().id(), AcpProcessStatus.ACTIVE);
                 AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
                         session.sessionId(),
                         request.prompt(),
@@ -301,11 +301,11 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 );
             } catch (RuntimeException ex) {
                 if (isTimeout(ex)) {
-                    processManager.stop(request.run().getId(), "ACP ask timeout");
+                    processManager.stop(request.run().id(), "ACP ask timeout");
                 }
                 throw ex;
             } finally {
-                processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
+                processManager.markStatus(request.run().id(), AcpProcessStatus.IDLE);
             }
         } finally {
             // same take-and-clear window semantics as node turns, so ask stderr
@@ -320,7 +320,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         if (sessionId == null || request.run() == null) {
             return;
         }
-        processManager.cancelTurn(request.run().getId(), sessionId);
+        processManager.cancelTurn(request.run().id(), sessionId);
     }
 
     @Override
@@ -460,8 +460,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         return new AcpModelSelection(requested, current, "fallback_current_model");
     }
 
-    private boolean hasResolvedModels(RunEntity run) {
-        return run != null && TextUtil.trimToNull(run.getModelResolutionJson()) != null;
+    private boolean hasResolvedModels(AcpRunLaunch run) {
+        return run != null && run.hasResolvedModels();
     }
 
     /**

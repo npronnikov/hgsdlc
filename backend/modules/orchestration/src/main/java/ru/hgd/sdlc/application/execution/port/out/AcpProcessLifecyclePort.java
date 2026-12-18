@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.acp.AcpRunLaunch;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -23,7 +23,7 @@ public interface AcpProcessLifecyclePort {
 
     void setBenchmarkJudgePending(boolean pending);
 
-    void ensureProcess(RunEntity run, String codingAgent);
+    void ensureProcess(AcpRunLaunch run, String codingAgent);
 
     void stop(UUID runId, String reason);
 

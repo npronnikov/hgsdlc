@@ -242,7 +242,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                 // The agent cannot restore the deleted artifact and leaves the workspace as is
                 return "cannot restore the deleted file";
             }
-            int attemptNo = request.execution().getAttemptNo();
+            int attemptNo = request.execution().attemptNo();
             int turnNo = request.clarificationTurn().turnNo();
             Path spec = summary.resolveSibling("clarification/spec.md");
             if (turnNo == 1) {
@@ -320,7 +320,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(2, turns.size());
         assertEquals(AcpSessionOperation.NEW_SESSION, turns.get(0).sessionOperation());
         assertEquals(AcpSessionOperation.LOAD_SESSION, turns.get(1).sessionOperation());
-        assertEquals(turns.get(0).execution().getId(), turns.get(1).execution().getId());
+        assertEquals(turns.get(0).execution().id(), turns.get(1).execution().id());
         assertEquals(2, turns.get(1).clarificationTurn().turnNo());
         assertTrue(turns.get(1).clarificationTurn().reply().contains("result.txt"));
         var work = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst();
@@ -710,7 +710,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         private final List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
 
         List<Integer> turns(UUID runId) {
-            return turns.stream().filter(turn -> turn.run().getId().equals(runId))
+            return turns.stream().filter(turn -> turn.run().id().equals(runId))
                     .map(turn -> turn.clarificationTurn().turnNo()).toList();
         }
 
@@ -722,7 +722,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             var acp = spy((AcpRuntimePort) bean);
             doAnswer(call -> {
                 AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
-                var attempt = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-" + request.execution().getAttemptNo());
+                var attempt = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-" + request.execution().attemptNo());
                 var summary = attempt.resolve("step-summary.json");
                 if (!"retry_continuation".equals(request.sessionLookup())) {
                     assertFalse(Files.exists(summary), "Every ACP turn must start with a clean step summary");

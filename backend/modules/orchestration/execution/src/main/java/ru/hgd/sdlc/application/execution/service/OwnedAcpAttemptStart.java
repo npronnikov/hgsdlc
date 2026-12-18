@@ -27,10 +27,6 @@ public class OwnedAcpAttemptStart {
     private final CheckpointService checkpoints;
 
     /** Called under the owner's per-Run writer registration. */
-    public Optional<StartedTurn> execute(RunWork queued, AcpRuntimePort.NodeTurnRequest request) {
-        return execute(queued, request.run(), request.execution(), () -> new PreparedInvocation(request, null, null));
-    }
-
     public Optional<StartedTurn> execute(RunWork queued, RunEntity run, NodeExecutionEntity attempt,
             Supplier<PreparedInvocation> prepareInvocation) {
         var attemptCheckpoint = prepareAttempt(queued, run, attempt);
@@ -50,8 +46,8 @@ public class OwnedAcpAttemptStart {
         var queued = preparedAttempt.queued();
         var attempt = preparedAttempt.attempt();
         var request = invocation.request();
-        if (!queued.runId().equals(request.run().getId()) || !attempt.getId().equals(request.execution().getId())
-                || !queued.nodeId().equals(request.node().getId())) {
+        if (!queued.runId().equals(request.run().id()) || !attempt.getId().equals(request.execution().id())
+                || !queued.nodeId().equals(request.node().id())) {
             throw new IllegalArgumentException("The built ACP request must match the requested attempt");
         }
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), preparedAttempt.checkpoint(),

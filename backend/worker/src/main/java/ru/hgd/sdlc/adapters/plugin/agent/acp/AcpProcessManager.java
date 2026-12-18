@@ -21,7 +21,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState.ProcessState;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.acp.AcpRunLaunch;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -135,7 +135,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         this.ownedProcessState = ownedProcessState;
     }
 
-    public AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
+    public AcpRunProcess ensureRunProcess(AcpRunLaunch run, String codingAgent) {
         return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
     }
 
@@ -147,17 +147,17 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     // there before rethrowing — the connection dies with the failure, so the caller
     // can no longer reach the buffer.
     public AcpRunProcess ensureRunProcess(
-            RunEntity run,
+            AcpRunLaunch run,
             String codingAgent,
             List<String> additionalCliArgs,
             Map<String, String> environment,
             String mcpConfigFingerprint,
             Path stderrDumpPath
     ) {
-        UUID runId = run.getId();
+        UUID runId = run.id();
         requireRunAdmission(runId);
         String fingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
-        Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+        Consumer consumer = run.launchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
                 ? Consumer.BENCHMARK : Consumer.RUN;
         try (var writer = processLauncher.enterWriter(runId)) {
             var existing = reserveOrReuseRunProcess(runId, codingAgent, fingerprint, consumer);
@@ -216,14 +216,14 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return null;
     }
 
-    private AcpRunProcess startReservedRunProcess(RunEntity run, String codingAgent, List<String> additionalCliArgs,
+    private AcpRunProcess startReservedRunProcess(AcpRunLaunch run, String codingAgent, List<String> additionalCliArgs,
             Map<String, String> environment, String fingerprint, Path stderrDumpPath, Consumer consumer) {
-        UUID runId = run.getId();
+        UUID runId = run.id();
         AcpProcessLauncher.StartedAcpProcess started = null;
         AcpRunProcess candidate = null;
         Path workspaceRoot = null;
         try {
-            workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+            workspaceRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id()).toAbsolutePath().normalize();
             started = processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
             candidate = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, started);
             requireRunAdmission(runId);
@@ -309,8 +309,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         processLauncher.stop(started);
     }
 
-    void configureProcessEnvironment(ProcessBuilder builder, RunEntity run, String codingAgent, Path workspaceRoot) {
-        processLauncher.configureProcessEnvironment(builder, run.getId(), codingAgent, workspaceRoot);
+    void configureProcessEnvironment(ProcessBuilder builder, UUID runId, String codingAgent, Path workspaceRoot) {
+        processLauncher.configureProcessEnvironment(builder, runId, codingAgent, workspaceRoot);
     }
 
     @Override
@@ -405,7 +405,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     @Override
-    public void ensureProcess(RunEntity run, String codingAgent) {
+    public void ensureProcess(AcpRunLaunch run, String codingAgent) {
         ensureRunProcess(run, codingAgent);
     }
 

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -92,6 +93,7 @@ class GateAskProcessOwnershipTest {
         when(settings.getAiTimeoutSeconds()).thenReturn(10);
         var workspacePaths = mock(RunWorkspacePaths.class);
         when(workspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(workspace);
+        when(workspacePaths.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(workspace);
         when(runs.findById(run.getId())).thenReturn(Optional.of(run));
         when(runs.findByIdForUpdate(run.getId())).thenReturn(Optional.of(run));
         var gates = mock(ExecutionGateInstanceRepository.class);
@@ -134,7 +136,7 @@ class GateAskProcessOwnershipTest {
         doAnswer(call -> {
             var reply = new AcpRuntimePort.TurnContinuation(2, System.nanoTime() + Duration.ofSeconds(10).toNanos(),
                     call.getArgument(3), sessionId -> {});
-            var result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(run, null, attempt, "claude", workspace,
+            var result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, AcpRuntimeSnapshots.attempt(attempt), "claude", workspace,
                     null, workspace.resolve("continuation.log"), null, null, null, AcpSessionOperation.LOAD_SESSION,
                     attempt.getAgentSessionId(), null, null, withMcp ? MCP_ARGS : List.of(), Map.of(),
                     withMcp ? "mcp-config" : "", List.of(), reply));

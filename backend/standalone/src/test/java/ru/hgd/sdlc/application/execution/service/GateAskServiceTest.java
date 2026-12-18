@@ -515,7 +515,7 @@ class GateAskServiceTest {
         ArgumentCaptor<AcpRuntimePort.CancelTurnRequest> cancelCaptor =
                 ArgumentCaptor.forClass(AcpRuntimePort.CancelTurnRequest.class);
         Mockito.verify(fixture.acpRuntimePort).cancelTurn(cancelCaptor.capture());
-        Assertions.assertEquals(runId, cancelCaptor.getValue().run().getId());
+        Assertions.assertEquals(runId, cancelCaptor.getValue().run().id());
         Assertions.assertEquals(gateId, cancelCaptor.getValue().gateId());
         Assertions.assertEquals("session-1", cancelCaptor.getValue().sessionId());
     }

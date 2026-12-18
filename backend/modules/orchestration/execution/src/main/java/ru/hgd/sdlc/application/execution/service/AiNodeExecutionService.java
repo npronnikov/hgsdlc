@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -254,7 +255,8 @@ public class AiNodeExecutionService {
             prepareTurn(run, execution, true);
             Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
             var mcp = materializeMcpConfig(run, flow, node, runWorkspacePaths.resolveProjectRoot(run), workingRoot);
-            return new AcpRuntimePort.NodeTurnRequest(run, node, execution, codingAgent,
+            return new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), AcpRuntimeSnapshots.node(node),
+                    AcpRuntimeSnapshots.attempt(execution), codingAgent,
                     runWorkspacePaths.resolveRunWorkspaceRoot(run), null, context.stdout(), context.stderr(),
                     execution.getRequestedModel(), run.getAiSessionMode(), AcpSessionOperation.LOAD_SESSION,
                     saved.sessionId(), "explicit", "ai_clarification", mcp.additionalCliArgs(), mcp.environment(),
@@ -471,7 +473,8 @@ public class AiNodeExecutionService {
             baseline = jsonPayloads.toJson(attemptBaseline);
             continuation = ownedContinuation(1, null, attemptBaseline);
         }
-        var request = new AcpRuntimePort.NodeTurnRequest(run, node, execution, turn.codingAgent(),
+        var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), AcpRuntimeSnapshots.node(node),
+                    AcpRuntimeSnapshots.attempt(execution), turn.codingAgent(),
                 turn.runWorkspaceRoot(), invocation.promptPath(), invocation.stdoutPath(), invocation.stderrPath(),
                 node.getModel(), selection.sessionMode(), selection.operation(), selection.sessionId(),
                 selection.resumeStrategy(), selection.sessionLookup(), mcp.additionalCliArgs(), mcp.environment(),
@@ -919,9 +922,9 @@ public class AiNodeExecutionService {
         AcpTurnResult agentResult;
         try {
             agentResult = acpRuntimePort.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
-                    run,
-                    node,
-                    execution,
+                    AcpRuntimeSnapshots.run(run),
+                    AcpRuntimeSnapshots.node(node),
+                    AcpRuntimeSnapshots.attempt(execution),
                     codingAgent,
                     runWorkspaceRoot,
                     promptPath,

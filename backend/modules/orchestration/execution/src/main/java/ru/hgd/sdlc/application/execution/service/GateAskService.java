@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.GateConversationAcp;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateConversation;
@@ -260,7 +261,7 @@ public class GateAskService {
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         return executeTurn(conversationId, question, eventConsumer, throwOnError, listener -> {
             AcpTurnResult result = acpRuntimePort.executeAskTurn(new AcpRuntimePort.AskTurnRequest(
-                    run,
+                    AcpRuntimeSnapshots.run(run),
                     gateId,
                     codingAgent,
                     runWorkspaceRoot,
@@ -357,7 +358,7 @@ public class GateAskService {
                 ? gateConversationAcp.models(gateChatStore.findBoundConversationId(gateId, context.run().getId(),
                         requireLocalGateWorker().identity().workerId()).orElse(null))
                 : acpRuntimePort.loadSessionModels(new AcpRuntimePort.SessionModelsRequest(
-                        context.run(), gateId, resolveCodingAgent(context.run()),
+                        AcpRuntimeSnapshots.run(context.run()), gateId, resolveCodingAgent(context.run()),
                         runWorkspacePaths.resolveRunWorkspaceRoot(context.run()), context.sessionId()));
         return new GateChatModelStateResult(
                 models.availableModels().stream()
@@ -675,7 +676,7 @@ public class GateAskService {
     private void cancelAskTurn(RunEntity run, UUID gateId, String codingAgent, Path runWorkspaceRoot, String sessionId) {
         try {
             acpRuntimePort.cancelTurn(new AcpRuntimePort.CancelTurnRequest(
-                    run,
+                    AcpRuntimeSnapshots.run(run),
                     gateId,
                     codingAgent,
                     runWorkspaceRoot,

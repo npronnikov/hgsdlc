@@ -329,7 +329,7 @@ class BenchmarkEvidenceRecoveryTest {
         queue.removeFirst().run();
         assertEquals("EVALUATED", status());
         assertEquals(1, count("benchmark_evaluations"));
-        verify(acp).executeNodeTurn(argThat(request -> request.run().getLaunchSource()
+        verify(acp).executeNodeTurn(argThat(request -> request.run().launchSource()
                 == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK));
     }
 

@@ -56,9 +56,9 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
-        String instruction = request.node().getInstruction();
+        String instruction = request.node().instruction();
         String session = instruction != null && CLARIFICATION_SCENARIO.equals(instruction.strip())
-                ? STUB_SESSION_ID + "-" + request.execution().getId()
+                ? STUB_SESSION_ID + "-" + request.execution().id()
                 : STUB_SESSION_ID;
         return new AcpPreparedTurn(session, null, () -> executeNodeTurn(request), () -> {});
     }
@@ -66,7 +66,7 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
         writeTurnLogs(request.stdoutPath(), request.stderrPath(), "node turn completed\n");
-        String instruction = request.node().getInstruction();
+        String instruction = request.node().instruction();
         if (instruction != null && CLARIFICATION_SCENARIO.equals(instruction.strip())) {
             return executeClarificationScenario(request);
         }
@@ -79,10 +79,10 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
     private AcpTurnResult executeClarificationScenario(NodeTurnRequest request) {
         TurnContinuation turn = request.clarificationTurn();
         if (turn == null) throw new IllegalStateException("Expected AI clarification to be enabled");
-        UUID executionId = request.execution().getId();
+        UUID executionId = request.execution().id();
         String sessionId = STUB_SESSION_ID + "-" + executionId;
-        String nodeId = request.execution().getNodeId();
-        int attempt = request.execution().getAttemptNo();
+        String nodeId = request.execution().nodeId();
+        int attempt = request.execution().attemptNo();
         Path attemptPath = Path.of(".hgsdlc", "nodes", nodeId, "attempt-" + attempt);
         Path relativeSummaryPath = attemptPath.resolve("step-summary.json");
         Path summaryPath = request.runWorkspaceRoot().resolve(relativeSummaryPath);

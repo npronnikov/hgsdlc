@@ -137,7 +137,7 @@ class DebugContinuationRestartIntegrationTest extends RuntimeIntegrationTestBase
             verify(probe.acp).executeNodeTurn(turn.capture());
             assertEquals(AcpSessionOperation.NEW_SESSION, turn.getValue().sessionOperation());
             assertNull(turn.getValue().sessionId());
-            assertTrue(turn.getValue().node().getInstruction().contains("continue successfully"));
+            assertTrue(turn.getValue().node().instruction().contains("continue successfully"));
             verify(probe.workspace, never()).restoreCheckpoint(any(), any());
         } finally {
             workers.complete(runId);

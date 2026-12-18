@@ -45,8 +45,8 @@ public class OwnedAcpClarification {
 
     private void validateRequest(RunWork work, OwnedReply reply, AcpRuntimePort.NodeTurnRequest request) {
         var turn = request.clarificationTurn();
-        if (!work.runId().equals(request.run().getId()) || !work.attemptId().equals(request.execution().getId())
-                || !work.nodeId().equals(request.node().getId())
+        if (!work.runId().equals(request.run().id()) || !work.attemptId().equals(request.execution().id())
+                || !work.nodeId().equals(request.node().id())
                 || request.sessionOperation() != AcpSessionOperation.LOAD_SESSION
                 || !reply.sessionId().equals(request.sessionId())
                 || turn == null || turn.turnNo() != reply.answer().answeredTurnNo() + 1

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
@@ -788,7 +789,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var next = NodeExecutionEntity.builder().id(attemptId).runId(runId).nodeId(queued.nodeId())
                 .nodeKind("ai").attemptNo(1).build();
         var root = Path.of(run.getWorkspaceRoot());
-        var request = new AcpRuntimePort.NodeTurnRequest(run, node, next, "qwen", root, root.resolve("prompt.md"),
+        var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), AcpRuntimeSnapshots.node(node), AcpRuntimeSnapshots.attempt(next), "qwen", root, root.resolve("prompt.md"),
                 null, null, "requested", run.getAiSessionMode(), null, null, null, null, List.of(), Map.of(), "");
         var acp = mock(AcpRuntimePort.class);
         var selected = new AcpModelSelection("requested", "effective", "selected");
@@ -840,7 +841,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             }).when(tx).recordStart(eq(queued), any(), any());
         }
         if (outcome == StartOutcome.ROLLED_BACK) {
-            assertThrows(IllegalStateException.class, () -> start.execute(queued, request));
+            assertThrows(IllegalStateException.class, () -> start.execute(queued, run, next, () -> new OwnedAcpAttemptStart.PreparedInvocation(request, null, null)));
             assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
             assertEquals(0, count("node_executions"));
             assertTrue(discarded.get());
@@ -848,7 +849,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             return;
         }
 
-        var result = start.execute(queued, request);
+        var result = start.execute(queued, run, next, () -> new OwnedAcpAttemptStart.PreparedInvocation(request, null, null));
         if (outcome == StartOutcome.STOPPED) {
             assertTrue(result.isEmpty());
             assertTrue(discarded.get());
@@ -1142,12 +1143,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var acp = mock(AcpRuntimePort.class);
         when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
             AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
-            boolean initial = request.execution().getAttemptNo() == 1;
+            boolean initial = request.execution().attemptNo() == 1;
             var expectedOp = initial || !reuseSession ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION;
             assertEquals(expectedOp, request.sessionOperation());
             assertEquals(expectedOp == AcpSessionOperation.LOAD_SESSION ? "original-session" : null, request.sessionId());
             String session = initial || reuseSession ? "original-session" : "new-session";
-            int attemptNo = request.execution().getAttemptNo();
+            int attemptNo = request.execution().attemptNo();
             return new AcpPreparedTurn(session, null, () -> {
                 if (initial) {
                     try {
@@ -3494,7 +3495,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var resumedRun = runRepository.findById(runId).orElseThrow();
         var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
         java.util.function.Function<AiClarificationGateService.OwnedReply, AcpRuntimePort.NodeTurnRequest> request =
-                reply -> new AcpRuntimePort.NodeTurnRequest(resumedRun, node, attempt, "qwen",
+                reply -> new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(resumedRun), AcpRuntimeSnapshots.node(node), AcpRuntimeSnapshots.attempt(attempt), "qwen",
                         Path.of(run.getWorkspaceRoot()), null, null, null, null, run.getAiSessionMode(),
                         AcpSessionOperation.LOAD_SESSION, reply.sessionId(), null, "ai_clarification", List.of(),
                         Map.of(), "", List.of(), new AcpRuntimePort.TurnContinuation(
@@ -3707,7 +3708,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if ("verify".equals(work.nodeId())) {
                 var current = runRepository.findById(runId).orElseThrow();
                 var drift = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(
-                        current, "qwen", List.of(), Map.of(), "different-mcp", null));
+                        AcpRuntimeSnapshots.run(current), "qwen", List.of(), Map.of(), "different-mcp", null));
                 assertEquals("ACP_SECTION_CONFIGURATION_CHANGED", drift.getErrorCode());
             }
             if ("after-shell".equals(work.nodeId())) {

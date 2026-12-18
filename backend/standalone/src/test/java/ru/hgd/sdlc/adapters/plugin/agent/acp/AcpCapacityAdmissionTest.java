@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ class AcpCapacityAdmissionTest {
     AcpProcessManager manager() {
         when(settings.getAcpCapacityLimits()).thenAnswer(call -> limits.get());
         when(runs.findById(any())).thenAnswer(call -> Optional.ofNullable(records.get(call.getArgument(0))));
-        when(paths.resolveRunWorkspaceRoot(any())).thenAnswer(call -> root.resolve(((RunEntity) call.getArgument(0)).getId().toString()));
+        when(paths.resolveRunRoot(any(), any())).thenAnswer(call -> root.resolve(call.getArgument(1, UUID.class).toString()));
         when(launcher.start(anyString(), any(Path.class), any(UUID.class), anyList(), anyMap(), nullable(Path.class)))
                 .thenAnswer(call -> {
                     Process process = mock(Process.class);
@@ -67,17 +68,17 @@ class AcpCapacityAdmissionTest {
         manager.setBenchmarkJudgePending(true);
         assertTrue(manager.reserveBenchmarkSlot(judge));
         RunEntity judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
-        var first = manager.ensureRunProcess(judgeRun, "test");
+        var first = manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test");
         manager.stop(judge, "ACP prompt timeout");
         assertFalse(first.process().isAlive());
         assertEquals(1, manager.liveCount());
         assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
-        var restarted = manager.ensureRunProcess(judgeRun, "test");
+        var restarted = manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test");
         assertTrue(restarted.process().isAlive());
         assertEquals(1, manager.liveCount());
         alive.get(restarted.process()).set(false); // Unexpected process death also keeps the worker's reservation.
         assertEquals(1, manager.liveCount());
-        var afterDeath = manager.ensureRunProcess(judgeRun, "test");
+        var afterDeath = manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test");
         assertTrue(afterDeath.process().isAlive());
         manager.releaseBenchmarkSlot(judge);
         assertFalse(afterDeath.process().isAlive());
@@ -90,7 +91,7 @@ class AcpCapacityAdmissionTest {
         manager.setBenchmarkJudgePending(true);
         RunEntity candidate = run(true);
         assertFalse(manager.hasCapacity(candidate.getId()));
-        assertThrows(AcpProcessLimitReachedException.class, () -> manager.ensureRunProcess(candidate, "test"));
+        assertThrows(AcpProcessLimitReachedException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(candidate), "test"));
         assertTrue(manager.hasCapacity(run(false).getId()));
         UUID judge = UUID.randomUUID();
         assertTrue(manager.reserveBenchmarkSlot(judge));
@@ -116,7 +117,7 @@ class AcpCapacityAdmissionTest {
                         start.await();
                         if (kind == 0) manager.acquireAssistantSlot(UUID.randomUUID());
                         else if (kind == 1) { if (!manager.reserveBenchmarkSlot(UUID.randomUUID())) return; }
-                        else manager.ensureRunProcess(run(false), "test");
+                        else manager.ensureRunProcess(AcpRuntimeSnapshots.run(run(false)), "test");
                         admitted.incrementAndGet();
                     } catch (AcpProcessLimitReachedException expected) {
                     } catch (InterruptedException ex) { throw new AssertionError(ex); }
@@ -139,13 +140,13 @@ class AcpCapacityAdmissionTest {
     void candidatesAndJudgesShareQuotaButOrdinaryRunsCanUseRemainingSlots() {
         AcpProcessManager manager = manager();
         RunEntity candidate = run(true);
-        var process = manager.ensureRunProcess(candidate, "test");
-        assertSame(process, manager.ensureRunProcess(candidate, "test"));
+        var process = manager.ensureRunProcess(AcpRuntimeSnapshots.run(candidate), "test");
+        assertSame(process, manager.ensureRunProcess(AcpRuntimeSnapshots.run(candidate), "test"));
         assertEquals(1, manager.benchmarkLiveCount());
         assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
-        assertThrows(AcpProcessLimitReachedException.class, () -> manager.ensureRunProcess(run(true), "test"));
-        manager.ensureRunProcess(run(false), "test");
+        assertThrows(AcpProcessLimitReachedException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(run(true)), "test"));
+        manager.ensureRunProcess(AcpRuntimeSnapshots.run(run(false)), "test");
         assertEquals(2, manager.liveCount());
         assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         manager.stop(candidate.getId(), "finished");
@@ -154,7 +155,7 @@ class AcpCapacityAdmissionTest {
         assertTrue(manager.reserveBenchmarkSlot(judge));
         assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         RunEntity judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
-        manager.ensureRunProcess(judgeRun, "test");
+        manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test");
         assertEquals(2, manager.liveCount());
         assertEquals(1, manager.benchmarkLiveCount());
         assertEquals(1, manager.snapshot().benchmarkLiveSessions());
@@ -168,16 +169,16 @@ class AcpCapacityAdmissionTest {
     void failedSpawnReturnsReservationAndLoweringLimitsDoesNotKillActiveProcesses() {
         AcpProcessManager manager = manager();
         RunEntity candidate = run(true);
-        when(paths.resolveRunWorkspaceRoot(candidate)).thenThrow(new IllegalStateException("workspace missing"));
-        assertThrows(RuntimeException.class, () -> manager.ensureRunProcess(candidate, "test"));
+        when(paths.resolveRunRoot(candidate.getWorkspaceRoot(), candidate.getId())).thenThrow(new IllegalStateException("workspace missing"));
+        assertThrows(RuntimeException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(candidate), "test"));
         assertEquals(0, manager.liveCount());
         var ordinary = run(false);
-        var process = manager.ensureRunProcess(ordinary, "test");
+        var process = manager.ensureRunProcess(AcpRuntimeSnapshots.run(ordinary), "test");
         UUID assistant = UUID.randomUUID();
         manager.acquireAssistantSlot(assistant);
         limits.set(new AcpCapacityLimits(1, 0, 0));
         assertTrue(process.process().isAlive());
-        assertSame(process, manager.ensureRunProcess(ordinary, "test"));
+        assertSame(process, manager.ensureRunProcess(AcpRuntimeSnapshots.run(ordinary), "test"));
         assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
         assertThrows(AcpProcessLimitReachedException.class, () -> manager.acquireAssistantSlot(UUID.randomUUID()));
         manager.releaseAssistantSlot(assistant);
@@ -189,7 +190,7 @@ class AcpCapacityAdmissionTest {
     void benchmarkQuotaCanEvictItsIdleGateProcessEvenWhenGlobalCapacityIsFree() {
         AcpProcessManager manager = manager();
         RunEntity candidate = run(true);
-        var process = manager.ensureRunProcess(candidate, "test");
+        var process = manager.ensureRunProcess(AcpRuntimeSnapshots.run(candidate), "test");
         candidate.setStatus(RunStatus.WAITING_GATE);
         assertTrue(manager.reserveBenchmarkSlot(UUID.randomUUID()));
         assertFalse(process.process().isAlive());

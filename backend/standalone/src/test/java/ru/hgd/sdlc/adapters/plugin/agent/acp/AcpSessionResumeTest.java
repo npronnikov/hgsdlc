@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
@@ -42,7 +43,7 @@ class AcpSessionResumeTest {
     private ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort.NodeTurnRequest request(
             AcpSessionOperation operation, String sessionId) {
         return new ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort.NodeTurnRequest(
-                new RunEntity(), null, new NodeExecutionEntity(), "claude",
+                AcpRuntimeSnapshots.run(new RunEntity()), null, AcpRuntimeSnapshots.attempt(new NodeExecutionEntity()), "claude",
                 java.nio.file.Path.of("/tmp/ws"), java.nio.file.Path.of("/tmp/prompt.txt"),
                 java.nio.file.Path.of("/tmp/stdout.log"), java.nio.file.Path.of("/tmp/stderr.log"),
                 null, null, operation, sessionId, null, null, java.util.List.of(), java.util.Map.of(), ""

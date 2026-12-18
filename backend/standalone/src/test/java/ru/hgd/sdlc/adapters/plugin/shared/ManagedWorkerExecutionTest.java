@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -140,7 +141,7 @@ class ManagedWorkerExecutionTest {
             var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
             when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 1, 1));
             when(runs.findById(run.getId())).thenReturn(Optional.of(run));
-            when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(volume);
+            when(workspace.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(volume);
             Path firstPeer = volume.resolve("first-peer");
             Path secondPeer = volume.resolve("second-peer");
             when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
@@ -151,12 +152,12 @@ class ManagedWorkerExecutionTest {
                     mock(org.springframework.context.ApplicationEventPublisher.class),
                     new AcpProcessLauncher(settings, mapper, groups), Duration.ofMillis(300));
             try {
-                var old = manager.ensureRunProcess(run, "qwen");
+                var old = manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen");
                 assertTrue(old.process().waitFor(5, TimeUnit.SECONDS));
                 long childPid = Long.parseLong(Files.readString(volume.resolve("old-child.pid")).strip());
                 assertTrue(ProcessHandle.of(childPid).orElseThrow().isAlive());
                 assertEquals(1, manager.liveCount());
-                assertTrue(manager.ensureRunProcess(run, "qwen").process().isAlive());
+                assertTrue(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen").process().isAlive());
                 assertStopped(volume.resolve("old-child.pid"));
                 assertEquals(1, tickets.readAll().size());
             } finally {
@@ -186,7 +187,7 @@ class ManagedWorkerExecutionTest {
             var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
             when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 0, 0));
             when(runs.findById(run.getId())).thenReturn(Optional.of(run));
-            when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(volume);
+            when(workspace.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(volume);
             Path peer = volume.resolve("task-peer");
             when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
                     "(/bin/sleep 120) & echo $! > task-child.pid; " + AcpShellFixture.command(peer, "normal"));
@@ -196,7 +197,7 @@ class ManagedWorkerExecutionTest {
             try {
                 try (var writer = groups.activities().enterWriter(run.getId());
                      var tick = groups.beginTask(Duration.ofSeconds(5))) {
-                    var agent = manager.ensureRunProcess(run, "qwen");
+                    var agent = manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen");
                     assertEquals(1, manager.liveCount());
                     assertEquals(1, tickets.readAll().size());
                     assertTrue(agent.process().isAlive());

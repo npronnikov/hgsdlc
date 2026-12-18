@@ -265,6 +265,22 @@ class ArchitectureTest {
                 .should().dependOnClassesThat(named("Run persistence", repositories)).check(CLASSES);
     }
 
+    @Test
+    void acpRuntimeBoundaryUsesDetachedLaunchAndAttemptState() {
+        Set<String> managed = Set.of(
+                "ru.hgd.sdlc.domain.execution.RunEntity",
+                "ru.hgd.sdlc.domain.execution.NodeExecutionEntity");
+        noClasses().that(new DescribedPredicate<JavaClass>("ACP port or physical ACP adapter") {
+                    @Override public boolean test(JavaClass type) {
+                        String name = type.getName();
+                        return name.startsWith("ru.hgd.sdlc.adapters.plugin.agent.acp.")
+                                || name.startsWith("ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort")
+                                || name.startsWith("ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort");
+                    }
+                })
+                .should().dependOnClassesThat(named("managed execution entities", managed)).check(CLASSES);
+    }
+
     private static DescribedPredicate<JavaClass> named(String description, Set<String> names) {
         return new DescribedPredicate<>(description) {
             @Override public boolean test(JavaClass type) {

@@ -89,7 +89,7 @@ public class BenchmarkJudgeExecution {
             if (requireCurrent != null) requireCurrent.run();
             var turn = acp.execute(new BenchmarkJudgeAcpTurn.Request(contextId, attempt, codingAgent,
                     config.model(), prompt, judgeRoot, promptFile, stdoutFile, stderrFile,
-                    skillRefs, subagentRefs, inputs.readOnlyRoots()));
+                    inputs.readOnlyRoots()));
             if (requireCurrent != null) {
                 requireCurrent.run();
                 BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);

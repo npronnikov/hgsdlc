@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
@@ -91,12 +92,12 @@ class AcpProcessManagerTest {
         Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn("echo agent-crashed 1>&2; sleep 1");
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Mockito.when(runWorkspacePaths.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(tempDir);
         Path stderrDump = tempDir.resolve("agent.stderr.log");
 
         AcpRuntimeException ex = Assertions.assertThrows(
                 AcpRuntimeException.class,
-                () -> manager.ensureRunProcess(run, "claude", java.util.List.of(), java.util.Map.of(), "", stderrDump)
+                () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", java.util.List.of(), java.util.Map.of(), "", stderrDump)
         );
 
         Assertions.assertEquals("ACP_PROCESS_TERMINATED", ex.getErrorCode());
@@ -122,21 +123,21 @@ class AcpProcessManagerTest {
                 .thenReturn(AcpShellFixture.command(readyPeer, "normal"));
         Mockito.when(settings.getRuntimeAgentLaunchCommand("blocked-peer"))
                 .thenReturn(AcpShellFixture.command(blockedPeer, "initialize-held"));
-        Mockito.when(workspaces.resolveRunWorkspaceRoot(running)).thenReturn(runningRoot);
-        Mockito.when(workspaces.resolveRunWorkspaceRoot(initializing)).thenReturn(initializingRoot);
+        Mockito.when(workspaces.resolveRunRoot(running.getWorkspaceRoot(), running.getId())).thenReturn(runningRoot);
+        Mockito.when(workspaces.resolveRunRoot(initializing.getWorkspaceRoot(), initializing.getId())).thenReturn(initializingRoot);
         var manager = new AcpProcessManager(settings, workspaces, new WorkerRunProcessStateService(runs), mapper,
                 Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
                 Duration.ofMillis(300));
         var release = blockedPeer.resolve("release-initialize");
         try (var pool = Executors.newFixedThreadPool(3)) {
             try {
-                var ready = manager.ensureRunProcess(running, "running-peer");
-                var startup = pool.submit(() -> manager.ensureRunProcess(initializing, "blocked-peer"));
+                var ready = manager.ensureRunProcess(AcpRuntimeSnapshots.run(running), "running-peer");
+                var startup = pool.submit(() -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(initializing), "blocked-peer"));
                 org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(4)).until(() -> {
                     var requests = blockedPeer.resolve("requests.jsonl");
                     return Files.exists(requests) && Files.readString(requests).contains("initialize");
                 });
-                var sameRun = pool.submit(() -> manager.ensureRunProcess(initializing, "blocked-peer"));
+                var sameRun = pool.submit(() -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(initializing), "blocked-peer"));
 
                 var stop = pool.submit(() -> manager.stop(running.getId(), "test Stop"));
                 stop.get(3, TimeUnit.SECONDS);
@@ -175,13 +176,13 @@ class AcpProcessManagerTest {
                 .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(5, 2, 1));
         Mockito.when(settings.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn(AcpShellFixture.command(fixture, "initialize-slow"));
-        Mockito.when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Mockito.when(workspace.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(tempDir);
         Mockito.when(runs.findById(run.getId())).thenReturn(java.util.Optional.of(run));
         var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper,
                 Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
                 java.time.Duration.ofMillis(300));
         try {
-            var active = manager.ensureRunProcess(run, "claude");
+            var active = manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude");
             var actualBirth = active.process().info().startInstant().orElseThrow();
             Assertions.assertTrue(java.time.Duration.between(actualBirth, active.lastSeenAt()).toSeconds() >= 5);
             Assertions.assertEquals(actualBirth, active.startedAt());
@@ -208,7 +209,7 @@ class AcpProcessManagerTest {
         Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(cancelled));
 
         AcpRuntimeException error = Assertions.assertThrows(
-                AcpRuntimeException.class, () -> manager.ensureRunProcess(running, "claude"));
+                AcpRuntimeException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(running), "claude"));
 
         Assertions.assertEquals("RUN_CANCELLED", error.getErrorCode());
         Mockito.verifyNoInteractions(launcher);
@@ -355,7 +356,7 @@ class AcpProcessManagerTest {
 
         AcpProcessLimitReachedException ex = Assertions.assertThrows(
                 AcpProcessLimitReachedException.class,
-                () -> manager.ensureRunProcess(secondRun, "codex")
+                () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(secondRun), "codex")
         );
 
         Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", ex.getErrorCode());
@@ -381,7 +382,7 @@ class AcpProcessManagerTest {
         ProcessBuilder builder = new ProcessBuilder("true");
         Path workspaceRoot = tempDir.resolve("run-root").toAbsolutePath().normalize();
 
-        manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
+        manager.configureProcessEnvironment(builder, run.getId(), "codex", workspaceRoot);
 
         Assertions.assertEquals(runId.toString(), builder.environment().get("HGSDLC_ACP_RUN_ID"));
         Assertions.assertEquals(workspaceRoot.toString(), builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
@@ -404,7 +405,7 @@ class AcpProcessManagerTest {
         ProcessBuilder builder = new ProcessBuilder("true");
         builder.environment().put("CODEX_HOME", sourceHome.toString());
 
-        manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
+        manager.configureProcessEnvironment(builder, run.getId(), "codex", workspaceRoot);
 
         Path targetAuth = workspaceRoot.resolve(".codex-home/auth.json");
         Assertions.assertEquals("{\"mode\":\"test\"}", Files.readString(targetAuth));
@@ -423,7 +424,7 @@ class AcpProcessManagerTest {
         ProcessBuilder builder = new ProcessBuilder("true");
         builder.environment().put("CODEX_HOME", "/Users/example/.codex");
 
-        manager.configureProcessEnvironment(builder, run, "qwen", Path.of("/tmp/run-root"));
+        manager.configureProcessEnvironment(builder, run.getId(), "qwen", Path.of("/tmp/run-root"));
 
         Assertions.assertEquals("/Users/example/.codex", builder.environment().get("CODEX_HOME"));
     }
@@ -551,7 +552,7 @@ class AcpProcessManagerTest {
         run.setId(runId);
         org.junit.jupiter.api.Assertions.assertSame(error,
                 org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
-                        () -> manager.ensureRunProcess(run, "qwen")));
+                        () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen")));
         Mockito.verify(launcher, Mockito.never()).start(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(Path.class));
     }
@@ -573,17 +574,17 @@ class AcpProcessManagerTest {
         var unconfirmed = new AcpProcessLauncher.ManagedStopUnconfirmed(started,
                 new ru.hgd.sdlc.application.execution.exception.AcpRuntimeException(
                         "ACP_COMPLETION_STOP_UNCONFIRMED", "missing exit proof"));
-        Mockito.when(workspaces.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Mockito.when(workspaces.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(tempDir);
         Mockito.when(launcher.start(
                 Mockito.eq("qwen"), Mockito.eq(tempDir), Mockito.eq(run.getId()), Mockito.any(), Mockito.any(),
                 Mockito.nullable(Path.class))).thenThrow(unconfirmed);
         Mockito.when(launcher.hasManagedGroup(process)).thenReturn(true);
 
         Assertions.assertSame(unconfirmed, Assertions.assertThrows(
-                AcpProcessLauncher.ManagedStopUnconfirmed.class, () -> manager.ensureRunProcess(run, "qwen")));
+                AcpProcessLauncher.ManagedStopUnconfirmed.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen")));
         Assertions.assertEquals(1, manager.liveCount());
         Assertions.assertSame(unconfirmed, Assertions.assertThrows(
-                AcpProcessLauncher.ManagedStopUnconfirmed.class, () -> manager.ensureRunProcess(run, "qwen")));
+                AcpProcessLauncher.ManagedStopUnconfirmed.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen")));
 
         manager.stop(run.getId(), "retry");
         Mockito.verify(launcher).stop(started);

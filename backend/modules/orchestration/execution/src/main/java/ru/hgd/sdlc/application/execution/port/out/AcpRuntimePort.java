@@ -1,14 +1,14 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
-import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.acp.AcpAttemptContext;
+import ru.hgd.sdlc.application.execution.acp.AcpNodeContext;
+import ru.hgd.sdlc.application.execution.acp.AcpRunLaunch;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -32,9 +32,9 @@ public interface AcpRuntimePort {
     AcpSessionModels loadSessionModels(SessionModelsRequest request);
 
     record NodeTurnRequest(
-            RunEntity run,
-            NodeModel node,
-            NodeExecutionEntity execution,
+            AcpRunLaunch run,
+            AcpNodeContext node,
+            AcpAttemptContext execution,
             String codingAgent,
             Path runWorkspaceRoot,
             Path promptPath,
@@ -53,7 +53,7 @@ public interface AcpRuntimePort {
             TurnContinuation clarificationTurn
     ) {
         public NodeTurnRequest(
-                RunEntity run, NodeModel node, NodeExecutionEntity execution, String codingAgent,
+                AcpRunLaunch run, AcpNodeContext node, AcpAttemptContext execution, String codingAgent,
                 Path runWorkspaceRoot, Path promptPath, Path stdoutPath, Path stderrPath, String requestedModel,
                 AiSessionMode sessionMode, AcpSessionOperation sessionOperation, String sessionId,
                 String resumeStrategy, String sessionLookup, List<String> additionalCliArgs,
@@ -65,7 +65,7 @@ public interface AcpRuntimePort {
         }
 
         public NodeTurnRequest(
-                RunEntity run, NodeModel node, NodeExecutionEntity execution, String codingAgent,
+                AcpRunLaunch run, AcpNodeContext node, AcpAttemptContext execution, String codingAgent,
                 Path runWorkspaceRoot, Path promptPath, Path stdoutPath, Path stderrPath, String requestedModel,
                 AiSessionMode sessionMode, AcpSessionOperation sessionOperation, String sessionId,
                 String resumeStrategy, String sessionLookup, List<String> additionalCliArgs,
@@ -91,7 +91,7 @@ public interface AcpRuntimePort {
     }
 
     record AskTurnRequest(
-            RunEntity run,
+            AcpRunLaunch run,
             UUID gateId,
             String codingAgent,
             Path runWorkspaceRoot,
@@ -104,7 +104,7 @@ public interface AcpRuntimePort {
     }
 
     record CancelTurnRequest(
-            RunEntity run,
+            AcpRunLaunch run,
             UUID gateId,
             String codingAgent,
             Path runWorkspaceRoot,
@@ -113,7 +113,7 @@ public interface AcpRuntimePort {
     }
 
     record SessionModelsRequest(
-            RunEntity run,
+            AcpRunLaunch run,
             UUID gateId,
             String codingAgent,
             Path runWorkspaceRoot,

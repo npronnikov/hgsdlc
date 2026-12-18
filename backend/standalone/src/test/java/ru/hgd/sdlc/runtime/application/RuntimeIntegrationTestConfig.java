@@ -70,7 +70,7 @@ public class RuntimeIntegrationTestConfig {
             @Override
             public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
                 String session = request.sessionOperation() == ru.hgd.sdlc.application.execution.acp.AcpSessionOperation.LOAD_SESSION
-                        ? request.sessionId() : "stub-acp-session-" + request.execution().getId();
+                        ? request.sessionId() : "stub-acp-session-" + request.execution().id();
                 var model = new AcpModelSelection(request.requestedModel(), request.requestedModel(), "requested");
                 return new AcpPreparedTurn(session, model, () -> executeNodeTurn(request), () -> {});
             }
@@ -79,7 +79,7 @@ public class RuntimeIntegrationTestConfig {
             public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
                 try {
                     Files.createDirectories(request.stdoutPath().getParent());
-                    String instruction = request.node().getInstruction();
+                    String instruction = request.node().instruction();
                     StringBuilder stdout = new StringBuilder();
                     stdout.append("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"stub ai output\"}}}\n");
                     if (instruction != null && instruction.contains("[[TOKEN_USAGE_CODEX]]")) {
@@ -103,7 +103,7 @@ public class RuntimeIntegrationTestConfig {
                     return new AcpTurnResult(
                             request.sessionOperation() == ru.hgd.sdlc.application.execution.acp.AcpSessionOperation.LOAD_SESSION
                                     ? request.sessionId()
-                                    : "stub-acp-session-" + request.execution().getId(),
+                                    : "stub-acp-session-" + request.execution().id(),
                             new AcpModelSelection(request.requestedModel(), request.requestedModel(), "requested"),
                             "end_turn",
                             "stub ai output done"
