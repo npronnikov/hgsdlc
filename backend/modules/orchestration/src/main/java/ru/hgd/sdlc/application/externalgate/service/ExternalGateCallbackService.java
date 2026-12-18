@@ -65,7 +65,7 @@ public class ExternalGateCallbackService {
     private final ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository;
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository;
-    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository;
+    private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries adapterConfigRepository;
     private final ExternalGateCallbackTokenService callbackTokenService = new ExternalGateCallbackTokenService();
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final org.springframework.transaction.support.TransactionTemplate recording;
@@ -94,7 +94,7 @@ public class ExternalGateCallbackService {
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository,
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper,
-            ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository,
+            ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries adapterConfigRepository,
             org.springframework.transaction.PlatformTransactionManager transactionManager
     ) {
         this.recording = new org.springframework.transaction.support.TransactionTemplate(transactionManager);

@@ -14,8 +14,8 @@ const basket = { id: 'basket', projectId: project.id, referenceFlow: flow.canoni
   aliases: ['code'], resourceVersion: 0, cases: [{ id: 'case', sourceRunId: 'source',
     featureRequest: 'Add checkout E2E tests', healthStatus: 'HEALTHY', healthReason: null,
     checkedAt: '2026-11-11T09:00:00Z' }] };
-const baseInstruction = readFileSync(new URL('../../../backend/core/src/main/resources/benchmark/judge-instruction.ru.md', import.meta.url), 'utf8');
-const judgeDefaults = readFileSync(new URL('../../../backend/core/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeDefaults.java', import.meta.url), 'utf8');
+const baseInstruction = readFileSync(new URL('../../../backend/modules/evaluation/src/main/resources/benchmark/judge-instruction.ru.md', import.meta.url), 'utf8');
+const judgeDefaults = readFileSync(new URL('../../../backend/modules/evaluation/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeDefaults.java', import.meta.url), 'utf8');
 const baseSchema = JSON.stringify(JSON.parse(judgeDefaults.match(/CORE_SCHEMA = """([\s\S]*?)"""/)![1]!));
 
 test('creates a benchmark with project-scoped adapters and editable judge additions', async ({ page }) => {

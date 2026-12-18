@@ -102,7 +102,7 @@ def inspect(path, launcher, title, spa=False):
         require(not any(entry.startswith("db/changelog/") and not entry.endswith("/") for entry in own),
                 f"{path}: database changelogs in BOOT-INF/classes")
         libraries = {}
-        core = f"core-{version}.jar"
+        composition = f"runtime-composition-{version}.jar"
         database_schema = f"database-schema-{version}.jar"
         schema_resources = {}
         for name in paths:
@@ -132,7 +132,8 @@ def inspect(path, launcher, title, spa=False):
                 else:
                     require(not changelogs, f"{path}: database changelogs in {library}")
                 libraries[library] = project_classes(files)
-        require(core in libraries, f"{path}: missing {core}")
+        require(composition in libraries, f"{path}: missing {composition}")
+        require(f"core-{version}.jar" not in libraries, f"{path}: transitional core library")
         require(database_schema in libraries and schema_resources, f"{path}: missing {database_schema}")
     return version, project_classes(own), libraries, schema_resources
 
@@ -150,7 +151,7 @@ if args.standalone_image and args.full_standalone:
 standalone_path = args.standalone
 version, standalone_classes, standalone_libraries, standalone_schema = inspect(
     standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
-core_name = f"core-{version}.jar"
+composition_name = f"runtime-composition-{version}.jar"
 database_schema_name = f"database-schema-{version}.jar"
 execution_name = f"execution-{version}.jar"
 orchestration_name = f"orchestration-{version}.jar"
@@ -185,7 +186,9 @@ assistant_name = f"assistant-{version}.jar"
 shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, evaluation_workflow_name, assistant_name}
 require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
-core_classes = standalone_libraries[core_name]
+composition_classes = standalone_libraries[composition_name]
+require(not any(name.startswith(PACKAGE + "domain/") or name.endswith("JpaRepository.class")
+                for name in composition_classes), "runtime composition: domain persistence class")
 api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
 evaluation_execution_classes = standalone_libraries[evaluation_execution_name]
@@ -259,7 +262,7 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(not packaged & standalone_classes, f"{path}: standalone classes")
     require(own == own_classes, f"{path}: BOOT-INF/classes differs from its role library")
     require(not ({api_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
-    require(dependencies[core_name] == core_classes, f"{path}: core classes differ")
+    require(dependencies[composition_name] == composition_classes, f"{path}: runtime composition classes differ")
     for library in shared_domain_libraries:
         require(dependencies.get(library) == standalone_libraries[library], f"{path}: {library} differs")
     if path == args.api:
@@ -282,13 +285,13 @@ for path, launcher, title, own_classes, foreign_classes in (
         require(scheduling_name not in dependencies and scheduler_dependency not in dependencies,
                 f"{path}: control-plane scheduler engine present in worker")
     for library, classes in dependencies.items():
-        if library not in {core_name, scheduling_name, event_stream_name, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
+        if library not in {composition_name, scheduling_name, event_stream_name, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
     full_version, _, full_libraries, full_schema = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
     require(full_schema == standalone_schema, f"{args.full_standalone}: database schema resources differ from {standalone_path}")
-    for name in {core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
+    for name in {composition_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

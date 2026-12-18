@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -689,7 +690,7 @@ class GateApproveCommitServiceGitIntegrationTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         ProcessExecutionPort processExecutionPort = processDecorator.apply(
-                new DefaultProcessExecutionAdapter(runRepository));
+                new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository)));
         RunGitCommandRunner gitCommandRunner = new RunGitCommandRunner(
                 processExecutionPort,
                 gitProperties(10)

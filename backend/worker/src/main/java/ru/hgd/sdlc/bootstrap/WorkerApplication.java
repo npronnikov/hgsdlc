@@ -7,7 +7,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({CoreModuleConfiguration.class, WorkerModuleConfiguration.class})
+@Import({RuntimeCompositionConfiguration.class, WorkerModuleConfiguration.class})
 public class WorkerApplication {
     public static void main(String[] args) {
         RoleApplication.run(WorkerApplication.class, ApplicationRole.WORKER, args);

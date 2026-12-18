@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -109,7 +110,7 @@ class OwnedBenchmarkCheckoutTest {
         var beans = new StaticListableBeanFactory(Map.of("owner", local));
         var runs = mock(ExecutionRunRepository.class);
         when(runs.findById(sourceId)).thenReturn(Optional.of(source));
-        var processes = new DefaultProcessExecutionAdapter(runs);
+        var processes = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs));
         var paths = new RunWorkspacePaths(null, null);
         var ownership = new BenchmarkCaseOwnershipAdapter(registry, queue);
         var workspaceAccess = new BenchmarkSourceWorkspace(ownership,

@@ -139,7 +139,7 @@ Hibernate работает в режиме `validate` — если таблиц�
 - Контроллеры остаются тонкими; бизнес-правила размещаются в application/domain services. Следуйте структуре DTO и REST mapper соответствующего модуля
 - Spring Data JPA интерфейсы и persistence-адаптеры находятся в `adapters/persistence/`; application работает через порты
 - Исключения из `ru.hgd.sdlc.domain.shared.*` (NotFoundException, ValidationException, ConflictException, ForbiddenException); пакет `ru.hgd.sdlc.common.*` — легаси, `ArchitectureTest` запрещает на него зависеть
-- Общая обработка REST-ошибок — `backend/core/src/main/java/ru/hgd/sdlc/adapters/http/GlobalExceptionHandler.java` (`@RestControllerAdvice`); учитывайте существующие обработчики при добавлении новых ошибок
+- Общая обработка REST-ошибок — `backend/runtime-composition/src/main/java/ru/hgd/sdlc/adapters/http/GlobalExceptionHandler.java` (`@RestControllerAdvice`); учитывайте существующие обработчики при добавлении новых ошибок
 - Frontend: фичи в `frontend/src/domains/<name>/<feature>/` (слои `api/model/ui/hooks`); API через `apiRequest()` из `frontend/src/shared/api/request.ts` (Bearer-токен автоматически). UI обращается к сети через hooks, model не зависит от API-слоя, междоменные импорты идут через публичные экспорты; границы проверяются в `frontend/eslint.config.js`
 - Синхронно обновляйте переводы `frontend/src/shared/i18n/locales/{ru,en}.json`; соответствие ключей проверяется тестом
 

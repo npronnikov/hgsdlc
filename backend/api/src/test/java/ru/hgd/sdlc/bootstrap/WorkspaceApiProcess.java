@@ -11,7 +11,7 @@ import java.nio.file.Path;
 
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({CoreModuleConfiguration.class, ApiRunWorkspaceConfiguration.class})
+@Import({RuntimeCompositionConfiguration.class, ApiRunWorkspaceConfiguration.class})
 class WorkspaceApiProcess {
     public static void main(String[] args) throws IOException {
         var loader = WorkspaceApiProcess.class.getClassLoader();

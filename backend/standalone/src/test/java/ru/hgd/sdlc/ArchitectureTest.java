@@ -171,6 +171,139 @@ class ArchitectureTest {
     }
 
     @Test
+    void catalogAndIntegrationPublicModelsAreDetached() {
+        Set<String> models = Set.of(
+                "ru.hgd.sdlc.domain.catalog.workflow.FlowVersion",
+                "ru.hgd.sdlc.domain.catalog.skill.SkillVersion",
+                "ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity",
+                "ru.hgd.sdlc.domain.catalog.skill.TagEntity",
+                "ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion",
+                "ru.hgd.sdlc.domain.publication.PublicationRequest",
+                "ru.hgd.sdlc.domain.publication.PublicationJob",
+                "ru.hgd.sdlc.domain.publication.PublicationApproval",
+                "ru.hgd.sdlc.domain.settings.ScmProviderConfig",
+                "ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity",
+                "ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity",
+                "ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity");
+        models.forEach(name -> assertTrue(CLASSES.contain(name), name));
+        noClasses().that(named("public catalog and integration models", models))
+                .should().dependOnClassesThat().resideInAPackage("jakarta.persistence..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void catalogPersistenceIsPrivateToCatalogAndAuthoring() {
+        String catalog = moduleOrigin(CLASSES.get("ru.hgd.sdlc.domain.catalog.workflow.FlowVersion"));
+        String authoring = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.settings.CatalogUpsertService"));
+        Set<String> repositories = Set.of(
+                "ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository",
+                "ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository",
+                "ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository",
+                "ru.hgd.sdlc.application.publication.port.out.PublicationRepository");
+        noClasses().that(outsideModules(Set.of(catalog, authoring)))
+                .should().dependOnClassesThat(named("catalog repositories", repositories)).check(CLASSES);
+        noClasses().that(outsideModules(Set.of(catalog)))
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "ru.hgd.sdlc.adapters.persistence.catalog..", "ru.hgd.sdlc.adapters.persistence.publication..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void integrationPersistenceIsPrivateToIntegrations() {
+        String integrations = moduleOrigin(CLASSES.get("ru.hgd.sdlc.domain.settings.ScmProviderConfig"));
+        Set<String> repositories = Set.of(
+                "ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository",
+                "ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository",
+                "ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity",
+                "ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository",
+                "ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository",
+                "ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository",
+                "ru.hgd.sdlc.adapters.persistence.externalgate.ExternalAdapterConfigJpaRepository",
+                "ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretJpaRepository",
+                "ru.hgd.sdlc.adapters.persistence.externalgate.ExternalAdapterPersistenceEntity",
+                "ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository",
+                "ru.hgd.sdlc.adapters.persistence.settings.ScmProviderPersistenceEntity",
+                "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsJpaRepository",
+                "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretJpaRepository",
+                "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingPersistenceEntity",
+                "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretPersistenceEntity");
+        repositories.forEach(name -> assertTrue(CLASSES.contain(name), name));
+        noClasses().that(outsideModules(Set.of(integrations)))
+                .should().dependOnClassesThat(named("integration persistence", repositories)).check(CLASSES);
+    }
+
+    @Test
+    void notificationPersistenceIsPrivateToNotifications() {
+        String notifications = moduleOrigin(CLASSES.get("ru.hgd.sdlc.domain.webhook.OutboundHookEntity"));
+        Set<String> privateTypes = Set.of(
+                "ru.hgd.sdlc.application.webhook.port.out.WebhookRepository",
+                "ru.hgd.sdlc.application.webhook.port.out.NotificationOutboxPort",
+                "ru.hgd.sdlc.domain.webhook.OutboundHookEntity",
+                "ru.hgd.sdlc.domain.webhook.RunOutboundHookEntity",
+                "ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity");
+        noClasses().that(outsideModules(Set.of(notifications)))
+                .should().dependOnClassesThat(named("notification persistence", privateTypes)).check(CLASSES);
+        noClasses().that(outsideModules(Set.of(notifications)))
+                .should().dependOnClassesThat().resideInAPackage("ru.hgd.sdlc.adapters.persistence.webhook..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void apiAndPhysicalProcessAdaptersUseRunStateContracts() {
+        String api = moduleOrigin(CLASSES.get(WorkerHttpClient.class));
+        Set<String> repositories = Set.of(
+                "ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository",
+                "ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository",
+                "ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository");
+        noClasses().that(new DescribedPredicate<JavaClass>("API or physical process adapter") {
+                    @Override public boolean test(JavaClass type) {
+                        return moduleOrigin(type).equals(api)
+                                || type.getName().startsWith("ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter")
+                                || type.getName().startsWith("ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager");
+                    }
+                })
+                .should().dependOnClassesThat(named("Run persistence", repositories)).check(CLASSES);
+    }
+
+    private static DescribedPredicate<JavaClass> named(String description, Set<String> names) {
+        return new DescribedPredicate<>(description) {
+            @Override public boolean test(JavaClass type) {
+                return names.contains(type.getName());
+            }
+        };
+    }
+
+    private static DescribedPredicate<JavaClass> outsideModules(Set<String> allowedOrigins) {
+        return new DescribedPredicate<>("outside the owning module artifacts") {
+            @Override public boolean test(JavaClass type) {
+                return !allowedOrigins.contains(moduleOrigin(type));
+            }
+        };
+    }
+
+    private static String moduleOrigin(JavaClass type) {
+        return type.getSource().map(source -> {
+            String uri = source.getUri().toString();
+            int resourceStart = uri.lastIndexOf("/ru/hgd/sdlc/");
+            return resourceStart >= 0 ? uri.substring(0, resourceStart + 1) : uri;
+        }).orElse("");
+    }
+
+    @Test
+    void compositionAndSharedKernelDoNotOwnBusinessPersistence() {
+        String composition = moduleOrigin(CLASSES.get(ru.hgd.sdlc.bootstrap.RuntimeCompositionConfiguration.class));
+        String shared = moduleOrigin(CLASSES.get(ru.hgd.sdlc.domain.shared.ValidationException.class));
+        DescribedPredicate<JavaClass> technicalModules = new DescribedPredicate<>("composition or shared kernel") {
+            @Override public boolean test(JavaClass type) {
+                return Set.of(composition, shared).contains(moduleOrigin(type));
+            }
+        };
+        noClasses().that(technicalModules).should().beAnnotatedWith(jakarta.persistence.Entity.class).check(CLASSES);
+        noClasses().that(technicalModules).should().beAssignableTo(org.springframework.data.jpa.repository.JpaRepository.class)
+                .check(CLASSES);
+    }
+
+    @Test
     void publicIdentityModelsAreIndependentOfJpa() {
         noClasses().that().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.User")
                 .or().haveFullyQualifiedName("ru.hgd.sdlc.domain.auth.AuthSession")

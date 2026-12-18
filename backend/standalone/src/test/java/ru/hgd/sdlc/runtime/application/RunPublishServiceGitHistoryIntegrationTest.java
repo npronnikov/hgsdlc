@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.application;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -422,7 +423,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
         RunRepositoryRepository repositoryStates = Mockito.mock(RunRepositoryRepository.class);
         RunBranchSyncService sync = Mockito.mock(RunBranchSyncService.class);
         RunPublishService service = new RunPublishService(runs, projects, pipeline,
-                new DefaultProcessExecutionAdapter(runs), gitProperties(30), Runnable::run,
+                new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs)), gitProperties(30), Runnable::run,
                 registry, prService, paths, sync, workspaces,
                 repositoryStates, new WorkspaceFs(new DefaultWorkspaceAdapter()),
                 templates, context, new ObjectMapper(), new InstructionTemplateRenderer(),

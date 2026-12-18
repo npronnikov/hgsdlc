@@ -12,7 +12,7 @@ dependencies {
     implementation(project(":modules:orchestration:execution"))
     implementation(project(":modules:notifications"))
     implementation(project(":modules:analytics-metrics"))
-    implementation(project(":core"))
+    implementation(project(":runtime-composition"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     implementation("net.java.dev.jna:jna:5.13.0")

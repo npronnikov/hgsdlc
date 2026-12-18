@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -3655,7 +3656,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertTrue(registration.publishReady(17, startupRecovery::reconcileBeforeReady));
 
             var launcher = new AcpProcessLauncher(settingsService, objectMapper, processes);
-            var manager = new AcpProcessManager(settingsService, workspacePaths, runRepository, objectMapper,
+            var manager = new AcpProcessManager(settingsService, workspacePaths, new WorkerRunProcessStateService(runRepository), objectMapper,
                     event -> {}, launcher, Duration.ofSeconds(2));
             beans.autowireBean(manager);
             UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", "shared_run_session"))).path("run_id").asText());

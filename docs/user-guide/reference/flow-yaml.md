@@ -106,6 +106,6 @@ retry_policy:
 
 ## Источник истины
 
-JSON Schemas для каталога и узлов находятся в [backend/core/src/main/resources/schemas/](../../../backend/core/src/main/resources/schemas/). Схемы итогов попыток `step-summary` находятся в [backend/worker/src/main/resources/schemas/](../../../backend/worker/src/main/resources/schemas/). При расхождении этого документа со схемой и backend validator руководствуйтесь текущей версией приложения.
+JSON Schemas для каталога и узлов находятся в [backend/modules/catalog/src/main/resources/schemas/](../../../backend/modules/catalog/src/main/resources/schemas/). Схемы итогов попыток `step-summary` находятся в [backend/worker/src/main/resources/schemas/](../../../backend/worker/src/main/resources/schemas/). При расхождении этого документа со схемой и backend validator руководствуйтесь текущей версией приложения.
 
 [Назад: карта возможностей](capability-map.md) · [Далее: runtime settings](runtime-settings.md) · [К справочнику](README.md)

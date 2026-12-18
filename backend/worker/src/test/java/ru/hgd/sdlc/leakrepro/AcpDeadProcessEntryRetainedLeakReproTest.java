@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.leakrepro;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -77,7 +78,7 @@ class AcpDeadProcessEntryRetainedLeakReproTest {
         manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 objectMapper,
                 event -> {
                 },

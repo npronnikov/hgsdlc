@@ -76,11 +76,17 @@ class RunStatusClassificationTest {
 
     @Test
     void runStatusGroupsAreNotRedefinedOutsideRunStatus() throws IOException {
-        List<Path> sourceRoots = List.of(
+        var sourceRoots = new java.util.ArrayList<>(List.of(
                 Path.of("standalone/src/main/java/ru/hgd/sdlc"),
-                Path.of("core/src/main/java/ru/hgd/sdlc"),
+                Path.of("runtime-composition/src/main/java/ru/hgd/sdlc"),
                 Path.of("api/src/main/java/ru/hgd/sdlc"),
-                Path.of("worker/src/main/java/ru/hgd/sdlc"));
+                Path.of("worker/src/main/java/ru/hgd/sdlc"),
+                Path.of("shared-kernel/src/main/java/ru/hgd/sdlc"),
+                Path.of("event-stream/src/main/java/ru/hgd/sdlc")));
+        try (Stream<Path> modules = Files.find(Path.of("modules"), 8,
+                (path, attrs) -> attrs.isDirectory() && path.endsWith("src/main/java/ru/hgd/sdlc"))) {
+            sourceRoots.addAll(modules.toList());
+        }
         for (Path sourceRoot : sourceRoots) {
             try (Stream<Path> paths = Files.walk(sourceRoot)) {
                 List<Path> offenders = paths

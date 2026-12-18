@@ -149,7 +149,7 @@ class ApiAuthContextTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
+    @Import({RuntimeCompositionConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
             ApiRunWorkspaceConfiguration.class, ApiExternalGateCallbackConfiguration.class})
     static class TestApplication {
     }

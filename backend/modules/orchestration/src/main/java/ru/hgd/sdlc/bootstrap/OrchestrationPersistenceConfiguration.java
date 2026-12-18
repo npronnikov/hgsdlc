@@ -2,6 +2,10 @@ package ru.hgd.sdlc.bootstrap;
 
 import jakarta.persistence.EntityManager;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
+import ru.hgd.sdlc.application.execution.port.in.WorkerQueuedRunCounts;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import ru.hgd.sdlc.application.execution.service.BenchmarkSourceRunsService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -54,6 +58,16 @@ public class OrchestrationPersistenceConfiguration {
     @Bean
     public BenchmarkSourceRuns benchmarkSourceRuns(ExecutionRunRepository runs, RunRepositoryRepository repositories) {
         return new BenchmarkSourceRunsService(runs, repositories);
+    }
+
+    @Bean
+    public WorkerRunProcessState workerRunProcessState(ExecutionRunRepository runs) {
+        return new WorkerRunProcessStateService(runs);
+    }
+
+    @Bean
+    public WorkerQueuedRunCounts workerQueuedRunCounts(RunWorkerQueueRepository queue) {
+        return queue::countReadyByWorker;
     }
 
     @Bean

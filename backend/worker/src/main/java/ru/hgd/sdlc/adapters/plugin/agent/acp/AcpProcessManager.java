@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
@@ -50,7 +50,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     private final AcpProcessSettings settings;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final ExecutionRunRepository runRepository;
+    private final WorkerRunProcessState runState;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
     private final AcpProcessLauncher processLauncher;
@@ -74,7 +74,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     public AcpProcessManager(
             AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
-            ExecutionRunRepository runRepository,
+            WorkerRunProcessState runState,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher,
             AcpProcessLauncher processLauncher,
@@ -84,7 +84,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         this.processTerminationWait = processTerminationWait;
         this.settings = settings;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.runRepository = runRepository;
+        this.runState = runState;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
         this.processLauncher = processLauncher;
@@ -93,14 +93,14 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     AcpProcessManager(
             AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
-            ExecutionRunRepository runRepository,
+            WorkerRunProcessState runState,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher
     ) {
         this(
                 settings,
                 runWorkspacePaths,
-                runRepository,
+                runState,
                 objectMapper,
                 eventPublisher,
                 new AcpProcessLauncher(settings, objectMapper),
@@ -111,22 +111,22 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     public AcpProcessManager(
             AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
-            ExecutionRunRepository runRepository,
+            WorkerRunProcessState runState,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher,
             AcpProcessLauncher processLauncher
     ) {
-        this(settings, runWorkspacePaths, runRepository, objectMapper, eventPublisher,
+        this(settings, runWorkspacePaths, runState, objectMapper, eventPublisher,
                 processLauncher, Duration.ofSeconds(2));
     }
 
     AcpProcessManager(
             AcpProcessSettings settings,
             RunWorkspacePaths runWorkspacePaths,
-            ExecutionRunRepository runRepository,
+            WorkerRunProcessState runState,
             ObjectMapper objectMapper
     ) {
-        this(settings, runWorkspacePaths, runRepository, objectMapper, event -> {
+        this(settings, runWorkspacePaths, runState, objectMapper, event -> {
         });
     }
 
@@ -170,7 +170,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private void requireRunAdmission(UUID runId) {
-        var status = runRepository.findById(runId).map(RunEntity::getStatus).orElse(null);
+        var status = runState.find(runId).map(WorkerRunProcessState.RunState::status).orElse(null);
         if (status != null && status.isStoppingOrCancelled()) {
             throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
         }
@@ -328,8 +328,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 processes.remove(runId);
             }
         }
-        Consumer consumer = runRepository.findById(runId)
-                .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+        Consumer consumer = runState.find(runId)
+                .map(run -> run.launchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
                         ? Consumer.BENCHMARK : Consumer.RUN).orElse(Consumer.RUN);
         return !(consumer == Consumer.BENCHMARK && benchmarkJudgePending && !reservations.containsKey(runId))
                 && hasCapacity(runId, consumer);
@@ -345,11 +345,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (runProcessOwners.containsKey(runId)) {
             return false;
         }
-        RunEntity run = runRepository.findById(runId).orElse(null);
-        if (run == null || run.getStatus() != RunStatus.QUEUED) {
+        var run = runState.find(runId).orElse(null);
+        if (run == null || run.status() != RunStatus.QUEUED) {
             return false;
         }
-        Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+        Consumer consumer = run.launchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
                 ? Consumer.BENCHMARK : Consumer.RUN;
         try {
             if (hasTrackedSlot(runId)) {
@@ -446,7 +446,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         var worker = processLauncher.managedWorker();
         OwnedRun owned = worker == null ? null : ownedProcessState.snapshot(worker, runId).orElse(null);
         RunStatus runStatus = owned != null ? owned.status()
-                : runRepository.findById(runId).map(RunEntity::getStatus).orElse(null);
+                : runState.find(runId).map(WorkerRunProcessState.RunState::status).orElse(null);
         if (runStatus == null) {
             return false; // Synthetic owners such as a Final Judge have no Run row.
         }
@@ -780,8 +780,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private boolean isGateWaitProcess(AcpRunProcess process) {
-        return runRepository.findById(process.runId())
-                .map(run -> RunStatus.gateWaitStatuses().contains(run.getStatus()))
+        return runState.find(process.runId())
+                .map(run -> RunStatus.gateWaitStatuses().contains(run.status()))
                 .orElse(false);
     }
 
@@ -804,14 +804,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                                 new ProcessState(status, pid, process.startedAt(), process.lastSeenAt(), process.command())));
                 return;
             }
-            runRepository.findById(runId).ifPresent(run -> {
-                run.setAcpProcessStatus(status);
-                run.setAcpProcessStartedAt(process.startedAt());
-                run.setAcpProcessLastSeenAt(process.lastSeenAt());
-                run.setAcpProcessCommand(process.command());
-                run.setAcpProcessPid(pid);
-                runRepository.save(run);
-            });
+            runState.recordUnmanaged(runId, status, pid, process.startedAt(), process.lastSeenAt(), process.command());
         } catch (OptimisticLockingFailureException ex) {
             log.warn("acp_process_state_update_skipped runId={} status={} reason=optimistic_lock", runId, status);
         }
@@ -825,12 +818,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                         ownedProcessState.clear(expected, status, Instant.now()));
                 return;
             }
-            runRepository.findById(runId).ifPresent(run -> {
-                run.setAcpProcessStatus(status);
-                run.setAcpProcessLastSeenAt(Instant.now());
-                run.setAcpProcessPid(null);
-                runRepository.save(run);
-            });
+            runState.clearUnmanaged(runId, status, Instant.now());
         } catch (OptimisticLockingFailureException ex) {
             log.warn("acp_process_state_update_skipped runId={} status={} reason=optimistic_lock", runId, status);
         }

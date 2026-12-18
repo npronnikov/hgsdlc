@@ -34,7 +34,7 @@ import java.util.UUID;
 @Configuration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 @Import({
-        CoreModuleConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerHttpProtocolConfiguration.class,
+        RuntimeCompositionConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerHttpProtocolConfiguration.class,
         ProcessExecutionConfiguration.class, WorkspaceFs.class, RunWorkspacePaths.class, RunGitReviewCore.class,
         GitOperationProperties.class, ProjectWorkspacePathResolver.class, ProducedArtifactPaths.class,
         RunRepositoryWorkspaceService.class

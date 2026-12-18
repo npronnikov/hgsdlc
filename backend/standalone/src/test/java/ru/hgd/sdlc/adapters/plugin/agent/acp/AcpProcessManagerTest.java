@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -49,7 +50,7 @@ class AcpProcessManagerTest {
         Mockito.when(runs.findById(ordinary.getId())).thenReturn(Optional.of(ordinary));
         Mockito.when(runs.findById(candidate.getId())).thenReturn(Optional.of(candidate));
         var mapper = new ObjectMapper();
-        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), runs, mapper,
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(runs), mapper,
                 Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
                 Duration.ofMillis(300));
 
@@ -79,7 +80,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper(),
                 eventPublisher,
                 new AcpProcessLauncher(settingsService, new ObjectMapper()),
@@ -123,7 +124,7 @@ class AcpProcessManagerTest {
                 .thenReturn(AcpShellFixture.command(blockedPeer, "initialize-held"));
         Mockito.when(workspaces.resolveRunWorkspaceRoot(running)).thenReturn(runningRoot);
         Mockito.when(workspaces.resolveRunWorkspaceRoot(initializing)).thenReturn(initializingRoot);
-        var manager = new AcpProcessManager(settings, workspaces, runs, mapper,
+        var manager = new AcpProcessManager(settings, workspaces, new WorkerRunProcessStateService(runs), mapper,
                 Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
                 Duration.ofMillis(300));
         var release = blockedPeer.resolve("release-initialize");
@@ -176,7 +177,7 @@ class AcpProcessManagerTest {
                 .thenReturn(AcpShellFixture.command(fixture, "initialize-slow"));
         Mockito.when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
         Mockito.when(runs.findById(run.getId())).thenReturn(java.util.Optional.of(run));
-        var manager = new AcpProcessManager(settings, workspace, runs, mapper,
+        var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper,
                 Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
                 java.time.Duration.ofMillis(300));
         try {
@@ -199,7 +200,7 @@ class AcpProcessManagerTest {
         var runRepository = Mockito.mock(ExecutionRunRepository.class);
         var launcher = Mockito.mock(AcpProcessLauncher.class);
         var manager = new AcpProcessManager(
-                settings, Mockito.mock(RunWorkspacePaths.class), runRepository, new ObjectMapper(),
+                settings, Mockito.mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(runRepository), new ObjectMapper(),
                 Mockito.mock(ApplicationEventPublisher.class), launcher, java.time.Duration.ofMillis(300));
         UUID runId = UUID.randomUUID();
         RunEntity running = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
@@ -222,7 +223,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper(),
                 eventPublisher,
                 new AcpProcessLauncher(settingsService, new ObjectMapper()),
@@ -246,7 +247,7 @@ class AcpProcessManagerTest {
     void reservedContinuationKeepsItsSlotIfItsIdleProcessExitsBeforeResume() throws Exception {
         var settings = Mockito.mock(SettingsService.class);
         var runs = Mockito.mock(ExecutionRunRepository.class);
-        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), runs, new ObjectMapper(),
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(runs), new ObjectMapper(),
                 Mockito.mock(ApplicationEventPublisher.class), Mockito.mock(AcpProcessLauncher.class),
                 java.time.Duration.ofMillis(300));
         Mockito.when(settings.getAcpCapacityLimits())
@@ -279,7 +280,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper(),
                 eventPublisher,
                 new AcpProcessLauncher(settingsService, new ObjectMapper()),
@@ -328,7 +329,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper(),
                 eventPublisher,
                 new AcpProcessLauncher(settingsService, new ObjectMapper()),
@@ -372,7 +373,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 Mockito.mock(SettingsService.class),
                 Mockito.mock(RunWorkspacePaths.class),
-                Mockito.mock(ExecutionRunRepository.class),
+                new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
                 new ObjectMapper()
         );
         UUID runId = UUID.randomUUID();
@@ -392,7 +393,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 Mockito.mock(SettingsService.class),
                 Mockito.mock(RunWorkspacePaths.class),
-                Mockito.mock(ExecutionRunRepository.class),
+                new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
                 new ObjectMapper()
         );
         Path sourceHome = tempDir.resolve("source-codex-home");
@@ -415,7 +416,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 Mockito.mock(SettingsService.class),
                 Mockito.mock(RunWorkspacePaths.class),
-                Mockito.mock(ExecutionRunRepository.class),
+                new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
                 new ObjectMapper()
         );
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
@@ -435,7 +436,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper()
         );
         UUID runId = UUID.randomUUID();
@@ -486,7 +487,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper()
         );
         UUID runId = UUID.randomUUID();
@@ -532,7 +533,7 @@ class AcpProcessManagerTest {
         var settings = Mockito.mock(SettingsService.class);
         var repository = Mockito.mock(ExecutionRunRepository.class);
         var launcher = Mockito.mock(AcpProcessLauncher.class);
-        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), repository,
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(repository),
                 new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
         UUID runId = UUID.randomUUID();
         Process process = Mockito.mock(Process.class);
@@ -563,7 +564,7 @@ class AcpProcessManagerTest {
         var runs = Mockito.mock(ExecutionRunRepository.class);
         var workspaces = Mockito.mock(RunWorkspacePaths.class);
         var launcher = Mockito.mock(AcpProcessLauncher.class);
-        var manager = new AcpProcessManager(settings, workspaces, runs, new ObjectMapper(),
+        var manager = new AcpProcessManager(settings, workspaces, new WorkerRunProcessStateService(runs), new ObjectMapper(),
                 Mockito.mock(ApplicationEventPublisher.class), launcher);
         var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
         var process = Mockito.mock(Process.class);
@@ -598,7 +599,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper(),
                 eventPublisher,
                 new AcpProcessLauncher(settingsService, new ObjectMapper()),
@@ -671,7 +672,7 @@ class AcpProcessManagerTest {
         Mockito.when(launcher.managedWorker()).thenReturn(
                 new ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity("worker", UUID.randomUUID()));
         var manager = new AcpProcessManager(Mockito.mock(SettingsService.class), Mockito.mock(RunWorkspacePaths.class),
-                runs, new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
+                new WorkerRunProcessStateService(runs), new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
         var runId = UUID.randomUUID();
 
         var result = manager.cleanupOrphan(runId, Long.MAX_VALUE, Instant.EPOCH, "diagnostic",
@@ -689,7 +690,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper()
         );
         Process orphan = new ProcessBuilder(ProcessShells.bashCommand(
@@ -759,7 +760,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper()
         );
         ProcessBuilder orphanBuilder = new ProcessBuilder(ProcessShells.bashCommand("sleep 30"));
@@ -800,7 +801,7 @@ class AcpProcessManagerTest {
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
-                runRepository,
+                new WorkerRunProcessStateService(runRepository),
                 new ObjectMapper()
         );
         UUID runId = UUID.randomUUID();

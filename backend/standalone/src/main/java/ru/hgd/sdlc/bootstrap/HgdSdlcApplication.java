@@ -81,11 +81,11 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                 classes = {
                         ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class, GateCommandController.class,
                         ApiApplication.class, ApiModuleConfiguration.class, ApiFlowAuthoringConfiguration.class,
-                        CoreModuleConfiguration.class,
+                        RuntimeCompositionConfiguration.class,
                         WorkerApplication.class, WorkerModuleConfiguration.class, WorkerHttpConfiguration.class,
                         WorkerGateContextConfiguration.class, WorkerGateContextController.class,
                         WorkerOwnedDispatchConfiguration.class, WorkerRuntimeTimersConfiguration.class,
-                        OwnedRunAdmissionConfiguration.class, CoreIdempotencyConfiguration.class,
+                        OwnedRunAdmissionConfiguration.class, OrchestrationIdempotencyConfiguration.class,
                         RunCreationConfiguration.class,
                         WorkerSchemaRuntimeConfiguration.class,
                         WorkerOperatorDrain.class, ApiWorkerDrainConfiguration.class, WorkerDrainController.class,
@@ -129,7 +129,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ExternalGateCallbackConfiguration.class
                 })
 })
-@Import({CoreModuleConfiguration.class, ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
+@Import({RuntimeCompositionConfiguration.class, ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
         ru.hgd.sdlc.bootstrap.analytics.OverviewReadModelAdapter.class,
         ru.hgd.sdlc.bootstrap.analytics.ProjectAutonomyFactsAdapter.class,
         ru.hgd.sdlc.bootstrap.analytics.AnalyticsContextAdapter.class,

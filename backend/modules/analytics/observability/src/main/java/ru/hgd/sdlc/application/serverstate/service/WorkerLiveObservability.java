@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.serverstate.service;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerQueuedRunCounts;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
@@ -31,12 +31,12 @@ import java.util.stream.Collectors;
 public class WorkerLiveObservability {
     private final ServerMetricStore samples;
     private final WorkerRouteDirectory routes;
-    private final RunWorkerQueueRepository queue;
+    private final WorkerQueuedRunCounts queue;
     private final Optional<LocalWorkerObservability> local;
     private final WorkerObservabilityTransport transport;
 
     public WorkerLiveObservability(ServerMetricStore samples, WorkerRouteDirectory routes,
-            RunWorkerQueueRepository queue, Optional<LocalWorkerObservability> local,
+            WorkerQueuedRunCounts queue, Optional<LocalWorkerObservability> local,
             WorkerObservabilityTransport transport) {
         this.samples = samples;
         this.routes = routes;

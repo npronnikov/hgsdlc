@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,7 +55,7 @@ class RunBranchSyncServiceTest {
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
         Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
         Mockito.when(paths.resolveRunScopeRoot(tempDir)).thenReturn(tempDir.resolve(".hgsdlc"));
-        var service = service(new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), gitProperties(10)), paths);
+        var service = service(new RunGitCommandRunner(new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs)), gitProperties(10)), paths);
 
         Assertions.assertEquals(Optional.empty(), service.readRemoteHead(run, repository, "origin", "run/test"));
         var missingTarget = Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
@@ -112,7 +113,7 @@ class RunBranchSyncServiceTest {
         Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
         Mockito.when(paths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
         RunBranchSyncService service = new RunBranchSyncService(
-                new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), gitProperties(10)),
+                new RunGitCommandRunner(new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs)), gitProperties(10)),
                 paths, settings, Mockito.mock(ProjectRepository.class),
                 Mockito.mock(ScmProviderConfigReader.class), new ScmGitAuthService());
 

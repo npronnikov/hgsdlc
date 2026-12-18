@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ class AcpProcessSweeperTest {
     private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     private final SettingsService settings = mock(SettingsService.class);
     private final AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
-    private final AcpProcessManager manager = new AcpProcessManager(settings, mock(RunWorkspacePaths.class), runs,
+    private final AcpProcessManager manager = new AcpProcessManager(settings, mock(RunWorkspacePaths.class), new WorkerRunProcessStateService(runs),
             new ObjectMapper(), event -> {}, launcher);
     private final AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, settings::getAcpGateIdleTimeoutSeconds);
     private final UUID runId = UUID.randomUUID();

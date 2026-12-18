@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.infrastructure.process;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,7 +27,7 @@ class DefaultProcessExecutionAdapterTest {
     @Test
     void executesCommandAndReadsLogs() throws Exception {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository));
         Path stdout = tempDir.resolve("logs/stdout.log");
         Path stderr = tempDir.resolve("logs/stderr.log");
 
@@ -52,7 +53,7 @@ class DefaultProcessExecutionAdapterTest {
     @Test
     void closesProcessStdinWhenNoInputIsProvided() throws Exception {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository));
         Path stdout = tempDir.resolve("stdin/stdout.log");
         Path stderr = tempDir.resolve("stdin/stderr.log");
 
@@ -75,7 +76,7 @@ class DefaultProcessExecutionAdapterTest {
     @Test
     void appliesRequestEnvironmentToProcess() throws Exception {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository));
         Path stdout = tempDir.resolve("env/stdout.log");
         Path stderr = tempDir.resolve("env/stderr.log");
 
@@ -99,7 +100,7 @@ class DefaultProcessExecutionAdapterTest {
     @Test
     void windowsThreeElementLoginCommandPreservesBashSemantics() throws Exception {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository, () -> true);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository), () -> true);
         Path stdout = tempDir.resolve("bash-login/stdout.log");
         Path stderr = tempDir.resolve("bash-login/stderr.log");
 
@@ -126,7 +127,7 @@ class DefaultProcessExecutionAdapterTest {
     @Test
     void throwsOnTimeout() {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository));
         Path stdout = tempDir.resolve("timeout/stdout.log");
         Path stderr = tempDir.resolve("timeout/stderr.log");
 
@@ -152,7 +153,7 @@ class DefaultProcessExecutionAdapterTest {
     @Test
     void interruptingCommandTerminatesItsChildBeforeReturning() throws Exception {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runRepository));
         ProcessExecutionPort.ProcessExecutionRequest request = new ProcessExecutionPort.ProcessExecutionRequest(
                 UUID.randomUUID(), javaCommand("child-parent"), tempDir, 30,
                 tempDir.resolve("stdout.log"), tempDir.resolve("stderr.log"), true);

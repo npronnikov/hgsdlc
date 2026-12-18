@@ -1,10 +1,9 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.io.IOException;
@@ -23,25 +22,25 @@ import java.util.function.BooleanSupplier;
 public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
     private static final int CANCEL_POLL_INTERVAL_SECONDS = 5;
     private static final Duration GROUP_STOP_TIMEOUT = Duration.ofSeconds(10);
-    private final ExecutionRunRepository runRepository;
+    private final WorkerRunProcessState runState;
     private final BooleanSupplier windowsDetector;
     private final WorkerRunProcesses workerProcesses;
     private final ConcurrentMap<java.util.UUID, ReentrantLock> runGitLocks = new ConcurrentHashMap<>();
-    public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository) {
-        this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost);
+    public DefaultProcessExecutionAdapter(WorkerRunProcessState runState) {
+        this(runState, DefaultProcessExecutionAdapter::isWindowsHost);
     }
 
-    public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector) {
-        this(runRepository, windowsDetector, null);
+    public DefaultProcessExecutionAdapter(WorkerRunProcessState runState, BooleanSupplier windowsDetector) {
+        this(runState, windowsDetector, null);
     }
 
-    public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, WorkerRunProcesses workerProcesses) {
-        this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost, workerProcesses);
+    public DefaultProcessExecutionAdapter(WorkerRunProcessState runState, WorkerRunProcesses workerProcesses) {
+        this(runState, DefaultProcessExecutionAdapter::isWindowsHost, workerProcesses);
     }
 
-    private DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector,
+    private DefaultProcessExecutionAdapter(WorkerRunProcessState runState, BooleanSupplier windowsDetector,
             WorkerRunProcesses workerProcesses) {
-        this.runRepository = runRepository;
+        this.runState = runState;
         this.windowsDetector = windowsDetector;
         this.workerProcesses = workerProcesses;
     }
@@ -127,7 +126,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                     break;
                 }
                 if (request.cancelOnRunCancellation() && request.runId() != null
-                        && runRepository.findById(request.runId()).map(RunEntity::getStatus)
+                        && runState.find(request.runId()).map(WorkerRunProcessState.RunState::status)
                                 .orElse(null) == RunStatus.CANCELLED) {
                     if (!managed) {
                         destroyForciblyAndWait(process);

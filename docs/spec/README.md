@@ -31,6 +31,8 @@ last_updated: YYYY-MM-DD
 
 ## Карта возможностей
 
+[Архитектура Control Plane и Execution Plane](architecture/control-plane-execution-plane.md) — состав backend и доменные границы.
+
 ### Домен выполнения (Execution)
 
 | Возможность | spec.md | design.md | Описание |

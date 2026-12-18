@@ -9,11 +9,11 @@
 | 1. Исходный эталон и жизненный цикл тика | Реализован, P0/P1 принято | `de2f3928c`, `47030355e`; full backend, целевые, Linux, локальные проверки и кластерные P0/P1 прошли; 107 из 109 full E2E и 2/2 повтор после исправления пути fixture |
 | 1.1. Event Stream и SSE | Реализован, принят | Writer, projection, backend, frontend: `0f0c77d4e`, `0cde39125`, `b5b2830ea`, `29ec25b73`; полный E2E с SSE 109/109 |
 | 2. Scheduling | Реализован, принят | `a53640d7a`, `8008cf9d7`; H2/PG, role JAR, диагностика, 109/109 E2E, Standalone и 2 API/2 Worker |
-| 3. Доменные контракты и разбиение core | В работе | Shared-kernel, Identity, Projects и другие вертикали, междоменные порты |
-| 4. Принудительные границы | Ожидает 3 | Gradle graph, ArchUnit |
-| 5. Исполнение и локальные Java-контракты | Ожидает 4 | Транзакционные use cases и физические адаптеры |
-| 6. Ролевая композиция / grants | Ожидает 5 | Проверка Worker scope на PostgreSQL |
-| 7. Итоговая приёмка | Ожидает 6 | Full suite, deployment, нагрузка, документация |
+| 3. Доменные контракты и разбиение core | Реализован, целевые проверки прошли | Выделены все домены, ресурсы Liquibase и общая ролевая композиция; `:core` удалён из Gradle |
+| 4. Принудительные границы | Реализован для доменных persistence и execution ports | Exact compile/runtime/test graph, module-origin ArchUnit, role JAR; сохранены существующие managed Run read contracts на уровне адаптеров ролей |
+| 5. Исполнение и локальные Java-контракты | Реализован, целевые проверки прошли | Orchestration execution и Evaluation execution отделены от физического Worker; локальные переходы, Gate, ACP state ports |
+| 6. Ролевая композиция / grants | Реализован, целевые проверки PostgreSQL прошли | Ограниченный реальный Worker DB user, календарь/benchmark/уведомления/identity; финальный кластерный rollout в работе |
+| 7. Итоговая приёмка | В работе | Интегрированная сборка, full backend/E2E, локальная PostgreSQL и Kubernetes; frontend проверен |
 
 ## Исходный эталон
 
@@ -92,3 +92,35 @@
 - Frontend Scheduler diagnostics: полный Vitest 2686 passed/4 skipped, 156 файлов passed/1 skipped, typecheck/lint/build exit 0 (19 исходных warnings). История и доставка доступны через settings-view RBAC, `scheduler_embedded` отображает актуальное место планирования.
 - Full E2E `testing/e2e/scripts/run-local.sh --instance 19 --skip-build` (свежий production frontend dist, изолированная свежая H2, активны Scheduler и SSE): 109/109 passed, 9.4 min, exit 0. Все внешние Gate циклы, Run schedules, Assistant, debug, пользовательские Gate и UI navigation пройдены.
 - Изолированный Kubernetes namespace: штатно остановлены legacy API/Worker, API migration 153 затем grant provisioning, две новые Worker реплики с приватным портом и двумя API на `8008cf9d7-scheduler`. Сначала включён только календарь. Schedule `a24f1c75-1244-432c-a310-6919d0661aff`, Run `6f456460-ff7c-4ba1-9d61-8ed321b0e1b2`: единственная calendar receipt, `invocation 637ee83c-575e-486a-8759-831ca6dcd90c` SUCCEEDED (processed=1, created=1); WAKE сохранён до отправки и принят actual Worker HTTP202, обе API наблюдали COMPLETED после освобождения shell barrier. Затем включён полный каталог: обе API показывают 17 экземпляров (7 глобальных, 10 адресных), пять каждой Worker завершались SUCCEEDED, 0 delivery FAILED в измеренной фазе; 2 начальные DEFERRED calendar связаны с readiness и разрешились следующими invocation. Удаление Worker1 переводит все пять его целей в OFFLINE, Worker0 продолжает выполнять задачи; после восстановления Worker1 incarnation `2db13177-0c7a-4b85-8638-ba4b7b268a8c` → `b4e4a3c6-332f-431c-80ee-36d8a969a50a` все пять handler выполнены под новой incarnation. В общей БД forced due двух системных cron: `worker-metric-prune` удалил одну 90-дневную тестовую метрику, `assistant-chat-expiry` soft-delete одного чата с истёкшей сессией, каждый ровно один SUCCEEDED, processed=1. Namespace остаётся изолированным, данные рабочей платформы не менялись. Логи `/tmp/hgsdlc-scheduler-acceptance/{roll,calendar,matrix,outage,cron}.log`.
+
+
+## Доменные модули — последовательная интеграция
+
+| Коммит | Изменение | Проверка после интеграции |
+|---|---|---|
+| `3337a2a7f` | Identity и shared-kernel: собственное хранение identity, public query и auth contracts, общие технические примитивы | Выделенный модуль и role/context/architecture тесты, `verifyBackendModuleGraph` |
+| `e820e5528` | Projects: storage, lifecycle и detached runtime contracts | Projects, related Run/authorization, H2/PG, role context и Gradle graph |
+| `ca26ee68c` | Catalog и Integrations: runtime queries, разделение Catalog authoring и Worker runtime, собственное хранение | Целевой набор Catalog, publication, integration, context и architecture, Gradle graph. Исправлены устаревшие импорты ProjectRepository на этапе интеграции |
+| `72d494fcd` | Analytics queries и Worker metrics разделены; Notifications API, transaction-owned outbox и durable delivery в Scheduling; additive migration 154 | Целевые notification, metrics, analytics, Scheduler, context и architecture тесты, Gradle graph |
+| `5b66f05fa` | Evaluation: judge schema/defaults, report publication/queries, чистая gate policy и detached candidate, общий publication fence | Evaluation unit, Bench PostgreSQL, GateReview/HumanTakeover, API/Worker role context, Worker PostgreSQL и Gradle graph прошли (50 с) |
+| `b3576b54e` | Assistant: conversation/message/proposal storage, detached records, authorisation/owner routing ports, API-only Event Bus | Assistant module, Event Stream, Standalone context, Assistant PostgreSQL/Gate conversation, schedule и ArchUnit, Gradle graph (52 с) |
+
+Оставшиеся переходные бизнес-классы Evaluation и Orchestration, role composition и production grants проверяются последующими коммитами. До итогового объединения промежуточный core остаётся источником общего Liquibase master.
+
+
+| Коммит | Изменение | Проверка после интеграции |
+|---|---|---|
+| `c2a572d3c` | Scheduling receiver отдельным модулем, порт admission | Scheduling 30/30, standalone и Worker PostgreSQL, приватный HTTP, graph прошли (2m8s) |
+| `b6f7764f3`, `4ae0f73d0` | Orchestration execution, доменное состояние, persistence, detached public projections и BenchmarkSourceRuns | Execution module 39/39; 86 core fixture, 191 standalone PostgreSQL/H2 и ролевой Worker, graph (2m30s) |
+| `5dcd9c86d` | Строгие DB grants, исключение командных identity/метрик/глобальных отчётов из Worker wiring | Реальный ограниченный PostgreSQL: запуск, неверная incarnation, Gate resume, завершение, Stop, адресный Scheduler и Benchmark; identity/context/architecture прошли (50с) |
+| `129fce320`, `b3d58e114` | Независимый Event Stream, HTTP streaming, typed runtime settings и прямой dependency Orchestration execution | Event Stream, API H2/PG, role context/architecture; настройки, Gate Ask, Worker PostgreSQL и graph (38с, 47с) |
+| `4ab652eb0` | Единственный schema JAR (153 файла перемещены без изменения байтов и classpath путей) | 21/21 миграционных PostgreSQL тестов, Notifications и Scheduling, all-role JAR verifier и graph (2m5s) |
+| `7eae5fa7f` | Scheduler engine полностью независим от `core`, typed worker directory и общие timing defaults | Scheduler 31, JobRegistry/API role/calendar/architecture; graph (46с) |
+| `545907e8b` | Evaluation workflow со всеми бизнес-сервисами Benchmark; source snapshot через detached BenchmarkSourceRuns | Benchmark PostgreSQL/H2, authorization, architecture, role contexts, graph (55с) |
+| `c604a3852` | Worker hook selection read-only, доставка durable notification | Реальный Worker под ограниченными grants: HTTP RUN_COMPLETED, один delivery record и очищенный outbox, notification tests и graph (45с) |
+| `57934e294` | Analytics observability, Worker-only private observability controller; owner unit tests | Analytics, Orchestration, Integrations, API/Worker роли и PostgreSQL observability, graph (1m10s) |
+| `3c993019e`, `95ad6e2d1` | Gate conversation links/authorization владельца Orchestration, Evaluation execution и узкие физические ports | H2/PG Gate/Assistant/Benchmark/calendar, Worker с ограниченными grants, API Gate, graph (2m10s) |
+| `850f3dcb7` | External Gate execution, узкие owner-read контракты Worker/Assistant | External Gate PostgreSQL, execution unit, role/architecture, graph (45с) |
+
+- Итоговая композиция: удалены все source/build файлы переходного `core`. Общая интеграционная конфигурация и HTTP bridges находятся в `runtime-composition`, без бизнес-JPA entities и JpaRepository. Orchestration/Evaluation сохраняют managed переходы и единую transaction boundary, физические адаптеры процесса используют локальный `WorkerRunProcessState`. Междоменные direct dependencies Catalog, Integration, Notifications и Evaluation проверяются по физическому происхождению классов. API и физические process adapters не обращаются непосредственно к Run persistence repositories. `:standalone:test --tests '*ArchitectureTest' --tests '*RunStatusClassificationTest' --tests '*ApiRoleContextTest' --tests '*WorkerRoleContextTest' verifyBackendModuleGraph` — PASS (27с). На уровне отдельных role-facing adapters сохранены существующие публичные managed Run/Gate/Node read contracts, чтобы не нарушить транзакционные переходы.
+- Финальные frontend проверки: Vitest 2686 passed/4 skipped (156 файлов passed/1 skipped), typecheck, E2E typecheck и lint exit 0 (19 исходных warnings), production build exit 0 (Vite warning о размере чанков). E2E fixture чтения judge defaults перенесён на фактический путь Evaluation module.

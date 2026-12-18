@@ -96,7 +96,7 @@ import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerAssistantRuntimeConfiguration;
-import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.ExternalGateCallbackConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunRecoveryConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunStopCompletionConfiguration;
@@ -129,7 +129,7 @@ import java.util.stream.Collectors;
 @EnableScheduling
 @Import({
         ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
-        CoreRuntimeSupportConfiguration.class,
+        RuntimeSupportConfiguration.class,
         WorkerAssistantRuntimeConfiguration.class,
         WorkerSystemJobs.class, ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerConfiguration.class,
         WorkerProcessConfiguration.class,

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,7 +115,7 @@ class GateAskProcessOwnershipTest {
         when(executions.findByIdAndRunId(attempt.getId(), run.getId())).thenReturn(Optional.of(attempt));
         when(executions.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), attempt.getNodeId()))
                 .thenReturn(Optional.of(attempt));
-        var processes = new AcpProcessManager(settings, workspacePaths, runs, mapper, event -> {}, launcher);
+        var processes = new AcpProcessManager(settings, workspacePaths, new WorkerRunProcessStateService(runs), mapper, event -> {}, launcher);
         var adapter = new AcpRuntimeAdapter(processes, settings, mapper);
         var continuationProcess = stubProcess(continuation, attempt.getAgentSessionId());
         var chatProcess = stubProcess(chat, OLD_SESSION);

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -57,7 +58,7 @@ class ManagedWorkerExecutionTest {
             var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
             var groups = new WorkerRunProcesses(lease, instanceId, worker, controller);
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
-            var executor = new DefaultProcessExecutionAdapter(mock(ExecutionRunRepository.class), groups);
+            var executor = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(mock(ExecutionRunRepository.class)), groups);
             var git = new RunGitCommandRunner(executor, mock(GitOperationProperties.class));
             var shellId = UUID.randomUUID();
             var request = new ProcessExecutionRequest(shellId,
@@ -146,7 +147,7 @@ class ManagedWorkerExecutionTest {
                     "(/bin/sleep 120) & echo $! > old-child.pid; "
                             + AcpShellFixture.command(firstPeer, "initialize-then-exit"),
                     AcpShellFixture.command(secondPeer, "normal"));
-            var manager = new AcpProcessManager(settings, workspace, runs, mapper,
+            var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper,
                     mock(org.springframework.context.ApplicationEventPublisher.class),
                     new AcpProcessLauncher(settings, mapper, groups), Duration.ofMillis(300));
             try {
@@ -190,7 +191,7 @@ class ManagedWorkerExecutionTest {
             when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
                     "(/bin/sleep 120) & echo $! > task-child.pid; " + AcpShellFixture.command(peer, "normal"));
             var events = mock(org.springframework.context.ApplicationEventPublisher.class);
-            var manager = new AcpProcessManager(settings, workspace, runs, mapper, events,
+            var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper, events,
                     new AcpProcessLauncher(settings, mapper, groups), Duration.ofMillis(300));
             try {
                 try (var writer = groups.activities().enterWriter(run.getId());
@@ -242,7 +243,7 @@ class ManagedWorkerExecutionTest {
             };
             var groups = new WorkerRunProcesses(lease, instanceId, worker, new ManagedProcessController(tickets, platform));
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
-            var adapter = new DefaultProcessExecutionAdapter(mock(ExecutionRunRepository.class), groups);
+            var adapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(mock(ExecutionRunRepository.class)), groups);
             var run = UUID.randomUUID();
             var launched = executor.submit(() -> {
                 try {
@@ -308,7 +309,7 @@ class ManagedWorkerExecutionTest {
                 write.get(3, TimeUnit.SECONDS);
                 assertTrue(groups.stopRun(run, Duration.ofSeconds(2)));
                 Path lateOutput = volume.resolve("late-output");
-                var processAdapter = new DefaultProcessExecutionAdapter(mock(ExecutionRunRepository.class), groups);
+                var processAdapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(mock(ExecutionRunRepository.class)), groups);
                 assertThrows(ProcessCancelledException.class, () -> processAdapter.execute(new ProcessExecutionRequest(
                         run, List.of("/bin/true"), volume, 10, lateOutput.resolve("stdout"),
                         lateOutput.resolve("stderr"), true)));

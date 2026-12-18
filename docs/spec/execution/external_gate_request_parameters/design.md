@@ -29,9 +29,9 @@ last_updated: 2026-11-12
 
 Ссылки на основную реализацию:
 
-- [Jenkins provider](../../../../backend/core/src/main/java/ru/hgd/sdlc/adapters/externalgate/jenkins/JenkinsExternalGateProvider.java).
-- [Контекст шаблона](../../../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/service/StepContextResolver.java).
-- [Dispatch worker](../../../../backend/worker/src/main/java/ru/hgd/sdlc/application/externalgate/service/OwnedExternalGateWorker.java).
+- [Jenkins provider](../../../../backend/modules/integrations/src/main/java/ru/hgd/sdlc/adapters/externalgate/jenkins/JenkinsExternalGateProvider.java).
+- [Контекст шаблона](../../../../backend/modules/orchestration/src/main/java/ru/hgd/sdlc/application/execution/service/StepContextResolver.java).
+- [Dispatch worker](../../../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/externalgate/service/OwnedExternalGateWorker.java).
 - [Форма адаптера](../../../../frontend/src/domains/project/settings/ui/ExternalGatesSection.tsx).
 
 ## Модель контекста

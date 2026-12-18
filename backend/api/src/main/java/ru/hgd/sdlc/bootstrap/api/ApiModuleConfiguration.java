@@ -84,7 +84,7 @@ import ru.hgd.sdlc.bootstrap.ApiRuntimeSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerModelCatalogConfiguration;
-import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.McpRendererConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.RoleRunScheduleConfiguration;
@@ -103,7 +103,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
 @EnableScheduling
 @Import({
         ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration.class,
-        EventStreamConfiguration.class, CoreRuntimeSupportConfiguration.class,
+        EventStreamConfiguration.class, RuntimeSupportConfiguration.class,
         SchedulerRuntimeConfiguration.class, ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration.class,
         ApiSchedulerTransportConfiguration.class,
         WebMvcConfig.class, StrayAsyncDispatchInterceptor.class,

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -173,7 +174,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of("repositories", frozen));
         });
-        var processAdapter = new DefaultProcessExecutionAdapter(runs);
+        var processAdapter = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs));
         ProcessExecutionPort processes = request -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             gitContexts.add(request.runId());

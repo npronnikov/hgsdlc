@@ -21,7 +21,7 @@ dependencies {
     implementation(project(":modules:notifications"))
     implementation(project(":modules:analytics"))
     implementation(project(":modules:analytics-metrics"))
-    implementation(project(":core"))
+    implementation(project(":runtime-composition"))
     implementation(project(":event-stream"))
     implementation(project(":modules:catalog:authoring"))
     implementation(project(":api"))

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -698,7 +699,7 @@ class FailureSnapshotGitServiceTest {
         git(repo, "remote", "add", "origin", remote.toString());
         RunEntity run = RunEntity.builder().id(runId).currentNodeId("node-a").workspaceRoot(runRoot.toString()).build();
         RunRepositoryWorkspace repository = new RunRepositoryWorkspace(runId, alias, repo, remote.toString(), "main", "work", null);
-        ProcessExecutionPort process = new DefaultProcessExecutionAdapter(Mockito.mock(ExecutionRunRepository.class));
+        ProcessExecutionPort process = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)));
         return new Fixture(run, repository, remote, process, service(process));
     }
 

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -49,7 +50,7 @@ class AcpCapacityAdmissionTest {
             if (process != null) alive.get(process.process()).set(false);
             return null;
         }).when(launcher).stop(any());
-        return new AcpProcessManager(settings, paths, runs, new ObjectMapper(), mock(ApplicationEventPublisher.class), launcher);
+        return new AcpProcessManager(settings, paths, new WorkerRunProcessStateService(runs), new ObjectMapper(), mock(ApplicationEventPublisher.class), launcher);
     }
 
     RunEntity run(boolean benchmark) {

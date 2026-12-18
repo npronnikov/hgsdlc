@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
 import ru.hgd.sdlc.application.settings.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -15,7 +15,7 @@ class RuntimeExecutorSizingTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(20, 2, 6));
         var mvc = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
-        new CoreRuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(mvc);
+        new RuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(mvc);
         mvc.initialize();
         try (var runs = new RunExecutionPool(8)) {
             var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(
@@ -40,7 +40,7 @@ class RuntimeExecutorSizingTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(20, 2, 6));
         var executor = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
-        new CoreRuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(executor);
+        new RuntimeSupportConfiguration().runtimeExecutorCustomizer().customize(executor);
         executor.initialize();
         CountDownLatch started = new CountDownLatch(20), release = new CountDownLatch(1), finished = new CountDownLatch(20);
         AtomicBoolean interrupted = new AtomicBoolean();
