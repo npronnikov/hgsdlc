@@ -4,13 +4,13 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 @RequiredArgsConstructor
 public class WorkerAssistantSessionSettings implements AssistantSessionSettings {
     private final AgentWorkspaceSettings agents;
-    private final SettingsRepository settings;
+    private final WorkerSettingQueries settings;
 
     @Override
     public String getRuntimeCodingAgent() {

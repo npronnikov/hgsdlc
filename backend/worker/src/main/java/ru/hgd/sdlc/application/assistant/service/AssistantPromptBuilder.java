@@ -3,13 +3,13 @@ package ru.hgd.sdlc.application.assistant.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import ru.hgd.sdlc.domain.project.Project;
 
 import java.util.LinkedHashMap;
@@ -27,7 +27,7 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
     private final RunContextFetcher runContextFetcher;
     private final PromptAssembler promptAssembler;
     private final AssistantPageContextService pageContextService;
-    private final AuthorizationService authorizationService;
+    private final AuthorizationViews authorizationService;
 
     public String build(List<AssistantChatMessageEntity> history, ChatContext context, User user) {
         return buildWithCounts(history, context, user, null).prompt();
@@ -113,7 +113,7 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
 
         StringBuilder blocks = new StringBuilder();
         PageDataFence.Budget budget = new PageDataFence.Budget(PageDataFence.TOTAL_PAGE_DATA_BUDGET);
-        Map<UUID, GateInstanceEntity> gateByRun = new LinkedHashMap<>();
+        Map<UUID, GateView> gateByRun = new LinkedHashMap<>();
         Set<UUID> emittedProjectIds = new LinkedHashSet<>();
         AssistantScreen screen = (context != null && context.ui() != null && context.ui().screen() != null)
                 ? context.ui().screen() : AssistantScreen.UNKNOWN;
@@ -152,14 +152,14 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
     }
 
     private PromptAssembler.WorkingContext workingContext(RunContextFetcher.Authorized authorized,
-                                                          Map<UUID, GateInstanceEntity> gateByRun) {
+                                                          Map<UUID, GateView> gateByRun) {
         var run = authorized.firstRun();
         if (run == null) return null;
-        var gate = gateByRun.get(run.getId());
-        var project = authorized.projectsById().get(run.getProjectId());
-        return new PromptAssembler.WorkingContext(run.getId(), run.getStatus() == null ? null : run.getStatus().name(),
-                run.getCurrentNodeId(), run.getFlowCanonicalName(),
-                gate == null || gate.getStatus() == null ? null : gate.getStatus().name(),
+        var gate = gateByRun.get(run.id());
+        var project = authorized.projectsById().get(run.projectId());
+        return new PromptAssembler.WorkingContext(run.id(), run.status() == null ? null : run.status().name(),
+                run.currentNodeId(), run.flowCanonicalName(),
+                gate == null || gate.status() == null ? null : gate.status().name(),
                 project == null ? null : project.getId(), project == null ? null : project.getName());
     }
 }

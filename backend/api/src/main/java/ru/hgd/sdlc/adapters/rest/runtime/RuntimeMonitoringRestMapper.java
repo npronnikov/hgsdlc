@@ -2,7 +2,7 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
-import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
+import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupLogView;
 
 import java.util.List;
 
@@ -32,28 +32,28 @@ final class RuntimeMonitoringRestMapper {
     }
 
     static RuntimeMonitoringController.WorkspaceCleanupStatusResponse toWorkspaceCleanupStatusResponse(
-            List<RunWorkspaceCleanupLogEntity> logEntries,
+            List<WorkspaceCleanupLogView> logEntries,
             DiskSpaceInfo diskSpace,
             RuntimeMonitoringController.WorkerMeasurement measurement
     ) {
         return new RuntimeMonitoringController.WorkspaceCleanupStatusResponse(
-                logEntries.stream().map(entry -> toWorkspaceCleanupLogEntryResponse(entry, null)).toList(),
+                logEntries.stream().map(RuntimeMonitoringRestMapper::toWorkspaceCleanupLogEntryResponse).toList(),
                 diskSpace == null ? null : toDiskSpaceResponse(diskSpace),
                 measurement
         );
     }
 
     static RuntimeMonitoringController.WorkspaceCleanupLogEntryResponse toWorkspaceCleanupLogEntryResponse(
-            RunWorkspaceCleanupLogEntity entry, String workerId
+            WorkspaceCleanupLogView entry
     ) {
         return new RuntimeMonitoringController.WorkspaceCleanupLogEntryResponse(
-                entry.getRunId(),
-                entry.getRunStatus().name().toLowerCase(),
-                entry.getSizeBytes(),
-                entry.getReason().name().toLowerCase(),
-                entry.getCleanedAt(),
-                entry.getTriggeredBy(),
-                workerId
+                entry.runId(),
+                entry.runStatus().name().toLowerCase(),
+                entry.sizeBytes(),
+                entry.reason().toLowerCase(),
+                entry.cleanedAt(),
+                entry.triggeredBy(),
+                entry.workerId()
         );
     }
 

@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.assistant.port.in.AssistantModelCatalogQuery;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 
@@ -20,7 +20,7 @@ public class AssistantModelCatalog implements AssistantModelCatalogQuery {
     private final WorkerExecutionSettings settings;
     private final RunModelResolutionService models;
 
-    public AssistantModelCatalog(AgentWorkspaceSettings agents, SettingsRepository settings,
+    public AssistantModelCatalog(AgentWorkspaceSettings agents, WorkerSettingQueries settings,
             RunModelResolutionService models) {
         this.agents = agents;
         this.settings = new WorkerExecutionSettings(settings::findById);

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -88,6 +89,8 @@ class WorkerOwnerFailureSnapshotRoutingTest {
         var access = new WorkerRunAccess(workers.getBeanProvider(WorkerRegistrationSession.class), queue,
                 mock(ExecutionGateInstanceRepository.class));
         var workerAuthorization = mock(AuthorizationService.class);
+        doCallRealMethod().when(workerAuthorization).requireRunOperateSnapshot(any(), any());
+        doCallRealMethod().when(workerAuthorization).requireRunViewSnapshot(any(), any());
         var workerSnapshots = mock(FailureSnapshotService.class);
         when(workerSnapshots.availabilityOwned(runId)).thenReturn(true);
         when(workerSnapshots.captureOwned(owner, requestKey, "operator")).thenReturn(CaptureFailureSnapshotOutcome.processed(outcome));
@@ -136,14 +139,14 @@ class WorkerOwnerFailureSnapshotRoutingTest {
                     new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
             var snapshots = new RoutedFailureSnapshots(runs, operations, new JsonPayloads(mapper), snapshotClient);
             var apiAuthorization = mock(AuthorizationService.class);
-            when(apiAuthorization.requireRunView(runId, actor)).thenReturn(run);
+            when(apiAuthorization.requireRunViewSnapshot(runId, actor)).thenReturn(RuntimeViewMapper.run(run));
             when(apiAuthorization.resolveProjectTeamRef(run.getProjectId())).thenReturn(AuthorizationService.ProjectTeamRef.empty());
             var repositories = List.of(RunRepositoryEntity.builder().alias("main")
                     .repoUrl("https://example.test/repo.git").build());
             var read = mock(ExecutionRunReadUseCase.class);
-            when(read.findRun(runId)).thenReturn(run);
-            when(read.findCurrentGate(runId)).thenReturn(Optional.empty());
-            when(read.findRunRepositories(runId)).thenReturn(repositories);
+            when(read.findRunView(runId)).thenReturn(RuntimeViewMapper.run(run));
+            when(read.findCurrentGateView(runId)).thenReturn(Optional.empty());
+            when(read.findRepositoryViews(runId)).thenReturn(repositories.stream().map(RuntimeViewMapper::repository).toList());
             var api = mvc(new FailureSnapshotController(snapshots, read, apiAuthorization),
                     new RuntimeController(read, mapper, apiAuthorization,
                             new RoutedRunFailureSnapshotAvailability(snapshotClient)));

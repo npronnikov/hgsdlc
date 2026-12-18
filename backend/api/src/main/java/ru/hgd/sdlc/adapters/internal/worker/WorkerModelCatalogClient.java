@@ -10,10 +10,10 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Selection;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -28,13 +28,13 @@ import java.util.UUID;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerModelCatalogClient implements WorkerModelCatalogRefresh {
-    private final WorkerRegistryRepository registry;
-    private final SettingsRepository settings;
+    private final WorkerRegistrationQueries registry;
+    private final WorkerSettingQueries settings;
     private final ObjectMapper mapper;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public WorkerModelCatalogClient(WorkerRegistryRepository registry, SettingsRepository settings, ObjectMapper mapper) {
+    public WorkerModelCatalogClient(WorkerRegistrationQueries registry, WorkerSettingQueries settings, ObjectMapper mapper) {
         this.registry = registry;
         this.settings = settings;
         this.mapper = mapper;

@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.adapters.rest.externalgate;
 
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunViews;
+import ru.hgd.sdlc.application.externalgate.result.ExternalGateViews.ExecutionView;
+import ru.hgd.sdlc.application.externalgate.result.ExternalGateViews.ExchangeView;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,12 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,20 +29,15 @@ import java.util.UUID;
 @RestController
 public class ExternalGateRunController {
 
-    private final ExternalGateExecutionRepository executionRepository;
-    private final ExternalGateExchangeRepository exchangeRepository;
-    private final ExternalGateDispatchRetry dispatchRetry;
+    private final ExternalGateRunViews runViews;
     private final ExternalAdapterRuntimeQueries adapterConfigs;
     private final AuthorizationService authorizationService;
     private final ObjectMapper objectMapper;
 
-    public ExternalGateRunController(ExternalGateExecutionRepository executionRepository,
-            ExternalGateExchangeRepository exchangeRepository, ExternalGateDispatchRetry dispatchRetry,
+    public ExternalGateRunController(ExternalGateRunViews runViews,
             ExternalAdapterRuntimeQueries adapterConfigs, AuthorizationService authorizationService,
             ObjectMapper objectMapper) {
-        this.executionRepository = executionRepository;
-        this.exchangeRepository = exchangeRepository;
-        this.dispatchRetry = dispatchRetry;
+        this.runViews = runViews;
         this.adapterConfigs = adapterConfigs;
         this.authorizationService = authorizationService;
         this.objectMapper = objectMapper;
@@ -56,14 +49,14 @@ public class ExternalGateRunController {
             @RequestParam(value = "nodeExecutionId", required = false) UUID nodeExecutionId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireRunView(runId, user);
+        authorizationService.requireRunViewSnapshot(runId, user);
         if (nodeExecutionId != null) {
-            return executionRepository.findByNodeExecutionId(nodeExecutionId)
-                    .filter(execution -> runId.equals(execution.getRunId()))
+            return runViews.findByNodeExecutionId(nodeExecutionId)
+                    .filter(execution -> runId.equals(execution.runId()))
                     .map(execution -> List.of(toView(execution)))
                     .orElseGet(List::of);
         }
-        return executionRepository.findByRunId(runId).stream()
+        return runViews.findByRunId(runId).stream()
                 .map(this::toView)
                 .toList();
     }
@@ -73,8 +66,8 @@ public class ExternalGateRunController {
             @PathVariable UUID executionId,
             @AuthenticationPrincipal User user
     ) {
-        ExternalGateExecutionEntity execution = requireExecutionForView(executionId, user);
-        return exchangeRepository.findByExecutionIdOrderBySequenceNo(execution.getId()).stream()
+        ExecutionView execution = requireExecutionForView(executionId, user);
+        return runViews.findExchanges(execution.id()).stream()
                 .map(ExternalGateRunController::toExchangeView)
                 .toList();
     }
@@ -85,46 +78,46 @@ public class ExternalGateRunController {
             @PathVariable UUID executionId,
             @AuthenticationPrincipal User user
     ) {
-        ExternalGateExecutionEntity execution = executionRepository.findById(executionId)
+        ExecutionView execution = runViews.findById(executionId)
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException(
                         "External gate execution not found: " + executionId));
-        authorizationService.requireRunOperate(execution.getRunId(), user);
-        var retried = dispatchRetry.retryDispatch(executionId, user == null ? null : user.getUsername());
+        authorizationService.requireRunOperateSnapshot(execution.runId(), user);
+        var retried = runViews.retryDispatch(executionId, user == null ? null : user.getUsername());
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", retried.getId().toString());
-        view.put("status", retried.getStatus().name().toLowerCase());
+        view.put("id", retried.id().toString());
+        view.put("status", retried.status().toLowerCase());
         return view;
     }
 
-    private ExternalGateExecutionEntity requireExecutionForView(UUID executionId, User user) {
-        ExternalGateExecutionEntity execution = executionRepository.findById(executionId)
+    private ExecutionView requireExecutionForView(UUID executionId, User user) {
+        ExecutionView execution = runViews.findById(executionId)
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException(
                         "External gate execution not found: " + executionId));
-        authorizationService.requireRunView(execution.getRunId(), user);
+        authorizationService.requireRunViewSnapshot(execution.runId(), user);
         return execution;
     }
 
-    private Map<String, Object> toView(ExternalGateExecutionEntity execution) {
+    private Map<String, Object> toView(ExecutionView execution) {
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", execution.getId().toString());
-        view.put("node_id", execution.getNodeId());
-        view.put("adapter_id", execution.getAdapterId());
-        view.put("adapter_display_name", adapterConfigs.findById(execution.getAdapterId())
+        view.put("id", execution.id().toString());
+        view.put("node_id", execution.nodeId());
+        view.put("adapter_id", execution.adapterId());
+        view.put("adapter_display_name", adapterConfigs.findById(execution.adapterId())
                 .map(ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity::getDisplayName)
-                .orElse(execution.getAdapterId()));
-        view.put("provider_type", execution.getProviderType());
-        view.put("completion_mode", execution.getCompletionMode().name().toLowerCase());
-        view.put("status", execution.getStatus().name().toLowerCase());
-        view.put("deadline_at", execution.getDeadlineAt().toString());
-        view.put("external_phase", execution.getExternalPhase());
-        view.put("external_locator", execution.getExternalLocator());
-        view.put("poll_count", execution.getPollCount());
-        view.put("route", execution.getRoute());
-        view.put("error_code", execution.getErrorCode());
-        view.put("started_at", execution.getStartedAt().toString());
-        view.put("finished_at", execution.getFinishedAt() == null ? null : execution.getFinishedAt().toString());
+                .orElse(execution.adapterId()));
+        view.put("provider_type", execution.providerType());
+        view.put("completion_mode", execution.completionMode().toLowerCase());
+        view.put("status", execution.status().toLowerCase());
+        view.put("deadline_at", execution.deadlineAt().toString());
+        view.put("external_phase", execution.externalPhase());
+        view.put("external_locator", execution.externalLocator());
+        view.put("poll_count", execution.pollCount());
+        view.put("route", execution.route());
+        view.put("error_code", execution.errorCode());
+        view.put("started_at", execution.startedAt().toString());
+        view.put("finished_at", execution.finishedAt() == null ? null : execution.finishedAt().toString());
         // Сводка ответа адаптера (reason/evidence) для панели узла
-        view.put("step_summary", parseJson(execution.getStepSummaryJson()));
+        view.put("step_summary", parseJson(execution.stepSummaryJson()));
         return view;
     }
 
@@ -139,23 +132,23 @@ public class ExternalGateRunController {
         }
     }
 
-    private static Map<String, Object> toExchangeView(ExternalGateExchangeEntity exchange) {
+    private static Map<String, Object> toExchangeView(ExchangeView exchange) {
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", exchange.getId().toString());
-        view.put("sequence_no", exchange.getSequenceNo());
-        view.put("direction", exchange.getDirection().name());
-        view.put("exchange_type", exchange.getExchangeType());
-        view.put("duplicate_count", exchange.getDuplicateCount());
-        view.put("request_method", exchange.getRequestMethod());
-        view.put("request_url", exchange.getRequestUrl());
-        view.put("request_headers_json", exchange.getRequestHeadersJson());
-        view.put("request_body", exchange.getRequestBody());
-        view.put("response_code", exchange.getResponseCode());
-        view.put("response_body", exchange.getResponseBody());
-        view.put("observation", exchange.getObservation());
-        view.put("error_code", exchange.getErrorCode());
-        view.put("duration_ms", exchange.getDurationMs());
-        view.put("created_at", exchange.getCreatedAt().toString());
+        view.put("id", exchange.id().toString());
+        view.put("sequence_no", exchange.sequenceNo());
+        view.put("direction", exchange.direction());
+        view.put("exchange_type", exchange.exchangeType());
+        view.put("duplicate_count", exchange.duplicateCount());
+        view.put("request_method", exchange.requestMethod());
+        view.put("request_url", exchange.requestUrl());
+        view.put("request_headers_json", exchange.requestHeadersJson());
+        view.put("request_body", exchange.requestBody());
+        view.put("response_code", exchange.responseCode());
+        view.put("response_body", exchange.responseBody());
+        view.put("observation", exchange.observation());
+        view.put("error_code", exchange.errorCode());
+        view.put("duration_ms", exchange.durationMs());
+        view.put("created_at", exchange.createdAt().toString());
         return view;
     }
 }

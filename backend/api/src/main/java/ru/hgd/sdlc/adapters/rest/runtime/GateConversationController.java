@@ -24,7 +24,7 @@ import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 
 import java.time.Instant;
 import java.util.List;
@@ -53,7 +53,7 @@ public class GateConversationController {
             @PathVariable UUID gateId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
+        authorizationService.requireGateRespondSnapshot(gateId, user);
         return history.findMessagesByGateId(gateId).stream()
                 .map(message -> new ChatMessageResponse(message.id(), message.role(), message.content(), message.createdAt()))
                 .toList();
@@ -66,8 +66,8 @@ public class GateConversationController {
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        var gate = authorizationService.requireGateRespond(gateId, user);
-        GateChatModelStateResult result = conversation.getGateChatModelState(gate.getRunId(), gateId, sessionId, authorization);
+        var gate = authorizationService.requireGateRespondSnapshot(gateId, user);
+        GateChatModelStateResult result = conversation.getGateChatModelState(gate.runId(), gateId, sessionId, authorization);
         return toGateChatModelsResponse(result);
     }
 
@@ -79,7 +79,7 @@ public class GateConversationController {
             @AuthenticationPrincipal User user
     ) {
         var gate = requireAssistantMutationAccess(gateId, user);
-        GateAskResult result = conversation.askGate(gate.getRunId(), gateId, toGateAskCommand(request), authorization, user);
+        GateAskResult result = conversation.askGate(gate.runId(), gateId, toGateAskCommand(request), authorization, user);
         return new AskResponse(result.answer());
     }
 
@@ -93,7 +93,7 @@ public class GateConversationController {
         var gate = requireAssistantMutationAccess(gateId, user);
         var command = toGateAskCommand(request);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(outputStream -> conversation.streamGateAsk(
-                gate.getRunId(), gateId, command, authorization, user,
+                gate.runId(), gateId, command, authorization, user,
                 event -> {
                     try {
                         outputStream.write(objectMapper.writeValueAsBytes(event));
@@ -106,9 +106,9 @@ public class GateConversationController {
         ));
     }
 
-    private GateInstanceEntity requireAssistantMutationAccess(UUID gateId, User user) {
+    private GateView requireAssistantMutationAccess(UUID gateId, User user) {
         assistantAccess.requireAssistantMutationAccess(gateId, user);
-        return authorizationService.requireGateRespond(gateId, user);
+        return authorizationService.requireGateRespondSnapshot(gateId, user);
     }
 
     private GateAskCommand toGateAskCommand(GateAskRequest request) {

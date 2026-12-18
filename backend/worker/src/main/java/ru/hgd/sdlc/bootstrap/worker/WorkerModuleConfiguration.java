@@ -91,7 +91,7 @@ import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkExecutionConfiguration;
@@ -242,7 +242,7 @@ import java.util.stream.Collectors;
 })
 public class WorkerModuleConfiguration {
     @Bean
-    ExecutionSettingsRevisions executionSettingsRevisions(SettingsRepository settings) {
+    ExecutionSettingsRevisions executionSettingsRevisions(WorkerSettingQueries settings) {
         return new ExecutionSettingsRevisions(settings);
     }
 
@@ -262,7 +262,7 @@ public class WorkerModuleConfiguration {
     }
 
     @Bean
-    AcpProcessSettings acpProcessSettings(SettingsRepository settings, AgentWorkspaceSettings agents) {
+    AcpProcessSettings acpProcessSettings(WorkerSettingQueries settings, AgentWorkspaceSettings agents) {
         var execution = new WorkerExecutionSettings(settings::findById);
         return new AcpProcessSettings() {
             @Override
@@ -283,7 +283,7 @@ public class WorkerModuleConfiguration {
     }
 
     @Bean
-    RunGitIdentitySettings runGitIdentitySettings(SettingsRepository settings, SettingsNormalizer normalizer) {
+    RunGitIdentitySettings runGitIdentitySettings(WorkerSettingQueries settings, SettingsNormalizer normalizer) {
         return () -> {
             var values = settings.findAll().stream()
                     .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue));

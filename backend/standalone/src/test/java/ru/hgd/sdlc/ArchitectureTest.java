@@ -21,6 +21,7 @@ import ru.hgd.sdlc.domain.project.Project;
 
 import java.util.Arrays;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 class ArchitectureTest {
     private static final JavaClasses CLASSES = new ClassFileImporter()
@@ -35,6 +36,9 @@ class ArchitectureTest {
         assertTrue(CLASSES.contain(RunEntity.class));
         assertTrue(CLASSES.contain(WorkerHttpClient.class));
         assertTrue(CLASSES.contain(RunCodeViewService.class));
+        assertTrue(CLASSES.contain("ru.hgd.sdlc.adapters.internal.worker.WorkerWakeEndpoint"));
+        assertTrue(CLASSES.contain("ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager"));
+        assertTrue(CLASSES.contain("ru.hgd.sdlc.application.execution.result.RuntimeViews$RunView"));
     }
 
     @Test
@@ -303,6 +307,62 @@ class ArchitectureTest {
             int resourceStart = uri.lastIndexOf("/ru/hgd/sdlc/");
             return resourceStart >= 0 ? uri.substring(0, resourceStart + 1) : uri;
         }).orElse("");
+    }
+
+    @Test
+    void managedEntitiesArePrivateToTheirOwningDomain() {
+        String orchestration = moduleOrigin(CLASSES.get(RunEntity.class));
+        String execution = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.execution.service.RunStepService"));
+        var entitiesByOrigin = CLASSES.stream()
+                .filter(type -> type.isAnnotatedWith(jakarta.persistence.Entity.class))
+                .collect(Collectors.groupingBy(ArchitectureTest::moduleOrigin,
+                        Collectors.mapping(JavaClass::getName, Collectors.toSet())));
+        assertTrue(entitiesByOrigin.containsKey(orchestration));
+        assertTrue(entitiesByOrigin.size() > 1);
+        entitiesByOrigin.forEach((origin, managedTypes) -> {
+            Set<String> ownerArtifacts = origin.equals(orchestration) ? Set.of(origin, execution) : Set.of(origin);
+            noClasses().that(outsideModules(ownerArtifacts))
+                    .should().dependOnClassesThat(named("entities owned by " + origin, managedTypes))
+                    .check(CLASSES);
+        });
+    }
+
+    @Test
+    void businessRepositoryPortsArePrivateToTheirOwner() {
+        String orchestration = moduleOrigin(CLASSES.get(RunEntity.class));
+        String execution = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.execution.service.RunStepService"));
+        String catalog = moduleOrigin(CLASSES.get("ru.hgd.sdlc.domain.catalog.workflow.FlowVersion"));
+        String authoring = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.settings.CatalogUpsertService"));
+        var repositoriesByOrigin = CLASSES.stream()
+                .filter(type -> type.getPackageName().contains(".port.out")
+                        && type.getSimpleName().endsWith("Repository"))
+                .collect(Collectors.groupingBy(ArchitectureTest::moduleOrigin,
+                        Collectors.mapping(JavaClass::getName, Collectors.toSet())));
+        assertTrue(repositoriesByOrigin.get(orchestration)
+                .contains("ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository"));
+        var extendedOwnerArtifacts = java.util.Map.of(
+                orchestration, Set.of(orchestration, execution),
+                catalog, Set.of(catalog, authoring));
+        repositoriesByOrigin.forEach((origin, repositoryPorts) -> {
+            Set<String> ownerArtifacts = extendedOwnerArtifacts.getOrDefault(origin, Set.of(origin));
+            noClasses().that(new DescribedPredicate<JavaClass>("outside the owner and role composition") {
+                        @Override public boolean test(JavaClass type) {
+                            return !ownerArtifacts.contains(moduleOrigin(type))
+                                    && !type.getPackageName().startsWith("ru.hgd.sdlc.bootstrap");
+                        }
+                    })
+                    .should().dependOnClassesThat(named("repository ports owned by " + origin, repositoryPorts))
+                    .check(CLASSES);
+        });
+    }
+
+    @Test
+    void settingsConsumersUseReadAndCommandPorts() {
+        String repository = "ru.hgd.sdlc.application.settings.port.out.SettingsRepository";
+        String configuration = moduleOrigin(CLASSES.get(repository));
+        noClasses().that(outsideModules(Set.of(configuration)))
+                .should().dependOnClassesThat(named("settings store repository", Set.of(repository)))
+                .check(CLASSES);
     }
 
     @Test

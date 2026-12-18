@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
+import ru.hgd.sdlc.application.execution.service.WorkspaceCleanupLogViews;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -41,7 +43,7 @@ class RuntimeRestMapperTest {
                         """).build();
 
         Assertions.assertEquals(Map.of("takeover_session_id", "session", "takeover_completion_mode", "approve_and_continue"),
-                mapper.toGateSummaryResponse(gate).payload());
+                mapper.toGateSummaryResponse(RuntimeViewMapper.gate(gate)).payload());
     }
 
     @Test
@@ -217,7 +219,7 @@ class RuntimeRestMapperTest {
         RunEntity run = runWithAcpProcessMetadata();
 
         RuntimeController.RunResponse response = mapper.toRunResponse(
-                run,
+                RuntimeViewMapper.run(run),
                 null,
                 null,
                 null,
@@ -239,7 +241,7 @@ class RuntimeRestMapperTest {
         RunEntity run = runWithAcpProcessMetadata();
 
         RuntimeController.RunResponse response = mapper.toRunResponse(
-                run,
+                RuntimeViewMapper.run(run),
                 null,
                 null,
                 null,
@@ -263,7 +265,7 @@ class RuntimeRestMapperTest {
                 {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_NOT_FOUND","message":"missing"}]}
                 """);
 
-        RunCreationController.RunCreateResponse response = creationMapper.toRunCreateResponse(run);
+        RunCreationController.RunCreateResponse response = creationMapper.toRunCreateResponse(RuntimeViewMapper.run(run));
 
         Assertions.assertEquals("MCP_REF_NOT_FOUND", ((List<?>) response.warnings()).stream()
                 .map(item -> (Map<?, ?>) item)
@@ -279,7 +281,7 @@ class RuntimeRestMapperTest {
                 {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_DISABLED","message":"disabled"}]}
                 """);
 
-        RuntimeController.RunResponse response = mapper.toRunResponse(run, null, null, null, List.of(), List.of(), false, false);
+        RuntimeController.RunResponse response = mapper.toRunResponse(RuntimeViewMapper.run(run), null, null, null, List.of(), List.of(), false, false);
 
         Assertions.assertEquals("MCP_REF_DISABLED", ((List<?>) response.mcpWarnings()).stream()
                 .map(item -> (Map<?, ?>) item)
@@ -291,7 +293,7 @@ class RuntimeRestMapperTest {
     @Test
     void runResponseIncludesRetryableNodeErrorCodes() {
         RuntimeController.RunResponse response = mapper.toRunResponse(
-                baseRun(),
+                RuntimeViewMapper.run(baseRun()),
                 null,
                 null,
                 null,
@@ -308,7 +310,7 @@ class RuntimeRestMapperTest {
     @Test
     void runResponseExposesFailureSnapshotAvailableFlag() {
         RuntimeController.RunResponse response = mapper.toRunResponse(
-                baseRun(),
+                RuntimeViewMapper.run(baseRun()),
                 null,
                 null,
                 null,
@@ -335,7 +337,7 @@ class RuntimeRestMapperTest {
                 .build();
 
         RuntimeMonitoringController.WorkspaceCleanupStatusResponse response = RuntimeMonitoringRestMapper.toWorkspaceCleanupStatusResponse(
-                List.of(entry),
+                List.of(WorkspaceCleanupLogViews.view(entry, null)),
                 new DiskSpaceInfo(512L, 1024L),
                 null
         );
@@ -360,9 +362,9 @@ class RuntimeRestMapperTest {
                  "defaulted_node_ids":["draft"],"replacements":[],"confirmation":"not_required"}
                 """);
 
-        RunCreationController.RunCreateResponse created = creationMapper.toRunCreateResponse(run);
+        RunCreationController.RunCreateResponse created = creationMapper.toRunCreateResponse(RuntimeViewMapper.run(run));
         RuntimeController.RunResponse detail = mapper.toRunResponse(
-                run, null, null, null, List.of(), List.of(), false, false
+                RuntimeViewMapper.run(run), null, null, null, List.of(), List.of(), false, false
         );
 
         Assertions.assertEquals("model-a", ((Map<?, ?>) created.modelResolution()).get("selected_model"));
@@ -373,7 +375,7 @@ class RuntimeRestMapperTest {
     @Test
     void legacyRunReturnsNullModelResolution() {
         RuntimeController.RunResponse detail = mapper.toRunResponse(
-                baseRun(), null, null, null, List.of(), List.of(), false, false
+                RuntimeViewMapper.run(baseRun()), null, null, null, List.of(), List.of(), false, false
         );
 
         Assertions.assertNull(detail.modelResolution());

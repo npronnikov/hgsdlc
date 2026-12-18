@@ -16,6 +16,9 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
+import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -82,10 +85,25 @@ class WorkerOwnerRetryRoutingTest {
         when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
         ReflectionTestUtils.invokeMethod(commands, "setOwnerLifecycle", new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
+        doCallRealMethod().when(authorization).requireRunOperateSnapshot(any(), any());
         when(authorization.requireRunOperate(runId, actor)).thenAnswer(invocation -> stored.get());
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {
-            var continuation = new RunContinuationController(commands, mock(ExecutionRunReadUseCase.class),
+            RunContinuationUseCase continuationCommands = new RunContinuationUseCase() {
+                @Override public RunView resumeRun(UUID runId, User user, String credential) {
+                    return RuntimeViewMapper.run(commands.resumeRun(runId, user, credential));
+                }
+                @Override public RunView retryRunAndDispatch(UUID runId, User user, String credential) {
+                    return RuntimeViewMapper.run(commands.retryRunAndDispatch(runId, user, credential));
+                }
+                @Override public RunView recoverCrashedRun(UUID runId, User user, String credential) {
+                    return RuntimeViewMapper.run(commands.recoverCrashedRun(runId, user, credential));
+                }
+                @Override public RunView retryPublish(UUID runId, User user, String credential) {
+                    return RuntimeViewMapper.run(commands.retryPublish(runId, user, credential));
+                }
+            };
+            var continuation = new RunContinuationController(continuationCommands, mock(ExecutionRunReadUseCase.class),
                     mapper, authorization, mock(RunFailureSnapshotAvailability.class));
             var mvc = MockMvcBuilders.standaloneSetup(continuation)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

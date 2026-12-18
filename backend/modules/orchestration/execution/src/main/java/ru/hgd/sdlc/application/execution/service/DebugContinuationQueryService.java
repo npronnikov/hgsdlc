@@ -5,6 +5,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
+import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOptionsResult;
@@ -16,6 +20,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
+import java.util.UUID;
 
 @Service
 @Transactional(readOnly = true)
@@ -24,15 +29,20 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
     private final DebugFlowCompatibilityService compatibility;
     private final DebugContinuationOptionsService continuationOptions;
     private final DebugWorkerEpochService workers;
+    private final RunAccess authorization;
+    private final DebugContinuationRepository continuations;
     private RunOwnerDebugContinuation ownerRouting;
     private LocalDebugContinuationWorker localWorker;
 
     public DebugContinuationQueryService(FlowVersionQueries workflows, DebugFlowCompatibilityService compatibility,
-            DebugContinuationOptionsService continuationOptions, DebugWorkerEpochService workers) {
+            DebugContinuationOptionsService continuationOptions, DebugWorkerEpochService workers,
+            RunAccess authorization, DebugContinuationRepository continuations) {
         this.workflows = workflows;
         this.compatibility = compatibility;
         this.continuationOptions = continuationOptions;
         this.workers = workers;
+        this.authorization = authorization;
+        this.continuations = continuations;
     }
 
     @Autowired(required = false)
@@ -47,9 +57,11 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
 
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public DebugContinuationOptionsResult options(RunEntity run, String nodeId, String authorization) {
+    public DebugContinuationOptionsResult options(UUID runId, String nodeId, String credential, User actor) {
+        var run = authorization.requireRunOperate(runId, actor);
+        authorization.requireCatalogEdit(actor);
         if (ownerRouting != null) {
-            return ownerRouting.options(run.getId(), nodeId, authorization);
+            return ownerRouting.options(runId, nodeId, credential);
         }
         if (localWorker != null) {
             localWorker.requireOwnedRun(run.getId());
@@ -58,7 +70,22 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
     }
 
     @Override
-    public DebugContinuationOptionsResult options(RunEntity run, String nodeId) {
+    public DebugContinuationOptionsResult optionsForOperation(UUID runId, String nodeId, User actor) {
+        var run = authorization.requireRunOperate(runId, actor);
+        authorization.requireCatalogEdit(actor);
+        return options(run, nodeId);
+    }
+
+    @Override
+    public Context contextForView(UUID runId, String nodeId, User actor) {
+        var run = authorization.requireRunView(runId, actor);
+        authorization.requireCatalogView(actor);
+        var options = options(run, nodeId);
+        var operation = continuations.findLatestByRunId(runId).map(DebugContinuationOperation::from).orElse(null);
+        return new Context(options, operation);
+    }
+
+    private DebugContinuationOptionsResult options(RunEntity run, String nodeId) {
         Long draftVersion = workflows.findFirstByCanonicalName(run.getFlowCanonicalName())
                 .map(flow -> flow.getResourceVersion()).orElse(run.getCatalogSnapshotJson() == null ? null : 0L);
         boolean compatible = true;

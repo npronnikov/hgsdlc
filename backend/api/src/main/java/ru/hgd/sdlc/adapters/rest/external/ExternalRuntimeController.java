@@ -13,13 +13,13 @@ import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
-import ru.hgd.sdlc.application.execution.port.in.RunCreator;
+import ru.hgd.sdlc.application.execution.port.in.RunCreationViews;
+import ru.hgd.sdlc.application.execution.port.in.RunCreatorViews;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.project.port.in.ProjectRepositoryQueries;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -32,17 +32,17 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/external/v1")
 public class ExternalRuntimeController {
-    private final Optional<RunCreator> legacyCreator;
+    private final Optional<RunCreatorViews> legacyCreator;
     private final RunWakeUseCase runWorkers;
     private final ProjectQueries projectRepository;
     private final ProjectRepositoryQueries projectRepositoryRefRepository;
     private final RunCreationMapper mapper;
 
-    private final RunCreationUseCase ownedCreation;
+    private final RunCreationViews ownedCreation;
 
-    public ExternalRuntimeController(Optional<RunCreator> legacyCreator, RunWakeUseCase runWorkers,
+    public ExternalRuntimeController(Optional<RunCreatorViews> legacyCreator, RunWakeUseCase runWorkers,
             ProjectQueries projectRepository, ProjectRepositoryQueries projectRepositoryRefRepository,
-            RunCreationMapper mapper, RunCreationUseCase ownedCreation) {
+            RunCreationMapper mapper, RunCreationViews ownedCreation) {
         this.legacyCreator = legacyCreator;
         this.runWorkers = runWorkers;
         this.projectRepository = projectRepository;
@@ -75,15 +75,15 @@ public class ExternalRuntimeController {
         };
         var receipt = IdempotencyAspect.delegatedRequest(RunCreationController.RunCreateResponse.class);
         if (receipt != null) {
-            return ownedCreation.createWithReceipt(receipt, request.projectId(), null, requireAccess,
+            return ownedCreation.createWithViewReceipt(receipt, request.projectId(), null, requireAccess,
                     () -> prepareCommand(request), mapper::toRunCreateResponse);
         }
 
         requireAccess.run();
         var creator = legacyCreator.orElseThrow(() -> new IllegalStateException("Local Run creation is not configured"));
-        RunEntity run = creator.createRun(prepareCommand(request), null);
+        RunView run = creator.createRunView(prepareCommand(request), null);
         RunCreationController.RunCreateResponse created = mapper.toRunCreateResponse(run);
-        runWorkers.wakeAfterCommit(run.getId());
+        runWorkers.wakeAfterCommit(run.id());
         return created;
     }
 

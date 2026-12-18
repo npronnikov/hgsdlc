@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.project.port.in.ProjectSettingsCommands;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderLifecycle;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.UUID;
@@ -12,11 +12,11 @@ import java.util.UUID;
 @Component
 public class ScmProviderLifecycleAdapter implements ScmProviderLifecycle {
     private final ProjectSettingsCommands projects;
-    private final SettingsRepository settings;
+    private final WorkerSettingQueries settings;
     private final SettingsWriteOperations writes;
     private final CatalogDestinationChangeGuard catalogGuard;
 
-    public ScmProviderLifecycleAdapter(ProjectSettingsCommands projects, SettingsRepository settings,
+    public ScmProviderLifecycleAdapter(ProjectSettingsCommands projects, WorkerSettingQueries settings,
                                        SettingsWriteOperations writes, CatalogDestinationChangeGuard catalogGuard) {
         this.projects = projects;
         this.settings = settings;

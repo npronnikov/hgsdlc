@@ -52,6 +52,11 @@ class RunContextFetcherTest {
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
         runtimeQueryService = mock(RuntimeQueryService.class);
+        org.mockito.Mockito.doCallRealMethod().when(authorizationService).requireRunViewSnapshot(any(), any());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findCurrentGateView(any());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findAuditPage(any(), any(), any(), any(), any(), anyInt());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findArtifactViews(any());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findRepositoryViews(any());
         fetcher = new RunContextFetcher(authorizationService, runtimeQueryService,
                 mock(ExecutionNodeExecutionRepository.class), new ObjectMapper());
         user = User.builder().id(UUID.randomUUID()).build();

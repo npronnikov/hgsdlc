@@ -10,11 +10,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotUseCase;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 
 import java.util.List;
 import java.util.UUID;
@@ -22,10 +22,10 @@ import java.util.UUID;
 @RestController
 public class FailureSnapshotController {
     private final RunFailureSnapshotUseCase snapshots;
-    private final ExecutionRunReadUseCase runs;
+    private final RuntimeReadViews runs;
     private final AuthorizationService authorizationService;
 
-    public FailureSnapshotController(RunFailureSnapshotUseCase snapshots, ExecutionRunReadUseCase runs,
+    public FailureSnapshotController(RunFailureSnapshotUseCase snapshots, RuntimeReadViews runs,
             AuthorizationService authorizationService) {
         this.snapshots = snapshots;
         this.runs = runs;
@@ -36,7 +36,7 @@ public class FailureSnapshotController {
     public CaptureFailureSnapshotResponse createFailureSnapshot(@PathVariable UUID runId,
             @RequestHeader("Idempotency-Key") String requestKey, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        authorizationService.requireRunOperate(runId, user);
+        authorizationService.requireRunOperateSnapshot(runId, user);
         var result = snapshots.capture(runId, requestKey, actorId(user), authorization);
         return new CaptureFailureSnapshotResponse(result.kind().name().toLowerCase(java.util.Locale.ROOT),
                 result.snapshot() == null ? null : FailureSnapshotResponse.from(result.snapshot()));
@@ -51,8 +51,8 @@ public class FailureSnapshotController {
     public FailureSnapshotAvailabilityResponse failureSnapshotAvailability(@PathVariable UUID runId,
             @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        RunEntity run = authorizationService.requireRunView(runId, user);
-        return new FailureSnapshotAvailabilityResponse(snapshots.isAvailable(run, runs.findRunRepositories(runId), authorization));
+        RunView run = authorizationService.requireRunViewSnapshot(runId, user);
+        return new FailureSnapshotAvailabilityResponse(snapshots.isAvailable(run, runs.findRepositoryViews(runId), authorization));
     }
 
     public record FailureSnapshotAvailabilityResponse(boolean available) {}
@@ -60,7 +60,7 @@ public class FailureSnapshotController {
     @GetMapping("/api/runs/{runId}/failure-snapshots/latest")
     public ResponseEntity<FailureSnapshotResponse> latestFailureSnapshot(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
+        authorizationService.requireRunViewSnapshot(runId, user);
         return snapshots.findLatest(runId)
                 .map(result -> ResponseEntity.ok(FailureSnapshotResponse.from(result)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
@@ -69,7 +69,7 @@ public class FailureSnapshotController {
     @GetMapping("/api/runs/{runId}/failure-snapshots/by-request/{requestKey}")
     public ResponseEntity<FailureSnapshotResponse> failureSnapshotByRequest(@PathVariable UUID runId,
             @PathVariable String requestKey, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
+        authorizationService.requireRunViewSnapshot(runId, user);
         return snapshots.findByRequest(runId, requestKey)
                 .map(result -> ResponseEntity.ok(FailureSnapshotResponse.from(result)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
@@ -79,7 +79,7 @@ public class FailureSnapshotController {
     public FailureSnapshotResponse retryFailureSnapshotPush(@PathVariable UUID runId,
             @PathVariable UUID operationId, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        authorizationService.requireRunOperate(runId, user);
+        authorizationService.requireRunOperateSnapshot(runId, user);
         return FailureSnapshotResponse.from(snapshots.retryPush(runId, operationId, actorId(user), authorization));
     }
 

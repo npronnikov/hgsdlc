@@ -4,7 +4,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimeStatusPort;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 
 public final class WorkerObservabilityProbe implements LocalWorkerObservability {
     private final WorkerRegistrationSession registration;
-    private final WorkerRegistryRepository registry;
+    private final WorkerRegistrationQueries registry;
     private final ServerMetricStore samples;
     private final AcpRuntimeStatusPort acp;
     private final ObjectProvider<ThreadPoolTaskExecutor> executor;
@@ -32,14 +32,14 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     private final ClockPort clock;
     private final Supplier<List<SystemJobSchedule>> jobs;
 
-    public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
+    public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistrationQueries registry,
             ServerMetricStore samples, AcpRuntimeStatusPort acp,
             ObjectProvider<ThreadPoolTaskExecutor> executor, DiskSpacePort disks, ClockPort clock,
             Supplier<List<SystemJobSchedule>> jobs) {
         this(registration, registry, samples, acp, executor, null, disks, clock, jobs);
     }
 
-    public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistryRepository registry,
+    public WorkerObservabilityProbe(WorkerRegistrationSession registration, WorkerRegistrationQueries registry,
             ServerMetricStore samples, AcpRuntimeStatusPort acp,
             ObjectProvider<ThreadPoolTaskExecutor> executor, ObjectProvider<RunExecutionPool> runPool,
             DiskSpacePort disks, ClockPort clock, Supplier<List<SystemJobSchedule>> jobs) {

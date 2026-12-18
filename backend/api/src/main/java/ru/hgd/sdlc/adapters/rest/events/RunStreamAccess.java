@@ -7,7 +7,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -41,7 +41,7 @@ public final class RunStreamAccess implements AutoCloseable {
     private final AuthorizationService authorization;
     private final ObjectProvider<JwtDecoder> jwtDecoder;
     private final OidcUserResolver oidc;
-    private final SettingsRepository settings;
+    private final WorkerSettingQueries settings;
     private final ConcurrentMap<String, Lease> leases = new ConcurrentHashMap<>();
     private final ScheduledExecutorService refresh = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("run-event-authorization").factory());
@@ -50,7 +50,7 @@ public final class RunStreamAccess implements AutoCloseable {
     private volatile boolean enabled;
 
     public RunStreamAccess(AuthQueryUseCase auth, AuthorizationService authorization, ObjectProvider<JwtDecoder> jwtDecoder,
-                           OidcUserResolver oidc, SettingsRepository settings) {
+                           OidcUserResolver oidc, WorkerSettingQueries settings) {
         this.auth = auth;
         this.authorization = authorization;
         this.jwtDecoder = jwtDecoder;

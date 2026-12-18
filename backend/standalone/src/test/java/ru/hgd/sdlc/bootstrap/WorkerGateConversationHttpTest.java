@@ -104,7 +104,7 @@ class WorkerGateConversationHttpTest {
                         .accept(MediaType.APPLICATION_JSON, MediaType.APPLICATION_NDJSON).content(body.formatted(identity.incarnationId()))
                         .header(VERSION_HEADER, "1").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.message").value("Ask permission revoked"));
-        when(authorization.requireGateRespond(gateId, actor)).thenThrow(new ForbiddenException("Gate access revoked"))
+        when(authorization.requireGateRespondSnapshot(gateId, actor)).thenThrow(new ForbiddenException("Gate access revoked"))
                 .thenReturn(null);
         mvc.perform(post(base + "/models").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))

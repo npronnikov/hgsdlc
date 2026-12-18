@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap.api;
 
+import ru.hgd.sdlc.application.execution.service.RunScheduleViews;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
@@ -138,7 +139,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         McpSettingsValidator.class, McpSecretNameExtractor.class, McpServerPreviewService.class,
         McpServerSecretRepositoryImpl.class, ScmProviderSettingsController.class, ScmProviderConfigService.class,
         CatalogDestinationChangeGuard.class, SettingsWriteOperations.class,
-        RoleRunScheduleConfiguration.class, RunScheduleController.class, RunScheduleRestMapper.class,
+        RoleRunScheduleConfiguration.class, RunScheduleViews.class, RunScheduleController.class, RunScheduleRestMapper.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

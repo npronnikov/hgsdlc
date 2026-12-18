@@ -3,9 +3,9 @@ package ru.hgd.sdlc.application.serverstate.service;
 import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeMonitoringQuery;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
+import ru.hgd.sdlc.application.execution.service.WorkspaceCleanupLogViews;
 import ru.hgd.sdlc.application.serverstate.port.in.LegacyRuntimeMonitoring;
-import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity.WithOwner;
+import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupLogView;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
@@ -13,10 +13,10 @@ import java.util.List;
 public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
     private final ObjectProvider<WorkerLiveObservability> live;
     private final ObjectProvider<LegacyRuntimeMonitoring> legacy;
-    private final RunWorkspaceCleanupLogRepository cleanupLog;
+    private final WorkspaceCleanupLogViews cleanupLog;
 
     public RuntimeMonitoringService(ObjectProvider<WorkerLiveObservability> live,
-            ObjectProvider<LegacyRuntimeMonitoring> legacy, RunWorkspaceCleanupLogRepository cleanupLog) {
+            ObjectProvider<LegacyRuntimeMonitoring> legacy, WorkspaceCleanupLogViews cleanupLog) {
         this.live = live;
         this.legacy = legacy;
         this.cleanupLog = cleanupLog;
@@ -34,7 +34,7 @@ public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
 
     @Override
     public WorkspaceCleanup workspaceCleanup(String workerId, String authorization) {
-        var log = cleanupLog.findTop100ByOrderByCleanedAtDescIdDesc();
+        var log = cleanupLog.recent();
         var observability = live.getIfAvailable();
         if (observability == null) {
             return new WorkspaceCleanup(log, requireLegacy().getWorkspaceDiskSpace(), null);
@@ -47,15 +47,14 @@ public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
     }
 
     @Override
-    public List<WithOwner> workspaceCleanupLog(String workerId) {
+    public List<WorkspaceCleanupLogView> workspaceCleanupLog(String workerId) {
         if (workerId != null && (workerId.isBlank() || workerId.length() > 160)) {
             throw new ValidationException("worker_id must contain between 1 and 160 characters");
         }
         if (live.getIfAvailable() != null) {
-            return cleanupLog.findRecentWithOwners(workerId);
+            return cleanupLog.recentWithOwners(workerId);
         }
-        return workerId == null ? cleanupLog.findTop100ByOrderByCleanedAtDescIdDesc().stream()
-                .map(log -> new WithOwner(log, null)).toList() : List.of();
+        return workerId == null ? cleanupLog.recent() : List.of();
     }
 
     private LegacyRuntimeMonitoring requireLegacy() {

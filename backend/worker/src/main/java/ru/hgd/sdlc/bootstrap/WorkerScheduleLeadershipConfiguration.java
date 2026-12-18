@@ -7,13 +7,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Conditional(SystemJobs.LegacyTimers.class)
 class WorkerScheduleLeadershipConfiguration {
     @Bean
     WorkerScheduleLeadership workerScheduleLeadership(WorkerRegistrationSession session, WorkerRegistryRepository registry,
-            SettingsRepository settings, PlatformTransactionManager transactions) {
+            WorkerSettingQueries settings, PlatformTransactionManager transactions) {
         return new WorkerScheduleLeadership(session, registry, settings::findById, transactions);
     }
 }

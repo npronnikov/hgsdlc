@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.stereotype.Component;
 
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.settings.port.out.CatalogSettingsAccess;
 import java.util.UUID;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -31,7 +31,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final boolean DEFAULT_CATALOG_VERIFY_CHECKSUM = true;
 
-    private final SettingsRepository repository;
+    private final WorkerSettingQueries repository;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
     private final AgentWorkspaceSettings agentWorkspaceSettings;
@@ -39,7 +39,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     private final SettingsWriteOperations writes;
     private final OperationalSettingsReader operationalSettings;
 
-    public SystemSettingStore(SettingsRepository repository, SettingsNormalizer normalizer,
+    public SystemSettingStore(WorkerSettingQueries repository, SettingsNormalizer normalizer,
             AgentTemplateLoader agentTemplateLoader, AgentWorkspaceSettings agentWorkspaceSettings, SettingsWriteOperations writes) {
         this.repository = repository;
         this.normalizer = normalizer;

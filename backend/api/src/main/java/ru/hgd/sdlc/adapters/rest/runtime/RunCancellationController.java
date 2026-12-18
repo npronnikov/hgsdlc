@@ -8,8 +8,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunCancellationViews;
+import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -18,13 +18,13 @@ import java.util.UUID;
 
 @RestController
 public class RunCancellationController {
-    private final ExecutionCancelUseCase cancellation;
-    private final ExecutionRunReadUseCase runs;
+    private final RunCancellationViews cancellation;
+    private final RuntimeReadViews runs;
     private final RuntimeReadMapper mapper;
     private final AuthorizationService authorization;
     private final RunFailureSnapshotAvailability snapshots;
 
-    public RunCancellationController(ExecutionCancelUseCase cancellation, ExecutionRunReadUseCase runs,
+    public RunCancellationController(RunCancellationViews cancellation, RuntimeReadViews runs,
             ObjectMapper objectMapper, AuthorizationService authorization, RunFailureSnapshotAvailability snapshots) {
         this.cancellation = cancellation;
         this.runs = runs;
@@ -36,15 +36,15 @@ public class RunCancellationController {
     @PostMapping("/api/runs/{runId}/cancel")
     public ResponseEntity<RuntimeController.RunResponse> cancelRun(
             @PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorization.requireRunOperate(runId, user);
-        var run = cancellation.cancelRun(runId, user);
-        var gate = runs.findCurrentGate(runId).orElse(null);
-        var team = authorization.resolveProjectTeamRef(run.getProjectId());
-        var repositories = runs.findRunRepositories(runId);
+        authorization.requireRunOperateSnapshot(runId, user);
+        var run = cancellation.cancelRunView(runId, user);
+        var gate = runs.findCurrentGateView(runId).orElse(null);
+        var team = authorization.resolveProjectTeamRef(run.projectId());
+        var repositories = runs.findRepositoryViews(runId);
         var response = mapper.toRunResponse(run, gate, team.teamId(), team.teamName(), repositories,
                 runs.retryableNodeErrorCodes(), authorization.isPlatformOperator(user),
                 snapshots.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
-        return ResponseEntity.status(run.getStatus() == RunStatus.STOPPING ? HttpStatus.ACCEPTED : HttpStatus.OK)
+        return ResponseEntity.status(run.status() == RunStatus.STOPPING ? HttpStatus.ACCEPTED : HttpStatus.OK)
                 .body(response);
     }
 }

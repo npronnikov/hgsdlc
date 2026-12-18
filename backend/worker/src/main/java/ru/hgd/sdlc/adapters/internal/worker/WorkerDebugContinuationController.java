@@ -11,10 +11,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
+import ru.hgd.sdlc.application.execution.port.in.OwnedDebugContinuationCommands;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
@@ -23,7 +23,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -38,14 +37,14 @@ public class WorkerDebugContinuationController {
     private static final Logger log = LoggerFactory.getLogger(WorkerDebugContinuationController.class);
 
     private final WorkerRunAccess access;
-    private final AuthorizationService authorization;
+    private final AuthorizationViews authorization;
     private final ExecutionDebugContinuationQueryUseCase queries;
-    private final ExecutionDebugContinuationUseCase commands;
+    private final OwnedDebugContinuationCommands commands;
     private final ObjectProvider<RunActivityRegistry> activities;
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
 
-    public WorkerDebugContinuationController(WorkerRunAccess access, AuthorizationService authorization,
-            ExecutionDebugContinuationQueryUseCase queries, ExecutionDebugContinuationUseCase commands,
+    public WorkerDebugContinuationController(WorkerRunAccess access, AuthorizationViews authorization,
+            ExecutionDebugContinuationQueryUseCase queries, OwnedDebugContinuationCommands commands,
             ObjectProvider<RunActivityRegistry> activities, ObjectProvider<OwnedRunDispatcher> dispatcher) {
         this.access = access;
         this.authorization = authorization;
@@ -61,7 +60,7 @@ public class WorkerDebugContinuationController {
         if (findOwnedRun(runId, request, actor).isEmpty()) {
             return staleOwner();
         }
-        return ResponseEntity.ok(queries.options(requireRights(runId, actor), request.nodeId()));
+        return ResponseEntity.ok(queries.optionsForOperation(runId, request.nodeId(), actor));
     }
 
     @PostMapping(WorkerDebugContinuationRequest.PATH + "continue")
@@ -123,10 +122,9 @@ public class WorkerDebugContinuationController {
         return access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
     }
 
-    private RunEntity requireRights(UUID runId, User actor) {
-        RunEntity run = authorization.requireRunOperate(runId, actor);
+    private void requireRights(UUID runId, User actor) {
+        authorization.requireRunOperateSnapshot(runId, actor);
         authorization.requireCatalogEdit(actor);
-        return run;
     }
 
     private <T> ResponseEntity<T> staleOwner() {

@@ -86,6 +86,8 @@ class AssistantPageContextServiceTest {
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
         gateReads = mock(GateReadUseCase.class);
+        org.mockito.Mockito.doCallRealMethod().when(authorizationService).listAccessibleScheduleViews(any(), any());
+        org.mockito.Mockito.doCallRealMethod().when(gateReads).findGateInboxViews(any());
         overviewQueryUseCase = mock(OverviewQueryUseCase.class);
         flowQueryUseCase = mock(FlowQueryUseCase.class);
         skillQueryUseCase = mock(SkillQueryUseCase.class);

@@ -20,7 +20,7 @@ class SettingsServiceTest {
         SettingsNormalizer normalizer = new SettingsNormalizer();
         AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
         SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader,
-                new AgentWorkspaceSettings(repository, normalizer, agentTemplateLoader), new SettingsWriteOperations(repository, event -> {}));
+                new AgentWorkspaceSettings(repository, normalizer, agentTemplateLoader), new SettingsWriteOperations(repository, repository, event -> {}));
         var catalogGuard = new CatalogDestinationChangeGuard(Mockito.mock(CatalogPublicationStateStore.class));
         RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer,
                 agentTemplateLoader, null, null, catalogGuard);

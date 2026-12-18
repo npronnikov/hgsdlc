@@ -38,7 +38,7 @@ public class RunArtifactContentService implements LocalArtifactContentReader {
         if (content == null) {
             throw new NotFoundException("Artifact content not available: " + artifactVersionId);
         }
-        return new ArtifactContentResult(artifact, content);
+        return new ArtifactContentResult(RuntimeViewMapper.artifact(artifact), content);
     }
 
     private String readFileContent(Path path) {

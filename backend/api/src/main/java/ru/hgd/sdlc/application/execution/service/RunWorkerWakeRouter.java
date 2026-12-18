@@ -6,7 +6,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerWakeSender;
@@ -16,11 +16,11 @@ import java.util.UUID;
 public class RunWorkerWakeRouter implements RunWorkerAdapter {
     private static final Logger log = LoggerFactory.getLogger(RunWorkerWakeRouter.class);
 
-    private final RunWorkerQueueRepository queue;
+    private final RunOwnerQueries queue;
     private final WorkerRouteDirectory routes;
     private final WorkerWakeSender transport;
 
-    public RunWorkerWakeRouter(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, WorkerWakeSender transport) {
+    public RunWorkerWakeRouter(RunOwnerQueries queue, WorkerRouteDirectory routes, WorkerWakeSender transport) {
         this.queue = queue;
         this.routes = routes;
         this.transport = transport;

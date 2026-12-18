@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.authz;
 
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -267,6 +269,14 @@ public class AuthorizationService implements RunAccess {
     public List<RunEntity> listAccessibleRuns(User user, RunListFilter filter, int page, int size) {
         requireAuthenticated(user, "Authentication is required to view runs");
         return runRepository.findRuns(withTeamScope(user, filter), page, size);
+    }
+
+    public List<RunView> listAccessibleRunViews(User user, RunListFilter filter, int page, int size) {
+        return listAccessibleRuns(user, filter, page, size).stream().map(RuntimeViewMapper::run).toList();
+    }
+
+    public List<RunView> listAccessibleRunViewsByProject(UUID projectId, User user, int limit) {
+        return listAccessibleRunsByProject(projectId, user, limit).stream().map(RuntimeViewMapper::run).toList();
     }
 
     public RunListCounts accessibleRunCounts(User user, RunListFilter filter) {

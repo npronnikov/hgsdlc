@@ -27,6 +27,6 @@ public class ApiDebugContinuationConfiguration {
     @Bean
     @Primary
     DebugContinuationOptions routedDebugContinuationOptions(RunOwnerDebugContinuation owner) {
-        return (run, nodeId, credential) -> owner.options(run.getId(), nodeId, credential);
+        return (runId, nodeId, credential, actor) -> owner.options(runId, nodeId, credential);
     }
 }

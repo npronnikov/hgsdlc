@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.dashboard.port.in.OverviewQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunEventProjectionQuery;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.eventstream.BoundedSseHub;
 import ru.hgd.sdlc.eventstream.RunEventFeed;
 
@@ -26,7 +26,7 @@ public class ApiRunEventConfiguration {
     @Bean(destroyMethod = "close")
     RunStreamAccess runStreamAccess(AuthQueryUseCase auth, AuthorizationService authorization,
                                     ObjectProvider<JwtDecoder> jwtDecoder, OidcUserResolver oidc,
-                                    SettingsRepository settings) {
+                                    WorkerSettingQueries settings) {
         return new RunStreamAccess(auth, authorization, jwtDecoder, oidc, settings);
     }
 

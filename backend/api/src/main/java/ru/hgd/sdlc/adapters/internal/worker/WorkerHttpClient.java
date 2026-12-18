@@ -22,7 +22,7 @@ import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.event.WorkspaceCleanupQueued;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerQueries;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
@@ -70,13 +70,13 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration WAKE_TIMEOUT = Duration.ofSeconds(2);
 
-    private final RunWorkerQueueRepository queue;
+    private final RunOwnerQueries queue;
     private final WorkerRouteDirectory routes;
     private final ObjectMapper mapper;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public WorkerHttpClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+    public WorkerHttpClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
         this.queue = queue;
         this.routes = routes;
         this.mapper = mapper;

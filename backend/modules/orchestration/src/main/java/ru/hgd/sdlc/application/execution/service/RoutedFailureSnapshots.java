@@ -11,8 +11,9 @@ import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.util.List;
@@ -34,8 +35,8 @@ public class RoutedFailureSnapshots implements RunFailureSnapshotUseCase {
     private final RunOwnerFailureSnapshot ownerRouting;
 
     @Override
-    public boolean isAvailable(RunEntity run, List<RunRepositoryEntity> repositories, String authorization) {
-        return eligible(run, repositories) && ownerRouting.isAvailable(run.getId(), authorization);
+    public boolean isAvailable(RunView run, List<RepositoryView> repositories, String authorization) {
+        return eligible(run, repositories) && ownerRouting.isAvailable(run.id(), authorization);
     }
 
     @Override

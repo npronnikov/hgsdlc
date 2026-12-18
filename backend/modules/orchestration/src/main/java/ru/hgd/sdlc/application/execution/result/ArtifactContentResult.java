@@ -1,9 +1,9 @@
 package ru.hgd.sdlc.application.execution.result;
 
-import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ArtifactView;
 
 public record ArtifactContentResult(
-        ArtifactVersionEntity artifact,
+        ArtifactView artifact,
         String content
 ) {}
 

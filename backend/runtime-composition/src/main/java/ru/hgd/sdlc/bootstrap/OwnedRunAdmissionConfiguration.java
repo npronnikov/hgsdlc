@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional({WorkerExecutionMode.Managed.class, OwnedRunAdmissionConfiguration.AdmissionRole.class})
@@ -21,7 +21,7 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 public class OwnedRunAdmissionConfiguration {
     @Bean
     OwnedRunAdmission.PlacementRequirements ownedPlacementRequirements(
-            @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile, SettingsRepository settings) {
+            @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile, WorkerSettingQueries settings) {
         if (executionProfile.isBlank() || executionProfile.length() > 255) {
             throw new IllegalArgumentException("hgsdlc.worker.execution-profile-key must contain 1 to 255 characters");
         }

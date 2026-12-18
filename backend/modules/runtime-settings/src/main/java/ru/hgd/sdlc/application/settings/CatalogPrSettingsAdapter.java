@@ -2,15 +2,15 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.settings.port.out.CatalogPrSettingsReader;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 /** Preserves saved destination lookup for pending and legacy catalog PR receipts. */
 @Component
 public class CatalogPrSettingsAdapter implements CatalogPrSettingsReader {
-    private final SettingsRepository settings;
+    private final WorkerSettingQueries settings;
 
-    public CatalogPrSettingsAdapter(SettingsRepository settings) {
+    public CatalogPrSettingsAdapter(WorkerSettingQueries settings) {
         this.settings = settings;
     }
 

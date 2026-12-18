@@ -6,7 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerIncarnationGuard;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
@@ -28,7 +28,7 @@ public final class WorkerWorkspaceCleanupExecutor {
 
     private final WorkspaceCleanupQueue queue;
     private final WorkerRegistrationSession session;
-    private final WorkerRegistryRepository registry;
+    private final WorkerIncarnationGuard registry;
     private final WorkerWorkspaceLease lease;
     private final WorkerRunProcesses processes;
     private final Path volume;
@@ -37,7 +37,7 @@ public final class WorkerWorkspaceCleanupExecutor {
     private final WorkspaceCleanupFilesystem filesystem = new WorkspaceCleanupFilesystem();
 
     public WorkerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue, WorkerRegistrationSession session,
-            WorkerRegistryRepository registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
+            WorkerIncarnationGuard registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
             Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this.queue = queue;
         this.session = session;

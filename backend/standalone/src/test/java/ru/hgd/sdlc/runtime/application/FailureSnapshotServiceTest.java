@@ -119,9 +119,11 @@ class FailureSnapshotServiceTest {
         when(owner.isAvailable(run.getId(), authorization)).thenReturn(true)
                 .thenThrow(new RunWorkerUnavailableException("Run owner is offline"));
 
-        assertTrue(service.isAvailable(run, List.of(main), authorization));
+        assertTrue(service.isAvailable(ru.hgd.sdlc.application.execution.service.RuntimeViewMapper.run(run),
+                        List.of(ru.hgd.sdlc.application.execution.service.RuntimeViewMapper.repository(main)), authorization));
         assertThrows(RunWorkerUnavailableException.class,
-                () -> service.isAvailable(run, List.of(main), authorization));
+                () -> service.isAvailable(ru.hgd.sdlc.application.execution.service.RuntimeViewMapper.run(run),
+                        List.of(ru.hgd.sdlc.application.execution.service.RuntimeViewMapper.repository(main)), authorization));
         verifyNoInteractions(workspace, git);
     }
 

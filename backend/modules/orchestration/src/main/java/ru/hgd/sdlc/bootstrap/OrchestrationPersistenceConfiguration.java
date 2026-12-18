@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import ru.hgd.sdlc.application.execution.service.WorkspaceCleanupLogViews;
 import jakarta.persistence.EntityManager;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
@@ -123,6 +124,11 @@ public class OrchestrationPersistenceConfiguration {
 
 
 
+
+    @Bean
+    public WorkspaceCleanupLogViews workspaceCleanupLogViews(RunWorkspaceCleanupLogRepository logs) {
+        return new WorkspaceCleanupLogViews(logs);
+    }
 
     @Bean
     public RunWorkspaceCleanupLogRepository runWorkspaceCleanupLogRepository(

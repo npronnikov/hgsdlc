@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.benchmark;
 import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup.Location;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -23,10 +23,10 @@ public class BenchmarkJudgeLogFiles implements BenchmarkLocalJudgeLogReader, Ben
     private static final int CHUNK_SIZE = 128 * 1024;
     private final BenchmarkJudgeLogLookup lookup;
     private final ObjectProvider<WorkerRegistrationSession> localWorkers;
-    private final WorkerRegistryRepository registry;
+    private final WorkerRegistrationQueries registry;
 
     public BenchmarkJudgeLogFiles(BenchmarkJudgeLogLookup lookup, ObjectProvider<WorkerRegistrationSession> localWorkers,
-            WorkerRegistryRepository registry) {
+            WorkerRegistrationQueries registry) {
         this.lookup = lookup;
         this.localWorkers = localWorkers;
         this.registry = registry;

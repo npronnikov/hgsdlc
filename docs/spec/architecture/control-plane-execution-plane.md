@@ -28,7 +28,7 @@ last_updated: 2026-12-18
 | `:shared-kernel`, `:modules:http-streaming` | Общие технические примитивы и транспорт SSE |
 | `:database-schema`, `:runtime-composition` | Единый Liquibase master, общая ролевая Spring-конфигурация и междоменные адаптеры |
 
-Разрешённый compile/runtime/test граф фиксируется в [Gradle-конфигурации](../../../backend/build.gradle.kts). [ArchUnit](../../../backend/standalone/src/test/java/ru/hgd/sdlc/ArchitectureTest.java) проверяет независимые владельцы persistence и использование портов. Существующие локальные Run/Gate/Node transition contracts сохраняют managed JPA state и прежнюю транзакционную семантику. Проекции Event Stream и источник Benchmark передаются detached records.
+Разрешённый compile/runtime/test граф фиксируется в [Gradle-конфигурации](../../../backend/build.gradle.kts). [ArchUnit](../../../backend/standalone/src/test/java/ru/hgd/sdlc/ArchitectureTest.java) проверяет владельцев JPA-сущностей по фактическим артефактам и доступ к репозиториям через границы модулей. Локальные переходы Run/Gate/Node внутри Orchestration используют managed JPA state с единой транзакционной семантикой. Порты чтения, авторизации и команд для HTTP, Assistant и физического исполнения ACP передают detached records. Event Stream и Evaluation получают проекции и факты выполнения через публичные контракты владельца.
 
 ## Тик и события
 

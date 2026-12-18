@@ -30,12 +30,12 @@ public class AiClarificationController {
     public ClarificationResponse read(@PathVariable UUID gateId, @AuthenticationPrincipal User user) {
         var result = clarifications.read(gateId, user);
         var gate = result.gate();
-        return new ClarificationResponse(gateId, gate.getGateKind().name().toLowerCase(Locale.ROOT),
-                gate.getResourceVersion(), gate.getStatus().name().toLowerCase(Locale.ROOT),
-                gate.getRunId(), gate.getNodeId(), gate.getNodeExecutionId(), gate.getClarificationTurn(),
-                gate.getAssigneeRole(), result.filledForm() == null ? result.originalForm() : result.filledForm(),
-                gate.getClarificationTurn(), result.originalForm(), result.filledForm(), result.summary(),
-                result.canAnswer(), result.answeredBy(), result.answeredBy() == null ? null : gate.getClosedAt(),
+        return new ClarificationResponse(gateId, gate.gateKind().name().toLowerCase(Locale.ROOT),
+                gate.resourceVersion(), gate.status().name().toLowerCase(Locale.ROOT),
+                gate.runId(), gate.nodeId(), gate.nodeExecutionId(), gate.clarificationTurn(),
+                gate.assigneeRole(), result.filledForm() == null ? result.originalForm() : result.filledForm(),
+                gate.clarificationTurn(), result.originalForm(), result.filledForm(), result.summary(),
+                result.canAnswer(), result.answeredBy(), result.answeredBy() == null ? null : gate.closedAt(),
                 result.workspaceCleared(), result.continuationQueued());
     }
 

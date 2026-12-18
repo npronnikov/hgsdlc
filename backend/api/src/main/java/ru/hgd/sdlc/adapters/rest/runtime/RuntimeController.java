@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.NodeView;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,16 +13,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
-import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditPageView;
 import ru.hgd.sdlc.application.execution.result.RunListCounts;
 import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ArtifactView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -34,12 +35,12 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api")
 public class RuntimeController {
-    private final ExecutionRunReadUseCase executionQueryUseCase;
+    private final RuntimeReadViews executionQueryUseCase;
     private final RuntimeReadMapper mapper;
     private final AuthorizationService authorizationService;
     private final RunFailureSnapshotAvailability snapshots;
 
-    public RuntimeController(ExecutionRunReadUseCase executionQueryUseCase, ObjectMapper objectMapper,
+    public RuntimeController(RuntimeReadViews executionQueryUseCase, ObjectMapper objectMapper,
             AuthorizationService authorizationService, RunFailureSnapshotAvailability snapshots) {
         this.executionQueryUseCase = executionQueryUseCase;
         this.mapper = new RuntimeReadMapper(objectMapper);
@@ -50,11 +51,11 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}")
     public RunResponse getRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        authorizationService.requireRunView(runId, user);
-        RunEntity run = executionQueryUseCase.findRun(runId);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+        authorizationService.requireRunViewSnapshot(runId, user);
+        RunView run = executionQueryUseCase.findRunView(runId);
+        GateView currentGate = executionQueryUseCase.findCurrentGateView(runId).orElse(null);
+        var team = authorizationService.resolveProjectTeamRef(run.projectId());
+        List<RepositoryView> repositories = executionQueryUseCase.findRepositoryViews(runId);
         return mapper.toRunResponseWithFlowSnapshot(
                 run,
                 currentGate,
@@ -70,7 +71,7 @@ public class RuntimeController {
 
     @GetMapping("/runs/{runId}/launch-params")
     public RunLaunchParamsResponse getRunLaunchParams(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunOperate(runId, user);
+        authorizationService.requireRunOperateSnapshot(runId, user);
         return mapper.toRunLaunchParamsResponse(executionQueryUseCase.findRunLaunchParams(runId));
     }
 
@@ -92,7 +93,7 @@ public class RuntimeController {
         int effectiveSize = size == null
                 ? Math.min(Math.max(limit, 1), 200)
                 : Math.min(Math.max(size, 1), 200);
-        List<RunEntity> runs = authorizationService.listAccessibleRuns(user, filter, effectivePage, effectiveSize);
+        List<RunView> runs = authorizationService.listAccessibleRunViews(user, filter, effectivePage, effectiveSize);
         return toRunResponses(runs, user);
     }
 
@@ -153,30 +154,30 @@ public class RuntimeController {
             @RequestParam(name = "limit", defaultValue = "50") int limit,
             @AuthenticationPrincipal User user
     ) {
-        return toRunResponses(executionQueryUseCase.findDebugRuns(canonicalName, limit, user), user);
+        return toRunResponses(executionQueryUseCase.findDebugRunViews(canonicalName, limit, user), user);
     }
 
     @GetMapping("/runs/{runId}/nodes")
     public List<NodeExecutionResponse> listNodes(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findNodeExecutions(runId).stream().map(mapper::toNodeExecutionResponse).toList();
+        authorizationService.requireRunViewSnapshot(runId, user);
+        return executionQueryUseCase.findNodeViews(runId).stream().map(mapper::toNodeExecutionResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/artifacts")
     public List<ArtifactResponse> listArtifacts(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findArtifacts(runId).stream().map(mapper::toArtifactResponse).toList();
+        authorizationService.requireRunViewSnapshot(runId, user);
+        return executionQueryUseCase.findArtifactViews(runId).stream().map(mapper::toArtifactResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/audit")
     public List<AuditEventResponse> listAudit(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findAuditEvents(runId).stream().map(mapper::toAuditEventResponse).toList();
+        authorizationService.requireRunViewSnapshot(runId, user);
+        return executionQueryUseCase.findAuditViews(runId).stream().map(mapper::toAuditEventResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/audit/count")
     public AuditCountResponse countAudit(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
+        authorizationService.requireRunViewSnapshot(runId, user);
         return new AuditCountResponse(executionQueryUseCase.countAuditEvents(runId));
     }
 
@@ -186,8 +187,8 @@ public class RuntimeController {
             @PathVariable UUID eventId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireRunView(runId, user);
-        return mapper.toAuditEventResponse(executionQueryUseCase.findAuditEvent(runId, eventId));
+        authorizationService.requireRunViewSnapshot(runId, user);
+        return mapper.toAuditEventResponse(executionQueryUseCase.findAuditView(runId, eventId));
     }
 
     @GetMapping("/runs/{runId}/audit/query")
@@ -200,28 +201,28 @@ public class RuntimeController {
             @RequestParam(required = false) Long cursor,
             @RequestParam(defaultValue = "100") int limit
     ) {
-        authorizationService.requireRunView(runId, user);
-        AuditQueryResult result = executionQueryUseCase.findAuditEvents(
+        authorizationService.requireRunViewSnapshot(runId, user);
+        AuditPageView result = executionQueryUseCase.findAuditPage(
                 runId, nodeExecutionId, eventType, actorType, cursor, limit
         );
         return mapper.toAuditQueryResponse(result);
     }
 
-    private List<RunResponse> toRunResponses(List<RunEntity> runs, User user) {
-        List<UUID> runIds = runs.stream().map(RunEntity::getId).toList();
+    private List<RunResponse> toRunResponses(List<RunView> runs, User user) {
+        List<UUID> runIds = runs.stream().map(RunView::id).toList();
         Map<UUID, AuthorizationService.ProjectTeamRef> teamRefsByProjectId = authorizationService.resolveProjectTeamRefs(
-                runs.stream().map(RunEntity::getProjectId).toList()
+                runs.stream().map(RunView::projectId).toList()
         );
-        Map<UUID, GateInstanceEntity> currentGateByRunId = executionQueryUseCase.findCurrentGates(runIds);
-        Map<UUID, List<RunRepositoryEntity>> repositoriesByRunId = executionQueryUseCase.findRunRepositoriesByRunIds(runIds);
+        Map<UUID, GateView> currentGateByRunId = executionQueryUseCase.findCurrentGateViews(runIds);
+        Map<UUID, List<RepositoryView>> repositoriesByRunId = executionQueryUseCase.findRepositoryViewsByRunIds(runIds);
         boolean includeAcpProcessMetadata = authorizationService.isPlatformOperator(user);
         return runs.stream()
                 .map((run) -> {
-                    var team = teamRefsByProjectId.getOrDefault(run.getProjectId(), AuthorizationService.ProjectTeamRef.empty());
-                    List<RunRepositoryEntity> repositories = repositoriesByRunId.getOrDefault(run.getId(), List.of());
+                    var team = teamRefsByProjectId.getOrDefault(run.projectId(), AuthorizationService.ProjectTeamRef.empty());
+                    List<RepositoryView> repositories = repositoriesByRunId.getOrDefault(run.id(), List.of());
                     return mapper.toRunResponse(
                             run,
-                            currentGateByRunId.get(run.getId()),
+                            currentGateByRunId.get(run.id()),
                             team.teamId(),
                             team.teamName(),
                             repositories,
@@ -305,16 +306,16 @@ public class RuntimeController {
             @JsonInclude(JsonInclude.Include.ALWAYS)
             @JsonProperty("failure_snapshot_available") Boolean failureSnapshotAvailable
     ) {
-        static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
+        static RunResponse from(RunView run, GateSummaryResponse currentGate) {
             return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false, null);
         }
 
-        static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
+        static RunResponse from(RunView run, GateSummaryResponse currentGate, Object flowSnapshot) {
             return from(run, currentGate, flowSnapshot, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false, null);
         }
 
         static RunResponse from(
-                RunEntity run,
+                RunView run,
                 GateSummaryResponse currentGate,
                 Object flowSnapshot,
                 Object tokenUsage,
@@ -325,7 +326,7 @@ public class RuntimeController {
         }
 
         static RunResponse from(
-                RunEntity run,
+                RunView run,
                 GateSummaryResponse currentGate,
                 Object flowSnapshot,
                 Object modelResolution,
@@ -341,42 +342,42 @@ public class RuntimeController {
                 String workerId
         ) {
             return new RunResponse(
-                    run.getId(),
-                    run.getProjectId(),
+                    run.id(),
+                    run.projectId(),
                     teamId,
                     teamName,
-                    run.getTargetBranch(),
-                    run.getWorkBranch(),
-                    run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(),
-                    run.getPublishStatus() == null ? null : run.getPublishStatus().name().toLowerCase(),
-                    run.getPublishErrorStep(),
-                    run.getFlowCanonicalName(),
-                    run.getLaunchSource() == null ? null : run.getLaunchSource().apiValue(),
-                    run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
-                    run.getRunSessionId(),
-                    includeAcpProcessMetadata && run.getAcpProcessStatus() != null
-                            ? run.getAcpProcessStatus().name().toLowerCase()
+                    run.targetBranch(),
+                    run.workBranch(),
+                    run.publishMode() == null ? null : run.publishMode().name().toLowerCase(),
+                    run.publishStatus() == null ? null : run.publishStatus().name().toLowerCase(),
+                    run.publishErrorStep(),
+                    run.flowCanonicalName(),
+                    run.launchSource() == null ? null : run.launchSource().apiValue(),
+                    run.aiSessionMode() == null ? null : run.aiSessionMode().apiValue(),
+                    run.runSessionId(),
+                    includeAcpProcessMetadata && run.acpProcessStatus() != null
+                            ? run.acpProcessStatus().name().toLowerCase()
                             : null,
-                    includeAcpProcessMetadata ? run.getAcpProcessStartedAt() : null,
-                    includeAcpProcessMetadata ? run.getAcpProcessLastSeenAt() : null,
-                    includeAcpProcessMetadata ? run.getAcpProcessCommand() : null,
-                    includeAcpProcessMetadata ? run.getAcpProcessPid() : null,
-                    run.getStatus().name().toLowerCase(),
-                    run.getCurrentNodeId(),
-                    run.getQueuedGateId(),
-                    run.getQueuedGateId() == null ? null : run.getQueuedReason(),
-                    run.getFeatureRequest(),
-                    run.getWorkspaceRoot(),
+                    includeAcpProcessMetadata ? run.acpProcessStartedAt() : null,
+                    includeAcpProcessMetadata ? run.acpProcessLastSeenAt() : null,
+                    includeAcpProcessMetadata ? run.acpProcessCommand() : null,
+                    includeAcpProcessMetadata ? run.acpProcessPid() : null,
+                    run.status().name().toLowerCase(),
+                    run.currentNodeId(),
+                    run.queuedGateId(),
+                    run.queuedGateId() == null ? null : run.queuedReason(),
+                    run.featureRequest(),
+                    run.workspaceRoot(),
                     workerId,
-                    run.getErrorCode(),
-                    run.getErrorMessage(),
-                    run.getCreatedBy(),
-                    run.getCreatedAt(),
-                    run.getStartedAt(),
-                    run.getFinishedAt(),
-                    run.getResourceVersion(),
+                    run.errorCode(),
+                    run.errorMessage(),
+                    run.createdBy(),
+                    run.createdAt(),
+                    run.startedAt(),
+                    run.finishedAt(),
+                    run.resourceVersion(),
                     currentGate,
-                    run.isDebugMode(),
+                    run.debugMode(),
                     flowSnapshot,
                     modelResolution,
                     tokenUsage,
@@ -384,7 +385,7 @@ public class RuntimeController {
                     retryableNodeErrorCodes == null ? List.of() : retryableNodeErrorCodes,
                     repositories == null ? List.of() : repositories,
                     userFiles == null ? List.of() : userFiles,
-                    run.getClearedAt(),
+                    run.clearedAt(),
                     failureSnapshotAvailable
             );
         }
@@ -403,19 +404,19 @@ public class RuntimeController {
             @JsonProperty("pr_url") String prUrl,
             @JsonProperty("pr_number") Integer prNumber
     ) {
-        static RunRepositoryResponse from(RunRepositoryEntity repository) {
+        static RunRepositoryResponse from(RepositoryView repository) {
             return new RunRepositoryResponse(
-                    repository.getAlias(),
-                    repository.getRepoUrl(),
-                    repository.getTargetBranch(),
-                    repository.getWorkBranch(),
-                    repository.getBaseHeadSha(),
-                    repository.getPublishStatus() == null ? null : repository.getPublishStatus().name().toLowerCase(),
-                    repository.getPushStatus() == null ? null : repository.getPushStatus().name().toLowerCase(),
-                    repository.getPrStatus() == null ? null : repository.getPrStatus().name().toLowerCase(),
-                    repository.getPublishCommitSha(),
-                    repository.getPrUrl(),
-                    repository.getPrNumber()
+                    repository.alias(),
+                    repository.repoUrl(),
+                    repository.targetBranch(),
+                    repository.workBranch(),
+                    repository.baseHeadSha(),
+                    repository.publishStatus() == null ? null : repository.publishStatus().name().toLowerCase(),
+                    repository.pushStatus() == null ? null : repository.pushStatus().name().toLowerCase(),
+                    repository.prStatus() == null ? null : repository.prStatus().name().toLowerCase(),
+                    repository.publishCommitSha(),
+                    repository.prUrl(),
+                    repository.prNumber()
             );
         }
     }
@@ -441,27 +442,27 @@ public class RuntimeController {
             @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("resource_version") long resourceVersion
     ) {
-        static NodeExecutionResponse from(ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution, Object tokenUsage) {
+        static NodeExecutionResponse from(NodeView execution, Object tokenUsage) {
             return new NodeExecutionResponse(
-                    execution.getId(),
-                    execution.getRunId(),
-                    execution.getNodeId(),
-                    execution.getNodeKind(),
-                    execution.getAttemptNo(),
-                    execution.getStatus().name().toLowerCase(),
-                    execution.getStartedAt(),
-                    execution.getFinishedAt(),
-                    execution.getErrorCode(),
-                    execution.getErrorMessage(),
-                    execution.getPreAttemptSha(),
-                    execution.getCheckpointRef(),
-                    execution.getPreAttemptCreatedAt(),
-                    execution.getAgentSessionId(),
-                    execution.getRequestedModel(),
-                    execution.getEffectiveModel(),
-                    execution.getStepSummaryJson(),
+                    execution.id(),
+                    execution.runId(),
+                    execution.nodeId(),
+                    execution.nodeKind(),
+                    execution.attemptNo(),
+                    execution.status().name().toLowerCase(),
+                    execution.startedAt(),
+                    execution.finishedAt(),
+                    execution.errorCode(),
+                    execution.errorMessage(),
+                    execution.preAttemptSha(),
+                    execution.checkpointRef(),
+                    execution.preAttemptCreatedAt(),
+                    execution.agentSessionId(),
+                    execution.requestedModel(),
+                    execution.effectiveModel(),
+                    execution.stepSummaryJson(),
                     tokenUsage,
-                    execution.getResourceVersion()
+                    execution.resourceVersion()
             );
         }
     }
@@ -497,19 +498,19 @@ public class RuntimeController {
             @JsonProperty("version_no") int versionNo,
             @JsonProperty("created_at") Instant createdAt
     ) {
-        static ArtifactResponse from(ArtifactVersionEntity artifact) {
+        static ArtifactResponse from(ArtifactView artifact) {
             return new ArtifactResponse(
-                    artifact.getId(),
-                    artifact.getRunId(),
-                    artifact.getNodeId(),
-                    artifact.getArtifactKey(),
-                    artifact.getPath(),
-                    artifact.getScope().name().toLowerCase(),
-                    artifact.getKind().name().toLowerCase(),
-                    artifact.getChecksum(),
-                    artifact.getSizeBytes(),
-                    artifact.getVersionNo(),
-                    artifact.getCreatedAt()
+                    artifact.id(),
+                    artifact.runId(),
+                    artifact.nodeId(),
+                    artifact.artifactKey(),
+                    artifact.path(),
+                    artifact.scope().name().toLowerCase(),
+                    artifact.kind().name().toLowerCase(),
+                    artifact.checksum(),
+                    artifact.sizeBytes(),
+                    artifact.versionNo(),
+                    artifact.createdAt()
             );
         }
     }

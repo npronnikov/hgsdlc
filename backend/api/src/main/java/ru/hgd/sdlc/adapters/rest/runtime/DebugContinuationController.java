@@ -14,11 +14,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.DebugContinuationCommands;
+import ru.hgd.sdlc.application.execution.port.in.DebugContinuationPublicCommands;
 import ru.hgd.sdlc.application.execution.port.in.DebugContinuationOptions;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -30,11 +30,11 @@ import java.util.UUID;
 @RequestMapping("/api")
 public class DebugContinuationController {
     private final AuthorizationService authorizationService;
-    private final DebugContinuationCommands debugContinuations;
+    private final DebugContinuationPublicCommands debugContinuations;
     private final DebugContinuationOptions debugContinuationQueries;
 
     public DebugContinuationController(AuthorizationService authorizationService,
-            DebugContinuationCommands debugContinuations, DebugContinuationOptions debugContinuationQueries) {
+            DebugContinuationPublicCommands debugContinuations, DebugContinuationOptions debugContinuationQueries) {
         this.authorizationService = authorizationService;
         this.debugContinuations = debugContinuations;
         this.debugContinuationQueries = debugContinuationQueries;
@@ -45,7 +45,8 @@ public class DebugContinuationController {
             @RequestParam(name = "node_id", required = false) String nodeId,
             @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        var result = debugContinuationQueries.options(requireDebugContinuationRights(runId, user), nodeId, authorization);
+        requireDebugContinuationRights(runId, user);
+        var result = debugContinuationQueries.options(runId, nodeId, authorization, user);
         return new DebugContinuationOptionsResponse(result.compatible(), result.reason(), result.changedPaths(),
                 result.draftResourceVersion(), result.runResourceVersion(),
                 result.attempts() == null ? null : result.attempts().stream()
@@ -94,7 +95,7 @@ public class DebugContinuationController {
     public DebugContinuationOperationResponse getCurrentDebugContinuation(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
         requireDebugContinuationRights(runId, user);
-        return DebugContinuationOperationResponse.from(DebugContinuationOperation.from(debugContinuations.current(runId, user)));
+        return DebugContinuationOperationResponse.from(debugContinuations.currentView(runId, user));
     }
 
     @PostMapping("/runs/{runId}/debug-continuations/{operationId}/retry")
@@ -109,8 +110,8 @@ public class DebugContinuationController {
         }
     }
 
-    private RunEntity requireDebugContinuationRights(UUID runId, User user) {
-        RunEntity run = authorizationService.requireRunOperate(runId, user);
+    private RunView requireDebugContinuationRights(UUID runId, User user) {
+        RunView run = authorizationService.requireRunOperateSnapshot(runId, user);
         authorizationService.requireCatalogEdit(user);
         return run;
     }

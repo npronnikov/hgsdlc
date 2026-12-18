@@ -4,8 +4,8 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerFailureSnapshot;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotStates;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 
 import java.util.List;
 
@@ -17,7 +17,7 @@ public class RoutedRunFailureSnapshotAvailability implements RunFailureSnapshotA
     }
 
     @Override
-    public Boolean failureSnapshotAvailabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
+    public Boolean failureSnapshotAvailabilityForResponse(RunView run, List<RepositoryView> repositories,
                                                           String authorization, boolean includeLiveAvailability) {
         if (!FailureSnapshotStates.eligible(run, repositories)) {
             return false;
@@ -26,7 +26,7 @@ public class RoutedRunFailureSnapshotAvailability implements RunFailureSnapshotA
             return null;
         }
         try {
-            return owner.isAvailable(run.getId(), authorization);
+            return owner.isAvailable(run.id(), authorization);
         } catch (RunWorkerUnavailableException unavailable) {
             return null;
         }

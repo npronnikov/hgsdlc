@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.command.UserFilePayload;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -91,16 +91,16 @@ public class RunCreationMapper {
                 .toList();
     }
 
-    public RunCreationController.RunCreateResponse toRunCreateResponse(RunEntity run) {
+    public RunCreationController.RunCreateResponse toRunCreateResponse(RunView run) {
         return new RunCreationController.RunCreateResponse(
-                run.getId(),
-                run.getStatus().name().toLowerCase(),
-                run.getFlowCanonicalName(),
-                run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
-                run.getRunSessionId(),
-                run.getResourceVersion(),
-                snapshotJson.mcpWarnings(run.getMcpSnapshotJson()),
-                snapshotJson.parse(run.getModelResolutionJson())
+                run.id(),
+                run.status().name().toLowerCase(),
+                run.flowCanonicalName(),
+                run.aiSessionMode() == null ? null : run.aiSessionMode().apiValue(),
+                run.runSessionId(),
+                run.resourceVersion(),
+                snapshotJson.mcpWarnings(run.mcpSnapshotJson()),
+                snapshotJson.parse(run.modelResolutionJson())
         );
     }
 }

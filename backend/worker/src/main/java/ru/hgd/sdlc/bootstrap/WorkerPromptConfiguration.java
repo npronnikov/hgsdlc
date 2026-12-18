@@ -8,12 +8,12 @@ import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Import({AgentPromptBuilder.class, ExecutionTraceBuilder.class, RunUserFileService.class})
 public class WorkerPromptConfiguration {
     @Bean
-    PromptLanguageSettings promptLanguageSettings(SettingsRepository repository, SettingsNormalizer normalizer) {
+    PromptLanguageSettings promptLanguageSettings(WorkerSettingQueries repository, SettingsNormalizer normalizer) {
         var settings = new WorkerExecutionSettings(repository::findById);
         return () -> settings.promptLanguage(normalizer);
     }

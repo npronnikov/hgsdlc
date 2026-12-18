@@ -158,6 +158,7 @@ class GateAskProcessOwnershipTest {
     void historicalGateEndpointsConflictWhileMcpContinuationOwnsProcess() {
         setUp(true);
         var authorization = mock(AuthorizationService.class);
+        org.mockito.Mockito.doCallRealMethod().when(authorization).requireGateRespondSnapshot(eq(historicalGateId), nullable(User.class));
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))
                 .thenReturn(GateInstanceEntity.builder().id(historicalGateId).runId(run.getId()).build());
         var controller = new GateConversationController(runtime, gateId -> List.of(),

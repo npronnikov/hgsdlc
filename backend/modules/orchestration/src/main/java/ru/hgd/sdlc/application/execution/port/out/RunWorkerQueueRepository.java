@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerQueries;
 import ru.hgd.sdlc.application.execution.port.in.OwnedRunWorkspaceQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -12,7 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface RunWorkerQueueRepository extends OwnedRunWorkspaceQueries {
+public interface RunWorkerQueueRepository extends OwnedRunWorkspaceQueries, RunOwnerQueries {
     record DueRun(UUID runId, Instant createdAt, int priority) {}
 
     record OwnedRun(RunWork fence, RunStatus status) {}
@@ -20,8 +21,6 @@ public interface RunWorkerQueueRepository extends OwnedRunWorkspaceQueries {
     record DispatchableRun(RunWork fence, Stage stage) {
         public enum Stage { CREATED, QUEUED, WAITING_PUBLISH, WAITING_EXTERNAL_GATE, STOPPING }
     }
-
-    Optional<String> findOwner(UUID runId);
 
     Optional<DispatchableRun> findDispatchable(Identity owner, UUID runId);
 

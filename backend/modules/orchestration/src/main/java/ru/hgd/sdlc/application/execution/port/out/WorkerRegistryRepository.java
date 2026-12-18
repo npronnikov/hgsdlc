@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.application.execution.port.in.WorkerIncarnationGuard;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRecoveryState;
+
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
@@ -9,7 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-public interface WorkerRegistryRepository {
+public interface WorkerRegistryRepository extends WorkerIncarnationGuard, WorkerRecoveryState {
     String LEGACY_HISTORY_OWNER = "_internal.worker_v1_history";
 
     enum State {
@@ -133,11 +136,6 @@ public interface WorkerRegistryRepository {
 
     Optional<OperatorShutdown> findOperatorShutdown(Identity identity);
 
-    Optional<Recovery> findRecovery(Identity identity, Duration freshness);
-
-    /** Publishes or clears a problem for the current STARTING incarnation. */
-    boolean updateRecoveryProblem(Identity identity, RecoveryProblem problem);
-
     /** Returns the committed decision, including an exact replay, or empty on conflict. */
     Optional<RecoveryConfirmation> confirmRecovery(Identity identity, UUID predecessorIncarnationId, String comment,
                                                    String actorId, String actorName, Duration freshness);
@@ -149,9 +147,6 @@ public interface WorkerRegistryRepository {
     boolean lockOperatorShutdown(Identity identity);
 
     boolean completeOperatorShutdown(Identity identity);
-
-    /** Takes a shared lock on the current incarnation before the caller locks or changes its Run. */
-    boolean lockCurrentIncarnation(Identity identity);
 
     /** Locks the requested ready incarnations in worker ID order. */
     boolean lockReadyIncarnations(Set<Identity> identities);
@@ -174,7 +169,4 @@ public interface WorkerRegistryRepository {
     /** Rechecks readiness and freshness using the database clock with those locks already held. */
     boolean isCurrentScheduleLeader(Identity identity, Duration timeout);
 
-    List<Route> findReadyModelCatalogWorkers(String executionProfileKey, long settingsRevision, Duration timeout);
-
-    Optional<Entry> findByWorkerId(String workerId);
 }

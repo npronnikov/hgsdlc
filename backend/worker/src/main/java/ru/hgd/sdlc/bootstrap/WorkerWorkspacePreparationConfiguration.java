@@ -26,7 +26,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 
@@ -44,7 +44,7 @@ public class WorkerWorkspacePreparationConfiguration {
     }
 
     @Bean
-    WorkspaceRetentionSettings workspaceRetentionSettings(SettingsRepository repository, SettingsNormalizer normalizer) {
+    WorkspaceRetentionSettings workspaceRetentionSettings(WorkerSettingQueries repository, SettingsNormalizer normalizer) {
         return new WorkspaceRetentionSettings(repository, normalizer);
     }
 

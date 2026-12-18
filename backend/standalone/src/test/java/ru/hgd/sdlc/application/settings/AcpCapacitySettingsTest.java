@@ -26,7 +26,7 @@ class AcpCapacitySettingsTest {
         var normalizer = new SettingsNormalizer();
         var templates = new AgentTemplateLoader();
         var store = new SystemSettingStore(repository, normalizer, templates,
-                new AgentWorkspaceSettings(repository, normalizer, templates), new SettingsWriteOperations(repository, event -> {}));
+                new AgentWorkspaceSettings(repository, normalizer, templates), new SettingsWriteOperations(repository, repository, event -> {}));
         var catalogGuard = new CatalogDestinationChangeGuard(mock(CatalogPublicationStateStore.class));
         service = new SettingsService(store, new RuntimeSettingsAssembler(store, normalizer, templates, null, null, catalogGuard),
                 mock(PublishModeAvailabilityService.class));

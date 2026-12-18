@@ -194,7 +194,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             var second = freshGates.read(secondGateId, actor);
             assertTrue(second.canAnswer());
             assertEquals("Who receives notification?", second.originalForm().at("/fields/0/label").asText());
-            freshGates.answer(secondGateId, second.gate().getResourceVersion(), UUID.randomUUID(),
+            freshGates.answer(secondGateId, second.gate().resourceVersion(), UUID.randomUUID(),
                     objectMapper.readTree("{\"answer\":\"owner\"}"), actor);
             assertQueued(freshRuns, runId, secondGateId);
             probe.capacity = true;
@@ -426,7 +426,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(1, events.size());
         assertEquals(executionId, events.getFirst().getNodeExecutionId());
         assertEquals(gate.getId(), events.getFirst().getGateId());
-        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().getStatus());
+        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().status());
         assertEquals("keep", clarifications.read(gate.getId(), actor).filledForm().at("/fields/0/value").asText());
         assertEquals(List.of(1), originalProbe.turns(runId));
         verify(acpProcesses).stop(runId, "clarification continuation failed");
@@ -493,7 +493,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals("done", objectMapper.readTree(events.getFirst().getPayloadJson()).path("node_id").asText());
         assertNull(events.getFirst().getNodeExecutionId());
         var answer = clarifications.read(gate.getId(), actor);
-        assertEquals(GateStatus.SUBMITTED, answer.gate().getStatus());
+        assertEquals(GateStatus.SUBMITTED, answer.gate().status());
         assertEquals("keep", answer.filledForm().at("/fields/0/value").asText());
         assertEquals(List.of(1, 2), originalProbe.turns(runId));
         verify(acpProcesses).stop(runId, "node execution start failed");
@@ -574,8 +574,8 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(RunStatus.WAITING_GATE, waiting.getStatus());
         assertNull(waiting.getQueuedGateId());
         var question = clarifications.read(gate.getId(), respondent);
-        assertEquals(GateStatus.AWAITING_INPUT, question.gate().getStatus());
-        assertEquals(gate.getResourceVersion(), question.gate().getResourceVersion());
+        assertEquals(GateStatus.AWAITING_INPUT, question.gate().status());
+        assertEquals(gate.getResourceVersion(), question.gate().resourceVersion());
         assertTrue(question.canAnswer());
         assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.GATE_INPUT_SUBMITTED));
 
@@ -615,7 +615,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals("AI_CLARIFICATION_INVALID", attempt.getErrorCode());
         assertEquals(List.of(1), originalProbe.turns(runId));
         assertTrue(Files.exists(attemptPath(runId, 1).resolve("step-summary.json")));
-        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().getStatus());
+        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().status());
     }
 
     private UUID startWithOptionalClarification(String flowId) throws Exception {

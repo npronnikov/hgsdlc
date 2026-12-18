@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader;
@@ -62,7 +64,7 @@ class ApiRunCreationConfigurationTest {
         var wake = mock(RunWakeUseCase.class);
         var receipts = mock(IdempotencyRepository.class);
         var mapper = new ObjectMapper();
-        when(creation.<RunCreateResponse>createWithReceipt(any(), eq(projectId), same(actor), any(), any(), any()))
+        when(creation.<RunCreateResponse>createWithViewReceipt(any(), eq(projectId), same(actor), any(), any(), any()))
                 .thenAnswer(call -> {
                     OperationGateway.Request<RunCreateResponse> receipt = call.getArgument(0);
                     assertThat(receipt.key()).isEqualTo("launch-1");
@@ -73,9 +75,9 @@ class ApiRunCreationConfigurationTest {
                     var command = prepare.get();
                     assertThat(command.launchSource()).isEqualTo("flow_debugger");
                     assertThat(command.expectedDraftResourceVersion()).isEqualTo(9L);
-                    Function<RunEntity, RunCreateResponse> response = call.getArgument(5);
-                    return response.apply(RunEntity.builder().id(runId).status(RunStatus.QUEUED)
-                            .flowCanonicalName(command.flowCanonicalName()).build());
+                    Function<RunView, RunCreateResponse> response = call.getArgument(5);
+                    return response.apply(RuntimeViewMapper.run(RunEntity.builder().id(runId).status(RunStatus.QUEUED)
+                            .flowCanonicalName(command.flowCanonicalName()).build()));
                 });
         String body = """
                 {"project_id":"%s","flow_canonical_name":"flow@1.0","feature_request":"Run a check",

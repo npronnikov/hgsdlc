@@ -70,7 +70,15 @@ class AssistantPromptBuilderTest {
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
         runtimeQueryService = mock(RuntimeQueryService.class);
+        org.mockito.Mockito.doCallRealMethod().when(authorizationService).requireRunViewSnapshot(any(), any());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findCurrentGateView(any());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findAuditPage(any(), any(), any(), any(), any(), anyInt());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findArtifactViews(any());
+        org.mockito.Mockito.doCallRealMethod().when(runtimeQueryService).findRepositoryViews(any());
         nodeExecutionRepository = mock(ExecutionNodeExecutionRepository.class);
+        org.mockito.Mockito.doCallRealMethod().when(nodeExecutionRepository).findRecentAttemptViews(any(), anyInt());
+        org.mockito.Mockito.doCallRealMethod().when(nodeExecutionRepository).findAttemptView(any(), any());
+        org.mockito.Mockito.doCallRealMethod().when(nodeExecutionRepository).findLatestAttemptView(any(), any());
         objectMapper = new ObjectMapper();
         pageSkillResolver = mock(PageSkillResolver.class);
         settingsService = mock(SettingsService.class);

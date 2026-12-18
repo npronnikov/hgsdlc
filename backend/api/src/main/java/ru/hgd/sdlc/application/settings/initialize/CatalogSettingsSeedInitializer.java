@@ -5,18 +5,21 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import ru.hgd.sdlc.application.settings.port.out.SettingsCommands;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.time.Instant;
 
 @Component
 public class CatalogSettingsSeedInitializer implements ApplicationRunner {
-    private final SettingsRepository repository;
+    private final WorkerSettingQueries repository;
+    private final SettingsCommands commands;
     private final CatalogSeedProperties properties;
 
-    public CatalogSettingsSeedInitializer(SettingsRepository repository, CatalogSeedProperties properties) {
+    public CatalogSettingsSeedInitializer(WorkerSettingQueries repository, SettingsCommands commands, CatalogSeedProperties properties) {
         this.repository = repository;
+        this.commands = commands;
         this.properties = properties;
     }
 
@@ -32,7 +35,7 @@ public class CatalogSettingsSeedInitializer implements ApplicationRunner {
         if (normalized.isBlank() || repository.existsById(key)) {
             return;
         }
-        repository.save(SystemSetting.builder()
+        commands.save(SystemSetting.builder()
                 .settingKey(key)
                 .settingValue(normalized)
                 .updatedAt(Instant.now())

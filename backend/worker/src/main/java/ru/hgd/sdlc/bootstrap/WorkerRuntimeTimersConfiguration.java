@@ -22,7 +22,6 @@ import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGatePolling;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.OperationalSettingsReader;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
@@ -44,13 +43,13 @@ public class WorkerRuntimeTimersConfiguration {
 
     @Bean
     @Conditional(WorkerExecutionMode.Managed.class)
-    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry, SettingsRepository settings) {
+    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry, WorkerSettingQueries settings) {
         return new WorkerRouteDirectory(registry, settings);
     }
 
     @Bean
     @Conditional(WorkerExecutionMode.Managed.class)
-    ScheduledTaskRegistrar ownedWorkerTimers(SettingsRepository settings,
+    ScheduledTaskRegistrar ownedWorkerTimers(WorkerSettingQueries settings,
             WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
             WorkerRuntimeLifecycle lifecycle, ObjectProvider<WorkerModelDiscovery> models, WorkerSettingsPolling polling,
             @Value("${hgsdlc.worker.settings-poll-interval:60s}") Duration legacySettingsInterval, JobRegistry jobs) {

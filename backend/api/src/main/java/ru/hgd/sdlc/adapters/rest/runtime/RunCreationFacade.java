@@ -5,11 +5,11 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateResponse;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
-import ru.hgd.sdlc.application.execution.port.in.RunCreator;
+import ru.hgd.sdlc.application.execution.port.in.RunCreationViews;
+import ru.hgd.sdlc.application.execution.port.in.RunCreatorViews;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -18,14 +18,14 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 public class RunCreationFacade {
-    private final Optional<RunCreator> legacyCreator;
+    private final Optional<RunCreatorViews> legacyCreator;
     private final RunCreationMapper mapper;
     private final RunWakeUseCase runWorkers;
-    private final RunCreationUseCase ownedCreation;
+    private final RunCreationViews ownedCreation;
     private final AuthorizationService authorization;
 
-    public RunCreationFacade(Optional<RunCreator> legacyCreator, RunCreationMapper mapper, RunWakeUseCase runWorkers,
-            RunCreationUseCase ownedCreation, AuthorizationService authorization) {
+    public RunCreationFacade(Optional<RunCreatorViews> legacyCreator, RunCreationMapper mapper, RunWakeUseCase runWorkers,
+            RunCreationViews ownedCreation, AuthorizationService authorization) {
         this.legacyCreator = legacyCreator;
         this.mapper = mapper;
         this.runWorkers = runWorkers;
@@ -61,13 +61,13 @@ public class RunCreationFacade {
             Supplier<CreateRunCommand> prepareCommand) {
         var receipt = IdempotencyAspect.delegatedRequest(RunCreateResponse.class);
         if (receipt != null) {
-            return ownedCreation.createWithReceipt(receipt, projectId, actor, requireAccess,
+            return ownedCreation.createWithViewReceipt(receipt, projectId, actor, requireAccess,
                     prepareCommand, mapper::toRunCreateResponse);
         }
         var creator = legacyCreator.orElseThrow(() -> new IllegalStateException("Local Run creation is not configured"));
-        RunEntity run = creator.createRun(prepareCommand.get(), actor);
+        RunView run = creator.createRunView(prepareCommand.get(), actor);
         RunCreateResponse created = mapper.toRunCreateResponse(run);
-        runWorkers.wakeAfterCommit(run.getId());
+        runWorkers.wakeAfterCommit(run.id());
         return created;
     }
 }

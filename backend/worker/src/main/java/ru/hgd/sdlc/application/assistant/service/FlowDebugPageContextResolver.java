@@ -5,15 +5,14 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
-import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOptionsResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,10 +25,9 @@ import java.util.UUID;
 public class FlowDebugPageContextResolver implements PageContextResolver {
     private static final int YAML_CAP = 8 * 1024;
     private static final int ATTEMPT_CAP = 20;
-    private final AuthorizeUseCase authorization;
+    private final AuthorizationViews authorization;
     private final FlowQueryUseCase flows;
     private final ExecutionDebugContinuationQueryUseCase continuationQuery;
-    private final DebugContinuationRepository continuations;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -40,7 +38,7 @@ public class FlowDebugPageContextResolver implements PageContextResolver {
     @Override
     public List<AssistantPageContextService.ContextBlock> resolve(AssistantScreen screen, ChatContext context, User user) {
         UUID runId = AssistantContextRender.parseUuid(AssistantContextRender.firstEntityId(context, "RUN"));
-        RunEntity run = runId == null ? null : authorization.requireRunView(runId, user);
+        RunView run = runId == null ? null : authorization.requireRunViewSnapshot(runId, user);
         authorization.requireCatalogView(user);
         String flowId = AssistantContextRender.firstEntityId(context, "FLOW");
         ChatChange live = context.changes().stream().filter(c -> c != null).findFirst().orElse(null);
@@ -58,10 +56,11 @@ public class FlowDebugPageContextResolver implements PageContextResolver {
         state.put("selectionSource", "client");
         blocks.add(block("FLOW_DEBUG", flowId, state));
 
-        if (run != null && run.isDebugMode()) {
+        if (run != null && run.debugMode()) {
             Map<String, Object> continuation = new LinkedHashMap<>();
-            var options = continuationQuery.options(run,
-                    live != null && live.selectedNodeId() != null ? live.selectedNodeId() : run.getCurrentNodeId());
+            var result = continuationQuery.contextForView(runId,
+                    live != null && live.selectedNodeId() != null ? live.selectedNodeId() : run.currentNodeId(), user);
+            var options = result.options();
             continuation.put("compatible", options.compatible());
             continuation.put("reason", options.reason());
             continuation.put("changedPaths", options.changedPaths());
@@ -79,14 +78,16 @@ public class FlowDebugPageContextResolver implements PageContextResolver {
             });
             continuation.put("attempts", bounded);
             continuation.put("attemptsTruncated", attempts.size() > ATTEMPT_CAP);
-            continuation.put("operation", continuations.findLatestByRunId(runId).map(op -> {
-                Map<String, Object> operation = new LinkedHashMap<>();
-                operation.put("id", op.getId());
-                operation.put("status", op.getStatus());
-                operation.put("failureCode", op.getFailureCode());
-                operation.put("checkpointNodeExecutionId", op.getCheckpointNodeExecutionId());
-                return operation;
-            }).orElse(null));
+            var latest = result.operation();
+            Map<String, Object> operation = null;
+            if (latest != null) {
+                operation = new LinkedHashMap<>();
+                operation.put("id", latest.operationId());
+                operation.put("status", latest.status());
+                operation.put("failureCode", latest.error());
+                operation.put("checkpointNodeExecutionId", latest.checkpointNodeExecutionId());
+            }
+            continuation.put("operation", operation);
             blocks.add(block("DEBUG_CONTINUATION", runId.toString(), continuation));
         }
         if (draft != null) {
@@ -110,10 +111,10 @@ public class FlowDebugPageContextResolver implements PageContextResolver {
         return blocks;
     }
 
-    private FlowVersion resolveDraft(String flowId, ChatChange live, RunEntity run) {
+    private FlowVersion resolveDraft(String flowId, ChatChange live, RunView run) {
         if (flowId == null) return null;
         String canonical = live == null ? null : live.flowCanonicalName();
-        if (canonical == null && run != null) canonical = run.getFlowCanonicalName();
+        if (canonical == null && run != null) canonical = run.flowCanonicalName();
         if (canonical != null && canonical.startsWith(flowId + "@")) {
             return flows.getVersion(flowId, canonical.substring(flowId.length() + 1));
         }

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.scheduling;
 
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -14,13 +15,13 @@ import java.util.UUID;
 /** Exact-recipient validation for both private HTTP and standalone Java delivery. */
 public final class WorkerSchedulerReceiver {
     private final WorkerRegistrationSession session;
-    private final WorkerRegistryRepository registry;
+    private final WorkerRegistrationQueries registry;
     private final RunActivityRegistry activities;
     private final OwnedRunDispatcher dispatcher;
     private final SchedulerInvocationJournal journal;
     private final SchedulerInvocationExecutor executor;
 
-    public WorkerSchedulerReceiver(WorkerRegistrationSession session, WorkerRegistryRepository registry,
+    public WorkerSchedulerReceiver(WorkerRegistrationSession session, WorkerRegistrationQueries registry,
             RunActivityRegistry activities, OwnedRunDispatcher dispatcher, SchedulerInvocationJournal journal,
             SchedulerInvocationExecutor executor) {
         this.session = session;
@@ -91,7 +92,7 @@ public final class WorkerSchedulerReceiver {
         return registration(target).isPresent();
     }
 
-    private Optional<WorkerRegistryRepository.Entry> registration(SchedulerTarget target) {
+    private Optional<Entry> registration(SchedulerTarget target) {
         if (target == null || target.kind() != SchedulerJobName.Scope.WORKER || !target.bound()
                 || !session.identity().workerId().equals(target.workerId())
                 || !Objects.equals(session.identity().incarnationId(), target.incarnationId())) return Optional.empty();

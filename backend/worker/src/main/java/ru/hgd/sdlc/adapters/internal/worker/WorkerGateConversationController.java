@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationUseCase;
@@ -31,11 +31,11 @@ public class WorkerGateConversationController {
     private final WorkerRunAccess access;
     private final GateConversationUseCase conversation;
     private final GateAssistantMutationAccess assistantAccess;
-    private final AuthorizationService authorization;
+    private final AuthorizationViews authorization;
     private final ObjectMapper mapper;
 
     WorkerGateConversationController(WorkerRunAccess access, GateConversationUseCase conversation,
-            GateAssistantMutationAccess assistantAccess, AuthorizationService authorization, ObjectMapper mapper) {
+            GateAssistantMutationAccess assistantAccess, AuthorizationViews authorization, ObjectMapper mapper) {
         this.access = access;
         this.conversation = conversation;
         this.assistantAccess = assistantAccess;
@@ -79,7 +79,7 @@ public class WorkerGateConversationController {
             return staleOwner();
         }
         access.requireOwnedGate(runId, gateId);
-        authorization.requireGateRespond(gateId, actor);
+        authorization.requireGateRespondSnapshot(gateId, actor);
         return ResponseEntity.ok(conversation.getGateChatModelState(gateId, request.sessionId()));
     }
 
@@ -90,7 +90,7 @@ public class WorkerGateConversationController {
     private void requireAskAccess(UUID runId, UUID gateId, User actor) {
         access.requireOwnedGate(runId, gateId);
         assistantAccess.requireAssistantMutationAccess(gateId, actor);
-        authorization.requireGateRespond(gateId, actor);
+        authorization.requireGateRespondSnapshot(gateId, actor);
     }
 
     private <T> ResponseEntity<T> staleOwner() {

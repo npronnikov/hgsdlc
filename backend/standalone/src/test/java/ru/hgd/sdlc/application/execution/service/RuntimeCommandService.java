@@ -235,7 +235,8 @@ public class RuntimeCommandService implements
     @Override
     public RunEntity resumeRun(UUID runId, User user, String authorization) {
         if (routedContinuation != null) {
-            return routedContinuation.resumeRun(runId, user, authorization);
+            routedContinuation.resumeRun(runId, user, authorization);
+            return authorizationService.requireRunOperate(runId, user);
         }
         authorizationService.requireRunOperate(runId, user);
         return resumeRun(runId);
@@ -345,7 +346,8 @@ public class RuntimeCommandService implements
     @Override
     public RunEntity recoverCrashedRun(UUID runId, User user, String authorization) {
         if (routedContinuation != null) {
-            return routedContinuation.recoverCrashedRun(runId, user, authorization);
+            routedContinuation.recoverCrashedRun(runId, user, authorization);
+            return authorizationService.requireRunOperate(runId, user);
         }
         authorizationService.requireRunOperate(runId, user);
         return recoverCrashedRun(runId, user);
@@ -366,7 +368,8 @@ public class RuntimeCommandService implements
     @Override
     public RunEntity retryRunAndDispatch(UUID runId, User user, String authorization) {
         if (routedContinuation != null) {
-            return routedContinuation.retryRunAndDispatch(runId, user, authorization);
+            routedContinuation.retryRunAndDispatch(runId, user, authorization);
+            return authorizationService.requireRunOperate(runId, user);
         }
         authorizationService.requireRunOperate(runId, user);
         var run = retryRun(runId, user);
@@ -397,7 +400,8 @@ public class RuntimeCommandService implements
     @Override
     public RunEntity retryPublish(UUID runId, User user, String authorization) {
         if (routedContinuation != null) {
-            return routedContinuation.retryPublish(runId, user, authorization);
+            routedContinuation.retryPublish(runId, user, authorization);
+            return authorizationService.requireRunOperate(runId, user);
         }
         authorizationService.requireRunOperate(runId, user);
         return retryPublish(runId, user);

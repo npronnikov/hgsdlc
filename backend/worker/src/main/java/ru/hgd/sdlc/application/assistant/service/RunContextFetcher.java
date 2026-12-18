@@ -7,29 +7,29 @@ import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.ChatChange;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
-import ru.hgd.sdlc.application.execution.port.in.RunAttemptContextQueries;
-import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
+import ru.hgd.sdlc.application.execution.port.in.RunAttemptContextViews;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditPageView;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.port.in.AssistantRunWorkspaceContext;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
-import ru.hgd.sdlc.application.execution.port.in.RunContextReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
+import ru.hgd.sdlc.application.execution.port.in.RunContextReadViews;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
-import ru.hgd.sdlc.domain.execution.AuditEventEntity;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ArtifactView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.NodeView;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 import ru.hgd.sdlc.domain.project.Project;
 
 import java.io.IOException;
@@ -63,21 +63,21 @@ public class RunContextFetcher {
     private static final int FLOW_LIST_CAP = 8;
     private static final int FLOW_TITLE_MAX_CHARS = 80;
 
-    private final AuthorizeUseCase authorizationService;
-    private final RunContextReadUseCase runReads;
+    private final AuthorizationViews authorizationService;
+    private final RunContextReadViews runReads;
     private final AssistantRunWorkspaceContext workspace;
-    private final RunAttemptContextQueries attempts;
+    private final RunAttemptContextViews attempts;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Autowired
-    public RunContextFetcher(AuthorizeUseCase authorizationService, ExecutionRunReadUseCase runReads,
-            AssistantRunWorkspaceContext workspace, RunAttemptContextQueries attempts,
+    public RunContextFetcher(AuthorizationViews authorizationService, RuntimeReadViews runReads,
+            AssistantRunWorkspaceContext workspace, RunAttemptContextViews attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        this(authorizationService, (RunContextReadUseCase) runReads, workspace, attempts, objectMapper);
+        this(authorizationService, (RunContextReadViews) runReads, workspace, attempts, objectMapper);
     }
 
-    private RunContextFetcher(AuthorizeUseCase authorizationService, RunContextReadUseCase runReads,
-            AssistantRunWorkspaceContext workspace, RunAttemptContextQueries attempts,
+    private RunContextFetcher(AuthorizationViews authorizationService, RunContextReadViews runReads,
+            AssistantRunWorkspaceContext workspace, RunAttemptContextViews attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.authorizationService = authorizationService;
         this.runReads = runReads;
@@ -86,8 +86,8 @@ public class RunContextFetcher {
         this.objectMapper = objectMapper;
     }
 
-    public <T extends RunContextReadUseCase & AssistantRunWorkspaceContext> RunContextFetcher(
-            AuthorizeUseCase authorizationService, T runtime, RunAttemptContextQueries attempts,
+    public <T extends RunContextReadViews & AssistantRunWorkspaceContext> RunContextFetcher(
+            AuthorizationViews authorizationService, T runtime, RunAttemptContextViews attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this(authorizationService, runtime, runtime, attempts, objectMapper);
     }
@@ -120,7 +120,7 @@ public class RunContextFetcher {
                 case "RUN" -> {
                     UUID runId = AssistantContextRender.parseUuid(rawId);
                     if (runId != null) {
-                        authorized.runsById.computeIfAbsent(runId, rid -> authorizationService.requireRunView(rid, user));
+                        authorized.runsById.computeIfAbsent(runId, rid -> authorizationService.requireRunViewSnapshot(rid, user));
                     }
                 }
                 case "PROJECT" -> {
@@ -150,12 +150,12 @@ public class RunContextFetcher {
             User user,
             AssistantScreen screen,
             PageDataFence.Budget budget,
-            Map<UUID, GateInstanceEntity> gateByRun,
+            Map<UUID, GateView> gateByRun,
             Set<UUID> emittedProjectIds,
             ContextDedup dedup,
             ChatChange selection
     ) {
-        for (RunEntity run : authorized.runsById.values()) {
+        for (RunView run : authorized.runsById.values()) {
             appendRunBlock(blocks, run, user, screen, budget, gateByRun, authorized, emittedProjectIds, dedup, selection);
         }
     }
@@ -165,17 +165,17 @@ public class RunContextFetcher {
     // RUN_REPOSITORIES) — blocks at the tail are the first to be dropped.
     private void appendRunBlock(
             StringBuilder blocks,
-            RunEntity run,
+            RunView run,
             User user,
             AssistantScreen screen,
             PageDataFence.Budget budget,
-            Map<UUID, GateInstanceEntity> gateByRun,
+            Map<UUID, GateView> gateByRun,
             Authorized authorized,
             Set<UUID> emittedProjectIds,
             ContextDedup dedup,
             ChatChange selection
     ) {
-        UUID runId = run.getId();
+        UUID runId = run.id();
         // Freshness gate: the dedup only suppresses EMISSION, so an unchanged run would still be
         // fully re-fetched every turn (wide audit scan, 256KB node log, flow-snapshot parse).
         // While the run row is unchanged and no staleness margin has been crossed, the whole
@@ -195,9 +195,9 @@ public class RunContextFetcher {
         // The gate lookup stays outside the skip: it is one cheap indexed query and the prompt's
         // working-context line must not degrade to gate=none for a paused run.
         try {
-            runReads.findCurrentGate(runId).ifPresent(gate -> {
+            runReads.findCurrentGateView(runId).ifPresent(gate -> {
                 gateByRun.put(runId, gate);
-                PageDataFence.appendBlock(blocks, "GATE", String.valueOf(gate.getId()), gateJson(gate), budget, dedup);
+                PageDataFence.appendBlock(blocks, "GATE", String.valueOf(gate.id()), gateJson(gate), budget, dedup);
             });
         } catch (RuntimeException ex) {
             log.debug("assistant context: findCurrentGate failed for run {}: {}", runId, ex.toString());
@@ -209,7 +209,7 @@ public class RunContextFetcher {
         // Same for the project lookup: one cheap RBAC query, and it feeds the working-context
         // line's project name (the PROJECT block itself dedups when unchanged).
         try {
-            Project project = authorizationService.requireProjectView(run.getProjectId(), user);
+            Project project = authorizationService.requireProjectView(run.projectId(), user);
             if (project != null) {
                 authorized.projectsById.putIfAbsent(project.getId(), project);
                 if (emittedProjectIds.add(project.getId())) {
@@ -234,16 +234,16 @@ public class RunContextFetcher {
         }
 
         try {
-            AuditQueryResult audit;
+            AuditPageView audit;
             String auditSelection = null;
             if (screen == AssistantScreen.AUDIT_RUNTIME) {
-                audit = runReads.findAuditEvents(runId, null, null, null, null, AUDIT_RUNTIME_LIMIT);
+                audit = runReads.findAuditPage(runId, null, null, null, null, AUDIT_RUNTIME_LIMIT);
             } else if (screen == AssistantScreen.AUDIT_AGENT) {
-                audit = runReads.findAuditEvents(runId, null, null, "AGENT", null, AUDIT_LIMIT);
+                audit = runReads.findAuditPage(runId, null, null, "AGENT", null, AUDIT_LIMIT);
             } else {
                 // Run screens: scan a wide window and keep failure events first, so the
                 // triage signal is not pushed out by later transition/checkpoint noise.
-                audit = runReads.findAuditEvents(runId, null, null, null, null, AUDIT_SCAN_LIMIT);
+                audit = runReads.findAuditPage(runId, null, null, null, null, AUDIT_SCAN_LIMIT);
                 auditSelection = "failure-first";
             }
             PageDataFence.appendBlock(blocks, "AUDIT", String.valueOf(runId),
@@ -255,11 +255,11 @@ public class RunContextFetcher {
             return;
         }
 
-        List<NodeExecutionEntity> execs = null;
+        List<NodeView> execs = null;
         try {
             // Newest bounded window: keeps the list at the cap AND the last-failure scan
             // (appendNodeLogBlock) aimed at recent executions, which is where failures are.
-            execs = attempts.findRecentByRunIdOrderByStartedAtAsc(runId, NODE_EXEC_LIST_CAP + 1);
+            execs = attempts.findRecentAttemptViews(runId, NODE_EXEC_LIST_CAP + 1);
             if (execs != null && !execs.isEmpty()) {
                 PageDataFence.appendBlock(blocks, "NODE_EXECUTIONS", String.valueOf(runId),
                         nodeExecutionsJson(execs), budget, dedup);
@@ -289,7 +289,7 @@ public class RunContextFetcher {
         }
 
         try {
-            List<ArtifactVersionEntity> artifacts = runReads.findArtifacts(runId);
+            List<ArtifactView> artifacts = runReads.findArtifactViews(runId);
             if (artifacts != null && !artifacts.isEmpty()) {
                 PageDataFence.appendBlock(blocks, "ARTIFACTS_LIST", String.valueOf(runId),
                         artifactsJson(artifacts), budget, dedup);
@@ -302,7 +302,7 @@ public class RunContextFetcher {
         }
 
         try {
-            List<RunRepositoryEntity> repos = runReads.findRunRepositories(runId);
+            List<RepositoryView> repos = runReads.findRepositoryViews(runId);
             if (repos != null && !repos.isEmpty()) {
                 PageDataFence.appendBlock(blocks, "RUN_REPOSITORIES", String.valueOf(runId),
                         runRepositoriesJson(repos), budget, dedup);
@@ -314,12 +314,12 @@ public class RunContextFetcher {
             return;
         }
 
-        GateInstanceEntity gate = gateByRun.get(runId);
+        GateView gate = gateByRun.get(runId);
         if (gate != null) {
             try {
-                String ask = AssistantContextRender.extractPayloadString(objectMapper, gate.getPayloadJson(), "user_instructions");
+                String ask = AssistantContextRender.extractPayloadString(objectMapper, gate.payloadJson(), "user_instructions");
                 if (ask != null && !ask.isBlank()) {
-                    PageDataFence.appendBlock(blocks, "GATE_ASK", String.valueOf(gate.getId()),
+                    PageDataFence.appendBlock(blocks, "GATE_ASK", String.valueOf(gate.id()),
                             gateAskJson(ask), budget, dedup);
                 }
             } catch (RuntimeException ex) {
@@ -327,8 +327,8 @@ public class RunContextFetcher {
             }
             if (!budget.exhausted() && screen == AssistantScreen.HUMAN_GATE) {
                 try {
-                    PageDataFence.appendBlock(blocks, "GATE_CHANGES", String.valueOf(gate.getId()),
-                            gateChangesJson(workspace.findGateChanges(gate.getId(), user)), budget, dedup);
+                    PageDataFence.appendBlock(blocks, "GATE_CHANGES", String.valueOf(gate.id()),
+                            gateChangesJson(workspace.findGateChanges(gate.id(), user)), budget, dedup);
                 } catch (RuntimeException ex) {
                     log.debug("assistant context: gate changes failed for run {}: {}", runId, ex.toString());
                 }
@@ -344,33 +344,33 @@ public class RunContextFetcher {
 
     // Cheap liveness token from the already-authorized run row: @Version resourceVersion
     // advances on every persisted mutation of the run.
-    private static String runFreshnessToken(RunEntity run) {
-        return run.getStatus() + "|" + run.getCurrentNodeId() + "|" + run.getFinishedAt()
-                + "|" + run.getAcpProcessStatus() + "|" + run.getResourceVersion();
+    private static String runFreshnessToken(RunView run) {
+        return run.status() + "|" + run.currentNodeId() + "|" + run.finishedAt()
+                + "|" + run.acpProcessStatus() + "|" + run.resourceVersion();
     }
 
-    private void appendSelectedNodeLog(StringBuilder blocks, RunEntity run, ChatChange selection,
+    private void appendSelectedNodeLog(StringBuilder blocks, RunView run, ChatChange selection,
             PageDataFence.Budget budget, ContextDedup dedup) {
         UUID executionId = AssistantContextRender.parseUuid(selection.selectedNodeExecutionId());
-        NodeExecutionEntity execution = null;
+        NodeView execution = null;
         if (executionId != null) {
             // Never read an execution/log from a different run, even for forged client state.
-            execution = attempts.findByIdAndRunId(executionId, run.getId()).orElse(null);
+            execution = attempts.findAttemptView(executionId, run.id()).orElse(null);
             if (execution != null && selection.selectedNodeId() != null
-                    && !selection.selectedNodeId().equals(execution.getNodeId())) execution = null;
+                    && !selection.selectedNodeId().equals(execution.nodeId())) execution = null;
         } else if (selection.selectedNodeExecutionId() == null && selection.selectedNodeId() != null) {
-            execution = attempts.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(
-                    run.getId(), selection.selectedNodeId()).filter(e -> !Boolean.FALSE.equals(e.getCurrentLine())).orElse(null);
+            execution = attempts.findLatestAttemptView(
+                    run.id(), selection.selectedNodeId()).filter(e -> !Boolean.FALSE.equals(e.currentLine())).orElse(null);
         }
         if (execution == null) {
-            PageDataFence.appendBlock(blocks, "NODE_SELECTION", run.getId().toString(),
+            PageDataFence.appendBlock(blocks, "NODE_SELECTION", run.id().toString(),
                     "{\"available\":false,\"reason\":\"SELECTED_ATTEMPT_UNAVAILABLE\"}", budget, dedup);
             return;
         }
-        PageDataFence.appendBlock(blocks, "NODE_SELECTION", execution.getId().toString(),
+        PageDataFence.appendBlock(blocks, "NODE_SELECTION", execution.id().toString(),
                 nodeExecutionsJson(List.of(execution)), budget, dedup);
-        String content = readNodeLogContent(run.getId(), execution);
-        PageDataFence.appendBlock(blocks, "NODE_LOG", execution.getId().toString(),
+        String content = readNodeLogContent(run.id(), execution);
+        PageDataFence.appendBlock(blocks, "NODE_LOG", execution.id().toString(),
                 nodeLogJson(content, execution, "selected"), budget, dedup);
     }
 
@@ -381,16 +381,16 @@ public class RunContextFetcher {
      * non-failure states (e.g. a pause on a gate) keeps the currentNodeId behavior.
      */
     private void appendNodeLogBlock(
-            StringBuilder blocks, RunEntity run, List<NodeExecutionEntity> execs,
+            StringBuilder blocks, RunView run, List<NodeView> execs,
             PageDataFence.Budget budget, ContextDedup dedup
     ) {
-        UUID runId = run.getId();
-        NodeExecutionEntity failedExec = null;
+        UUID runId = run.id();
+        NodeView failedExec = null;
         if (execs != null) {
             for (int i = execs.size() - 1; i >= 0; i--) {
-                NodeExecutionEntity e = execs.get(i);
-                if (e != null && !Boolean.FALSE.equals(e.getCurrentLine()) && e.getStatus() == NodeExecutionStatus.FAILED
-                        && (e.getNodeKind() == null || !"ai".equalsIgnoreCase(e.getNodeKind()))) {
+                NodeView e = execs.get(i);
+                if (e != null && !Boolean.FALSE.equals(e.currentLine()) && e.status() == NodeExecutionStatus.FAILED
+                        && (e.nodeKind() == null || !"ai".equalsIgnoreCase(e.nodeKind()))) {
                     failedExec = e;
                     break;
                 }
@@ -399,22 +399,22 @@ public class RunContextFetcher {
         if (failedExec != null) {
             String content = readNodeLogContent(runId, failedExec);
             if (content != null && !content.isBlank()) {
-                PageDataFence.appendBlock(blocks, "NODE_LOG", String.valueOf(failedExec.getId()),
+                PageDataFence.appendBlock(blocks, "NODE_LOG", String.valueOf(failedExec.id()),
                         nodeLogJson(content, failedExec, "last_failed_current_line"), budget, dedup);
             }
             return;
         }
-        String currentNodeId = run.getCurrentNodeId();
+        String currentNodeId = run.currentNodeId();
         if (currentNodeId == null || currentNodeId.isBlank()) {
             return;
         }
         try {
-            attempts.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, currentNodeId)
-                    .filter(e -> !Boolean.FALSE.equals(e.getCurrentLine()))
+            attempts.findLatestAttemptView(runId, currentNodeId)
+                    .filter(e -> !Boolean.FALSE.equals(e.currentLine()))
                     .ifPresent(nodeExec -> {
                         String content = readNodeLogContent(runId, nodeExec);
                         if (content != null && !content.isBlank()) {
-                            PageDataFence.appendBlock(blocks, "NODE_LOG", String.valueOf(nodeExec.getId()),
+                            PageDataFence.appendBlock(blocks, "NODE_LOG", String.valueOf(nodeExec.id()),
                                     nodeLogJson(content, nodeExec, "current_node"), budget, dedup);
                         }
                     });
@@ -423,41 +423,41 @@ public class RunContextFetcher {
         }
     }
 
-    private String readNodeLogContent(UUID runId, NodeExecutionEntity nodeExec) {
+    private String readNodeLogContent(UUID runId, NodeView nodeExec) {
         try {
-            NodeLogResult result = workspace.findNodeLog(runId, nodeExec.getId(), 0L);
+            NodeLogResult result = workspace.findNodeLog(runId, nodeExec.id(), 0L);
             return result.content();
         } catch (RuntimeException ex) {
             log.debug("assistant context: readNodeLog failed for run {} node {}: {}",
-                    runId, nodeExec.getId(), ex.toString());
+                    runId, nodeExec.id(), ex.toString());
             return null;
         }
     }
 
     // -------------------- JSON body producers (safe scalars only) --------------------
 
-    private String runScalarsJson(RunEntity run) {
+    private String runScalarsJson(RunView run) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", run.getId() == null ? null : run.getId().toString());
-        m.put("status", run.getStatus() == null ? null : run.getStatus().name());
-        m.put("debugMode", run.isDebugMode());
-        m.put("currentNodeId", run.getCurrentNodeId());
-        m.put("flowCanonicalName", run.getFlowCanonicalName());
-        m.put("projectId", run.getProjectId() == null ? null : run.getProjectId().toString());
-        m.put("featureRequest", redactedTextField(run.getFeatureRequest()));
-        m.put("aiSessionMode", run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue());
-        m.put("targetBranch", run.getTargetBranch());
-        m.put("workBranch", run.getWorkBranch());
-        m.put("createdAt", run.getCreatedAt() == null ? null : run.getCreatedAt().toString());
-        m.put("startedAt", run.getStartedAt() == null ? null : run.getStartedAt().toString());
-        m.put("finishedAt", run.getFinishedAt() == null ? null : run.getFinishedAt().toString());
-        m.put("publishMode", run.getPublishMode() == null ? null : run.getPublishMode().name());
-        m.put("acpProcessStatus", run.getAcpProcessStatus() == null ? null : run.getAcpProcessStatus().name());
-        m.put("acpProcessCommand", redactedTextField(run.getAcpProcessCommand()));
-        m.put("acpProcessPid", run.getAcpProcessPid());
-        m.put("errorCode", run.getErrorCode());
-        m.put("errorMessage", redactedTextField(run.getErrorMessage()));
-        m.put("clearedAt", run.getClearedAt() == null ? null : run.getClearedAt().toString());
+        m.put("id", run.id() == null ? null : run.id().toString());
+        m.put("status", run.status() == null ? null : run.status().name());
+        m.put("debugMode", run.debugMode());
+        m.put("currentNodeId", run.currentNodeId());
+        m.put("flowCanonicalName", run.flowCanonicalName());
+        m.put("projectId", run.projectId() == null ? null : run.projectId().toString());
+        m.put("featureRequest", redactedTextField(run.featureRequest()));
+        m.put("aiSessionMode", run.aiSessionMode() == null ? null : run.aiSessionMode().apiValue());
+        m.put("targetBranch", run.targetBranch());
+        m.put("workBranch", run.workBranch());
+        m.put("createdAt", run.createdAt() == null ? null : run.createdAt().toString());
+        m.put("startedAt", run.startedAt() == null ? null : run.startedAt().toString());
+        m.put("finishedAt", run.finishedAt() == null ? null : run.finishedAt().toString());
+        m.put("publishMode", run.publishMode() == null ? null : run.publishMode().name());
+        m.put("acpProcessStatus", run.acpProcessStatus() == null ? null : run.acpProcessStatus().name());
+        m.put("acpProcessCommand", redactedTextField(run.acpProcessCommand()));
+        m.put("acpProcessPid", run.acpProcessPid());
+        m.put("errorCode", run.errorCode());
+        m.put("errorMessage", redactedTextField(run.errorMessage()));
+        m.put("clearedAt", run.clearedAt() == null ? null : run.clearedAt().toString());
         return toJson(m);
     }
 
@@ -469,14 +469,14 @@ public class RunContextFetcher {
         return AssistantContextRender.redactCapped(raw, RUN_TEXT_FIELD_MAX_CHARS);
     }
 
-    private String gateJson(GateInstanceEntity gate) {
+    private String gateJson(GateView gate) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", gate.getId() == null ? null : gate.getId().toString());
-        m.put("status", gate.getStatus() == null ? null : gate.getStatus().name());
-        m.put("gateKind", gate.getGateKind() == null ? null : gate.getGateKind().name());
-        m.put("nodeId", gate.getNodeId());
-        m.put("assigneeRole", gate.getAssigneeRole());
-        m.put("openedAt", gate.getOpenedAt() == null ? null : gate.getOpenedAt().toString());
+        m.put("id", gate.id() == null ? null : gate.id().toString());
+        m.put("status", gate.status() == null ? null : gate.status().name());
+        m.put("gateKind", gate.gateKind() == null ? null : gate.gateKind().name());
+        m.put("nodeId", gate.nodeId());
+        m.put("assigneeRole", gate.assigneeRole());
+        m.put("openedAt", gate.openedAt() == null ? null : gate.openedAt().toString());
         return toJson(m);
     }
 
@@ -488,21 +488,21 @@ public class RunContextFetcher {
         return toJson(m);
     }
 
-    private String auditJson(AuditQueryResult audit, long auditTotal, String selection) {
-        List<AuditEventEntity> fetched = audit == null ? null : audit.events();
-        List<AuditEventEntity> selected = selection == null ? fetched : selectFailureFirst(fetched, AUDIT_LIMIT);
+    private String auditJson(AuditPageView audit, long auditTotal, String selection) {
+        List<AuditView> fetched = audit == null ? null : audit.events();
+        List<AuditView> selected = selection == null ? fetched : selectFailureFirst(fetched, AUDIT_LIMIT);
         List<Map<String, Object>> events = new ArrayList<>();
         if (selected != null) {
-            for (AuditEventEntity e : selected) {
+            for (AuditView e : selected) {
                 Map<String, Object> m = new LinkedHashMap<>();
-                m.put("sequenceNo", e.getSequenceNo());
-                m.put("eventType", e.getEventType());
-                m.put("eventTime", e.getEventTime() == null ? null : e.getEventTime().toString());
-                m.put("actorType", e.getActorType() == null ? null : e.getActorType().name());
-                m.put("actorId", e.getActorId());
-                m.put("nodeExecutionId", e.getNodeExecutionId() == null ? null : e.getNodeExecutionId().toString());
-                m.put("gateId", e.getGateId() == null ? null : e.getGateId().toString());
-                String payload = redactedPayload(e.getPayloadJson());
+                m.put("sequenceNo", e.sequenceNo());
+                m.put("eventType", e.eventType());
+                m.put("eventTime", e.eventTime() == null ? null : e.eventTime().toString());
+                m.put("actorType", e.actorType() == null ? null : e.actorType().name());
+                m.put("actorId", e.actorId());
+                m.put("nodeExecutionId", e.nodeExecutionId() == null ? null : e.nodeExecutionId().toString());
+                m.put("gateId", e.gateId() == null ? null : e.gateId().toString());
+                String payload = redactedPayload(e.payloadJson());
                 if (payload != null) {
                     m.put("payload", payload);
                 }
@@ -522,13 +522,13 @@ public class RunContextFetcher {
     }
 
     /** Failure events first (newest-first within each group), then newest filler up to the limit. */
-    private static List<AuditEventEntity> selectFailureFirst(List<AuditEventEntity> events, int limit) {
+    private static List<AuditView> selectFailureFirst(List<AuditView> events, int limit) {
         if (events == null || events.size() <= limit) {
             return events;
         }
-        List<AuditEventEntity> out = new ArrayList<>();
-        List<AuditEventEntity> rest = new ArrayList<>();
-        for (AuditEventEntity e : events) {
+        List<AuditView> out = new ArrayList<>();
+        List<AuditView> rest = new ArrayList<>();
+        for (AuditView e : events) {
             if (isFailureEvent(e)) {
                 out.add(e);
             } else {
@@ -538,7 +538,7 @@ public class RunContextFetcher {
         if (out.size() > limit) {
             return out.subList(0, limit);
         }
-        for (AuditEventEntity e : rest) {
+        for (AuditView e : rest) {
             if (out.size() >= limit) {
                 break;
             }
@@ -547,8 +547,8 @@ public class RunContextFetcher {
         return out;
     }
 
-    private static boolean isFailureEvent(AuditEventEntity e) {
-        String t = e == null ? null : e.getEventType();
+    private static boolean isFailureEvent(AuditView e) {
+        String t = e == null ? null : e.eventType();
         if (t == null) {
             return false;
         }
@@ -563,28 +563,28 @@ public class RunContextFetcher {
         }
     }
 
-    private String nodeExecutionsJson(List<NodeExecutionEntity> executions) {
+    private String nodeExecutionsJson(List<NodeView> executions) {
         List<Map<String, Object>> items = new ArrayList<>();
         if (executions != null) {
-            for (NodeExecutionEntity e : executions) {
+            for (NodeView e : executions) {
                 if (e == null || items.size() >= NODE_EXEC_LIST_CAP) {
                     continue;
                 }
                 Map<String, Object> m = new LinkedHashMap<>();
-                m.put("nodeExecutionId", e.getId());
-                m.put("currentLine", e.getCurrentLine());
-                m.put("nodeId", e.getNodeId());
-                m.put("nodeKind", e.getNodeKind());
-                m.put("attemptNo", e.getAttemptNo());
-                m.put("status", e.getStatus() == null ? null : e.getStatus().name());
-                m.put("startedAt", e.getStartedAt() == null ? null : e.getStartedAt().toString());
-                m.put("finishedAt", e.getFinishedAt() == null ? null : e.getFinishedAt().toString());
+                m.put("nodeExecutionId", e.id());
+                m.put("currentLine", e.currentLine());
+                m.put("nodeId", e.nodeId());
+                m.put("nodeKind", e.nodeKind());
+                m.put("attemptNo", e.attemptNo());
+                m.put("status", e.status() == null ? null : e.status().name());
+                m.put("startedAt", e.startedAt() == null ? null : e.startedAt().toString());
+                m.put("finishedAt", e.finishedAt() == null ? null : e.finishedAt().toString());
                 m.put("durationMs", durationMs(e));
-                m.put("errorCode", e.getErrorCode());
-                putSmallTextField(m, "errorMessage", e.getErrorMessage());
-                putSmallTextField(m, "stepSummary", e.getStepSummaryJson());
-                putSmallTextField(m, "agentSessionId", e.getAgentSessionId());
-                putSmallTextField(m, "effectiveModel", e.getEffectiveModel());
+                m.put("errorCode", e.errorCode());
+                putSmallTextField(m, "errorMessage", e.errorMessage());
+                putSmallTextField(m, "stepSummary", e.stepSummaryJson());
+                putSmallTextField(m, "agentSessionId", e.agentSessionId());
+                putSmallTextField(m, "effectiveModel", e.effectiveModel());
                 items.add(m);
             }
         }
@@ -597,11 +597,11 @@ public class RunContextFetcher {
         return toJson(root);
     }
 
-    private static long durationMs(NodeExecutionEntity e) {
-        if (e == null || e.getStartedAt() == null || e.getFinishedAt() == null) {
+    private static long durationMs(NodeView e) {
+        if (e == null || e.startedAt() == null || e.finishedAt() == null) {
             return -1L;
         }
-        return Duration.between(e.getStartedAt(), e.getFinishedAt()).toMillis();
+        return Duration.between(e.startedAt(), e.finishedAt()).toMillis();
     }
 
     /** Compact redacted node field: null/blank keys are omitted, never null-valued. */
@@ -612,24 +612,24 @@ public class RunContextFetcher {
         m.put(key, AssistantContextRender.redactCapped(raw, NODE_FIELD_MAX_CHARS));
     }
 
-    private String artifactsJson(List<ArtifactVersionEntity> artifacts) {
+    private String artifactsJson(List<ArtifactView> artifacts) {
         List<Map<String, Object>> items = new ArrayList<>();
         int n = 0;
         if (artifacts != null) {
-            for (ArtifactVersionEntity a : artifacts) {
+            for (ArtifactView a : artifacts) {
                 if (a == null || n >= ARTIFACT_LIST_CAP) {
                     n++;
                     continue;
                 }
                 Map<String, Object> m = new LinkedHashMap<>();
-                m.put("artifactKey", a.getArtifactKey());
-                m.put("nodeId", a.getNodeId());
-                m.put("path", a.getPath());
-                m.put("scope", a.getScope() == null ? null : a.getScope().name());
-                m.put("kind", a.getKind() == null ? null : a.getKind().name());
-                m.put("sizeBytes", a.getSizeBytes());
-                m.put("versionNo", a.getVersionNo());
-                m.put("createdAt", a.getCreatedAt() == null ? null : a.getCreatedAt().toString());
+                m.put("artifactKey", a.artifactKey());
+                m.put("nodeId", a.nodeId());
+                m.put("path", a.path());
+                m.put("scope", a.scope() == null ? null : a.scope().name());
+                m.put("kind", a.kind() == null ? null : a.kind().name());
+                m.put("sizeBytes", a.sizeBytes());
+                m.put("versionNo", a.versionNo());
+                m.put("createdAt", a.createdAt() == null ? null : a.createdAt().toString());
                 items.add(m);
                 n++;
             }
@@ -641,25 +641,25 @@ public class RunContextFetcher {
         return toJson(root);
     }
 
-    private String runRepositoriesJson(List<RunRepositoryEntity> repos) {
+    private String runRepositoriesJson(List<RepositoryView> repos) {
         List<Map<String, Object>> items = new ArrayList<>();
         int n = 0;
         if (repos != null) {
-            for (RunRepositoryEntity r : repos) {
+            for (RepositoryView r : repos) {
                 if (r == null || n >= RUN_REPO_CAP) {
                     n++;
                     continue;
                 }
                 Map<String, Object> m = new LinkedHashMap<>();
-                m.put("alias", r.getAlias());
-                m.put("targetBranch", r.getTargetBranch());
-                m.put("workBranch", r.getWorkBranch());
-                m.put("publishStatus", r.getPublishStatus() == null ? null : r.getPublishStatus().name());
-                m.put("pushStatus", r.getPushStatus() == null ? null : r.getPushStatus().name());
-                m.put("prStatus", r.getPrStatus() == null ? null : r.getPrStatus().name());
-                m.put("publishCommitSha", r.getPublishCommitSha());
-                m.put("prUrl", r.getPrUrl());
-                m.put("prNumber", r.getPrNumber());
+                m.put("alias", r.alias());
+                m.put("targetBranch", r.targetBranch());
+                m.put("workBranch", r.workBranch());
+                m.put("publishStatus", r.publishStatus() == null ? null : r.publishStatus().name());
+                m.put("pushStatus", r.pushStatus() == null ? null : r.pushStatus().name());
+                m.put("prStatus", r.prStatus() == null ? null : r.prStatus().name());
+                m.put("publishCommitSha", r.publishCommitSha());
+                m.put("prUrl", r.prUrl());
+                m.put("prNumber", r.prNumber());
                 items.add(m);
                 n++;
             }
@@ -675,8 +675,8 @@ public class RunContextFetcher {
      * error-relevant config (retry_policy, produced/expected paths, handlers,
      * execution_context, refs). Prose fields (instruction/description) are dropped.
      */
-    private String flowNodesJson(RunEntity run) {
-        String snapshot = run.getFlowSnapshotJson();
+    private String flowNodesJson(RunView run) {
+        String snapshot = run.flowSnapshotJson();
         if (snapshot == null || snapshot.isBlank()) {
             return null;
         }
@@ -684,7 +684,7 @@ public class RunContextFetcher {
         try {
             flow = objectMapper.readValue(snapshot, FlowModel.class);
         } catch (IOException ex) {
-            log.debug("assistant context: flow snapshot parse failed for run {}: {}", run.getId(), ex.toString());
+            log.debug("assistant context: flow snapshot parse failed for run {}: {}", run.id(), ex.toString());
             return null;
         }
         List<NodeModel> nodes = flow.getNodes();
@@ -886,12 +886,12 @@ public class RunContextFetcher {
     }
 
     /** Node-log content: redact, then tail-cap (min last 200 lines, last 16 KiB). */
-    private String nodeLogJson(String rawContent, NodeExecutionEntity execution, String selection) {
+    private String nodeLogJson(String rawContent, NodeView execution, String selection) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("nodeExecutionId", execution.getId());
-        m.put("nodeId", execution.getNodeId());
-        m.put("attemptNo", execution.getAttemptNo());
-        m.put("currentLine", execution.getCurrentLine());
+        m.put("nodeExecutionId", execution.id());
+        m.put("nodeId", execution.nodeId());
+        m.put("attemptNo", execution.attemptNo());
+        m.put("currentLine", execution.currentLine());
         m.put("selection", selection);
         m.put("available", rawContent != null);
         m.put("content", AssistantContextRender.tailOf(
@@ -912,10 +912,10 @@ public class RunContextFetcher {
 
     /** Authorized entity view produced by {@link #authorizeAndCollect}. */
     public static final class Authorized {
-        final Map<UUID, RunEntity> runsById = new LinkedHashMap<>();
+        final Map<UUID, RunView> runsById = new LinkedHashMap<>();
         final Map<UUID, Project> projectsById = new LinkedHashMap<>();
 
-        public RunEntity firstRun() {
+        public RunView firstRun() {
             return runsById.values().stream().findFirst().orElse(null);
         }
 
@@ -923,7 +923,7 @@ public class RunContextFetcher {
             return projectsById;
         }
 
-        public Map<UUID, RunEntity> runsById() {
+        public Map<UUID, RunView> runsById() {
             return runsById;
         }
     }

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import lombok.RequiredArgsConstructor;
@@ -57,20 +58,20 @@ public class LegacyRuntimeController {
     public List<GateSummaryResponse> listGates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
         return executionQueryUseCase.findGatesWithChatByRunId(runId).stream()
-                .map(mapper::toGateSummaryResponse).toList();
+                .map(RuntimeViewMapper::gateChat).map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/gates/current")
     public GateSummaryResponse currentGate(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findCurrentGate(runId)
+        return executionQueryUseCase.findCurrentGateView(runId)
                 .map(mapper::toGateSummaryResponse)
                 .orElse(null);
     }
 
     @GetMapping("/gates/inbox")
     public List<GateSummaryResponse> gateInbox(@AuthenticationPrincipal User user) {
-        return executionQueryUseCase.findGateInbox(user).stream().map(mapper::toGateSummaryResponse).toList();
+        return executionQueryUseCase.findGateInbox(user).stream().map(RuntimeViewMapper::gate).map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/gates/{gateId}/commands/{commandId}")

@@ -42,8 +42,8 @@ public class RunOwnerDataController {
     ) {
         ArtifactContentResult result = queries.findArtifactContent(runId, artifactVersionId, user, authorization);
         var artifact = result.artifact();
-        return new ArtifactContentResponse(artifact.getId(), artifact.getRunId(), artifact.getArtifactKey(),
-                artifact.getPath(), result.content());
+        return new ArtifactContentResponse(artifact.id(), artifact.runId(), artifact.artifactKey(),
+                artifact.path(), result.content());
     }
 
     @GetMapping("/runs/{runId}/nodes/{nodeExecutionId}/log")

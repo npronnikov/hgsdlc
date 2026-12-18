@@ -142,7 +142,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         RunEntity run = authorization.requireRunView(gate.getRunId(), user);
         requireClarification(gate);
         ObjectNode payload = payload(gate);
-        return new Clarification(gate, payload.get("original_form"), payload.get("filled_form"),
+        return new Clarification(RuntimeViewMapper.gate(gate), payload.get("original_form"), payload.get("filled_form"),
                 payload.get("summary"), payload.path("answered_by").asText(null), access.canAnswer(run, gate, user),
                 run.getClearedAt() != null, gateId.equals(run.getQueuedGateId()));
     }

@@ -19,7 +19,7 @@ import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 import java.time.Duration;
 
@@ -28,7 +28,7 @@ public class RunModelCatalogConfiguration {
     @Conditional(WorkerExecutionMode.V2Schema.class)
     static class SharedCatalog {
         @Bean
-        RuntimeModelSelection runtimeModelSelection(AgentWorkspaceSettings agents, SettingsRepository settings,
+        RuntimeModelSelection runtimeModelSelection(AgentWorkspaceSettings agents, WorkerSettingQueries settings,
                 @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile) {
             return new RuntimeModelSelection(agents, settings, executionProfile);
         }
@@ -43,13 +43,13 @@ public class RunModelCatalogConfiguration {
         @Primary
         CodingAgentModelCatalogPort sharedWorkerModelCatalog(RuntimeModelSelection selections,
                 WorkerModelCatalogStore store, ObjectProvider<WorkerModelCatalogRefresh> refreshes,
-                SettingsRepository settings) {
+                WorkerSettingQueries settings) {
             return new SharedWorkerModelCatalog(selections, store, refreshes, settings);
         }
 
         @Bean
         CodingAgentCheckService codingAgentCheckService(RuntimeModelSelection selections,
-                WorkerModelCatalogStore store, SettingsRepository settings) {
+                WorkerModelCatalogStore store, WorkerSettingQueries settings) {
             return new CodingAgentCheckService(selections, store, settings);
         }
     }

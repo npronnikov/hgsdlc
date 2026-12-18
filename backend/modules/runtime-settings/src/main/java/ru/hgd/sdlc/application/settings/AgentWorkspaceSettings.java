@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 @Component
@@ -10,7 +10,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 public class AgentWorkspaceSettings implements AgentWorkspaceConfiguration {
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
 
-    private final SettingsRepository repository;
+    private final WorkerSettingQueries repository;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader templates;
 

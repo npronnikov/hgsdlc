@@ -6,13 +6,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.TakeoverActions;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.in.OwnedRunWorkspaceQueries;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -28,7 +28,7 @@ import java.util.UUID;
 @Import(WorkerTakeoverConfiguration.class)
 class StandaloneTakeoverConfiguration {
     @Bean
-    TakeoverActions standaloneTakeover(AuthorizationService authorization, RunWorkerQueueRepository queue,
+    TakeoverActions standaloneTakeover(AuthorizationViews authorization, OwnedRunWorkspaceQueries queue,
             ObjectProvider<WorkerRegistrationSession> registration, WorkerTakeoverActions commands) {
         return new TakeoverActions() {
             @Override
@@ -42,7 +42,7 @@ class StandaloneTakeoverConfiguration {
             }
 
             private RunWork requireOwnedWork(UUID gateId, User actor) {
-                UUID runId = authorization.requireGateRespond(gateId, actor).getRunId();
+                UUID runId = authorization.requireGateRespondSnapshot(gateId, actor).runId();
                 var session = registration.getIfAvailable();
                 if (session == null || !session.canAccessOwnedWorkspace()) {
                     throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");

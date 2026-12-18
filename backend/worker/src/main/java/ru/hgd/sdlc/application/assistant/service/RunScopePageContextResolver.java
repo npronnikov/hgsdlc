@@ -5,15 +5,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
-import ru.hgd.sdlc.application.execution.port.in.GateReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateReadViews;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
-import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ScheduleView;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
@@ -35,8 +35,8 @@ public class RunScopePageContextResolver implements PageContextResolver {
     private static final int INSTRUCTION_CAP = 240;
     private static final int LAST_ERROR_CAP = 512;
 
-    private final AuthorizeUseCase authorizationService;
-    private final GateReadUseCase gateReads;
+    private final AuthorizationViews authorizationService;
+    private final GateReadViews gateReads;
     private final PublicationQueryUseCase publicationQueryUseCase;
     private final SettingsQueryUseCase settingsQueryUseCase;
     private final FlowQueryUseCase flowQueryUseCase;
@@ -113,21 +113,21 @@ public class RunScopePageContextResolver implements PageContextResolver {
     }
 
     private List<AssistantPageContextService.ContextBlock> scheduleList(User user) {
-        List<RunScheduleEntity> schedules = authorizationService.listAccessibleSchedules(user, null);
+        List<ScheduleView> schedules = authorizationService.listAccessibleScheduleViews(user, null);
         List<Map<String, Object>> items = new ArrayList<>();
         int n = 0;
-        for (RunScheduleEntity s : schedules) {
+        for (ScheduleView s : schedules) {
             if (s == null || n >= SCHEDULE_CAP) { n++; continue; }
             Map<String, Object> sm = new LinkedHashMap<>();
-            sm.put("id", s.getId() == null ? null : s.getId().toString());
-            sm.put("projectId", s.getProjectId() == null ? null : s.getProjectId().toString());
-            sm.put("flowCanonicalName", s.getFlowCanonicalName());
-            sm.put("cronExpr", s.getCronExpr());
-            sm.put("timezone", s.getTimezone());
-            sm.put("status", s.getStatus() == null ? null : s.getStatus().name());
-            sm.put("nextFireAt", s.getNextFireAt() == null ? null : s.getNextFireAt().toString());
-            sm.put("lastFireAt", s.getLastFireAt() == null ? null : s.getLastFireAt().toString());
-            sm.put("lastRunStatus", s.getLastRunStatus());
+            sm.put("id", s.id() == null ? null : s.id().toString());
+            sm.put("projectId", s.projectId() == null ? null : s.projectId().toString());
+            sm.put("flowCanonicalName", s.flowCanonicalName());
+            sm.put("cronExpr", s.cronExpr());
+            sm.put("timezone", s.timezone());
+            sm.put("status", s.status() == null ? null : s.status().name());
+            sm.put("nextFireAt", s.nextFireAt() == null ? null : s.nextFireAt().toString());
+            sm.put("lastFireAt", s.lastFireAt() == null ? null : s.lastFireAt().toString());
+            sm.put("lastRunStatus", s.lastRunStatus());
             items.add(sm);
             n++;
         }
@@ -139,20 +139,20 @@ public class RunScopePageContextResolver implements PageContextResolver {
     }
 
     private List<AssistantPageContextService.ContextBlock> gatesInbox(User user) {
-        List<GateInstanceEntity> gates = gateReads.findGateInbox(user);
+        List<GateView> gates = gateReads.findGateInboxViews(user);
         List<Map<String, Object>> items = new ArrayList<>();
         int n = 0;
-        for (GateInstanceEntity g : gates) {
+        for (GateView g : gates) {
             if (g == null || n >= GATE_INBOX_CAP) { n++; continue; }
             Map<String, Object> gm = new LinkedHashMap<>();
-            gm.put("gateId", g.getId() == null ? null : g.getId().toString());
-            gm.put("runId", g.getRunId() == null ? null : g.getRunId().toString());
-            gm.put("nodeId", g.getNodeId());
-            gm.put("gateKind", g.getGateKind() == null ? null : g.getGateKind().name());
-            gm.put("status", g.getStatus() == null ? null : g.getStatus().name());
-            gm.put("assigneeRole", g.getAssigneeRole());
-            gm.put("openedAt", g.getOpenedAt() == null ? null : g.getOpenedAt().toString());
-            String instruction = AssistantContextRender.extractPayloadString(objectMapper, g.getPayloadJson(), "user_instructions");
+            gm.put("gateId", g.id() == null ? null : g.id().toString());
+            gm.put("runId", g.runId() == null ? null : g.runId().toString());
+            gm.put("nodeId", g.nodeId());
+            gm.put("gateKind", g.gateKind() == null ? null : g.gateKind().name());
+            gm.put("status", g.status() == null ? null : g.status().name());
+            gm.put("assigneeRole", g.assigneeRole());
+            gm.put("openedAt", g.openedAt() == null ? null : g.openedAt().toString());
+            String instruction = AssistantContextRender.extractPayloadString(objectMapper, g.payloadJson(), "user_instructions");
             if (instruction != null) {
                 gm.put("instruction", AssistantContextRender.redactCapped(instruction, INSTRUCTION_CAP));
             }

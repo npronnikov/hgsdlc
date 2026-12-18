@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateConversation;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
@@ -49,7 +49,7 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
     private static final Duration ASSISTANT_MODEL_ALLOWANCE = Duration.ofMinutes(1);
     private static final Duration RESPONSE_MARGIN = Duration.ofSeconds(30);
 
-    private final RunWorkerQueueRepository queue;
+    private final RunOwnerQueries queue;
     private final WorkerRouteDirectory routes;
     private final ObjectMapper mapper;
     private final Function<String, Duration> responseHeaderTimeout;
@@ -57,12 +57,12 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
     @Autowired
-    public WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper,
+    public WorkerGateConversationClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper,
             GateConversationTimeoutSettings settings, @Value(WorkerExecutionMode.V2_EXPRESSION) boolean ownedGateBinding) {
         this(queue, routes, mapper, sessionId -> responseHeaderTimeout(settings, ownedGateBinding, sessionId));
     }
 
-    WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper,
+    WorkerGateConversationClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper,
             Function<String, Duration> responseHeaderTimeout) {
         this.queue = queue;
         this.routes = routes;

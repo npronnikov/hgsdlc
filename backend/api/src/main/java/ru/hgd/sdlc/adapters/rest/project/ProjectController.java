@@ -213,12 +213,12 @@ public class ProjectController {
             @RequestParam(name = "limit", defaultValue = "10") int limit
     ) {
         authorizationService.requireProjectView(projectId, user);
-        return authorizationService.listAccessibleRunsByProject(projectId, user, limit).stream()
+        return authorizationService.listAccessibleRunViewsByProject(projectId, user, limit).stream()
                 .map((run) -> new RunSummaryResponse(
-                        run.getId(),
-                        run.getStatus().name().toLowerCase(),
-                        run.getFlowCanonicalName(),
-                        run.getCreatedAt()
+                        run.id(),
+                        run.status().name().toLowerCase(),
+                        run.flowCanonicalName(),
+                        run.createdAt()
                 ))
                 .toList();
     }

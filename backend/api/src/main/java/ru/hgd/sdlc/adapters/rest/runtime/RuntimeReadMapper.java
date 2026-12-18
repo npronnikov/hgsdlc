@@ -1,17 +1,17 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
-import ru.hgd.sdlc.application.execution.result.GateWithChatResult;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditPageView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateChatView;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
-import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
-import ru.hgd.sdlc.domain.execution.AuditEventEntity;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ArtifactView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import ru.hgd.sdlc.domain.execution.GateKind;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.NodeView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,11 +49,11 @@ public class RuntimeReadMapper {
     }
 
     public RuntimeController.RunResponse toRunResponse(
-            RunEntity run,
-            GateInstanceEntity currentGate,
+            RunView run,
+            GateView currentGate,
             UUID teamId,
             String teamName,
-            List<RunRepositoryEntity> repositories,
+            List<RepositoryView> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
             Boolean failureSnapshotAvailable
@@ -62,12 +62,12 @@ public class RuntimeReadMapper {
                 run,
                 toGateSummaryResponse(currentGate),
                 null,
-                snapshotJson.parse(run.getModelResolutionJson()),
-                snapshotJson.parse(run.getTokenUsageJson()),
+                snapshotJson.parse(run.modelResolutionJson()),
+                snapshotJson.parse(run.tokenUsageJson()),
                 teamId,
                 teamName,
                 runRepositories(repositories),
-                snapshotJson.mcpWarnings(run.getMcpSnapshotJson()),
+                snapshotJson.mcpWarnings(run.mcpSnapshotJson()),
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
@@ -77,11 +77,11 @@ public class RuntimeReadMapper {
     }
 
     public RuntimeController.RunResponse toRunResponseWithFlowSnapshot(
-            RunEntity run,
-            GateInstanceEntity currentGate,
+            RunView run,
+            GateView currentGate,
             UUID teamId,
             String teamName,
-            List<RunRepositoryEntity> repositories,
+            List<RepositoryView> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
             Boolean failureSnapshotAvailable,
@@ -90,13 +90,13 @@ public class RuntimeReadMapper {
         return RuntimeController.RunResponse.from(
                 run,
                 toGateSummaryResponse(currentGate),
-                snapshotJson.parse(run.getFlowSnapshotJson()),
-                snapshotJson.parse(run.getModelResolutionJson()),
-                snapshotJson.parse(run.getTokenUsageJson()),
+                snapshotJson.parse(run.flowSnapshotJson()),
+                snapshotJson.parse(run.modelResolutionJson()),
+                snapshotJson.parse(run.tokenUsageJson()),
                 teamId,
                 teamName,
                 runRepositories(repositories),
-                snapshotJson.mcpWarnings(run.getMcpSnapshotJson()),
+                snapshotJson.mcpWarnings(run.mcpSnapshotJson()),
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
@@ -105,11 +105,11 @@ public class RuntimeReadMapper {
         );
     }
 
-    private List<String> userFiles(RunEntity run) {
-        return RunUserFileManifest.parseUserFileEntries(run.getContextFileManifestJson());
+    private List<String> userFiles(RunView run) {
+        return RunUserFileManifest.parseUserFileEntries(run.contextFileManifestJson());
     }
 
-    private List<RuntimeController.RunRepositoryResponse> runRepositories(List<RunRepositoryEntity> repositories) {
+    private List<RuntimeController.RunRepositoryResponse> runRepositories(List<RepositoryView> repositories) {
         if (repositories == null) {
             return List.of();
         }
@@ -118,7 +118,7 @@ public class RuntimeReadMapper {
                 .toList();
     }
 
-    public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateWithChatResult gateWithChat) {
+    public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateChatView gateWithChat) {
         if (gateWithChat == null) {
             return null;
         }
@@ -129,62 +129,62 @@ public class RuntimeReadMapper {
         );
     }
 
-    public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateInstanceEntity gate) {
+    public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateView gate) {
         return toGateSummaryResponse(gate, null, null);
     }
 
     private RuntimeController.GateSummaryResponse toGateSummaryResponse(
-            GateInstanceEntity gate,
+            GateView gate,
             UUID chatConversationId,
             String chatTitle
     ) {
         if (gate == null) {
             return null;
         }
-        var payload = gate.getGateKind() == GateKind.AI_CLARIFICATION ? new GatePayloadView(null, null)
-                : publicGatePayload(gate.getPayloadJson());
+        var payload = gate.gateKind() == GateKind.AI_CLARIFICATION ? new GatePayloadView(null, null)
+                : publicGatePayload(gate.payloadJson());
         return new RuntimeController.GateSummaryResponse(
-                gate.getId(),
-                gate.getRunId(),
-                gate.getNodeExecutionId(),
-                gate.getNodeId(),
-                gate.getGateKind().name().toLowerCase(),
-                gate.getStatus().name().toLowerCase(),
-                gate.getAssigneeRole(),
+                gate.id(),
+                gate.runId(),
+                gate.nodeExecutionId(),
+                gate.nodeId(),
+                gate.gateKind().name().toLowerCase(),
+                gate.status().name().toLowerCase(),
+                gate.assigneeRole(),
                 payload.payload(),
-                gate.getOpenedAt(),
-                gate.getClosedAt(),
-                gate.getResourceVersion(),
+                gate.openedAt(),
+                gate.closedAt(),
+                gate.resourceVersion(),
                 chatConversationId,
                 chatTitle,
                 payload.latestCommandId()
         );
     }
 
-    public RuntimeController.NodeExecutionResponse toNodeExecutionResponse(NodeExecutionEntity execution) {
-        return RuntimeController.NodeExecutionResponse.from(execution, snapshotJson.parse(execution.getTokenUsageJson()));
+    public RuntimeController.NodeExecutionResponse toNodeExecutionResponse(NodeView execution) {
+        return RuntimeController.NodeExecutionResponse.from(execution, snapshotJson.parse(execution.tokenUsageJson()));
     }
 
-    public RuntimeController.ArtifactResponse toArtifactResponse(ArtifactVersionEntity artifact) {
+    public RuntimeController.ArtifactResponse toArtifactResponse(ArtifactView artifact) {
         return RuntimeController.ArtifactResponse.from(artifact);
     }
 
-    public RuntimeController.AuditEventResponse toAuditEventResponse(AuditEventEntity event) {
+    public RuntimeController.AuditEventResponse toAuditEventResponse(AuditView event) {
         return new RuntimeController.AuditEventResponse(
-                event.getId(),
-                event.getRunId(),
-                event.getNodeExecutionId(),
-                event.getGateId(),
-                event.getSequenceNo(),
-                event.getEventType(),
-                event.getEventTime(),
-                event.getActorType().name().toLowerCase(),
-                event.getActorId(),
-                snapshotJson.parse(event.getPayloadJson())
+                event.id(),
+                event.runId(),
+                event.nodeExecutionId(),
+                event.gateId(),
+                event.sequenceNo(),
+                event.eventType(),
+                event.eventTime(),
+                event.actorType().name().toLowerCase(),
+                event.actorId(),
+                snapshotJson.parse(event.payloadJson())
         );
     }
 
-    public RuntimeController.AuditQueryResponse toAuditQueryResponse(AuditQueryResult result) {
+    public RuntimeController.AuditQueryResponse toAuditQueryResponse(AuditPageView result) {
         return new RuntimeController.AuditQueryResponse(
                 result.events().stream().map(this::toAuditEventResponse).toList(),
                 result.nextCursor(),

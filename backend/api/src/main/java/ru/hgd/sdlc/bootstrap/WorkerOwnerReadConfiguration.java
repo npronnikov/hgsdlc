@@ -12,7 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
 
 @Configuration(proxyBeanMethods = false)
@@ -20,7 +20,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 class WorkerOwnerReadConfiguration {
     @Bean
-    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry, SettingsRepository settings) {
+    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry, WorkerSettingQueries settings) {
         return new WorkerRouteDirectory(registry, settings);
     }
 

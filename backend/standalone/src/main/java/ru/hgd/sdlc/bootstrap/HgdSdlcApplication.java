@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunViews;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.AutoConfigurationExcludeFilter;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -125,7 +126,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         BenchmarkCommandController.class,
                         WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class,
                         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackController.class,
-                        ExternalGateRunController.class, ExternalGateDispatchRetry.class,
+                        ExternalGateRunController.class, ExternalGateRunViews.class, ExternalGateDispatchRetry.class,
                         ExternalGateCallbackConfiguration.class
                 })
 })

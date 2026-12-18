@@ -58,7 +58,7 @@ public class RuntimeMonitoringController {
             @RequestParam(name = "worker_id", required = false) String workerId, @AuthenticationPrincipal User user) {
         authorizationService.requireSettingsView(user);
         return monitoring.workspaceCleanupLog(workerId).stream()
-                .map(entry -> RuntimeMonitoringRestMapper.toWorkspaceCleanupLogEntryResponse(entry.log(), entry.workerId()))
+                .map(RuntimeMonitoringRestMapper::toWorkspaceCleanupLogEntryResponse)
                 .toList();
     }
 

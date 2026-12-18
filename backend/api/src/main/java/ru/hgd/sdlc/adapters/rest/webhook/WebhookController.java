@@ -111,7 +111,7 @@ public class WebhookController {
     @GetMapping("/runs/{runId}/outbound-records")
     public List<OutboundHookRecordResponse> listRunOutboundRecords(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
+        authorizationService.requireRunViewSnapshot(runId, user);
         return managementService.listRecords(runId).stream()
                 .map(this::toOutboundRecordResponse)
                 .toList();

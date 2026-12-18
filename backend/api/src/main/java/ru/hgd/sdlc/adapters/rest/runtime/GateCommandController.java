@@ -19,7 +19,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.port.in.GateCommandStatusUseCase;
 import ru.hgd.sdlc.application.execution.port.in.GateCommandUseCase;
-import ru.hgd.sdlc.application.execution.port.in.GateReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateReadViews;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateCommandStatusResult;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
@@ -37,11 +37,11 @@ public class GateCommandController {
     private final GateCommandUseCase admission;
     private final AuthorizationService authorization;
     private final GateCommandStatusUseCase statusReader;
-    private final GateReadUseCase gateReads;
+    private final GateReadViews gateReads;
     private final RuntimeReadMapper mapper;
 
     public GateCommandController(GateCommandUseCase admission, AuthorizationService authorization,
-                                 GateCommandStatusUseCase statusReader, GateReadUseCase gateReads,
+                                 GateCommandStatusUseCase statusReader, GateReadViews gateReads,
                                  ObjectMapper objectMapper) {
         this.admission = admission;
         this.authorization = authorization;
@@ -53,19 +53,19 @@ public class GateCommandController {
     @GetMapping("/runs/{runId}/gates")
     public List<RuntimeController.GateSummaryResponse> listGates(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
-        authorization.requireRunView(runId, user);
-        return gateReads.findGatesWithChatByRunId(runId).stream().map(mapper::toGateSummaryResponse).toList();
+        authorization.requireRunViewSnapshot(runId, user);
+        return gateReads.findGatesWithChatViews(runId).stream().map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/gates/current")
     public RuntimeController.GateSummaryResponse currentGate(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorization.requireRunView(runId, user);
-        return gateReads.findCurrentGate(runId).map(mapper::toGateSummaryResponse).orElse(null);
+        authorization.requireRunViewSnapshot(runId, user);
+        return gateReads.findCurrentGateView(runId).map(mapper::toGateSummaryResponse).orElse(null);
     }
 
     @GetMapping("/gates/inbox")
     public List<RuntimeController.GateSummaryResponse> gateInbox(@AuthenticationPrincipal User user) {
-        return gateReads.findGateInbox(user).stream().map(mapper::toGateSummaryResponse).toList();
+        return gateReads.findGateInboxViews(user).stream().map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
@@ -89,7 +89,7 @@ public class GateCommandController {
     public ResponseEntity<AcceptedGateReply> submitInput(@PathVariable UUID gateId,
             @RequestBody SubmitInputRequest request, @RequestHeader(name = "Idempotency-Key", required = false) String key,
             @AuthenticationPrincipal User user) {
-        authorization.requireGateRespond(gateId, user);
+        authorization.requireGateRespondSnapshot(gateId, user);
         var artifacts = request.artifacts() == null ? List.<SubmittedArtifact>of() : request.artifacts().stream()
                 .map(artifact -> new SubmittedArtifact(artifact.artifactKey(), artifact.path(), artifact.scope(),
                         artifact.contentBase64())).toList();

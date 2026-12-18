@@ -2,15 +2,15 @@ package ru.hgd.sdlc.application.execution.port.in;
 
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface RunFailureSnapshotUseCase {
-    boolean isAvailable(RunEntity run, List<RunRepositoryEntity> repositories, String authorization);
+    boolean isAvailable(RunView run, List<RepositoryView> repositories, String authorization);
 
     Optional<FailureSnapshotResult> findLatest(UUID runId);
 

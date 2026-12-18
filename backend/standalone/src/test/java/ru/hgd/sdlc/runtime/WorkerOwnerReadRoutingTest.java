@@ -53,6 +53,7 @@ import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
@@ -338,7 +339,7 @@ class WorkerOwnerReadRoutingTest {
                         assertEquals(artifactId.toString(), request.path("item_id").asText());
                         var artifact = ArtifactVersionEntity.builder().id(artifactId).runId(runId)
                                 .artifactKey("report").path("/worker/workspace/report.txt").build();
-                        body = new ArtifactContentResult(artifact, "worker report");
+                        body = new ArtifactContentResult(RuntimeViewMapper.artifact(artifact), "worker report");
                     }
                     byte[] response = mapper.writeValueAsBytes(body);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");

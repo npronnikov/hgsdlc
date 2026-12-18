@@ -8,23 +8,23 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 
 import java.util.UUID;
 
 @RestController
 public class RunContinuationController {
     private final RunContinuationUseCase continuation;
-    private final ExecutionRunReadUseCase runs;
+    private final RuntimeReadViews runs;
     private final RuntimeReadMapper mapper;
     private final AuthorizationService authorization;
     private final RunFailureSnapshotAvailability snapshots;
 
-    public RunContinuationController(RunContinuationUseCase continuation, ExecutionRunReadUseCase runs,
+    public RunContinuationController(RunContinuationUseCase continuation, RuntimeReadViews runs,
             ObjectMapper objectMapper, AuthorizationService authorization, RunFailureSnapshotAvailability snapshots) {
         this.continuation = continuation;
         this.runs = runs;
@@ -57,10 +57,10 @@ public class RunContinuationController {
         return response(continuation.retryPublish(runId, user, authorizationHeader), user);
     }
 
-    private RuntimeController.RunResponse response(RunEntity run, User user) {
-        var gate = runs.findCurrentGate(run.getId()).orElse(null);
-        var team = authorization.resolveProjectTeamRef(run.getProjectId());
-        var repositories = runs.findRunRepositories(run.getId());
+    private RuntimeController.RunResponse response(RunView run, User user) {
+        var gate = runs.findCurrentGateView(run.id()).orElse(null);
+        var team = authorization.resolveProjectTeamRef(run.projectId());
+        var repositories = runs.findRepositoryViews(run.id());
         return mapper.toRunResponse(run, gate, team.teamId(), team.teamName(), repositories,
                 runs.retryableNodeErrorCodes(), authorization.isPlatformOperator(user),
                 snapshots.failureSnapshotAvailabilityForResponse(run, repositories, null, false));

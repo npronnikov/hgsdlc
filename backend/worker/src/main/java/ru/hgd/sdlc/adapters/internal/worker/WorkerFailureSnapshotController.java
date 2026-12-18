@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
@@ -27,11 +27,11 @@ import java.util.function.Function;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 public class WorkerFailureSnapshotController {
     private final WorkerRunAccess access;
-    private final AuthorizationService authorization;
+    private final AuthorizationViews authorization;
     private final FailureSnapshotService snapshots;
     private final ObjectProvider<RunActivityRegistry> activities;
 
-    public WorkerFailureSnapshotController(WorkerRunAccess access, AuthorizationService authorization,
+    public WorkerFailureSnapshotController(WorkerRunAccess access, AuthorizationViews authorization,
                                            FailureSnapshotService snapshots, ObjectProvider<RunActivityRegistry> activities) {
         this.access = access;
         this.authorization = authorization;
@@ -46,7 +46,7 @@ public class WorkerFailureSnapshotController {
         if (owner.isEmpty()) {
             return staleOwner();
         }
-        authorization.requireRunView(runId, actor);
+        authorization.requireRunViewSnapshot(runId, actor);
         return ResponseEntity.ok(snapshots.availabilityOwned(runId));
     }
 
@@ -73,7 +73,7 @@ public class WorkerFailureSnapshotController {
         if (owner.isEmpty()) {
             return staleOwner();
         }
-        authorization.requireRunOperate(runId, actor);
+        authorization.requireRunOperateSnapshot(runId, actor);
         var writers = activities.getIfAvailable();
         if (writers == null) {
             throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");

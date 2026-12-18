@@ -19,7 +19,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 import java.util.Map;
@@ -35,7 +35,7 @@ public class WorkerSettingsConfiguration {
 
     @Bean
     WorkerRuntimeLifecycle workerRuntimeLifecycle(WorkerRegistrationSession session, WorkerRunProcesses processes,
-            WorkerRunRecovery recovery, WorkerRegistryRepository registry, SettingsRepository settings,
+            WorkerRunRecovery recovery, WorkerRegistryRepository registry, WorkerSettingQueries settings,
             WorkerSettingsApplier applier, WorkerShutdownWork shutdownWork) {
         return new WorkerRuntimeLifecycle(session, processes, recovery, registry,
                 new WorkerExecutionSettings(settings::findById)::revision, applier::refresh, shutdownWork);

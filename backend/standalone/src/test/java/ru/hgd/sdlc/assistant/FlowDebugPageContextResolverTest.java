@@ -8,7 +8,8 @@ import ru.hgd.sdlc.application.assistant.service.*;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
-import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
+import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase.Context;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOptionsResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.*;
@@ -17,7 +18,6 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -26,10 +26,9 @@ class FlowDebugPageContextResolverTest {
     private final AuthorizeUseCase authorization = mock(AuthorizeUseCase.class);
     private final FlowQueryUseCase flows = mock(FlowQueryUseCase.class);
     private final ExecutionDebugContinuationQueryUseCase query = mock(ExecutionDebugContinuationQueryUseCase.class);
-    private final DebugContinuationRepository operations = mock(DebugContinuationRepository.class);
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final FlowDebugPageContextResolver resolver = new FlowDebugPageContextResolver(
-            authorization, flows, query, operations, mapper);
+            authorization, flows, query, mapper);
     private final User user = User.builder().id(UUID.randomUUID()).build();
     private final UUID runId = UUID.randomUUID();
     private final UUID attemptId = UUID.randomUUID();
@@ -42,10 +41,11 @@ class FlowDebugPageContextResolverTest {
                 .flowCanonicalName("flow@1.2").currentNodeId("ai").build();
         draft = FlowVersion.builder().flowId("flow").canonicalName("flow@1.2")
                 .version("1.2").status(FlowStatus.DRAFT).flowYaml("instruction: saved").build();
+        doCallRealMethod().when(authorization).requireRunViewSnapshot(any(), any());
         when(authorization.requireRunView(runId, user)).thenReturn(run);
         when(flows.getVersion("flow", "1.2")).thenReturn(draft);
         when(flows.getVersions("flow")).thenReturn(List.of(draft));
-        when(query.options(run, "ai")).thenReturn(options(true, null, true, null));
+        when(query.contextForView(runId, "ai", user)).thenReturn(new Context(options(true, null, true, null), null));
     }
 
     private DebugContinuationOptionsResult options(boolean compatible, String reason, boolean available, String attemptReason) {
@@ -89,9 +89,9 @@ class FlowDebugPageContextResolverTest {
 
     @Test
     void missingCheckpointAndIncompatibleDraftPreserveServerReasons() {
-        when(query.options(run, "ai")).thenReturn(options(true, null, false, "CHECKPOINT_MISSING"));
+        when(query.contextForView(runId, "ai", user)).thenReturn(new Context(options(true, null, false, "CHECKPOINT_MISSING"), null));
         assertTrue(body(context(null, false), "DEBUG_CONTINUATION").contains("CHECKPOINT_MISSING"));
-        when(query.options(run, "ai")).thenReturn(options(false, "FLOW_CHANGED_NEW_RUN_REQUIRED", false, "FLOW_CHANGED_NEW_RUN_REQUIRED"));
+        when(query.contextForView(runId, "ai", user)).thenReturn(new Context(options(false, "FLOW_CHANGED_NEW_RUN_REQUIRED", false, "FLOW_CHANGED_NEW_RUN_REQUIRED"), null));
         String json = body(context(null, false), "DEBUG_CONTINUATION");
         assertTrue(json.contains("nodes[0].model"));
         assertTrue(json.contains("FLOW_CHANGED_NEW_RUN_REQUIRED"));
@@ -99,10 +99,11 @@ class FlowDebugPageContextResolverTest {
 
     @Test
     void operationExposesStatusButNeverFrozenPayload() {
-        when(operations.findLatestByRunId(runId)).thenReturn(Optional.of(DebugContinuationEntity.builder()
+        var operation = DebugContinuationOperation.from(DebugContinuationEntity.builder()
                 .id(UUID.randomUUID()).status(DebugContinuationStatus.NEEDS_DISPATCH)
                 .checkpointNodeExecutionId(attemptId).failureCode("DISPATCH_FAILED")
-                .frozenPayloadJson("private-workspace-payload").build()));
+                .frozenPayloadJson("private-workspace-payload").build());
+        when(query.contextForView(runId, "ai", user)).thenReturn(new Context(options(true, null, true, null), operation));
         String json = body(context(null, false), "DEBUG_CONTINUATION");
         assertTrue(json.contains("NEEDS_DISPATCH"));
         assertFalse(json.contains("private-workspace-payload"));
@@ -115,14 +116,14 @@ class FlowDebugPageContextResolverTest {
         String json = body(context, "FLOW_DEBUG_DRAFT");
         assertTrue(json.contains("…[truncated]"));
         assertTrue(json.length() < 9000);
-        verifyNoInteractions(query, operations);
+        verifyNoInteractions(query);
     }
 
     @Test
     void forbiddenRunDoesNotReadDraftCheckpointsOrOperations() {
         when(authorization.requireRunView(runId, user)).thenThrow(new ForbiddenException("denied"));
         assertThrows(ForbiddenException.class, () -> resolver.resolve(AssistantScreen.FLOW_DEBUG, context(null, false), user));
-        verifyNoInteractions(flows, query, operations);
+        verifyNoInteractions(flows, query);
     }
 
     @Test

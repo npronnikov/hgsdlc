@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -10,6 +12,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,10 +24,19 @@ public final class FailureSnapshotStates {
     }
 
     public static boolean eligible(RunEntity run, List<RunRepositoryEntity> repositories) {
-        return run != null && run.getStatus() == RunStatus.FAILED
-                && run.getPublishMode() != null && run.getPublishMode() != RunPublishMode.LOCAL
-                && run.getClearedAt() == null && repositories != null
+        return run != null && eligibleRun(run.getStatus(), run.getPublishMode(), run.getClearedAt())
+                && repositories != null
                 && repositories.stream().anyMatch(repository -> repository.getRepoUrl() != null && !repository.getRepoUrl().isBlank());
+    }
+
+    public static boolean eligible(RunView run, List<RepositoryView> repositories) {
+        return run != null && eligibleRun(run.status(), run.publishMode(), run.clearedAt())
+                && repositories != null
+                && repositories.stream().anyMatch(repository -> repository.repoUrl() != null && !repository.repoUrl().isBlank());
+    }
+
+    private static boolean eligibleRun(RunStatus status, RunPublishMode publishMode, Instant clearedAt) {
+        return status == RunStatus.FAILED && publishMode != null && publishMode != RunPublishMode.LOCAL && clearedAt == null;
     }
 
     public static void ensureLocalSnapshotRetained(JsonPayloads json, FailureSnapshotOperationEntity operation) {

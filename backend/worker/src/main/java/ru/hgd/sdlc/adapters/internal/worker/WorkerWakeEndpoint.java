@@ -8,7 +8,7 @@ import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.domain.auth.User;
@@ -21,10 +21,10 @@ import java.util.UUID;
 /** Registered by the worker runtime inside its internal service boundary. */
 public class WorkerWakeEndpoint {
     private final OwnedRunDispatcher dispatcher;
-    private final AuthorizeUseCase authorization;
+    private final AuthorizationViews authorization;
     private final boolean localWake;
 
-    public WorkerWakeEndpoint(OwnedRunDispatcher dispatcher, AuthorizeUseCase authorization, boolean localWake) {
+    public WorkerWakeEndpoint(OwnedRunDispatcher dispatcher, AuthorizationViews authorization, boolean localWake) {
         this.dispatcher = dispatcher;
         this.authorization = authorization;
         this.localWake = localWake;
@@ -54,7 +54,7 @@ public class WorkerWakeEndpoint {
                 return ServerResponse.status(HttpStatus.FORBIDDEN).build();
             }
             try {
-                authorization.requireRunView(runId, actor);
+                authorization.requireRunViewSnapshot(runId, actor);
             } catch (NotFoundException denied) {
                 return ServerResponse.notFound().build();
             } catch (ForbiddenException denied) {

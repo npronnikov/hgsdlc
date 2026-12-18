@@ -92,12 +92,13 @@ class WorkerOwnerDebugContinuationRoutingTest {
         var access = new WorkerRunAccess(workerBeans.getBeanProvider(WorkerRegistrationSession.class), queue,
                 mock(ExecutionGateInstanceRepository.class));
         var workerAuthorization = mock(AuthorizationService.class);
+        doCallRealMethod().when(workerAuthorization).requireRunOperateSnapshot(any(), any());
         when(workerAuthorization.requireRunOperate(runId, actor)).thenReturn(run);
         var workerActions = mock(ExecutionDebugContinuationUseCase.class);
         when(workerActions.continueOwned(fence, RunStatus.FAILED, requestKey, checkpoint, 12, 6, actor)).thenReturn(operation);
         when(workerActions.retryOwned(fence, RunStatus.FAILED, operationId, actor)).thenReturn(operation);
         var workerQueries = mock(ExecutionDebugContinuationQueryUseCase.class);
-        when(workerQueries.options(run, "ai")).thenReturn(new DebugContinuationOptionsResult(true, null, List.of(), 12L, 6,
+        when(workerQueries.optionsForOperation(runId, "ai", actor)).thenReturn(new DebugContinuationOptionsResult(true, null, List.of(), 12L, 6,
                 List.of(new DebugContinuationOptionsResult.Attempt(checkpoint, 4, "FAILED", null, "parent", true, null))));
         var worker = mvc(new WorkerDebugContinuationController(access, workerAuthorization, workerQueries, workerActions,
                 workerBeans.getBeanProvider(RunActivityRegistry.class), workerBeans.getBeanProvider(OwnedRunDispatcher.class)));
@@ -137,6 +138,7 @@ class WorkerOwnerDebugContinuationRoutingTest {
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
             var client = new WorkerDebugContinuationClient(new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
             var apiAuthorization = mock(AuthorizationService.class);
+            doCallRealMethod().when(apiAuthorization).requireRunOperateSnapshot(any(), any());
             when(apiAuthorization.requireRunOperate(runId, actor)).thenReturn(run);
             var repository = mock(DebugContinuationRepository.class);
             when(repository.findByIdAndRunId(operationId, runId)).thenReturn(Optional.of(persisted));
@@ -145,7 +147,7 @@ class WorkerOwnerDebugContinuationRoutingTest {
             var apiActions = new RoutedDebugContinuation(apiAuthorization, repository, json, client,
                     new DebugContinuationReceipts(repository));
             var api = mvc(new DebugContinuationController(apiAuthorization, apiActions,
-                    (selected, nodeId, credential) -> client.options(selected.getId(), nodeId, credential)));
+                    (selectedRunId, nodeId, credential, user) -> client.options(selectedRunId, nodeId, credential)));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(OPTIONS, runId).param("node_id", "ai").header("Authorization", AUTHORIZATION))
@@ -177,7 +179,7 @@ class WorkerOwnerDebugContinuationRoutingTest {
             when(session.identity()).thenReturn(new Identity(identity.workerId(), UUID.randomUUID()));
             api.perform(get(OPTIONS, runId).param("node_id", "ai").header("Authorization", AUTHORIZATION))
                     .andExpect(status().isServiceUnavailable());
-            verify(workerQueries).options(run, "ai");
+            verify(workerQueries).optionsForOperation(runId, "ai", actor);
 
             offline.set(true);
             api.perform(get(OPTIONS, runId).param("node_id", "ai").header("Authorization", AUTHORIZATION))

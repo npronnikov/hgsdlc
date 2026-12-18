@@ -24,6 +24,8 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -75,13 +77,14 @@ public class FailureSnapshotService implements RunFailureSnapshotUseCase, RunFai
     }
 
     @Override
-    public boolean isAvailable(RunEntity run, List<RunRepositoryEntity> repositories, String authorization) {
-        return ownerRouting == null ? isAvailable(run, repositories)
+    public boolean isAvailable(RunView run, List<RepositoryView> repositories, String authorization) {
+        return ownerRouting == null
+                ? eligible(run, repositories) && workspace.isDirectory(paths.resolveRunRoot(run.workspaceRoot(), run.id()))
                 : ownerRouting.isAvailable(run, repositories, authorization);
     }
 
     @Override
-    public Boolean failureSnapshotAvailabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
+    public Boolean failureSnapshotAvailabilityForResponse(RunView run, List<RepositoryView> repositories,
                                                            String authorization, boolean includeLiveAvailability) {
         if (ownerRouting != null && !includeLiveAvailability && eligible(run, repositories)) {
             return null;

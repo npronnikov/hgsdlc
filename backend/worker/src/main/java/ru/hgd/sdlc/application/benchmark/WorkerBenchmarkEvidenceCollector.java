@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.Claim;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.SavedEvidence;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.CollectedEvidence;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -43,7 +43,7 @@ import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireRe
 public class WorkerBenchmarkEvidenceCollector implements BenchmarkEvidenceCollector {
     private final OwnedBenchmarkEvidenceRepository evidence;
     private final ObjectProvider<RunActivityRegistry> activities;
-    private final WorkerRegistryRepository registry;
+    private final WorkerRegistrationQueries registry;
     private final BenchmarkSourceWorkspace sourceWorkspace;
     private final BenchmarkSourceRuns runs;
     private final BenchmarkLocalSourceReader sourceReader;

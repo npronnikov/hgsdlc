@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunStopProcessPort;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRecoveryState;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Recovery;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryConfirmation;
@@ -38,7 +38,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     private final ManagedProcessController controller;
     private final PreviousWriterFence writerFence;
     private final WorkerRecycle recycle;
-    private final WorkerRegistryRepository recoveryRegistry;
+    private final WorkerRecoveryState recoveryRegistry;
     private final RunActivityRegistry activities;
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<UUID, Group> liveGroups = new ConcurrentHashMap<>();
@@ -59,7 +59,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
 
     public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
             ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
-            WorkerRegistryRepository recoveryRegistry) {
+            WorkerRecoveryState recoveryRegistry) {
         this.workspace = workspace;
         this.instanceId = instanceId;
         this.worker = worker;

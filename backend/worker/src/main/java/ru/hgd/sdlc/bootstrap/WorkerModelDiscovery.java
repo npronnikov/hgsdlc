@@ -19,7 +19,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 import java.time.Duration;
 import java.util.List;
@@ -33,7 +33,7 @@ final class WorkerModelDiscovery implements WorkerModelCatalogRefresh, AutoClose
     private static final Logger log = LoggerFactory.getLogger(WorkerModelDiscovery.class);
 
     private final WorkerRegistrationSession session;
-    private final SettingsRepository settings;
+    private final WorkerSettingQueries settings;
     private final RuntimeModelSelection selections;
     private final WorkerModelCatalogStore store;
     private final AcpModelCatalogProbe probe;
@@ -41,7 +41,7 @@ final class WorkerModelDiscovery implements WorkerModelCatalogRefresh, AutoClose
             Thread.ofPlatform().daemon().name("worker-model-discovery").factory());
     private final AtomicBoolean demandQueued = new AtomicBoolean();
 
-    WorkerModelDiscovery(WorkerRegistrationSession session, SettingsRepository settings, RuntimeModelSelection selections,
+    WorkerModelDiscovery(WorkerRegistrationSession session, WorkerSettingQueries settings, RuntimeModelSelection selections,
             WorkerModelCatalogStore store, AcpModelCatalogProbe probe) {
         this.session = session;
         this.settings = settings;

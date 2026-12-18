@@ -3,18 +3,21 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import ru.hgd.sdlc.application.settings.port.out.SettingsCommands;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.time.Instant;
 
 @Component
 public class SettingsWriteOperations {
-    private final SettingsRepository repository;
+    private final WorkerSettingQueries repository;
+    private final SettingsCommands commands;
     private final ApplicationEventPublisher eventPublisher;
 
-    public SettingsWriteOperations(SettingsRepository repository, ApplicationEventPublisher eventPublisher) {
+    public SettingsWriteOperations(WorkerSettingQueries repository, SettingsCommands commands, ApplicationEventPublisher eventPublisher) {
         this.repository = repository;
+        this.commands = commands;
         this.eventPublisher = eventPublisher;
     }
 
@@ -32,7 +35,7 @@ public class SettingsWriteOperations {
         setting.setSettingValue(normalizedValue);
         setting.setUpdatedAt(Instant.now());
         setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
-        return repository.save(setting);
+        return commands.save(setting);
     }
 
     /** Serializes settings writes with catalog publication admission until their transaction commits. */
@@ -40,7 +43,7 @@ public class SettingsWriteOperations {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             return null;
         }
-        return repository.lockById(WorkerExecutionSettings.REVISION_KEY)
+        return commands.lockById(WorkerExecutionSettings.REVISION_KEY)
                 .orElseThrow(() -> new IllegalStateException("Execution settings revision is unavailable"));
     }
 
@@ -52,7 +55,7 @@ public class SettingsWriteOperations {
         revision.setSettingValue(Long.toString(next));
         revision.setUpdatedAt(Instant.now());
         revision.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
-        repository.save(revision);
+        commands.save(revision);
         eventPublisher.publishEvent(new ExecutionSettingsChangedEvent());
     }
 }

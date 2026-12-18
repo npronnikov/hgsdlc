@@ -8,8 +8,9 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Claim;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerQueries;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -25,11 +26,11 @@ import java.util.UUID;
 /** Owner-local workspace and ACP operations for the Final Judge. */
 @RequiredArgsConstructor
 public class WorkerBenchmarkJudgeOperations implements BenchmarkJudgeOperations {
-    private final WorkerRegistryRepository registry;
+    private final WorkerRegistrationQueries registry;
     private final BenchmarkJudgeExecution judge;
     private final ProcessExecutionPort processes;
     private final BenchmarkSourceRuns runs;
-    private final RunWorkerQueueRepository queue;
+    private final RunOwnerQueries queue;
     private final RunWorkspacePaths paths;
     private final ObjectMapper json;
 
@@ -43,7 +44,7 @@ public class WorkerBenchmarkJudgeOperations implements BenchmarkJudgeOperations 
     @Override
     public Verified verifyEvidence(Claim claim, Runnable requireCurrent) throws IOException {
         var worker = registry.findByWorkerId(claim.owner().workerId()).filter(entry -> entry.state() == State.READY
-                && entry.registration().identity().equals(claim.owner())).map(WorkerRegistryRepository.Entry::registration)
+                && entry.registration().identity().equals(claim.owner())).map(Entry::registration)
                 .orElseThrow(() -> new RunWorkerUnavailableException("The benchmark Judge owner is unavailable"));
         var source = requireRun(claim.sourceId(), claim);
         var candidate = requireRun(claim.candidateId(), claim);

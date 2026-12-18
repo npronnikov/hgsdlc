@@ -1,11 +1,11 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -14,64 +14,64 @@ import java.util.UUID;
 
 public class RoutedRunContinuation implements RunContinuationUseCase {
     private static final Set<RunStatus> CONTINUED = Set.of(RunStatus.QUEUED, RunStatus.RUNNING);
-    private final AuthorizationService authorizationService;
+    private final AuthorizationViews authorizationService;
     private final RunOwnerLifecycle owner;
 
-    public RoutedRunContinuation(AuthorizationService authorizationService, RunOwnerLifecycle owner) {
+    public RoutedRunContinuation(AuthorizationViews authorizationService, RunOwnerLifecycle owner) {
         this.authorizationService = authorizationService;
         this.owner = owner;
     }
 
     @Override
-    public RunEntity resumeRun(UUID runId, User user, String authorization) {
-        var before = authorizationService.requireRunOperate(runId, user);
+    public RunView resumeRun(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperateSnapshot(runId, user);
         return observeOwnerTransition(before, user, CONTINUED,
-                () -> owner.resume(runId, before.getResourceVersion(), user, authorization));
+                () -> owner.resume(runId, before.resourceVersion(), user, authorization));
     }
 
     @Override
-    public RunEntity recoverCrashedRun(UUID runId, User user, String authorization) {
-        var before = authorizationService.requireRunOperate(runId, user);
-        if (before.getStatus() != RunStatus.CRASHED) {
+    public RunView recoverCrashedRun(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperateSnapshot(runId, user);
+        if (before.status() != RunStatus.CRASHED) {
             throw new ConflictException("Recovery is allowed only for crashed runs");
         }
         return observeOwnerTransition(before, user, CONTINUED,
-                () -> owner.recover(runId, before.getResourceVersion(), user, authorization));
+                () -> owner.recover(runId, before.resourceVersion(), user, authorization));
     }
 
     @Override
-    public RunEntity retryRunAndDispatch(UUID runId, User user, String authorization) {
-        var before = authorizationService.requireRunOperate(runId, user);
-        if (before.getStatus() != RunStatus.FAILED) {
+    public RunView retryRunAndDispatch(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperateSnapshot(runId, user);
+        if (before.status() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
         return observeOwnerTransition(before, user, CONTINUED,
-                () -> owner.retry(runId, before.getResourceVersion(), user, authorization));
+                () -> owner.retry(runId, before.resourceVersion(), user, authorization));
     }
 
     @Override
-    public RunEntity retryPublish(UUID runId, User user, String authorization) {
-        var before = authorizationService.requireRunOperate(runId, user);
-        if (before.getStatus() == RunStatus.COMPLETED) {
+    public RunView retryPublish(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperateSnapshot(runId, user);
+        if (before.status() == RunStatus.COMPLETED) {
             return before;
         }
         return observeOwnerTransition(before, user,
                 Set.of(RunStatus.WAITING_PUBLISH, RunStatus.AWAITING_MERGE, RunStatus.COMPLETED),
-                () -> owner.retryPublish(runId, before.getResourceVersion(), user, authorization));
+                () -> owner.retryPublish(runId, before.resourceVersion(), user, authorization));
     }
 
-    private RunEntity observeOwnerTransition(RunEntity before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {
-        UUID runId = before.getId();
+    private RunView observeOwnerTransition(RunView before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {
+        UUID runId = before.id();
         try {
             send.run();
         } catch (RunWorkerUnavailableException unknown) {
-            var current = authorizationService.requireRunOperate(runId, user);
-            if (current.getResourceVersion() > before.getResourceVersion()
-                    && current.getStatus() != before.getStatus() && acceptedStatuses.contains(current.getStatus())) {
+            var current = authorizationService.requireRunOperateSnapshot(runId, user);
+            if (current.resourceVersion() > before.resourceVersion()
+                    && current.status() != before.status() && acceptedStatuses.contains(current.status())) {
                 return current;
             }
             throw unknown;
         }
-        return authorizationService.requireRunOperate(runId, user);
+        return authorizationService.requireRunOperateSnapshot(runId, user);
     }
 }

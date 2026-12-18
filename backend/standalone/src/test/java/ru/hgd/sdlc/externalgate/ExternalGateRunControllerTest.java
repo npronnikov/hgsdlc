@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.externalgate;
 
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunViews;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
@@ -75,9 +76,8 @@ class ExternalGateRunControllerTest {
 
     private static MockMvc controller(ExternalGateExecutionRepository repository) {
         return MockMvcBuilders.standaloneSetup(new ExternalGateRunController(
-                repository,
-                mock(ExternalGateExchangeRepository.class),
-                mock(ExternalGateDispatchRetry.class),
+                new ExternalGateRunViews(repository, mock(ExternalGateExchangeRepository.class),
+                        mock(ExternalGateDispatchRetry.class)),
                 mock(ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository.class),
                 mock(AuthorizationService.class),
                 new ObjectMapper())).build();

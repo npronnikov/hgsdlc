@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.execution.support.DebugPublishStopGuard;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class ApiRunCancellationConfiguration {
+public class ApiRunCancellationConfiguration {
     @Bean
     ExecutionCancelUseCase apiRunCancellation(OwnedRunStopService stops, DebugPublishStopGuard debugPublish) {
         return (runId, user) -> stops.requestStop(runId, user, debugPublish::requirePublishNotStarted);

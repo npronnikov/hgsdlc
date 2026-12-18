@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.application.authz.port.in;
 
+import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ScheduleView;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -19,4 +22,12 @@ public interface RunAccess extends AuthorizeUseCase, ProjectAccess {
     void requireCatalogEdit(User user);
     List<RunEntity> listAccessibleDebugRuns(User user, String canonicalName, int limit);
     List<GateInstanceEntity> listAccessibleOpenGates(User user, Collection<GateStatus> statuses);
+
+    default RunView requireRunOperateSnapshot(UUID runId, User user) {
+        return RuntimeViewMapper.run(requireRunOperate(runId, user));
+    }
+
+    default ScheduleView requireScheduleOperateSnapshot(UUID scheduleId, User user) {
+        return RuntimeViewMapper.schedule(requireScheduleOperate(scheduleId, user));
+    }
 }

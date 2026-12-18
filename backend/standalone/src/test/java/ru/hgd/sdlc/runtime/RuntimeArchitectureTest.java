@@ -83,14 +83,14 @@ class RuntimeArchitectureTest {
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
                         && ("ExecutionCommandUseCase".equals(simpleName)
-                        || "ExecutionCancelUseCase".equals(simpleName)
+                        || "RunCancellationViews".equals(simpleName)
                         || "RunModelPreflightUseCase".equals(simpleName)
                         || "RunContinuationUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName)
                         || "RuntimeMonitoringQuery".equals(simpleName)
                         || "RunPurgeUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.RuntimeMonitoringQuery$")
-                        || "ExecutionRunReadUseCase".equals(simpleName)
+                        || "RuntimeReadViews".equals(simpleName)
                         || "RunFailureSnapshotAvailability".equals(simpleName)
                         || "RunFailureSnapshotUseCase".equals(simpleName)
                         || "RunWorkspaceQueryUseCase".equals(simpleName)
@@ -98,7 +98,7 @@ class RuntimeArchitectureTest {
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateCommandUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateCommandStatusUseCase")
-                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateReadUseCase")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateReadViews")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateChatHistory")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateConversationActions")
@@ -106,12 +106,12 @@ class RuntimeArchitectureTest {
                         || "ExecutionGateReviewUseCase".equals(simpleName)
                         || "ExecutionClarificationUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")
-                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.DebugContinuationCommands")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.DebugContinuationPublicCommands")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.DebugContinuationOptions")
                         || "RunMcpPreflightUseCase".equals(simpleName)
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase")
-                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase")
-                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreator")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreationViews")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunCreatorViews")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.WorkerOperatorRecoveryUseCase"))) {
                     return true;
@@ -128,7 +128,7 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.service")) {
                     return "RuntimeCommandService".equals(simpleName)
                             || "RuntimeQueryService".equals(simpleName)
-                            || "RunScheduleService".equals(simpleName);
+                            || "RunScheduleViews".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.serverstate.service")) {
                     return "ServerMetricQueryService".equals(simpleName)

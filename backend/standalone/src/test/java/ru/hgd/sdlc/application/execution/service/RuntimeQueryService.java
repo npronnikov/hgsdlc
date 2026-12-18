@@ -85,13 +85,15 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, AssistantRunW
 
     @Override
     public boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories, String authorization) {
-        return failureSnapshotService.isAvailable(run, repositories, authorization);
+        return failureSnapshotService.isAvailable(RuntimeViewMapper.run(run),
+                repositories == null ? null : repositories.stream().map(RuntimeViewMapper::repository).toList(), authorization);
     }
 
     @Override
     public Boolean failureSnapshotAvailabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
                                                           String authorization, boolean includeLiveAvailability) {
-        return failureSnapshotService.failureSnapshotAvailabilityForResponse(run, repositories, authorization,
+        return failureSnapshotService.failureSnapshotAvailabilityForResponse(RuntimeViewMapper.run(run),
+                repositories == null ? null : repositories.stream().map(RuntimeViewMapper::repository).toList(), authorization,
                 includeLiveAvailability);
     }
 

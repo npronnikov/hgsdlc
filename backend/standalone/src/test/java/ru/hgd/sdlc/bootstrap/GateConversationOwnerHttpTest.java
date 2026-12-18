@@ -76,6 +76,7 @@ class GateConversationOwnerHttpTest {
         var gateId = UUID.randomUUID();
         String gatePath = "/api/gates/" + gateId;
         var identity = new WorkerRegistryRepository.Identity("worker-0", UUID.randomUUID());
+        org.mockito.Mockito.doCallRealMethod().when(authorization).requireGateRespondSnapshot(eq(gateId), any());
         when(authorization.requireGateRespond(eq(gateId), any())).thenReturn(
                 GateInstanceEntity.builder().id(gateId).runId(runId).build());
         when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
-import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.ScheduleView;
 
 import java.util.List;
 import java.util.Locale;
@@ -49,39 +49,39 @@ public class RunScheduleRestMapper {
         );
     }
 
-    public RunScheduleController.RunScheduleResponse toResponse(RunScheduleEntity schedule) {
+    public RunScheduleController.RunScheduleResponse toResponse(ScheduleView schedule) {
         return new RunScheduleController.RunScheduleResponse(
-                schedule.getId(),
-                schedule.getProjectId(),
-                schedule.getFlowCanonicalName(),
-                schedule.getTargetBranch(),
-                schedule.getFeatureRequest(),
-                schedule.getAiSessionMode() == null ? null : schedule.getAiSessionMode().apiValue(),
-                schedule.getPublishMode() == null ? null : schedule.getPublishMode().name().toLowerCase(Locale.ROOT),
-                schedule.getGateMode() == null ? null : schedule.getGateMode().name().toLowerCase(Locale.ROOT),
-                schedule.getWorkBranch(),
-                schedule.getEnvJson(),
-                parseOutboundHooks(schedule.getOutboundHooksJson()),
-                schedule.isDebugMode(),
-                schedule.getCronExpr(),
-                schedule.getTimezone(),
-                schedule.getOverlapStrategy() == null ? null : schedule.getOverlapStrategy().apiValue(),
-                schedule.getStatus() == null ? null : schedule.getStatus().apiValue(),
-                schedule.isQueueOnePending(),
-                schedule.getLastRunId(),
-                schedule.getLastRunStatus(),
-                schedule.getLastFireAt(),
-                schedule.getNextFireAt(),
-                schedule.getCreatedAt(),
-                schedule.getUpdatedAt(),
-                schedule.getResourceVersion(),
-                parseStringList(schedule.getRepositoryAliasesJson()),
-                parseStringMap(schedule.getRepositoryAliasMappingJson()),
-                schedule.getFlowRepositoryAlias(),
-                parseStringMap(schedule.getRepositoryBranchOverridesJson()),
-                parseStringMap(schedule.getExternalGateBindingsJson()),
-                schedule.getLastLaunchErrorCode(),
-                schedule.getLastLaunchErrorMessage()
+                schedule.id(),
+                schedule.projectId(),
+                schedule.flowCanonicalName(),
+                schedule.targetBranch(),
+                schedule.featureRequest(),
+                schedule.aiSessionMode() == null ? null : schedule.aiSessionMode().apiValue(),
+                schedule.publishMode() == null ? null : schedule.publishMode().name().toLowerCase(Locale.ROOT),
+                schedule.gateMode() == null ? null : schedule.gateMode().name().toLowerCase(Locale.ROOT),
+                schedule.workBranch(),
+                schedule.envJson(),
+                parseOutboundHooks(schedule.outboundHooksJson()),
+                schedule.debugMode(),
+                schedule.cronExpr(),
+                schedule.timezone(),
+                schedule.overlapStrategy() == null ? null : schedule.overlapStrategy().apiValue(),
+                schedule.status() == null ? null : schedule.status().apiValue(),
+                schedule.queueOnePending(),
+                schedule.lastRunId(),
+                schedule.lastRunStatus(),
+                schedule.lastFireAt(),
+                schedule.nextFireAt(),
+                schedule.createdAt(),
+                schedule.updatedAt(),
+                schedule.resourceVersion(),
+                parseStringList(schedule.repositoryAliasesJson()),
+                parseStringMap(schedule.repositoryAliasMappingJson()),
+                schedule.flowRepositoryAlias(),
+                parseStringMap(schedule.repositoryBranchOverridesJson()),
+                parseStringMap(schedule.externalGateBindingsJson()),
+                schedule.lastLaunchErrorCode(),
+                schedule.lastLaunchErrorMessage()
         );
     }
 
