@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,7 +32,8 @@ import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
@@ -349,7 +349,7 @@ class WorkerObservabilityPostgresTest {
 
     @Test
     @Timeout(75)
-    void apiObservabilityRouteChecksWireVersionBeforeReadingTheBody() throws Exception {
+    void apiObservabilityRouteRemainsAbsentWithAnUnsupportedWireVersion() throws Exception {
         try (var api = startApi(); var client = HttpClient.newHttpClient()) {
             var mapper = api.getBean(ObjectMapper.class);
             String bearer = login(client, api, mapper, "admin", "admin");
@@ -362,9 +362,10 @@ class WorkerObservabilityPostgresTest {
 
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
 
-            assertThat(response.statusCode()).isEqualTo(400);
+            assertThat(response.statusCode()).isEqualTo(404);
+            assertThat(response.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).isEmpty();
             assertThat(mapper.readTree(response.body()).path("error").path("code").asText())
-                    .isEqualTo("UNSUPPORTED_WORKER_PROTOCOL_VERSION");
+                    .isEqualTo("not_found");
         }
     }
 
@@ -528,7 +529,7 @@ class WorkerObservabilityPostgresTest {
                         "--spring.jmx.enabled=false", "--hgsdlc.application.role=api",
                         "--hgsdlc.worker.execution-profile-key=test"));
         arguments.addAll(List.of(overrides));
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+        return StandaloneTestEnvironment.application(ApiApplication.class)
                 .run(arguments.toArray(String[]::new));
     }
 

@@ -13,7 +13,6 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -39,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
-@Import({RunListReadTest.SqlCounterConfig.class, RuntimeIntegrationTestConfig.class})
+@Import(RunListReadTest.SqlCounterConfig.class)
 class RunListReadTest extends RuntimeIntegrationTestBase {
     private static final ThreadLocal<List<String>> SQL = new ThreadLocal<>();
 

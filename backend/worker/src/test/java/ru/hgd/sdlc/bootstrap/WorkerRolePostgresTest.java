@@ -228,6 +228,19 @@ class WorkerRolePostgresTest {
         assertThat(staleResponse.statusCode()).isEqualTo(503);
         assertThat(staleResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
         assertThat(mapper.readTree(staleResponse.body()).at("/error/code").asText()).isEqualTo("run_worker_unavailable");
+
+        var invalidVersion = HttpRequest.newBuilder(endpoint.resolve("/internal/worker/observability/disk"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Authorization", "Bearer " + token)
+                .header("X-HGSDLC-Worker-Protocol-Version", "2")
+                .header("Content-Type", "multipart/form-data")
+                .method("GET", HttpRequest.BodyPublishers.ofString("missing multipart boundary"))
+                .build();
+        var invalidVersionResponse = http.send(invalidVersion, HttpResponse.BodyHandlers.ofString());
+        assertThat(invalidVersionResponse.statusCode()).isEqualTo(400);
+        assertThat(invalidVersionResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
+        assertThat(mapper.readTree(invalidVersionResponse.body()).at("/error/code").asText())
+                .isEqualTo("UNSUPPORTED_WORKER_PROTOCOL_VERSION");
     }
 
     private static HttpRequest diskRequest(URI endpoint, Identity owner, String token) {

@@ -5,10 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
@@ -26,6 +24,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
@@ -78,7 +77,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
-@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1",
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=assistant-test"
@@ -95,7 +94,6 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
     }
 
-    @MockBean AssistantAcpPort localAcp;
     @LocalServerPort int apiPort;
 
     @Test
@@ -120,7 +118,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.proposals_enabled").value(false));
         mockMvc.perform(get("/api/assistant/events").header("Authorization", credential))
                 .andExpect(status().isNoContent());
-        verifyNoInteractions(localAcp);
+        assertThat(fixtureContext.getBeansOfType(AssistantAcpPort.class)).isEmpty();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM assistant_chat_messages WHERE conversation_id = ?",
                 Integer.class, conversation)).isZero();
     }
@@ -197,7 +195,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             twoFirstTurnsCanBindOnlyOneRun(credential, worker.identity(), acp);
             canRetryFailedTurnWithoutDuplicatingTheUserMessage(credential, acp);
             disconnectCancelsTheOwnersActiveTurn(credential, acp);
-            verifyNoInteractions(localAcp);
+            assertThat(fixtureContext.getBeansOfType(AssistantAcpPort.class)).isEmpty();
         } finally {
             release.countDown();
         }
@@ -348,13 +346,13 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = socket.getLocalPort();
             }
-            worker = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            worker = StandaloneTestEnvironment.application(WorkerApplication.class)
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         var definitions = (BeanDefinitionRegistry) beans;
                         definitions.removeBeanDefinition("workerProcessResources");
                         beans.registerSingleton("workerProcessResources", resources);
-                        definitions.removeBeanDefinition("assistantAcpAdapter");
-                        beans.registerSingleton("assistantAcpAdapter", acp);
+                        definitions.removeBeanDefinition(AssistantAcpAdapter.class.getName());
+                        beans.registerSingleton(AssistantAcpAdapter.class.getName(), acp);
                     }))
                     .run("--server.address=127.0.0.1", "--server.port=" + port,
                             "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),

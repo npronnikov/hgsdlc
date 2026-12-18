@@ -2,7 +2,6 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.type.classreading.SimpleMetadataReaderFactory;
 import org.springframework.dao.TransientDataAccessResourceException;
@@ -150,8 +149,7 @@ class ApplicationRoleContextTest {
     @Test
     void unknownRoleFailsBeforeTheApplicationStarts() {
         assertThatThrownBy(() -> {
-            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class)
-                    .profiles("test")
+            try (var context = StandaloneTestEnvironment.application(HgdSdlcApplication.class)
                     .run("--server.port=0", "--hgsdlc.application.role=unknown")) {
                 // Close the context if role validation failed to stop startup.
             }
@@ -159,4 +157,18 @@ class ApplicationRoleContextTest {
                 .hasStackTraceContaining("hgsdlc.application.role")
                 .hasStackTraceContaining("standalone, api, worker");
     }
+
+    @Test
+    void fullContextBuildersRejectIncompatibleRolesBeforeStartup() {
+        assertThatThrownBy(() -> StandaloneTestEnvironment.application(ApiApplication.class)
+                .run("--hgsdlc.application.role=worker"))
+                .hasMessageContaining("ApiApplication requires hgsdlc.application.role=api");
+        assertThatThrownBy(() -> StandaloneTestEnvironment.application(WorkerApplication.class)
+                .run("--hgsdlc.application.role=api"))
+                .hasMessageContaining("WorkerApplication requires hgsdlc.application.role=worker");
+        assertThatThrownBy(() -> StandaloneTestEnvironment.application(HgdSdlcApplication.class)
+                .run("--hgsdlc.application.role=worker"))
+                .hasMessageContaining("HgdSdlcApplication requires hgsdlc.application.role=standalone");
+    }
+
 }

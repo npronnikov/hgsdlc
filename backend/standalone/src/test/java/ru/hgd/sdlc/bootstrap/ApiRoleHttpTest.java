@@ -39,7 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 
-@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "server.address=127.0.0.1",
                 "hgsdlc.application.role=api"
@@ -103,7 +103,7 @@ class ApiRoleHttpTest {
     }
 
     @Test
-    void observabilityRespondsWithUnavailableWhenTheApiIsAddressedAsAnOwner() throws Exception {
+    void observabilityRouteIsAbsentWhenTheApiIsAddressedAsAnOwner() throws Exception {
         assertThat(context.getBeansOfType(WorkerObservabilityHttpClient.class)).hasSize(1);
         assertThat(context.getBeansOfType(LocalWorkerObservability.class)).isEmpty();
         var headers = new HttpHeaders();
@@ -113,10 +113,11 @@ class ApiRoleHttpTest {
         headers.set("X-HGSDLC-Worker-Incarnation", UUID.randomUUID().toString());
         var response = http.exchange("/internal/worker/observability/disk", HttpMethod.GET,
                 new HttpEntity<>(headers), String.class);
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-        assertThat(response.getHeaders().getFirst("X-HGSDLC-Worker-Protocol-Version")).isEqualTo("1");
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getHeaders().getFirst("X-HGSDLC-Worker-Protocol-Version")).isNull();
+        assertThat(json.readTree(response.getBody()).path("status").asText()).isEqualTo("error");
         assertThat(json.readTree(response.getBody()).path("error").path("code").asText())
-                .isEqualTo("run_worker_unavailable");
+                .isEqualTo("not_found");
     }
 
     @Test

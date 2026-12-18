@@ -9,6 +9,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
@@ -104,8 +105,8 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.getBean(AcpRuntimePort.class)).isInstanceOf(AcpRuntimeAdapter.class);
         assertThat(fixtureContext.getBeansOfType(E2eStubCodingAgentSeed.class)).isEmpty();
         assertThat(fixtureContext.getBeansOfType(E2eRunEventsSeed.class)).isEmpty();
-        // Step 2 changes this scan-only registration to an explicit model-catalog fixture import.
-        assertThat(fixtureContext.getBeansOfType(StubCodingAgentModelCatalogAdapter.class)).hasSize(1);
+        assertThat(fixtureContext.getBeansOfType(StubCodingAgentModelCatalogAdapter.class)).isEmpty();
+        assertThat(fixtureContext.getBeansOfType(StubAcpRuntimeAdapter.class)).isEmpty();
         assertThat(passwordEncoder.encode("test-password")).startsWith("$2a$04$");
     }
 

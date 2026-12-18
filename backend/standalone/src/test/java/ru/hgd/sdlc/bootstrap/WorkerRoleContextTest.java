@@ -26,7 +26,7 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+@SpringBootTest(classes = WorkerApplication.class, properties = {
         "hgsdlc.application.role=worker"
 })
 @ActiveProfiles("test")

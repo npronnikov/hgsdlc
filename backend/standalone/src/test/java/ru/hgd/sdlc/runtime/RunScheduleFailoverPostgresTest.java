@@ -32,7 +32,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -61,7 +61,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+@SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.scheduler.enabled=true",
         "hgsdlc.scheduler.jobs=run-schedule-dispatch",

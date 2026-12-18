@@ -7,7 +7,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.liquibase.LiquibaseAutoConfiguration;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -43,10 +42,11 @@ class WorkerSchemaBootstrapTest {
     @ParameterizedTest
     @ValueSource(strings = {"standalone", "worker"})
     void runtimeRefusesUnmigratedDatabaseWhenLiquibaseIsDisabled(String role) {
+        Class<?> application = "worker".equals(role) ? WorkerApplication.class : HgdSdlcApplication.class;
         assertThatThrownBy(() -> {
-            try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            try (var context = StandaloneTestEnvironment.application(application)
                     .run("--server.port=0", "--hgsdlc.application.role=" + role, "--spring.liquibase.enabled=false",
-                            "--spring.sql.init.mode=never",
+                            "--spring.sql.init.mode=never", "--hgsdlc.scheduler.enabled=false",
                             "--spring.datasource.url=" + newDatabase())) {
                 // Every runtime role requires the finalized schema.
             }
@@ -75,14 +75,14 @@ class WorkerSchemaBootstrapTest {
             var appliedChanges = prepareInterruptedMigration(dataSource);
 
             assertThatThrownBy(() -> {
-                try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                try (var context = StandaloneTestEnvironment.application(HgdSdlcApplication.class)
                         .run("--server.port=0", "--hgsdlc.application.role=standalone",
                                 "--spring.datasource.url=" + url, "--spring.liquibase.enabled=false")) {
                     // A partially migrated database cannot admit runtime writes.
                 }
             }).hasStackTraceContaining("Worker execution v2 requires completed cutover and schema migrations");
             assertThatThrownBy(() -> {
-                try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                try (var context = StandaloneTestEnvironment.application(HgdSdlcApplication.class)
                         .run("--server.port=0", "--hgsdlc.application.role=standalone",
                                 "--spring.datasource.url=" + url, "--spring.liquibase.drop-first=true")) {
                     // Restarting the interrupted migration must preserve its database.

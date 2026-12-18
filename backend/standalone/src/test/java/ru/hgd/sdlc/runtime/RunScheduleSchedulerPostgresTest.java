@@ -27,7 +27,7 @@ import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDelivery;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -54,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+@SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=calendar-scheduler-test",
         "hgsdlc.scheduler.enabled=true",

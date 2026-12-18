@@ -18,7 +18,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
+import ru.hgd.sdlc.adapters.rest.events.RunStreamAccess;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
 import ru.hgd.sdlc.adapters.rest.runtime.GateCommandController;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentContext;
@@ -28,7 +35,9 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.E2eApplication;
+import ru.hgd.sdlc.bootstrap.E2eRunEventsSeed;
+import ru.hgd.sdlc.bootstrap.E2eStubCodingAgentSeed;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 
 import javax.sql.DataSource;
@@ -37,18 +46,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @SpringBootTest(
-        classes = HgdSdlcApplication.class,
+        classes = E2eApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
+                "hgsdlc.application.role=standalone",
                 "DB_URL=jdbc:h2:mem:unrelated_e2e;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
                 "DB_USERNAME=unrelated",
                 "DB_PASSWORD=unrelated",
+                "HGSDLC_E2E_RUN_EVENTS=true",
                 "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         }
 )
@@ -99,6 +112,7 @@ class E2eProfileIntegrationTest {
     @Test
     void standaloneProfileUsesMigratedTestDatabaseDespiteUnrelatedDatabaseSettings() throws SQLException {
         assertThat(context.getEnvironment().getActiveProfiles()).containsExactly("e2e");
+        assertThat(context.getEnvironment().getProperty("hgsdlc.application.role")).isEqualTo("standalone");
         try (var connection = dataSource.getConnection()) {
             assertThat(connection.getMetaData().getURL()).isEqualTo("jdbc:h2:file:" + stand.resolve("database"));
             assertThat(connection.getMetaData().getUserName()).isEqualTo("SA");
@@ -108,6 +122,7 @@ class E2eProfileIntegrationTest {
         assertThat(defaultTeam.getName()).isEqualTo("Default Team");
         assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();
         assertThat(context.getBeansOfType(SeedUserInitializer.class)).hasSize(1);
+        assertThat(context.containsBean("testPasswordEncoder")).isFalse();
     }
 
     @Test
@@ -150,10 +165,32 @@ class E2eProfileIntegrationTest {
 
     @Test
     void standaloneProfileSelectsStubRuntimeAndModelCatalog() {
+        assertThat(context.getBeansOfType(AcpRuntimePort.class)).hasSize(1);
         assertThat(context.getBean(AcpRuntimePort.class)).isInstanceOf(StubAcpRuntimeAdapter.class);
+        assertThat(context.getBeansOfType(AcpRuntimeAdapter.class)).isEmpty();
+        assertThat(context.getBeansOfType(StubCodingAgentModelCatalogAdapter.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AcpModelCatalogProbe.class)).hasSize(1);
         var models = context.getBean(CodingAgentModelCatalogPort.class);
         assertThat(models).isInstanceOf(SharedWorkerModelCatalog.class);
-        assertThat(models.loadModels("claude")).isNotEmpty();
+        assertThat(models.loadModels("claude")).extracting(AcpModelInfo::modelId).containsExactly("e2e-default");
         assertThat(settings.getRuntimeCodingAgent()).isEqualTo("claude");
+    }
+
+    @Test
+    void explicitSeedersRunAndTheRegisteredWorkerAppliesTheSettingsRevision() throws IOException {
+        assertThat(context.getBeansOfType(E2eStubCodingAgentSeed.class)).hasSize(1);
+        assertThat(context.getBeansOfType(E2eRunEventsSeed.class)).hasSize(1);
+        assertThat(settings.getWorkspaceRoot()).isEqualTo(stand.resolve("workspace").toRealPath().toString());
+        assertThat(settings.findSetting(RunStreamAccess.ENABLED_KEY).orElseThrow().getSettingValue()).isEqualTo("true");
+
+        var worker = context.getBean(WorkerRegistrationSession.class);
+        var registry = context.getBean(WorkerRegistryRepository.class);
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+            var registered = registry.findByWorkerId(worker.identity().workerId()).orElseThrow();
+            assertThat(registered.registration().identity()).isEqualTo(worker.identity());
+            assertThat(registered.state()).isEqualTo(WorkerRegistryRepository.State.READY);
+            assertThat(registered.settingsAppliedRevision()).isEqualTo(settings.findExecutionRevision().orElseThrow());
+            assertThat(worker.acceptsWork()).isTrue();
+        });
     }
 }

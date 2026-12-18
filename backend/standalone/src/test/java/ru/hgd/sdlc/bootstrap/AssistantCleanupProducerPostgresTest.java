@@ -29,8 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 @ActiveProfiles("test")
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api",
+@SpringBootTest(classes = ApiApplication.class, properties = {
+        "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false",
         "hgsdlc.worker.execution-profile-key=cleanup-test", "assistant.chat.retention-days=1"
 })
 class AssistantCleanupProducerPostgresTest {

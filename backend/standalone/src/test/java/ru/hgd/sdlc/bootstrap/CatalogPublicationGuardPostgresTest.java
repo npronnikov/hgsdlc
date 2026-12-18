@@ -55,8 +55,8 @@ import static org.awaitility.Awaitility.await;
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 @ActiveProfiles("test")
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api",
+@SpringBootTest(classes = ApiApplication.class, properties = {
+        "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false",
         "hgsdlc.worker.execution-profile-key=cleanup-test"
 })
 class CatalogPublicationGuardPostgresTest {

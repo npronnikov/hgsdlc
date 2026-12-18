@@ -39,7 +39,7 @@ import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+@SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.scheduler.enabled=true",
         "hgsdlc.scheduler.jobs=run-schedule-dispatch,assistant-chat-expiry,catalog-pr-queue"

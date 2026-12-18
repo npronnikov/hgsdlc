@@ -26,14 +26,29 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** Isolated database and workspace fixtures shared by complete Standalone, API and Worker tests. */
 public class StandaloneTestEnvironment implements ApplicationContextInitializer<GenericApplicationContext> {
+    public static SpringApplicationBuilder application(Class<?> root) {
+        ApplicationRole role;
+        if (root == ApiApplication.class) {
+            role = ApplicationRole.API;
+        } else if (root == WorkerApplication.class) {
+            role = ApplicationRole.WORKER;
+        } else if (root == HgdSdlcApplication.class) {
+            role = ApplicationRole.STANDALONE;
+        } else {
+            throw new IllegalArgumentException("Expected a production application root: " + root.getName());
+        }
+        return RoleApplication.builder(root, role).profiles("test").properties("hgsdlc.scheduler.enabled=false");
+    }
+
     static ConfigurableApplicationContext startPersistentContext(String database, String username, String password, Path workspace) {
         return startPersistentContext(database, username, password, workspace, "");
     }
 
     static ConfigurableApplicationContext startPersistentContext(String database, String username, String password, Path workspace,
             String workerId) {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+        return application(HgdSdlcApplication.class)
                 .run("--server.port=0", "--spring.datasource.url=" + database,
                         "--spring.datasource.username=" + username, "--spring.datasource.password=" + password,
                         "--hgsdlc.application.role=standalone", "--hgsdlc.worker.workspace-root=" + workspace,

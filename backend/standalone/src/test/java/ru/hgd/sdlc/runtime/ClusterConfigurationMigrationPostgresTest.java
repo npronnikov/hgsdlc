@@ -10,7 +10,6 @@ import liquibase.resource.CompositeResourceAccessor;
 import liquibase.resource.DirectoryResourceAccessor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +22,8 @@ import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity;
@@ -288,8 +288,8 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     private void bootApi(DriverManagerDataSource ds, String... liveWorkers) {
-        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                .run("--server.port=0", "--hgsdlc.application.role=api",
+        try (var context = StandaloneTestEnvironment.application(ApiApplication.class)
+                .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.scheduler.enabled=false",
                         "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
                         "--spring.datasource.password=" + ds.getPassword())) {
             var metrics = context.getBean(ServerMetricStore.class);

@@ -14,7 +14,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -29,8 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 @ActiveProfiles("test")
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api",
+@SpringBootTest(classes = ApiApplication.class, properties = {
+        "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false",
         "hgsdlc.worker.execution-profile-key=gate-chat-test"
 })
 class GateChatBindingPostgresTest {

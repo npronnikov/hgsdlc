@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -53,8 +52,8 @@ class StandaloneTestEnvironmentIntegrationTest {
         try {
             var first = StandaloneTestEnvironment.startPersistentContext(database, "sa", "", workspace);
             var lease = first.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
-            try (first; var isolated = new SpringApplicationBuilder(HgdSdlcApplication.class)
-                    .profiles("test").initializers(new StandaloneTestEnvironment()).run("--server.port=0")) {
+            try (first; var isolated = StandaloneTestEnvironment.application(HgdSdlcApplication.class)
+                    .initializers(new StandaloneTestEnvironment()).run("--server.port=0")) {
                 assertReady(first);
                 assertReady(isolated);
                 var isolatedJdbc = isolated.getBean(JdbcTemplate.class);

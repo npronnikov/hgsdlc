@@ -7,16 +7,13 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.context.WebServerApplicationContext;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -72,8 +69,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -84,7 +79,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+@SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api", "hgsdlc.worker.execution-profile-key=local"
 })
 class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
@@ -97,9 +92,6 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
     }
-
-    @SpyBean
-    AcpProcessLauncher launcher;
 
     @Autowired
     WorkerModelCatalogStore store;
@@ -138,7 +130,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT cast(refresh_json AS jsonb)->>'state' FROM agent_model_catalog
                 """, String.class)).isEqualTo("PENDING");
-        verifyNoInteractions(launcher);
+        assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
     }
 
     @Test
@@ -157,7 +149,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                     .isInstanceOf(IllegalArgumentException.class).hasMessage("Unsupported coding agent");
         }
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM agent_model_catalog", Long.class)).isZero();
-        verifyNoInteractions(launcher);
+        assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
     }
 
     @Test
@@ -196,7 +188,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         }
         assertThat(jdbcTemplate.queryForList("SELECT profile_key FROM agent_model_catalog", String.class))
                 .containsExactlyInAnyOrderElementsOf(CodingAgents.SUPPORTED.stream().map(agent -> "agent:" + agent).toList());
-        verifyNoInteractions(launcher);
+        assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
     }
 
     @Test
@@ -278,7 +270,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.error.code").value("CODING_AGENT_MODEL_CATALOG_UNAVAILABLE"));
         assertThat(store.readOrRequest(selected).snapshot()).isEmpty();
         assertThat(store.readOrRequest(selected).checkId()).isEmpty();
-        verifyNoInteractions(launcher);
+        assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
     }
 
     @Test
@@ -341,7 +333,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                     SELECT cast(model_resolution_json AS jsonb)->'catalog'->>'catalog_revision'
                     FROM runs WHERE id = ?
                     """, String.class, run)).isEqualTo("2");
-            verifyNoInteractions(launcher);
+            assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
         } finally {
             AcpShellFixture.cleanup(peer);
         }
@@ -601,7 +593,8 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(replay.statusCode()).isEqualTo(201);
             assertThat(objectMapper.readTree(replay.body()).at("/data/run_id"))
                     .isEqualTo(objectMapper.readTree(created.body()).at("/data/run_id"));
-            verifyNoInteractions(launcher, replica.getBean(AcpProcessLauncher.class));
+            assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
+            assertThat(replica.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
         }
     }
 
@@ -630,7 +623,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         assertThatThrownBy(prepared::persist).isInstanceOfSatisfying(RunModelException.class,
                 failure -> assertThat(failure.getErrorCode()).isEqualTo("RUN_MODEL_CONFIRMATION_STALE"));
         assertThat(runRepository.findById(prepared.runId())).isEmpty();
-        verifyNoInteractions(launcher);
+        assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
     }
 
     private Instant catalogInstant(Selection selection, String field) {
@@ -675,13 +668,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                .initializers(context -> context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
-                    @Override
-                    public Object postProcessAfterInitialization(Object bean, String beanName) {
-                        return bean instanceof AcpProcessLauncher ? spy(bean) : bean;
-                    }
-                }))
+        return StandaloneTestEnvironment.application(ApiApplication.class)
                 .run("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
@@ -759,7 +746,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                     new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
             var application = role == ApplicationRole.WORKER ? WorkerApplication.class : HgdSdlcApplication.class;
-            var context = new SpringApplicationBuilder(application).profiles("test")
+            var context = StandaloneTestEnvironment.application(application)
                     .initializers(candidate -> candidate.addBeanFactoryPostProcessor(beans -> {
                         var definition = (AbstractBeanDefinition) beans.getBeanDefinition("workerProcessResources");
                         definition.setInstanceSupplier(() -> resources);

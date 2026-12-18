@@ -9,7 +9,6 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
@@ -1048,7 +1047,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return new SpringApplicationBuilder(ApiApplication.class).profiles("test")
+        return StandaloneTestEnvironment.application(ApiApplication.class)
                 .run("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
@@ -1405,8 +1404,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             String... extraArgs) throws Exception {
         boolean worker = "worker".equals(role);
         boolean macWorker = worker && OS.MAC.isCurrentOs();
-        var application = new SpringApplicationBuilder(worker ? WorkerApplication.class : HgdSdlcApplication.class)
-                .profiles("test");
+        var application = StandaloneTestEnvironment.application(worker ? WorkerApplication.class : HgdSdlcApplication.class);
         ConfigurableApplicationContext context = null;
         WorkerWorkspaceLease lease = null;
         try {

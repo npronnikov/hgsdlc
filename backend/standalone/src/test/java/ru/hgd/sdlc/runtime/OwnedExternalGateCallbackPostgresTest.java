@@ -1,11 +1,14 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -35,10 +38,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
+import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputState;
 import ru.hgd.sdlc.application.execution.service.OwnedGateStopFinalization;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
@@ -48,6 +56,10 @@ import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.PreparedRevisit;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitSelection;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
@@ -65,9 +77,15 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackTokenService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterRuntimeAccess;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateTerminalDecisionService;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCompletionTxService;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
+import ru.hgd.sdlc.bootstrap.WorkerWorkspaceFilesystemConfiguration;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -85,6 +103,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -95,9 +114,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 @ActiveProfiles("test")
-@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-        "hgsdlc.application.role=api",
+        "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false",
         "hgsdlc.worker.execution-profile-key=external-gate-test"
 })
 class OwnedExternalGateCallbackPostgresTest {
@@ -120,17 +139,20 @@ class OwnedExternalGateCallbackPostgresTest {
     @Autowired RunWorkerQueueRepository queue;
     @Autowired ExternalGateCallbackService callbacks;
     @SpyBean OwnedExternalGateCallbackRepository callbackStore;
-    @Autowired ExternalGateDispatchRecovery recovery;
-    @Autowired OwnedGateStopFinalization stopTransitions;
     @Autowired OwnedGateInputRepository gateInputs;
-    @Autowired RunRecoveryTxService runRecovery;
     @Autowired ExternalGateDispatchRetry dispatchRetry;
     @SpyBean RunWakeUseCase wake;
     @SpyBean ExecutionRunRepository runs;
-    @SpyBean ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCompletionTxService completionTransactions;
     @MockBean SecretStorePort secrets;
     @MockBean ExternalHttpTransportPort transport;
-    @SpyBean RevisitWorkspaceService workspace;
+
+    @TempDir Path workerWorkspace;
+    private AnnotationConfigApplicationContext workerServices;
+    private ExternalGateDispatchRecovery recovery;
+    private OwnedGateStopFinalization stopTransitions;
+    private RunRecoveryTxService runRecovery;
+    private OwnedExternalGateCompletionTxService completionTransactions;
+    private RevisitWorkspaceService workspace;
 
     private final UUID runId = UUID.randomUUID();
     private final UUID attemptId = UUID.randomUUID();
@@ -150,6 +172,30 @@ class OwnedExternalGateCallbackPostgresTest {
 
     @BeforeEach
     void seedWaitingGateOnAnOfflineOwner() {
+        // The API commits callbacks while the test controls when the addressed owner processes them.
+        // Keep the worker's real transaction services in a separate context sharing the disposable database.
+        workerServices = new AnnotationConfigApplicationContext();
+        workerServices.setParent(context);
+        workerServices.registerBean(WorkspaceRootProvider.class, () -> () -> workerWorkspace.toString(),
+                definition -> definition.setPrimary(true));
+        workerServices.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
+            @Override
+            public Object postProcessBeforeInitialization(Object bean, String beanName) {
+                if (bean instanceof OwnedExternalGateCompletionTxService || bean instanceof RevisitWorkspaceService) {
+                    // Fault injection belongs inside the transactional proxy boundary.
+                    return spy(bean);
+                }
+                return bean;
+            }
+        });
+        workerServices.register(ExternalGateWorkerServicesFixture.class);
+        workerServices.refresh();
+        recovery = workerServices.getBean(ExternalGateDispatchRecovery.class);
+        stopTransitions = workerServices.getBean(OwnedGateStopFinalization.class);
+        runRecovery = workerServices.getBean(RunRecoveryTxService.class);
+        completionTransactions = workerServices.getBean(OwnedExternalGateCompletionTxService.class);
+        workspace = workerServices.getBean(RevisitWorkspaceService.class);
+
         var teamId = UUID.randomUUID();
         var providerId = UUID.randomUUID();
         var projectId = UUID.randomUUID();
@@ -165,8 +211,8 @@ class OwnedExternalGateCallbackPostgresTest {
         jdbc.update("""
                 INSERT INTO run_workers(worker_id,incarnation_id,state,last_heartbeat_at,capacity,endpoint_uri,
                     execution_profile_key,workspace_root)
-                VALUES (?,?,'UNREACHABLE',now(),1,'http://worker.invalid:8080','external-gate-test','/workspace')
-                """, workerId, workerIncarnation);
+                VALUES (?,?,'UNREACHABLE',now(),1,'http://worker.invalid:8080','external-gate-test',?)
+                """, workerId, workerIncarnation, workerWorkspace.toString());
         jdbc.update("""
                 INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
                     current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,worker_id)
@@ -197,6 +243,13 @@ class OwnedExternalGateCallbackPostgresTest {
                     provider_type,completion_mode,status,deadline_at,started_at,updated_at)
                 VALUES (?,?,?,'gate',?,?,'jenkins','CALLBACK','WAITING',now()+interval '10 minutes',now(),now())
                 """, gateId, runId, attemptId, bindingId, adapterId);
+    }
+
+    @AfterEach
+    void closeWorkerServices() {
+        if (workerServices != null) {
+            workerServices.close();
+        }
     }
 
     @Test
@@ -1530,11 +1583,22 @@ class OwnedExternalGateCallbackPostgresTest {
 
     private AnnotationConfigApplicationContext workerContext() {
         var worker = new AnnotationConfigApplicationContext();
-        worker.setParent(context);
+        worker.setParent(workerServices);
         worker.register(ExternalGateWorkerFixture.class);
         worker.refresh();
         return worker;
     }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableTransactionManagement(proxyTargetClass = true)
+    @Import({ExternalGateDispatchRecoveryRepositoryImpl.class, ExternalGateDispatchRecovery.class,
+            RunRecoveryTxService.class, OwnedGateStopFinalization.class, OwnedGateInputState.class,
+            ExternalAdapterRuntimeAccess.class, ExternalGateTerminalDecisionService.class,
+            OwnedExternalGateCompletionTxService.class, RunNodeTransitionTxService.class,
+            RevisitWorkspaceService.class, RunGitCommandRunner.class, GitOperationProperties.class,
+            RunWorkspacePaths.class, WorkspaceFs.class, RunRepositoryWorkspaceService.class,
+            ProcessExecutionConfiguration.class, WorkerWorkspaceFilesystemConfiguration.class})
+    static class ExternalGateWorkerServicesFixture {}
 
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
@@ -1668,7 +1732,7 @@ class OwnedExternalGateCallbackPostgresTest {
     }
 
     private OwnedExternalGateCallbackResolver newOwnerResolver() {
-        return context.getAutowireCapableBeanFactory().createBean(OwnedExternalGateCallbackResolver.class);
+        return workerServices.getAutowireCapableBeanFactory().createBean(OwnedExternalGateCallbackResolver.class);
     }
 
 }

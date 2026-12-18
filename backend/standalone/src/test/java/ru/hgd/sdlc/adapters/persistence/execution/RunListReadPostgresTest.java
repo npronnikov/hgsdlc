@@ -12,7 +12,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DirtiesContext
 @ActiveProfiles(value = "test", inheritProfiles = false)
 @ContextConfiguration(inheritInitializers = false)
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
+@SpringBootTest(classes = ApiApplication.class, properties = {"hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false"})
 @Import(RunListReadTest.SqlCounterConfig.class)
 class RunListReadPostgresTest extends RunListReadTest {
     @Container

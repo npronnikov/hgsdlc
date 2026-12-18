@@ -3,14 +3,12 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -31,7 +29,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
-@Import(RuntimeIntegrationTestConfig.class)
 class AuditReadSelectionTest extends RuntimeIntegrationTestBase {
     @Autowired private ExecutionAuditEventRepository audits;
     @Autowired private JdbcTemplate jdbc;

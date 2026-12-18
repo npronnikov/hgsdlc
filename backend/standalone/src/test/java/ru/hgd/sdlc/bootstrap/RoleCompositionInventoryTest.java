@@ -7,7 +7,6 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
@@ -71,7 +70,7 @@ class RoleCompositionInventoryTest {
         Files.writeString(workspace.resolve(".hgsdlc-volume-id"), volume.toString());
         String database = postgres ? DATABASE.getJdbcUrl() :
                 "jdbc:h2:mem:" + label + ";MODE=PostgreSQL";
-        var application = new SpringApplicationBuilder(root).profiles("local");
+        var application = RoleApplication.builder(root, role).profiles("local");
         if (role == ApplicationRole.WORKER) {
             // Split Worker on macOS cannot instantiate the Linux supervisor. All other beans remain real.
             application.initializers(context -> context.addBeanFactoryPostProcessor(factory -> {

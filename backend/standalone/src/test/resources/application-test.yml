@@ -9,6 +9,10 @@ spring:
     enabled: true
     change-log: classpath:db/changelog/db.changelog-master.yaml
 
+context:
+  initializer:
+    classes: ru.hgd.sdlc.bootstrap.TestProfilePasswordEncoderConfig$Initializer
+
 auth:
   initialization:
     mode: seed

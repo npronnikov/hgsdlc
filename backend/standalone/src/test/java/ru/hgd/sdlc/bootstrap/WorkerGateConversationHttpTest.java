@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.auth.WorkerIdentityQueries;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
@@ -51,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {"hgsdlc.application.role=worker",
+@SpringBootTest(classes = WorkerApplication.class, properties = {"hgsdlc.application.role=worker",
         "spring.datasource.url=jdbc:h2:mem:hgsdlc_worker_gate_http;MODE=PostgreSQL"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -62,7 +62,7 @@ class WorkerGateConversationHttpTest {
     @Autowired MockMvc mvc;
     @MockBean WorkerIdentityQueries sessions;
     @MockBean AuthorizationService authorization;
-    @MockBean ExecutionGateReviewUseCase reviews;
+    @MockBean(name = "workerGateAssistantAccess") GateAssistantMutationAccess reviews;
     @MockBean GateConversationUseCase commands;
     @MockBean ExecutionGateInstanceRepository gates;
     @MockBean RunWorkerQueueRepository queue;

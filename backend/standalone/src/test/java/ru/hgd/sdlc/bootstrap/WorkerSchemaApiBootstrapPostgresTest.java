@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -76,10 +75,10 @@ class WorkerSchemaApiBootstrapPostgresTest {
     }
 
     private ConfigurableApplicationContext startApi(DriverManagerDataSource database, String... overrides) {
-        var arguments = new ArrayList<>(List.of("--server.port=0", "--hgsdlc.application.role=api",
+        var arguments = new ArrayList<>(List.of("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.scheduler.enabled=false",
                 "--spring.datasource.url=" + database.getUrl(), "--spring.datasource.username=" + database.getUsername(),
                 "--spring.datasource.password=" + database.getPassword()));
         arguments.addAll(List.of(overrides));
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test").run(arguments.toArray(String[]::new));
+        return StandaloneTestEnvironment.application(ApiApplication.class).run(arguments.toArray(String[]::new));
     }
 }

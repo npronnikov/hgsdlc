@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -60,7 +59,7 @@ import static org.mockito.Mockito.when;
 @ActiveProfiles("test")
 @DirtiesContext
 @AutoConfigureMockMvc
-@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api",
                 "hgsdlc.worker.execution-profile-key=catalog-owner"})
 class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
@@ -245,7 +244,7 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica(ScmPrService scm) {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+        return StandaloneTestEnvironment.application(ApiApplication.class)
                 .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                     if (scm != null) {
                         var definition = BeanDefinitionBuilder.genericBeanDefinition(ScmPrService.class, () -> scm)

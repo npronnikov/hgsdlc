@@ -2,8 +2,8 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -43,13 +43,13 @@ public record WorkerObservabilityTestWorker(ConfigurableApplicationContext conte
             try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = reservation.getLocalPort();
             }
-            var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+            var context = StandaloneTestEnvironment.application(WorkerApplication.class)
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         var definitions = (BeanDefinitionRegistry) beans;
                         definitions.removeBeanDefinition("workerProcessResources");
                         beans.registerSingleton("workerProcessResources", resources);
-                        definitions.removeBeanDefinition("acpRuntimeStatusService");
-                        beans.registerSingleton("acpRuntimeStatusService", (AcpRuntimeStatusPort) () ->
+                        definitions.removeBeanDefinition(AcpRuntimeStatusService.class.getName());
+                        beans.registerSingleton(AcpRuntimeStatusService.class.getName(), (AcpRuntimeStatusPort) () ->
                                 new AcpRuntimeStatusSnapshot(10, count, 0, 0, Map.of(), List.of()));
                         definitions.removeBeanDefinition("diskSpacePort");
                         beans.registerSingleton("diskSpacePort", (DiskSpacePort) workspace -> {

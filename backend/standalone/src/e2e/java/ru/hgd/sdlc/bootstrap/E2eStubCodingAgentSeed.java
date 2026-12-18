@@ -12,14 +12,12 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CheckS
 import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-@Component
 @Profile("e2e")
 public class E2eStubCodingAgentSeed implements ApplicationRunner {
 

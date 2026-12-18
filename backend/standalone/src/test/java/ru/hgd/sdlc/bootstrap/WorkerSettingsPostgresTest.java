@@ -9,6 +9,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.TaskScheduler;
@@ -71,8 +72,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("test")
 @DirtiesContext
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
+@SpringBootTest(classes = ApiApplication.class, properties = "hgsdlc.application.role=api")
 @AutoConfigureMockMvc
+@Import(ExecutionSettingsConfiguration.class)
 class WorkerSettingsPostgresTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");

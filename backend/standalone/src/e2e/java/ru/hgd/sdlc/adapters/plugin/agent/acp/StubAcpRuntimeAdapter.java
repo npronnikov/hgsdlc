@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.springframework.context.annotation.Profile;
-import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
@@ -31,7 +30,6 @@ import java.util.concurrent.ConcurrentMap;
  * значений — {@code modelSelection == null} фолбэчится на {@code node.getModel()},
  * отсутствие step-summary для static-рутина не фатально.
  */
-@Component
 @Profile("e2e")
 public class StubAcpRuntimeAdapter implements AcpRuntimePort {
 

@@ -14,7 +14,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
-import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+@SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=true",
         "hgsdlc.scheduler.jobs=notification-delivery", "hgsdlc.scheduler.polling-interval=100ms",
         "hgsdlc.notifications.delivery-interval=200ms"

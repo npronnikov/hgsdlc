@@ -196,7 +196,7 @@ dependencies {
 tasks.register<BootRun>("bootRunE2e") {
     description = "Runs the standalone application with the isolated E2E profile"
     group = "application"
-    mainClass.set("ru.hgd.sdlc.bootstrap.HgdSdlcApplication")
+    mainClass.set("ru.hgd.sdlc.bootstrap.E2eApplication")
     classpath = e2e.runtimeClasspath
 }
 

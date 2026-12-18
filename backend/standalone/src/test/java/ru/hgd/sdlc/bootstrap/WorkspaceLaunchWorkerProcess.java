@@ -2,7 +2,6 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.core.env.Environment;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
@@ -20,7 +19,7 @@ import java.util.UUID;
 /** Runs the existing dispatcher in a separate JVM before the module-only fixtures read its Run. */
 class WorkspaceLaunchWorkerProcess {
     public static void main(String[] args) throws IOException {
-        var context = new SpringApplicationBuilder(HgdSdlcApplication.class)
+        var context = StandaloneTestEnvironment.application(WorkerApplication.class)
                 .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                     var definitions = (BeanDefinitionRegistry) beans;
                     definitions.removeBeanDefinition("workerProcessResources");
