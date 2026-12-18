@@ -3,7 +3,7 @@ package ru.hgd.sdlc.scheduler;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDirectory;
 import ru.hgd.sdlc.application.scheduling.SchedulerDeliveryAttempt;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecution;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
@@ -12,9 +12,10 @@ import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
+import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 
-import java.net.URI;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -28,19 +29,19 @@ class SchedulerDiagnosticsTest {
     private static final Instant NOW = Instant.parse("2026-12-18T00:00:00Z");
     private final SchedulerEngine engine = mock(SchedulerEngine.class);
     private final SchedulerHistoryQueries history = mock(SchedulerHistoryQueries.class);
-    private final WorkerRegistryRepository registry = mock(WorkerRegistryRepository.class);
+    private final SchedulerWorkerDirectory directory = mock(SchedulerWorkerDirectory.class);
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final SchedulerJobCatalog catalog = new SchedulerJobCatalog(new MockEnvironment()
-            .withProperty("runtime.pr-queue.interval-ms", "42000").withProperty("hgsdlc.scheduler.zone", "Europe/Moscow"));
-    private final SchedulerDiagnostics diagnostics = new SchedulerDiagnostics(engine, catalog, history, registry, jdbc,
+            .withProperty("runtime.pr-queue.interval-ms", "42000").withProperty("hgsdlc.scheduler.zone", "Europe/Moscow"),
+            new SchedulerTimingDefaults(Duration.ofSeconds(30)));
+    private final SchedulerDiagnostics diagnostics = new SchedulerDiagnostics(engine, catalog, history, directory, jdbc,
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void readsActualTimingLastResultAndDeliveryAndClassifiesOfflineTarget() {
         var worker = "worker-a";
         var incarnation = UUID.randomUUID();
-        var route = new WorkerRegistryRepository.Route(new WorkerRegistryRepository.Identity(worker, incarnation),
-                URI.create("http://private-worker.example"), WorkerRegistryRepository.State.READY);
+        var route = new SchedulerWorkerDirectory.Worker(worker, incarnation, true);
         var previous = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, worker, NOW.minusSeconds(30));
         var target = SchedulerTarget.worker(worker, incarnation);
         var completed = new SchedulerExecution(previous, target, SchedulerExecutionState.SUCCEEDED, 1,
@@ -51,7 +52,7 @@ class SchedulerDiagnosticsTest {
         var current = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, worker, NOW.plusSeconds(12));
         var offline = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, "worker-offline", NOW.minusSeconds(4));
         when(engine.isRunning()).thenReturn(true);
-        when(registry.findRoutes()).thenReturn(List.of(route));
+        when(directory.workers()).thenReturn(List.of(route));
         when(engine.schedules(null)).thenReturn(List.of(
                 new SchedulerScheduleQueries.Entry(current, current.scheduledFor(), false, false, null,
                         NOW.minusSeconds(27), null, 0, null),

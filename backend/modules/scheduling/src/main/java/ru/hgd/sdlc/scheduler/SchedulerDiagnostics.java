@@ -4,7 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.jdbc.core.JdbcTemplate;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDirectory;
 import ru.hgd.sdlc.application.scheduling.SchedulerDeliveryAttempt;
 import ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecution;
@@ -26,17 +26,17 @@ public final class SchedulerDiagnostics implements SchedulerDiagnosticsQuery {
     private final SchedulerEngine engine;
     private final SchedulerJobCatalog catalog;
     private final SchedulerHistoryQueries history;
-    private final WorkerRegistryRepository registry;
+    private final SchedulerWorkerDirectory directory;
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private volatile Instant lastSuccessfulReadAt;
 
     public SchedulerDiagnostics(SchedulerEngine engine, SchedulerJobCatalog catalog, SchedulerHistoryQueries history,
-                                WorkerRegistryRepository registry, JdbcTemplate jdbc, Clock clock) {
+                                SchedulerWorkerDirectory directory, JdbcTemplate jdbc, Clock clock) {
         this.engine = engine;
         this.catalog = catalog;
         this.history = history;
-        this.registry = registry;
+        this.directory = directory;
         this.jdbc = jdbc;
         this.clock = clock;
     }
@@ -45,8 +45,8 @@ public final class SchedulerDiagnostics implements SchedulerDiagnosticsQuery {
     public Snapshot snapshot() {
         Instant observedAt = clock.instant();
         try {
-            Map<String, WorkerRegistryRepository.Route> routes = registry.findRoutes().stream()
-                    .collect(Collectors.toMap(route -> route.identity().workerId(), route -> route));
+            Map<String, SchedulerWorkerDirectory.Worker> routes = directory.workers().stream()
+                    .collect(Collectors.toMap(SchedulerWorkerDirectory.Worker::workerId, route -> route));
             List<Schedule> entries = engine.schedules(null).stream()
                     .map(entry -> schedule(entry, routes, observedAt))
                     .sorted(Comparator.comparing(Schedule::jobName).thenComparing(Schedule::instanceId))
@@ -78,14 +78,14 @@ public final class SchedulerDiagnostics implements SchedulerDiagnosticsQuery {
         return builder.build();
     }
 
-    private Schedule schedule(SchedulerScheduleQueries.Entry entry, Map<String, WorkerRegistryRepository.Route> routes,
+    private Schedule schedule(SchedulerScheduleQueries.Entry entry, Map<String, SchedulerWorkerDirectory.Worker> routes,
                               Instant now) {
         var task = entry.task();
         var route = task.workerId() == null ? null : routes.get(task.workerId());
         boolean offline = task.workerId() != null && (entry.paused() || route == null
-                || route.state() != WorkerRegistryRepository.State.READY);
+                || !route.ready());
         UUID incarnation = entry.execution() != null && entry.execution().target().incarnationId() != null
-                ? entry.execution().target().incarnationId() : route == null ? null : route.identity().incarnationId();
+                ? entry.execution().target().incarnationId() : route == null ? null : route.incarnationId();
         SchedulerExecution last = history.latestCompletedExecution(task.job(), task.instanceId()).orElse(null);
         SchedulerExecution current = entry.execution();
         SchedulerExecution deliveryExecution = current != null ? current : last;

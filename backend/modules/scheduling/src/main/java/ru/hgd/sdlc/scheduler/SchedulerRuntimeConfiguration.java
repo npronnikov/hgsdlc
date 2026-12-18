@@ -8,7 +8,8 @@ import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializat
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDirectory;
+import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerHistoryQueries;
@@ -29,8 +30,8 @@ import java.util.List;
 @ConditionalOnProperty(name = "hgsdlc.scheduler.enabled", havingValue = "true")
 public class SchedulerRuntimeConfiguration {
     @Bean
-    SchedulerJobCatalog schedulerJobCatalog(Environment environment) {
-        return new SchedulerJobCatalog(environment);
+    SchedulerJobCatalog schedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing) {
+        return new SchedulerJobCatalog(environment, timing);
     }
 
     @Bean
@@ -67,9 +68,9 @@ public class SchedulerRuntimeConfiguration {
 
     @Bean
     SchedulerDiagnostics schedulerDiagnostics(SchedulerEngine engine, SchedulerJobCatalog catalog,
-                                              SchedulerHistoryQueries history, WorkerRegistryRepository registry,
+                                              SchedulerHistoryQueries history, SchedulerWorkerDirectory directory,
                                               JdbcTemplate jdbc) {
-        return new SchedulerDiagnostics(engine, catalog, history, registry, jdbc, Clock.systemUTC());
+        return new SchedulerDiagnostics(engine, catalog, history, directory, jdbc, Clock.systemUTC());
     }
 
     @Bean
@@ -78,13 +79,13 @@ public class SchedulerRuntimeConfiguration {
     }
 
     @Bean
-    ScheduledJobHandler schedulerWorkerSync(WorkerRegistryRepository registry, ObjectProvider<SchedulerEngine> engine) {
+    ScheduledJobHandler schedulerWorkerSync(SchedulerWorkerDirectory directory, ObjectProvider<SchedulerEngine> engine) {
         return new ScheduledJobHandler() {
             @Override public SchedulerJobName job() { return SchedulerJobName.SCHEDULER_WORKER_SYNC; }
             @Override public SchedulerJobResult execute(Context context) {
-                var ready = registry.findRoutes().stream()
-                        .filter(route -> route.state() == WorkerRegistryRepository.State.READY)
-                        .map(route -> route.identity().workerId()).toList();
+                var ready = directory.workers().stream()
+                        .filter(SchedulerWorkerDirectory.Worker::ready)
+                        .map(SchedulerWorkerDirectory.Worker::workerId).toList();
                 engine.getObject().reconcileWorkers(ready);
                 return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(ready.size(), 0, 0, 0));
             }

@@ -1,13 +1,12 @@
 package ru.hgd.sdlc.bootstrap.scheduling;
 
-import org.springframework.boot.convert.DurationStyle;
+import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 import org.springframework.core.env.Environment;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 
 import java.time.Duration;
-import java.time.temporal.ChronoUnit;
 
 /** Расписания системных задач. Для fixed delay пауза отсчитывается от завершения предыдущего вызова. */
 public final class SystemJobs {
@@ -15,33 +14,24 @@ public final class SystemJobs {
     public static final String WORKER_TIMERS = "owned-worker-timer";
 
     // Закрывает чаты с завершённой сессией входа или истёкшим сроком хранения. Каждый час в HH:11 по зоне планировщика.
-    public static final Cron ASSISTANT_CHAT_EXPIRY = new Cron("assistant-chat-expiry", "0 11 * * * *");
+    public static final Cron ASSISTANT_CHAT_EXPIRY = new Cron("assistant-chat-expiry", SchedulerTimingDefaults.ASSISTANT_CHAT_EXPIRY);
 
     // Лидер проверяет календарь и создаёт Run для наступивших окон. По умолчанию раз в 30 с, первый вызов через 10 с.
-    public static final FixedDelay RUN_SCHEDULE_DISPATCH = springDelay("run-schedule-dispatch",
-            "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:30000}}",
-            "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}");
+    public static final FixedDelay RUN_SCHEDULE_DISPATCH = springDelay("run-schedule-dispatch", SchedulerTimingDefaults.RUN_SCHEDULE_DISPATCH);
 
     // Сверяет PR для ожидающих Run. По умолчанию раз в 30 с, первый вызов через 20 с.
-    public static final FixedDelay PR_QUEUE = springDelay("pr-queue",
-            "${runtime.pr-queue.interval-ms:${runtime.pr-state-poll-interval-ms:30000}}",
-            "${runtime.pr-queue.initial-delay-ms:${runtime.pr-state-poll-initial-delay-ms:20000}}");
+    public static final FixedDelay PR_QUEUE = springDelay("pr-queue", SchedulerTimingDefaults.PR_QUEUE);
 
-    public static final FixedDelay CATALOG_PR_QUEUE = springDelay("catalog-pr-queue",
-            "${runtime.pr-queue.interval-ms:${runtime.pr-state-poll-interval-ms:30000}}",
-            "${runtime.pr-queue.initial-delay-ms:${runtime.pr-state-poll-initial-delay-ms:20000}}");
+    public static final FixedDelay CATALOG_PR_QUEUE = springDelay("catalog-pr-queue", SchedulerTimingDefaults.CATALOG_PR_QUEUE);
 
     // Готовит и сверяет Run-кандидаты benchmark, обрабатывает их ожидающие Gate. Раз в минуту, впервые через 15 с по умолчанию.
-    public static final FixedDelay BENCHMARK_DISPATCH = springDelay("benchmark-dispatch",
-            "${benchmark.dispatch-interval-ms:60000}", "${benchmark.dispatch-initial-delay-ms:15000}");
+    public static final FixedDelay BENCHMARK_DISPATCH = springDelay("benchmark-dispatch", SchedulerTimingDefaults.BENCHMARK_DISPATCH);
 
     // Собирает материалы для сравнения исходного Run и кандидата. По умолчанию раз в 30 с, впервые через 18 с.
-    public static final FixedDelay BENCHMARK_EVIDENCE = springDelay("benchmark-evidence",
-            "${benchmark.evidence-interval-ms:30000}", "${benchmark.evidence-initial-delay-ms:18000}");
+    public static final FixedDelay BENCHMARK_EVIDENCE = springDelay("benchmark-evidence", SchedulerTimingDefaults.BENCHMARK_EVIDENCE);
 
     // Передаёт кейсы benchmark на оценку и публикует готовые отчёты. Раз в 30 с, впервые через 22 с по умолчанию.
-    public static final FixedDelay BENCHMARK_JUDGE = springDelay("benchmark-judge",
-            "${benchmark.judge-interval-ms:30000}", "${benchmark.judge-initial-delay-ms:22000}");
+    public static final FixedDelay BENCHMARK_JUDGE = springDelay("benchmark-judge", SchedulerTimingDefaults.BENCHMARK_JUDGE);
 
     // Убирает завершившиеся или слишком долго простаивающие процессы ACP. Сразу при запуске таймера, затем раз в минуту.
     public static final FixedDelay ACP_PROCESS_SWEEP = springDelay("acp-process-sweep", "60000", "0");
@@ -57,7 +47,7 @@ public final class SystemJobs {
             "database cron " + WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY);
 
     // Лидер удаляет замеры worker старше настроенного срока хранения. Каждый день в 04:00 по зоне планировщика.
-    public static final Cron WORKER_METRIC_PRUNE = new Cron("worker-metric-prune", "0 0 4 * * *");
+    public static final Cron WORKER_METRIC_PRUNE = new Cron("worker-metric-prune", SchedulerTimingDefaults.WORKER_METRIC_PRUNE);
 
     // Записывает загрузку CPU и память. Первый замер сразу, затем по умолчанию каждые 10 с по fixed rate из БД.
     public static final Job SERVER_METRIC_SAMPLE = new Job("server-metric-sample", SPRING,
@@ -91,6 +81,10 @@ public final class SystemJobs {
     }
 
     private SystemJobs() {
+    }
+
+    private static FixedDelay springDelay(String name, SchedulerTimingDefaults.FixedDelay timing) {
+        return springDelay(name, timing.interval(), timing.initialDelay());
     }
 
     private static FixedDelay springDelay(String name, String interval, String initialDelay) {
@@ -137,6 +131,6 @@ public final class SystemJobs {
     }
 
     public static Duration parseDuration(String value) {
-        return DurationStyle.detectAndParse(value, ChronoUnit.MILLIS);
+        return SchedulerTimingDefaults.parseDuration(value);
     }
 }

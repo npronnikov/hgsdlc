@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":core"))
     implementation(project(":modules:scheduling:receiver"))
     implementation("com.github.kagkarlsson:db-scheduler:17.0.0")
     implementation("org.springframework:spring-context")
@@ -12,6 +11,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-actuator")
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    testImplementation(project(":database-schema"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
     testImplementation("org.liquibase:liquibase-core")

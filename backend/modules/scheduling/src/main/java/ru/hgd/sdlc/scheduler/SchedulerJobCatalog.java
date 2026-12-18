@@ -2,9 +2,8 @@ package ru.hgd.sdlc.scheduler;
 
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.support.CronExpression;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
+import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 import java.time.Duration;
@@ -19,19 +18,19 @@ public final class SchedulerJobCatalog {
     private final Environment environment;
     private final Map<SchedulerJobName, SchedulerJobDefinition> definitions = new EnumMap<>(SchedulerJobName.class);
 
-    public SchedulerJobCatalog(Environment environment) {
+    public SchedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing) {
         this.environment = environment;
-        fixed(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SystemJobs.RUN_SCHEDULE_DISPATCH);
-        fixed(SchedulerJobName.PR_QUEUE, SystemJobs.PR_QUEUE);
-        fixed(SchedulerJobName.CATALOG_PR_QUEUE, SystemJobs.CATALOG_PR_QUEUE);
-        fixed(SchedulerJobName.BENCHMARK_DISPATCH, SystemJobs.BENCHMARK_DISPATCH);
-        fixed(SchedulerJobName.BENCHMARK_EVIDENCE, SystemJobs.BENCHMARK_EVIDENCE);
-        fixed(SchedulerJobName.BENCHMARK_JUDGE, SystemJobs.BENCHMARK_JUDGE);
-        fixed(SchedulerJobName.BENCHMARK_REPORT, SystemJobs.BENCHMARK_JUDGE);
+        fixed(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SchedulerTimingDefaults.RUN_SCHEDULE_DISPATCH);
+        fixed(SchedulerJobName.PR_QUEUE, SchedulerTimingDefaults.PR_QUEUE);
+        fixed(SchedulerJobName.CATALOG_PR_QUEUE, SchedulerTimingDefaults.CATALOG_PR_QUEUE);
+        fixed(SchedulerJobName.BENCHMARK_DISPATCH, SchedulerTimingDefaults.BENCHMARK_DISPATCH);
+        fixed(SchedulerJobName.BENCHMARK_EVIDENCE, SchedulerTimingDefaults.BENCHMARK_EVIDENCE);
+        fixed(SchedulerJobName.BENCHMARK_JUDGE, SchedulerTimingDefaults.BENCHMARK_JUDGE);
+        fixed(SchedulerJobName.BENCHMARK_REPORT, SchedulerTimingDefaults.BENCHMARK_JUDGE);
         fixed(SchedulerJobName.WORKER_EXTERNAL_GATE_POLL, () -> Duration.ZERO,
-                () -> ExternalGateProperties.POLL_INTERVAL);
-        cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SystemJobs.ASSISTANT_CHAT_EXPIRY.expression());
-        cron(SchedulerJobName.WORKER_METRIC_PRUNE, SystemJobs.WORKER_METRIC_PRUNE.expression());
+                timing::externalGatePollInterval);
+        cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerTimingDefaults.ASSISTANT_CHAT_EXPIRY);
+        cron(SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerTimingDefaults.WORKER_METRIC_PRUNE);
         fixed(SchedulerJobName.NOTIFICATION_DELIVERY, () -> Duration.ZERO,
                 () -> configuredDelay("hgsdlc.notifications.delivery-interval", "10s"));
         fixed(SchedulerJobName.SCHEDULER_WORKER_SYNC, () -> Duration.ZERO,
@@ -45,14 +44,14 @@ public final class SchedulerJobCatalog {
     }
 
     private Duration configuredDelay(String key, String fallback) {
-        return SystemJobs.parseDuration(environment.getProperty(key, fallback));
+        return SchedulerTimingDefaults.parseDuration(environment.getProperty(key, fallback));
     }
 
-    private void fixed(SchedulerJobName name, SystemJobs.FixedDelay source) {
+    private void fixed(SchedulerJobName name, SchedulerTimingDefaults.FixedDelay source) {
         fixed(name, () -> {
             String value = environment.resolveRequiredPlaceholders(source.initialDelay());
-            return value.isBlank() ? Duration.ZERO : SystemJobs.parseDuration(value);
-        }, () -> SystemJobs.parseDuration(environment.resolveRequiredPlaceholders(source.interval())));
+            return value.isBlank() ? Duration.ZERO : SchedulerTimingDefaults.parseDuration(value);
+        }, () -> SchedulerTimingDefaults.parseDuration(environment.resolveRequiredPlaceholders(source.interval())));
     }
 
     private void fixed(SchedulerJobName name, Supplier<Duration> initialDelay, Supplier<Duration> interval) {

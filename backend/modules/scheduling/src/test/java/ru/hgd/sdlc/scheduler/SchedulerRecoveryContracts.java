@@ -115,7 +115,7 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
         };
         try (var receiver = new SchedulerInvocationExecutor(journal, List.of(), Duration.ofSeconds(2), Duration.ofMillis(200))) {
             var processor = new SchedulerJobProcessor(journal, receiver, workers, 3);
-            var engine = new SchedulerEngine(datasource, journal, new SchedulerJobCatalog(new MockEnvironment()),
+            var engine = new SchedulerEngine(datasource, journal, new SchedulerJobCatalog(new MockEnvironment(), new SchedulerTimingDefaults(Duration.ofSeconds(30))),
                     processor, Clock.systemUTC(), Set.of(SchedulerJobName.PR_QUEUE), SchedulerEngine.Configuration.defaults());
             engine.reconcileWorkers(List.of("worker-one"));
             var original = engine.schedules(SchedulerJobName.PR_QUEUE).getFirst();
@@ -156,7 +156,7 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
         };
         var processor = new SchedulerJobProcessor(journal, receiver, noWorkers, 3);
         var env = new MockEnvironment().withProperty("runtime.scheduler.run-schedules.dispatch-interval-ms", "60000");
-        var catalog = new SchedulerJobCatalog(env);
+        var catalog = new SchedulerJobCatalog(env, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
         var config = new SchedulerEngine.Configuration(2, Duration.ofMillis(100), Duration.ofMillis(250), 4,
                 Duration.ofMillis(150), Duration.ofSeconds(2));
         return new SchedulerEngine(datasource, journal, catalog, processor, Clock.systemUTC(),
