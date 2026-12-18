@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class RunReadQueryService implements ExecutionRunReadUseCase {
-    static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
+    public static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
             GateStatus.AWAITING_INPUT,
             GateStatus.AWAITING_ASSIGNEE_DECISION,
             GateStatus.REVIEW_IN_PROGRESS,
