@@ -55,7 +55,7 @@ public class OwnedBenchmarkDispatcher {
     private final BenchmarkWorkDispatcher workDispatcher;
     private final BenchmarkSourceRuns runs;
     private final RunCreationPreparationService runCreationPreparation;
-    private final OwnedBenchmarkCheckout checkout;
+    private final BenchmarkCandidateCheckout checkout;
     private final BenchmarkCandidateWorkspace workspace;
     private final ObjectMapper json;
 

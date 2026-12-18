@@ -45,7 +45,7 @@ public class BenchmarkJudgeService extends BenchmarkJudgeExecution {
     }
 
     private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String featureRequest, String sourceManifest,
-                           String runConfig, String root, Configuration config) {}
+                           String runConfig, String root, BenchmarkJudgeConfiguration config) {}
 
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean ownerSchemaEnabled;
@@ -86,7 +86,7 @@ public class BenchmarkJudgeService extends BenchmarkJudgeExecution {
                 rs.getObject("source_run_id", UUID.class), rs.getObject("candidate_run_id", UUID.class),
                 rs.getString("feature_request"),
                 rs.getString("source_manifest_json"), rs.getString("config_json"), rs.getString("root_path"),
-                new Configuration(rs.getObject("config_id", UUID.class), rs.getString("model"),
+                new BenchmarkJudgeConfiguration(rs.getObject("config_id", UUID.class), rs.getString("model"),
                         rs.getString("instruction"), rs.getString("skills_json"), rs.getString("subagents_json"),
                         rs.getString("schema_json"), rs.getString("schema_hash"))));
         processes.setBenchmarkJudgePending(!pending.isEmpty());
@@ -144,7 +144,7 @@ public class BenchmarkJudgeService extends BenchmarkJudgeExecution {
                     evaluationId, item.caseId(), config.id(), nextAttempt[0], "RUNNING", config.schemaHash(), config.model(),
                     hash(config.instruction()), config.skillsJson(), config.subagentsJson(), Timestamp.from(Instant.now()));
         })) return;
-        Result result;
+        BenchmarkJudgeResult result;
         try {
             RunEntity candidate = runs.findById(item.candidateId())
                     .orElseThrow(() -> new IllegalStateException("Candidate Run was explicitly purged"));
@@ -155,7 +155,7 @@ public class BenchmarkJudgeService extends BenchmarkJudgeExecution {
         } catch (Exception ex) {
             result = failure(item.caseId(), null, ex);
         }
-        Result response = result;
+        BenchmarkJudgeResult response = result;
         withClaim(item.caseId(), token, () -> {
             jdbc.update("""
                     UPDATE benchmark_evaluations SET status=?, raw_response=?, reference_result_json=?,

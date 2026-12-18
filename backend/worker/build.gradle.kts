@@ -8,6 +8,7 @@ springBoot {
 }
 
 dependencies {
+    implementation(project(":modules:evaluation:execution"))
     implementation(project(":modules:orchestration:execution"))
     implementation(project(":modules:notifications"))
     implementation(project(":modules:analytics-metrics"))

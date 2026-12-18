@@ -38,19 +38,7 @@ public class BenchmarkJudgeExecution {
     @Autowired
     private CatalogExecutionSnapshots catalogSnapshots;
 
-    record Configuration(UUID id, String model, String instruction, String skillsJson, String subagentsJson,
-                         String schema, String schemaHash, UUID benchmarkRunId, String catalogSnapshotJson) {
-        Configuration(UUID id, String model, String instruction, String skillsJson, String subagentsJson,
-                      String schema, String schemaHash) {
-            this(id, model, instruction, skillsJson, subagentsJson, schema, schemaHash, null, null);
-        }
-    }
-
-    record Result(String raw, String reference, String candidate, String error) {
-        boolean valid() { return error == null; }
-    }
-
-    Result execute(Configuration config, String featureRequest, Source candidate, UUID contextId, int attempt,
+    BenchmarkJudgeResult execute(BenchmarkJudgeConfiguration config, String featureRequest, Source candidate, UUID contextId, int attempt,
                    Path judgeRoot, BenchmarkJudgeWorkspace.Inputs inputs, Runnable requireCurrent) {
         String raw = null;
         try {
@@ -99,7 +87,7 @@ public class BenchmarkJudgeExecution {
                 Files.writeString(promptFile, prompt, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
             }
             if (requireCurrent != null) requireCurrent.run();
-            String turnText = acp.execute(new BenchmarkJudgeAcpTurn.Request(contextId, attempt, codingAgent,
+            var turn = acp.execute(new BenchmarkJudgeAcpTurn.Request(contextId, attempt, codingAgent,
                     config.model(), prompt, judgeRoot, promptFile, stdoutFile, stderrFile,
                     skillRefs, subagentRefs, inputs.readOnlyRoots()));
             if (requireCurrent != null) {
@@ -109,13 +97,13 @@ public class BenchmarkJudgeExecution {
                     BenchmarkJudgeWorkspace.requireFile(resultFile);
                 }
             }
-            raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turnText;
+            raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turn.text();
             JsonNode result = json.readTree(raw);
             List<String> errors = validate(config.schema(), result);
             if (!errors.isEmpty()) throw new InvalidResult(String.join("; ", errors));
             JsonNode referenceResult = shape == SchemaShape.CANDIDATE_ONLY ? null : result.path("reference");
             JsonNode candidateResult = shape == SchemaShape.CANDIDATE_ONLY ? result : result.path("challenger");
-            return new Result(raw, referenceResult == null ? null : referenceResult.toString(),
+            return new BenchmarkJudgeResult(raw, referenceResult == null ? null : referenceResult.toString(),
                     candidateResult.toString(), null);
         } catch (RunWorkerUnavailableException stale) {
             throw stale;
@@ -124,9 +112,9 @@ public class BenchmarkJudgeExecution {
         }
     }
 
-    Result failure(UUID contextId, String raw, Exception ex) {
+    BenchmarkJudgeResult failure(UUID contextId, String raw, Exception ex) {
         log.error("benchmark_final_judge_failed context_id={}", contextId, ex);
-        return new Result(raw, null, null, ex.getMessage() == null ? "Final Judge failed" : ex.getMessage());
+        return new BenchmarkJudgeResult(raw, null, null, ex.getMessage() == null ? "Final Judge failed" : ex.getMessage());
     }
 
     List<String> validate(String customSchema, JsonNode result) {

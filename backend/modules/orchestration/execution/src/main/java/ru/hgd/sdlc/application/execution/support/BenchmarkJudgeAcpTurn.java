@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.support;
 
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -26,7 +27,7 @@ public class BenchmarkJudgeAcpTurn {
                           Path root, Path promptFile, Path stdoutFile, Path stderrFile,
                           List<String> skills, List<String> subagents, List<Path> readOnlyRoots) {}
 
-    public String execute(Request request) {
+    public AcpTurnResult execute(Request request) {
         RunEntity judgeRun = RunEntity.builder().id(request.contextId()).workspaceRoot(request.root().toString())
                 .flowSnapshotJson("{}").modelResolutionJson("{}").launchSource(RunLaunchSource.BENCHMARK).build();
         NodeModel judgeNode = NodeModel.builder().id("final-judge").nodeKind("ai").type("ai")
@@ -38,6 +39,6 @@ public class BenchmarkJudgeAcpTurn {
         return acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
                 request.codingAgent(), request.root(), request.promptFile(), request.stdoutFile(), request.stderrFile(),
                 request.model(), AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
-                null, null, null, List.of(), Map.of(), "", request.readOnlyRoots())).text();
+                null, null, null, List.of(), Map.of(), "", request.readOnlyRoots()));
     }
 }

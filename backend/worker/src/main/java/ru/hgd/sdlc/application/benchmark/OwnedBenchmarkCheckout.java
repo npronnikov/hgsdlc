@@ -26,7 +26,7 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 @Conditional(WorkerExecutionMode.V2Schema.class)
-public class OwnedBenchmarkCheckout {
+public class OwnedBenchmarkCheckout implements BenchmarkCandidateCheckout {
     private static final String LAUNCH_BASE_REF = "refs/hgsdlc/launch-base";
 
     private final BenchmarkCaseOwnership ownership;
@@ -34,7 +34,8 @@ public class OwnedBenchmarkCheckout {
     private final BenchmarkLocalSourceReader sourceReader;
     private final ObjectMapper json;
 
-    Map<String, String> prepare(Identity owner, Source source, Source candidate, String frozenManifestJson,
+    @Override
+    public Map<String, String> prepare(Identity owner, Source source, Source candidate, String frozenManifestJson,
             List<String> aliases, Runnable requireCurrentClaim) throws IOException {
         if (!candidate.benchmarkProtected() || candidate.launchSource() != RunLaunchSource.BENCHMARK
                 || candidate.status() != RunStatus.CREATED || candidate.clearedAt() != null

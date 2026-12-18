@@ -403,7 +403,7 @@ class WorkerBenchmarkPostgresTest {
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
         transaction.executeWithoutResult(ignored -> judge.finish(claim, attempt,
-                new BenchmarkJudgeService.Result("{}", null, "{\"verdict\":\"PASS\"}", null)));
+                new BenchmarkJudgeResult("{}", null, "{\"verdict\":\"PASS\"}", null)));
 
         var json = new ObjectMapper();
         var reports = new BenchmarkReportService(jdbc, json, service, transaction.getTransactionManager(),
@@ -996,7 +996,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(transaction.execute(ignored -> judge.claim(pending, owner)).isEmpty()).isTrue();
         jdbc.update("UPDATE benchmark_run_cases SET dispatch_lease_until=clock_timestamp() WHERE id=?", caseId);
         assertThatThrownBy(() -> transaction.executeWithoutResult(ignored -> judge.finish(initial, firstAttempt,
-                new BenchmarkJudgeService.Result("{}", null, "{}", null))))
+                new BenchmarkJudgeResult("{}", null, "{}", null))))
                 .isInstanceOf(RunWorkerUnavailableException.class);
 
         var replacement = new Identity(workerId, UUID.randomUUID());
@@ -1006,7 +1006,7 @@ class WorkerBenchmarkPostgresTest {
         var next = transaction.execute(ignored -> judge.startAttempt(resumed));
         assertThat(next.number()).isEqualTo(2);
         transaction.executeWithoutResult(ignored -> judge.finish(resumed, next,
-                new BenchmarkJudgeService.Result("{}", null, "{}", null)));
+                new BenchmarkJudgeResult("{}", null, "{}", null)));
         assertThat(jdbc.queryForList("""
                 SELECT status FROM benchmark_evaluations WHERE run_case_id=? ORDER BY attempt_no
                 """, String.class, caseId)).containsExactly("INTERRUPTED", "VALID");
@@ -1043,7 +1043,7 @@ class WorkerBenchmarkPostgresTest {
         });
 
         transaction.executeWithoutResult(ignored -> judge.finish(claim, attempt,
-                new BenchmarkJudgeService.Result("{}", null, "{}", null)));
+                new BenchmarkJudgeResult("{}", null, "{}", null)));
 
         assertThat(jdbc.queryForMap("""
                 SELECT status, availability_status, health_reason FROM benchmark_run_cases WHERE id=?

@@ -187,8 +187,11 @@ public class OwnedBenchmarkEvidenceServiceTest {
         var paths = new RunWorkspacePaths(settings, null);
         var workspaceAccess = new BenchmarkSourceWorkspace(new BenchmarkCaseOwnershipAdapter(registry, queue), local, paths, processes);
         var tx = new DataSourceTransactionManager(jdbc.getDataSource());
-        evidence = new OwnedBenchmarkEvidenceService(jdbc, tx, local, activityProvider, registry, workspaceAccess,
-                new BenchmarkSourceRunsService(runs, repositories), sourceReader, processes, new BenchmarkWorkDispatcher(Runnable::run, settings), json);
+        var evidenceRepository = new OwnedBenchmarkEvidenceRepository(jdbc, tx, registry);
+        var collector = new WorkerBenchmarkEvidenceCollector(evidenceRepository, activityProvider, registry, workspaceAccess,
+                new BenchmarkSourceRunsService(runs, repositories), sourceReader, processes, json);
+        evidence = new OwnedBenchmarkEvidenceService(evidenceRepository, local, activityProvider,
+                new BenchmarkWorkDispatcher(Runnable::run, settings), collector);
     }
 
     @Test

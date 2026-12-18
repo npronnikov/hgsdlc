@@ -3,26 +3,18 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Conditional;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.Case;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.Claim;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.SavedEvidence;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.CollectedEvidence;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
-import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
@@ -34,12 +26,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.collectRepository;
@@ -49,124 +38,22 @@ import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireCh
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireLocalRepository;
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireRealDirectory;
 
-/** Collects and publishes evidence within the case's registered workspace. */
-@Service
+/** Materializes owner-local evidence, retaining both Run writer permits until publication. */
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
-public class OwnedBenchmarkEvidenceService {
-    private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkEvidenceService.class);
-
-    private final JdbcTemplate jdbc;
-    private final PlatformTransactionManager transactions;
-    private final ObjectProvider<WorkerRegistrationSession> registration;
+public class WorkerBenchmarkEvidenceCollector implements BenchmarkEvidenceCollector {
+    private final OwnedBenchmarkEvidenceRepository evidence;
     private final ObjectProvider<RunActivityRegistry> activities;
     private final WorkerRegistryRepository registry;
     private final BenchmarkSourceWorkspace sourceWorkspace;
     private final BenchmarkSourceRuns runs;
     private final BenchmarkLocalSourceReader sourceReader;
     private final ProcessExecutionPort processes;
-    private final BenchmarkWorkDispatcher dispatcher;
     private final ObjectMapper json;
-
-    private record Case(UUID id, UUID benchmarkRunId, int ordinal, UUID projectId, UUID sourceId, UUID candidateId,
-                        String manifestJson, String configJson) {}
-
-    private record Claim(Case item, Identity owner, UUID token) {}
-
-    private record SavedEvidence(String root, String manifest, String hash) {}
 
     private record FrozenEvidence(Path root, String manifest, String hash, String metrics) {}
 
-    public void collectPending() {
-        var local = registration.getIfAvailable();
-        if (local == null || !local.acceptsWork()) {
-            return;
-        }
-        var pending = jdbc.query("""
-                SELECT c.id, c.benchmark_run_id, c.ordinal, r.project_id, c.source_run_id, c.candidate_run_id,
-                    c.source_manifest_json, r.config_json
-                FROM benchmark_run_cases c JOIN benchmark_runs r ON r.id=c.benchmark_run_id
-                WHERE c.worker_id=? AND r.status='RUNNING' AND c.status IN ('EVIDENCE_PENDING','EVIDENCE_COLLECTING')
-                    AND (c.dispatch_lease_until IS NULL OR c.dispatch_lease_until <= clock_timestamp())
-                ORDER BY r.started_at, c.ordinal, c.id
-                """, (row, index) -> new Case(row.getObject("id", UUID.class), row.getObject("benchmark_run_id", UUID.class),
-                row.getInt("ordinal"), row.getObject("project_id", UUID.class), row.getObject("source_run_id", UUID.class),
-                row.getObject("candidate_run_id", UUID.class), row.getString("source_manifest_json"),
-                row.getString("config_json")), local.identity().workerId());
-        for (Case item : pending) {
-            WorkerSchedulerFence.nextItem();
-            if (!local.acceptsWork()) return;
-            dispatcher.submit(item.id(), false, () -> collectIfReady(local, item));
-        }
-    }
-
-    private void collectIfReady(WorkerRegistrationSession local, Case item) {
-        if (!local.acceptsWork()) return;
-        try (var writer = activities.getObject().enterWriter(item.id())) {
-            Claim claim = new Claim(item, local.identity(), UUID.randomUUID());
-            if (!claim(claim)) return;
-            try {
-                collect(local, claim);
-            } catch (RunWorkerUnavailableException | RunActivityRegistry.RunStoppingException | ProcessCancelledException stopped) {
-                log.debug("Benchmark evidence deferred for case {}", item.id());
-            } catch (IOException | RuntimeException failure) {
-                log.warn("Benchmark evidence failed for case {} ({})", item.id(), failure.getClass().getSimpleName());
-                if (!Thread.currentThread().isInterrupted() && local.acceptsWork()) fail(claim, failure.getMessage());
-            }
-        } catch (RunActivityRegistry.RunStoppingException stopped) {
-            log.debug("Benchmark evidence deferred for case {}", item.id());
-        }
-    }
-
-    private boolean claim(Claim claim) {
-        Case item = claim.item();
-        return Boolean.TRUE.equals(new TransactionTemplate(transactions).execute(ignored ->
-                lockOwnerAndParent(claim) && jdbc.update("""
-                        UPDATE benchmark_run_cases SET status='EVIDENCE_COLLECTING', dispatch_token=?,
-                            dispatch_lease_until=clock_timestamp() + interval '30' minute, resource_version=resource_version+1
-                        WHERE id=? AND benchmark_run_id=? AND worker_id=?
-                            AND source_run_id IS NOT DISTINCT FROM ? AND candidate_run_id IS NOT DISTINCT FROM ?
-                            AND status IN ('EVIDENCE_PENDING','EVIDENCE_COLLECTING')
-                            AND (dispatch_lease_until IS NULL OR dispatch_lease_until <= clock_timestamp())
-                        """, claim.token(), item.id(), item.benchmarkRunId(), claim.owner().workerId(),
-                        item.sourceId(), item.candidateId()) == 1));
-    }
-
-    private boolean lockOwnerAndParent(Claim claim) {
-        return registry.lockReadyIncarnations(Set.of(claim.owner())) && !jdbc.queryForList("""
-                SELECT id FROM benchmark_runs WHERE id=? AND project_id=? AND status='RUNNING' FOR UPDATE
-                """, UUID.class, claim.item().benchmarkRunId(), claim.item().projectId()).isEmpty();
-    }
-
-    private static final String CURRENT_CASE = """
-            c.id=? AND c.benchmark_run_id=? AND c.worker_id=?
-            AND c.source_run_id IS NOT DISTINCT FROM ? AND c.candidate_run_id IS NOT DISTINCT FROM ?
-            AND c.status='EVIDENCE_COLLECTING' AND c.dispatch_token=? AND c.dispatch_lease_until > clock_timestamp()
-            """;
-
-    private Object[] currentArguments(Claim claim) {
-        Case item = claim.item();
-        return new Object[]{item.id(), item.benchmarkRunId(), claim.owner().workerId(),
-                item.sourceId(), item.candidateId(), claim.token()};
-    }
-
-    private boolean isCurrent(Claim claim) {
-        var args = new ArrayList<Object>(List.of(claim.owner().incarnationId()));
-        Collections.addAll(args, currentArguments(claim));
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM benchmark_run_cases c
-                    JOIN benchmark_runs b ON b.id=c.benchmark_run_id
-                    JOIN run_workers w ON w.worker_id=c.worker_id
-                    WHERE b.status='RUNNING' AND w.state='READY' AND w.incarnation_id=? AND
-                """ + CURRENT_CASE + ")", Boolean.class, args.toArray()));
-    }
-
-    private void collect(WorkerRegistrationSession local, Claim claim) throws IOException {
-        Runnable requireCurrent = () -> {
-            if (Thread.currentThread().isInterrupted() || !local.acceptsWork() || !isCurrent(claim)) {
-                throw new RunWorkerUnavailableException("The benchmark evidence claim is no longer current");
-            }
-        };
+    @Override
+    public void collect(Claim claim, Runnable requireCurrent) throws IOException {
         Case item = claim.item();
         requireCurrent.run();
         if (item.sourceId() == null || item.candidateId() == null) {
@@ -217,10 +104,7 @@ public class OwnedBenchmarkEvidenceService {
             Path parent = createCanonicalDirectory(createCanonicalDirectory(workspace.resolve("benchmark-evidence"))
                     .resolve(item.benchmarkRunId().toString()));
             Path root = parent.resolve("case-" + item.ordinal());
-            SavedEvidence saved = jdbc.query("""
-                    SELECT root_path, manifest_json, manifest_sha256 FROM benchmark_case_evidence WHERE run_case_id=?
-                    """, (row, index) -> new SavedEvidence(row.getString(1), row.getString(2), row.getString(3)),
-                    item.id()).stream().findFirst().orElse(null);
+            SavedEvidence saved = evidence.savedEvidence(item.id());
             if (saved != null && !root.toString().equals(saved.root())) {
                 throw new IOException("Saved evidence path differs from the registered worker's case path");
             }
@@ -254,7 +138,7 @@ public class OwnedBenchmarkEvidenceService {
                 FileSystemUtils.deleteRecursively(staged);
             }
             requireCurrent.run();
-            publish(claim, frozen, source, candidate);
+            evidence.publish(claim, new CollectedEvidence(frozen.root().toString(), frozen.manifest(), frozen.hash(), frozen.metrics()), source, candidate);
         }
     }
 
@@ -314,7 +198,7 @@ public class OwnedBenchmarkEvidenceService {
         }
         var item = claim.item();
         Path metrics = Files.writeString(judge.resolve("process-metrics.json"),
-                json.writeValueAsString(BenchmarkProcessMetrics.collect(jdbc, item.sourceId(), item.candidateId())));
+                json.writeValueAsString(evidence.processMetrics(item.sourceId(), item.candidateId())));
         var manifest = new LinkedHashMap<String, Object>();
         manifest.put("storage_mode", "RUN_WORKSPACES");
         manifest.put("source_workspace", sourceRoot.toString());
@@ -391,61 +275,5 @@ public class OwnedBenchmarkEvidenceService {
         }
     }
 
-    private void publish(Claim claim, FrozenEvidence frozen, Source source, Source candidate) {
-        new TransactionTemplate(transactions).executeWithoutResult(ignored -> {
-            if (!lockCurrent(claim)) return;
-            UUID caseId = claim.item().id();
-            if (jdbc.queryForList("SELECT id FROM benchmark_case_evidence WHERE run_case_id=?", UUID.class, caseId).isEmpty()) {
-                jdbc.update("""
-                        INSERT INTO benchmark_case_evidence(id, run_case_id, root_path, manifest_json, manifest_sha256, created_at)
-                        VALUES(?,?,?,?,?,clock_timestamp())
-                        """, UUID.randomUUID(), caseId, frozen.root().toString(), frozen.manifest(), frozen.hash());
-            }
-            var storedMetrics = jdbc.queryForList("SELECT metrics_json FROM benchmark_process_metrics WHERE run_case_id=?",
-                    String.class, caseId);
-            if (storedMetrics.isEmpty()) {
-                jdbc.update("""
-                        INSERT INTO benchmark_process_metrics(id, run_case_id, metrics_json, computed_at)
-                        VALUES(?,?,?,clock_timestamp())
-                        """, UUID.randomUUID(), caseId, frozen.metrics());
-            } else if (!frozen.metrics().equals(storedMetrics.getFirst())) {
-                throw new IllegalStateException("Frozen evidence metrics differ from the database");
-            }
-            int updated = jdbc.update("""
-                    UPDATE benchmark_run_cases SET status='JUDGING', judge_status='PENDING',
-                        availability_status='HEALTHY', health_reason=NULL, health_checked_at=clock_timestamp(),
-                        error_code=NULL, error_message=NULL, dispatch_token=NULL, dispatch_lease_until=NULL,
-                        resource_version=resource_version+1
-                    WHERE id=? AND dispatch_lease_until > clock_timestamp()
-                      AND EXISTS(SELECT 1 FROM runs WHERE id=? AND worker_id=? AND project_id=?
-                          AND status='COMPLETED' AND cleared_at IS NULL AND resource_version=? AND workspace_root=?)
-                      AND EXISTS(SELECT 1 FROM runs WHERE id=? AND worker_id=? AND project_id=?
-                          AND status='COMPLETED' AND cleared_at IS NULL AND resource_version=? AND workspace_root=?)
-                    """, caseId, source.id(), claim.owner().workerId(), claim.item().projectId(),
-                    source.resourceVersion(), source.workspaceRoot(), candidate.id(), claim.owner().workerId(),
-                    claim.item().projectId(), candidate.resourceVersion(), candidate.workspaceRoot());
-            if (updated != 1) throw new RunWorkerUnavailableException("The benchmark evidence claim is no longer current");
-        });
-    }
 
-    private boolean lockCurrent(Claim claim) {
-        return lockOwnerAndParent(claim) && !jdbc.queryForList(
-                "SELECT c.id FROM benchmark_run_cases c WHERE " + CURRENT_CASE + " FOR UPDATE", UUID.class,
-                currentArguments(claim)).isEmpty();
-    }
-
-    private void fail(Claim claim, String failure) {
-        String reason = failure == null || failure.isBlank() ? "Evidence collection failed" : failure;
-        new TransactionTemplate(transactions).executeWithoutResult(ignored -> {
-            if (!lockCurrent(claim)) return;
-            int updated = jdbc.update("""
-                    UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED', judge_status='NOT_RUN',
-                        error_code='EVIDENCE_FAILED', error_message=?, availability_status='UNAVAILABLE',
-                        health_reason=?, health_checked_at=clock_timestamp(), finished_at=clock_timestamp(),
-                        dispatch_token=NULL, dispatch_lease_until=NULL, resource_version=resource_version+1
-                    WHERE id=? AND dispatch_lease_until > clock_timestamp()
-                    """, reason, reason, claim.item().id());
-            if (updated == 1) BenchmarkRunCompletion.finishParentIfTerminal(jdbc, claim.item().benchmarkRunId());
-        });
-    }
 }
