@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.auth.RoleCatalogService;
 @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
 @Import({AuthConfigController.class, AuthController.class, AuthRestMapper.class, RoleCatalogService.class})
 public class ApiAuthConfiguration {
-    static class PublicHttpRole implements Condition {
+    public static class PublicHttpRole implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
             return ApplicationRole.read(context.getEnvironment()) != ApplicationRole.WORKER;

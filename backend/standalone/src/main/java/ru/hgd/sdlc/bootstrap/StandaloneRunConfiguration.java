@@ -2,19 +2,15 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Import;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
-import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunControlService;
 import ru.hgd.sdlc.bootstrap.api.ApiDebugContinuationConfiguration;
@@ -49,12 +45,6 @@ class StandaloneRunConfiguration {
                 return asks.getChatModelState(runId, gateId, sessionId, authorization);
             }
         };
-    }
-
-    @Bean
-    @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
-    RunContinuationUseCase runContinuation(AuthorizationService authorization, RunOwnerLifecycle owner) {
-        return new RoutedRunContinuation(authorization, owner);
     }
 
     @Bean

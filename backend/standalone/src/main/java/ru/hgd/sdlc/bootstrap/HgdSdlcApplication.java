@@ -32,6 +32,9 @@ import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkRunReadController;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateCallbackController;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGateRunController;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
+import ru.hgd.sdlc.adapters.rest.runtime.DebugContinuationController;
+import ru.hgd.sdlc.adapters.rest.runtime.GateConversationController;
+import ru.hgd.sdlc.adapters.rest.runtime.TakeoverController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
@@ -41,6 +44,8 @@ import ru.hgd.sdlc.adapters.rest.settings.AppLogsController;
 import ru.hgd.sdlc.adapters.rest.runtime.ServerStateController;
 import ru.hgd.sdlc.adapters.rest.runtime.WorkerDrainController;
 import ru.hgd.sdlc.application.auth.RoleCatalogService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationReceipts;
+import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.execution.service.LocalGateReviewCommentContext;
 import ru.hgd.sdlc.application.execution.service.NodeLogService;
@@ -81,6 +86,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
                         ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class, GateCommandController.class,
+                        DebugContinuationController.class, GateConversationController.class, TakeoverController.class,
+                        DebugContinuationReceipts.class, TakeoverReplyRecovery.class,
                         ApiApplication.class, ApiModuleConfiguration.class, ApiFlowAuthoringConfiguration.class,
                         RuntimeCompositionConfiguration.class,
                         WorkerApplication.class, WorkerModuleConfiguration.class, WorkerHttpConfiguration.class,
@@ -149,7 +156,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         WorkerRunWorkspaceConfiguration.class, WorkerRunLifecycleConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, WorkerWorkspaceCleanupConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class, WorkerAssistantPageContextConfiguration.class,
-        ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,
+        WorkerGateConversationConfiguration.class,
         StandaloneBenchmarkConfiguration.class,
         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackConfiguration.class, ExternalGateDispatchRetry.class})
 public class HgdSdlcApplication {

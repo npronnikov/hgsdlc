@@ -22,14 +22,36 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogClient;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.execution.port.in.DebugContinuationPublicCommands;
+import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
+import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
+import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotUseCase;
+import ru.hgd.sdlc.application.execution.port.in.TakeoverActions;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
+import ru.hgd.sdlc.application.execution.service.RoutedDebugContinuation;
+import ru.hgd.sdlc.application.execution.service.RoutedFailureSnapshots;
+import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
+import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
+import ru.hgd.sdlc.application.execution.service.RoutedTakeover;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
@@ -126,11 +148,52 @@ class RoleCompositionInventoryTest {
             assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(scheduler && role != ApplicationRole.WORKER ? 1 : 0);
             assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).hasSize(scheduler && role != ApplicationRole.API ? 1 : 0);
             assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).hasSize(role == ApplicationRole.API ? 0 : 1);
+            assertOwnerBindings(role, context);
             inventory(label, context);
         } finally {
             if (resources != null) {
                 resources.lease().close();
             }
+        }
+    }
+
+    private static void assertOwnerBindings(ApplicationRole role, ConfigurableApplicationContext context) {
+        assertThat(context.getBeansOfType(CodingAgentModelCatalogPort.class)).containsOnlyKeys("sharedWorkerModelCatalog");
+        if (role != ApplicationRole.WORKER) {
+            assertThat(context.getBeansOfType(RunContinuationUseCase.class).values())
+                    .singleElement().isInstanceOf(RoutedRunContinuation.class);
+        }
+        if (role == ApplicationRole.API) {
+            assertThat(context.getBeansOfType(RunOwnerLifecycle.class).values()).singleElement().isInstanceOf(WorkerHttpClient.class);
+            assertThat(context.getBeansOfType(TakeoverActions.class).values()).singleElement().isInstanceOf(RoutedTakeover.class);
+            assertThat(context.getBeansOfType(GateConversationActions.class)).containsOnlyKeys("routedGateConversation");
+            assertThat(context.getBeansOfType(DebugContinuationPublicCommands.class).values())
+                    .singleElement().isInstanceOf(RoutedDebugContinuation.class);
+            assertThat(context.getBeansOfType(RunFailureSnapshotUseCase.class).values())
+                    .singleElement().isInstanceOf(RoutedFailureSnapshots.class);
+            assertThat(context.getBeansOfType(RunFailureSnapshotAvailability.class).values())
+                    .singleElement().isInstanceOf(RoutedRunFailureSnapshotAvailability.class);
+            assertThat(context.getBeansOfType(WorkerModelCatalogRefresh.class).values())
+                    .singleElement().isInstanceOf(WorkerModelCatalogClient.class);
+        } else {
+            for (Class<?> remote : List.of(WorkerHttpClient.class, WorkerAssistantConversationClient.class,
+                    WorkerDebugContinuationClient.class, WorkerFailureSnapshotClient.class,
+                    WorkerGateConversationClient.class, WorkerModelCatalogClient.class)) {
+                assertThat(context.getBeansOfType(remote)).isEmpty();
+            }
+            assertThat(context.getBeansOfType(WorkerModelCatalogRefresh.class).values())
+                    .singleElement().isInstanceOf(WorkerModelDiscovery.class);
+        }
+        if (role == ApplicationRole.STANDALONE) {
+            assertThat(context.getBeansOfType(RunOwnerLifecycle.class).values()).singleElement().isInstanceOf(LocalRunOwnerLifecycle.class);
+            assertThat(context.getBeansOfType(TakeoverActions.class)).containsOnlyKeys("standaloneTakeover");
+            assertThat(context.getBeansOfType(GateConversationActions.class)).containsOnlyKeys("localGateConversation");
+            assertThat(context.getBeansOfType(DebugContinuationPublicCommands.class).values())
+                    .singleElement().isInstanceOf(DebugContinuationService.class);
+            assertThat(context.getBeansOfType(RunFailureSnapshotUseCase.class).values())
+                    .singleElement().isInstanceOf(FailureSnapshotService.class);
+            assertThat(context.getBeansOfType(RunFailureSnapshotAvailability.class).values())
+                    .singleElement().isInstanceOf(FailureSnapshotService.class);
         }
     }
 
