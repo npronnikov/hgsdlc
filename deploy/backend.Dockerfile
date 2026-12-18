@@ -25,6 +25,7 @@ COPY backend/modules/scheduling/receiver/build.gradle.kts ./modules/scheduling/r
 COPY backend/modules/configuration/build.gradle.kts ./modules/configuration/
 COPY backend/modules/orchestration-api/build.gradle.kts ./modules/orchestration-api/
 COPY backend/modules/orchestration/build.gradle.kts ./modules/orchestration/
+COPY backend/modules/http-streaming/build.gradle.kts ./modules/http-streaming/
 COPY backend/modules/orchestration/execution/build.gradle.kts ./modules/orchestration/execution/
 COPY backend/shared-kernel/build.gradle.kts ./shared-kernel/
 COPY backend/modules/notifications-api/build.gradle.kts ./modules/notifications-api/
@@ -50,6 +51,7 @@ COPY backend/modules/scheduling/receiver/src ./modules/scheduling/receiver/src
 COPY backend/modules/configuration/src ./modules/configuration/src
 COPY backend/modules/orchestration-api/src ./modules/orchestration-api/src
 COPY backend/modules/orchestration/src ./modules/orchestration/src
+COPY backend/modules/http-streaming/src ./modules/http-streaming/src
 COPY backend/modules/orchestration/execution/src ./modules/orchestration/execution/src
 COPY backend/shared-kernel/src ./shared-kernel/src
 COPY backend/modules/notifications-api/src ./modules/notifications-api/src

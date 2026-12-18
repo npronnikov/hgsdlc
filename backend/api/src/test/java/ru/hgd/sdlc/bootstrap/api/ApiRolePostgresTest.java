@@ -16,6 +16,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
@@ -71,9 +73,14 @@ class ApiRolePostgresTest {
                 "--auth.seed-users[0].password=postgres-role-password",
                 "--auth.seed-users[0].global-role=ADMIN");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
-            assertThat(context.getBean(JobRegistry.class).registrations())
-                    .extracting(registration -> registration.job().name())
-                    .containsExactlyInAnyOrder("assistant-chat-expiry", "catalog-pr-queue");
+            assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+            assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                    .extracting(ScheduledJobHandler::job)
+                    .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
+                            SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
+                            SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
+                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE);
             var http = new TestRestTemplate();
             var mapper = context.getBean(ObjectMapper.class);
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();

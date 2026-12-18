@@ -17,6 +17,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -109,9 +111,14 @@ class ApiModuleContextTest {
                 "--auth.seed-users[2].password=role-test-password",
                 "--auth.seed-users[2].team-role=PRODUCT_OWNER");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
-            assertThat(context.getBean(JobRegistry.class).registrations())
-                    .extracting(registration -> registration.job().name())
-                    .containsExactlyInAnyOrder("assistant-chat-expiry", "catalog-pr-queue");
+            assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+            assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                    .extracting(ScheduledJobHandler::job)
+                    .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
+                            SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
+                            SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
+                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE);
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
             assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
@@ -676,13 +683,14 @@ class ApiModuleContextTest {
 
         String workersUrl = base + "/api/runtime/server-state/workers";
         var elected = transactions.execute(status -> workers.electScheduleLeader(draining, Duration.ofMinutes(1)));
-        assertThat(elected).isTrue();
+        assertThat(elected).isFalse();
         var directory = http.exchange(workersUrl, HttpMethod.GET, new HttpEntity<>(member), String.class);
         assertThat(directory.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(mapper.readTree(directory.getBody()).at("/data/workers"))
-                .filteredOn(worker -> worker.path("schedule_leader").asBoolean())
+                .noneMatch(worker -> worker.path("schedule_leader").asBoolean());
+        assertThat(mapper.readTree(directory.getBody()).at("/data/workers"))
+                .filteredOn(worker -> worker.path("worker_id").asText().equals(draining.workerId()))
                 .singleElement().satisfies(worker -> {
-                    assertThat(worker.path("worker_id").asText()).isEqualTo(draining.workerId());
                     assertThat(worker.path("last_heartbeat_at").isTextual()).isTrue();
                     assertThat(worker.has("queued_runs")).isFalse();
                 });

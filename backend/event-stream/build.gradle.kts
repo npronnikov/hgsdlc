@@ -3,7 +3,9 @@ plugins {
 }
 
 dependencies {
-    api(project(":core"))
+    api(project(":modules:orchestration-api"))
+    implementation(project(":modules:assistant"))
+    implementation(project(":modules:http-streaming"))
     api("org.springframework:spring-webmvc")
     implementation("org.springframework:spring-jdbc")
     implementation("org.springframework:spring-tx")
