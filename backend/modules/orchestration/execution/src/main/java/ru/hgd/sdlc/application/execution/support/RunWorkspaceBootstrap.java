@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
-import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceConfiguration;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -40,7 +40,7 @@ public class RunWorkspaceBootstrap {
     private static final String READY_MANIFEST = ".hgsdlc/workspace-ready.json";
 
     private final WorkBranchService workBranchService;
-    private final AgentWorkspaceSettings agentSettings;
+    private final AgentWorkspaceConfiguration agentSettings;
     private final WorkspaceFs workspaceFs;
     private final WorkspacePort workspacePort;
     private final ProjectQueries projectRepository;
@@ -54,7 +54,7 @@ public class RunWorkspaceBootstrap {
 
     public RunWorkspaceBootstrap(
             WorkBranchService workBranchService,
-            AgentWorkspaceSettings agentSettings,
+            AgentWorkspaceConfiguration agentSettings,
             WorkspaceFs workspaceFs,
             WorkspacePort workspacePort,
             ProjectQueries projectRepository,

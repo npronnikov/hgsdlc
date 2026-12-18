@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -10,9 +10,9 @@ import ru.hgd.sdlc.domain.execution.RunStartFailure;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 public class RunResumePolicy {
-    private final AuthorizationService authorization;
+    private final RunAccess authorization;
 
-    public RunResumePolicy(AuthorizationService authorization) {
+    public RunResumePolicy(RunAccess authorization) {
         this.authorization = authorization;
     }
 

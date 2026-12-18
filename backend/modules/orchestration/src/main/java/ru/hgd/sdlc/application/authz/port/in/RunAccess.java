@@ -13,6 +13,7 @@ import java.util.UUID;
 
 /** Execution access decisions supplied by the composed identity/project/run policy implementation. */
 public interface RunAccess extends AuthorizeUseCase, ProjectAccess {
+    void requireAuthenticated(User user, String message);
     RunEntity requireRunOperate(UUID runId, User user);
     RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user);
     void requireCatalogEdit(User user);

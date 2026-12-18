@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.RunManualRetryTxService;
 import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -24,7 +24,7 @@ import java.util.UUID;
 public class OwnedRunManualRetry {
     private static final Logger log = LoggerFactory.getLogger(OwnedRunManualRetry.class);
 
-    private final AuthorizationService authorization;
+    private final RunAccess authorization;
     private final RunWorkflowLockService workflowLocks;
     private final ExecutionRunRepository runs;
     private final RunManualRetryPreparation preparation;

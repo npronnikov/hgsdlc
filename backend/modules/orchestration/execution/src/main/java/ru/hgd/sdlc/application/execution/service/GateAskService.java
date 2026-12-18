@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -100,14 +100,14 @@ public class GateAskService {
     }
     private boolean ownedGateBinding;
     private ObjectProvider<WorkerRegistrationSession> registration;
-    private AuthorizationService authorizationService;
+    private RunAccess authorizationService;
     private GateAssistantMutationAccess gateReviews;
     private ObjectProvider<RunActivityRegistry> runActivities;
     private ObjectProvider<OwnedRunDispatcher> runDispatcher;
 
     @Autowired
     void configureOwnedGateBinding(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean enabled,
-            ObjectProvider<WorkerRegistrationSession> registration, AuthorizationService authorizationService,
+            ObjectProvider<WorkerRegistrationSession> registration, RunAccess authorizationService,
             @Lazy GateAssistantMutationAccess gateReviews) {
         this.ownedGateBinding = enabled;
         this.registration = registration;

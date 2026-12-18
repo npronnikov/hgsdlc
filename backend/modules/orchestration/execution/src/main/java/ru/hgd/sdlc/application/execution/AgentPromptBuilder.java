@@ -8,7 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
+import ru.hgd.sdlc.application.settings.port.out.RunPromptLanguage;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
@@ -44,14 +44,14 @@ public class AgentPromptBuilder {
 
     private final String promptTemplate;
     private final Map<String, PromptTexts> promptTextsMap;
-    private final PromptLanguageSettings promptLanguageSettings;
+    private final RunPromptLanguage promptLanguageSettings;
     private final RunUserFileService runUserFileService;
 
     public AgentPromptBuilder(
             @Value("classpath:runtime/prompt-template.md") Resource promptTemplateResource,
             @Value("classpath:runtime/prompt-texts.en.yaml") Resource enTextsResource,
             @Value("classpath:runtime/prompt-texts.ru.yaml") Resource ruTextsResource,
-            @Lazy PromptLanguageSettings promptLanguageSettings,
+            @Lazy RunPromptLanguage promptLanguageSettings,
             RunUserFileService runUserFileService
     ) {
         this.promptTemplate = readTemplate(promptTemplateResource);

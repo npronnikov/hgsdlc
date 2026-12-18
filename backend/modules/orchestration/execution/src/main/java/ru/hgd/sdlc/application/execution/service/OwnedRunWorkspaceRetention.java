@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
-import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
+import ru.hgd.sdlc.application.settings.RunWorkspaceRetentionPolicy;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
@@ -42,7 +42,7 @@ public class OwnedRunWorkspaceRetention {
     private final RunActivityRegistry activities;
     private final OwnedWorkspaceRetentionStore store;
     private final OwnedWorkspaceRetentionArea area;
-    private final WorkspaceRetentionSettings settings;
+    private final RunWorkspaceRetentionPolicy settings;
     private final DiskSpacePort disks;
     private final ClockPort clock;
     private final RunWorkspaceCleanupLogRepository logs;
@@ -51,7 +51,7 @@ public class OwnedRunWorkspaceRetention {
 
     public OwnedRunWorkspaceRetention(WorkerRegistrationSession session, WorkerRegistryRepository registry,
             RunActivityRegistry activities, OwnedWorkspaceRetentionStore store, OwnedWorkspaceRetentionArea area,
-            WorkspaceRetentionSettings settings, DiskSpacePort disks, ClockPort clock,
+            RunWorkspaceRetentionPolicy settings, DiskSpacePort disks, ClockPort clock,
             RunWorkspaceCleanupLogRepository logs, PlatformTransactionManager transactions) {
         this.session = session;
         this.registry = registry;

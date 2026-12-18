@@ -23,7 +23,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -73,7 +73,7 @@ public class OwnedCommandNodeExecutionService {
             JsonPayloads jsonPayloads,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ProcessExecutionPort processExecutionPort,
-            SettingsRepository settings,
+            WorkerSettingQueries settings,
             RunWorkspacePaths runWorkspacePaths,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             WorkspaceFs workspaceFs,

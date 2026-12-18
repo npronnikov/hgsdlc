@@ -7,7 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationDispatch;
@@ -33,7 +33,7 @@ import java.util.function.Function;
 
 @Service
 public class DebugContinuationService implements ExecutionDebugContinuationUseCase {
-    private final AuthorizationService authorization;
+    private final RunAccess authorization;
     private final ExecutionRunRepository runs;
     private final DebugContinuationRepository continuations;
     private final DebugContinuationTxService tx;
@@ -61,7 +61,7 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
         this.localWorker = localWorker;
     }
 
-    public DebugContinuationService(AuthorizationService authorization, ExecutionRunRepository runs,
+    public DebugContinuationService(RunAccess authorization, ExecutionRunRepository runs,
             DebugContinuationRepository continuations, DebugContinuationTxService tx,
             DebugContinuationOptionsService options, DebugFlowCompatibilityService compatibility,
             RevisitWorkspaceService workspace, RunWorkflowLockService locks,

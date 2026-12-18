@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.OwnedRunCrashRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
@@ -29,7 +29,7 @@ import java.util.Optional;
 public class OwnedRunCrashRecovery {
     private final RunWorkerQueueRepository queue;
     private final ExecutionNodeExecutionRepository attempts;
-    private final AuthorizationService authorization;
+    private final RunAccess authorization;
     private final ExternalGateBindingService adapters;
     private final RevisitWorkspaceService workspace;
     private final RunWorkflowLockService workflowLocks;

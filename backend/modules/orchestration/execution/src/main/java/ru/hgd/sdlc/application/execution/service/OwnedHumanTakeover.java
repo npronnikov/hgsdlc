@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -13,11 +13,11 @@ import java.util.UUID;
 
 @Service
 public class OwnedHumanTakeover {
-    private final AuthorizationService authorization;
+    private final RunAccess authorization;
     private final GateDecisionPolicyService policy;
     private final HumanTakeoverService takeover;
 
-    public OwnedHumanTakeover(AuthorizationService authorization, GateDecisionPolicyService policy, HumanTakeoverService takeover) {
+    public OwnedHumanTakeover(RunAccess authorization, GateDecisionPolicyService policy, HumanTakeoverService takeover) {
         this.authorization = authorization;
         this.policy = policy;
         this.takeover = takeover;

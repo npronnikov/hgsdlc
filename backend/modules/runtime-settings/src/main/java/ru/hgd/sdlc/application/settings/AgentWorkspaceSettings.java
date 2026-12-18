@@ -7,7 +7,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 @Component
 @RequiredArgsConstructor
-public class AgentWorkspaceSettings implements CodingAgentSettings {
+public class AgentWorkspaceSettings implements AgentWorkspaceConfiguration {
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
 
     private final SettingsRepository repository;
