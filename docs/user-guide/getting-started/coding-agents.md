@@ -60,6 +60,7 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node /opt/gigacode/cli.js "$@"' > /usr/local
 должны поддерживать `qwen/status/session/tasks` v1; Claude bridge — версию не ниже
 0.59.0; Codex bridge — не ниже 2.6.0. OpenCode должен объявлять capability
 `opencode/child-session-updates`: одних метаданных дочерних сессий недостаточно.
+Для общего профиля OpenCode также нужны `sessionCapabilities.list` и `sessionCapabilities.delete` в ответе ACP `initialize`. Создание, загрузка и удаление сессий проверены на OpenCode 2.2.5 и 2.6.4 с локальным тестовым провайдером.
 Несовместимая интеграция возвращает `ACP_COMPLETION_UNSUPPORTED` до отправки задачи.
 В журнале приёмки есть реальные прогоны Qwen 0.21.1 и Codex CLI 0.146.0 с `codex-acp` 2.6.0. Для каждого нового образа проверьте фактически запущенный CLI, ACP `initialize`, preflight модели и тестовый Run. Claude Code, GigaCode и OpenCode имеют протокольные тесты. Их выбранные поставки требуют прогона с реальной моделью. [Контракт ACP runtime](../../spec/execution/acp_runtime.md#ai-completion-acp-v1)
 
@@ -69,24 +70,9 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node /opt/gigacode/cli.js "$@"' > /usr/local
 
 ## Файлы сессий агента
 
-Настройки проекта из таблицы материализуются в workspace Run. История самой CLI хранится в её runtime-каталоге. Чтобы она пережила замену контейнера, подключите постоянный том на запись именно по пути, который использует ACP-процесс. Сохраняйте путь и каталог владельца при замене worker.
+Сохраняйте workspace Run и исходный профиль worker на постоянном томе по тем же абсолютным путям после замены контейнера. Для Qwen, GigaCode, Claude и Codex платформа задаёт отдельные каталоги истории в Run. Команды запуска менять не требуется. Для Codex с файловой авторизацией проверьте, что CLI сохраняет ссылку при обновлении `auth.json`. Для Claude проверьте поддержку `CLAUDE_SECURESTORAGE_CONFIG_DIR` установленной версией CLI.
 
-| Агент | Где хранится состояние сессий |
-|---|---|
-| Qwen | `QWEN_RUNTIME_DIR` задаёт корень. В Kubernetes уже используется `/tmp/workspace/.qwen-runtime/<pod-name>` на workspace PVC. Настройки провайдера монтируются отдельно. [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) |
-| Claude Code | `CLAUDE_CONFIG_DIR` задаёт каталог конфигурации и истории. Укажите в окружении worker папку на постоянном томе с доступом на запись. [Claude Code](https://code.claude.com/docs/en/settings) |
-| GigaCode | Путь зависит от дистрибутива. В тестовом профиле с отдельным `HOME` создайте сессию, проверьте, где CLI записала историю, и подключите этот каталог к постоянному тому. Если поставка сохраняет историю в своём `HOME`, можно смонтировать отдельный постоянный `HOME` для этого процесса. |
-| Codex | `AcpProcessLauncher` задаёт `CODEX_HOME=<workspace>/.codex-home` и берёт исходный `auth.json` из профиля JVM. Для текущей версии сохраняйте workspace контекста целиком. [Launcher](../../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessLauncher.java#L159) · [Codex](https://developers.openai.com/codex/config-advanced) |
-| OpenCode | `XDG_DATA_HOME` задаёт базу для `opencode/`. Храните на томе весь каталог данных выбранной инсталляции, включая файлы SQLite. Он может содержать сохранённые credentials. [Хранилище OpenCode](https://opencode.ai/docs/cli/providers#storage) |
-
-В локальной пробе OpenCode 1.18.3 создал пустую сессию в `opencode/opencode.db` под заданным `XDG_DATA_HOME` и загрузил её по тому же ID после замены процесса. В ответе `initialize` у этой версии отсутствует `opencode/child-session-updates`, необходимый для AI-нод платформы. [Проверка совместимости](../../spec/execution/acp_runtime.md#ai-completion-acp-v1)
-
-Перед запуском нового хостового профиля Qwen можно выбрать отдельный каталог для платформы.
-
-```bash
-export QWEN_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hgsdlc/standalone/qwen"
-install -d -m 700 "$QWEN_RUNTIME_DIR"
-```
+Для OpenCode с OAuth оставьте стандартный `opencode acp` и постоянный каталог данных OpenCode. Если задаёте `OPENCODE_DB`, используйте абсолютный путь к файлу. На worker, где все провайдеры работают исключительно с ключами из окружения, можно включить отдельную БД на Run. [Режимы хранения и очистка](../reference/runtime-settings.md#сессии-кодинговых-агентов)
 
 Для проверки создайте сессию, зафиксируйте её внешний ID и абсолютный cwd, штатно замените исполняющий процесс или контейнер и запросите прежнюю сессию через `session/load`, если поставка ACP поддерживает этот вызов. Чат Assistant может ответить по истории из PostgreSQL и после создания новой ACP-сессии. Проверяйте внешний ID отдельно. [Подготовка локальных профилей](../../superpowers/plans/2026-12-11-local-deployment-profiles.md)
 
