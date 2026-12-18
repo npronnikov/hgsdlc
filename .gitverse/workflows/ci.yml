@@ -118,7 +118,7 @@ jobs:
           name: linux-process-supervisor
           path: native/process-supervisor/target/release
 
-      - name: Run PostgreSQL migrations, roles and split HTTP tests
+      - name: Run PostgreSQL migrations, roles, split HTTP, Scheduler and events tests
         run: |
           docker version --format '{{.Server.Version}}'
           supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
@@ -127,8 +127,11 @@ jobs:
             -Dhgsdlc.process-supervisor.path="$supervisor" \
             :standalone:postgresMigrationTest --rerun \
             :standalone:test --rerun --tests '*.WorkerSplitOwnerHttpPostgresTest' \
+              --tests '*.OwnedExternalGateCallbackPostgresTest' --tests '*.RunScheduleSchedulerPostgresTest' \
             :control-plane:test --rerun --tests '*.ApiRolePostgresTest' \
-            :worker:test --rerun --tests '*.WorkerRolePostgresTest'
+            :worker:test --rerun --tests '*.WorkerRolePostgresTest' \
+            :modules:scheduling:test --rerun --tests '*.SchedulerJournalPostgresTest' --tests '*.SchedulerRecoveryPostgresTest' \
+            :event-stream:test --rerun --tests '*.PostgresNotificationReceiverTest'
 
           python3 - <<'PY'
           from pathlib import Path
@@ -141,8 +144,13 @@ jobs:
               (migrations, 'RunExecutionColumnCleanupPostgresTest'),
               (migrations, 'ClusterConfigurationMigrationPostgresTest'),
               ('standalone/build/test-results/test', 'WorkerSplitOwnerHttpPostgresTest'),
-              ('api/build/test-results/test', 'ApiRolePostgresTest'),
+              ('standalone/build/test-results/test', 'OwnedExternalGateCallbackPostgresTest'),
+              ('standalone/build/test-results/test', 'RunScheduleSchedulerPostgresTest'),
+              ('control-plane/build/test-results/test', 'ApiRolePostgresTest'),
               ('worker/build/test-results/test', 'WorkerRolePostgresTest'),
+              ('modules/scheduling/build/test-results/test', 'SchedulerJournalPostgresTest'),
+              ('modules/scheduling/build/test-results/test', 'SchedulerRecoveryPostgresTest'),
+              ('event-stream/build/test-results/test', 'PostgresNotificationReceiverTest'),
           )
           executed = 0
           for directory, name in suites:
@@ -202,8 +210,7 @@ jobs:
           retention-days: 1
 
       # The job container runs its own PostgreSQL. OwnedRunStopPostgresTest requires
-      # Docker. OwnedLinuxWorkerFencePostgresTest uses a separate database and workspace
-      # on the acceptance stand.
+      # Docker. The predecessor fence test uses a separate database and workspace.
       - name: Test Java owner and Stop with the real Linux supervisor
         working-directory: backend
         run: |
@@ -286,6 +293,30 @@ jobs:
                           sys.exit(f'{report.name}: {tests} tests, {skipped} skipped')
                       executed += tests
           print(f'Linux supervisor gate: {executed} Java tests, 0 skipped')
+          PY
+
+          runuser -u postgres -- "$pg_bin/createdb" -h "$pg_work" -p "$pg_port" -U s7 s7_fence
+          fence_volume=$(mktemp -d "$pg_work/fence.XXXXXXXX")
+          ./gradlew -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+            -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
+            -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7_fence" \
+            -Dhgsdlc.test.native-postgres.username=s7 \
+            -Dhgsdlc.test.s5.volume-root="$fence_volume" \
+            :standalone:test --rerun --tests '*.OwnedLinuxWorkerFencePostgresTest'
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = list(Path('standalone/build/test-results/test').glob('TEST-*.OwnedLinuxWorkerFencePostgresTest.xml'))
+          if len(reports) != 1:
+              raise SystemExit(f'Expected one fence test report, found {len(reports)}')
+          suite = ElementTree.parse(reports[0]).getroot()
+          tests = int(suite.attrib['tests'])
+          skipped = int(suite.attrib['skipped'])
+          if tests == 0 or skipped:
+              raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
+          print(f'Linux predecessor fence gate: {tests} Java tests, 0 skipped')
           PY
 
   frontend-checks:

@@ -79,7 +79,7 @@ class RunStatusClassificationTest {
         var sourceRoots = new java.util.ArrayList<>(List.of(
                 Path.of("standalone/src/main/java/ru/hgd/sdlc"),
                 Path.of("runtime-composition/src/main/java/ru/hgd/sdlc"),
-                Path.of("api/src/main/java/ru/hgd/sdlc"),
+                Path.of("control-plane/src/main/java/ru/hgd/sdlc"),
                 Path.of("worker/src/main/java/ru/hgd/sdlc"),
                 Path.of("shared-kernel/src/main/java/ru/hgd/sdlc"),
                 Path.of("event-stream/src/main/java/ru/hgd/sdlc")));

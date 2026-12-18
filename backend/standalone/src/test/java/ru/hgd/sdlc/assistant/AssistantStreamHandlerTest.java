@@ -642,16 +642,15 @@ class AssistantStreamHandlerTest {
     private static Set<String> thrownAcpCodesFromSources() throws IOException {
         Path backend = backendRoot();
         Set<String> codes = new TreeSet<>();
-        List<Path> modules = new ArrayList<>(List.of(backend.resolve("standalone"), backend.resolve("core"),
-                backend.resolve("api"), backend.resolve("worker"), backend.resolve("shared-kernel"), backend.resolve("event-stream")));
-        try (Stream<Path> domains = Files.list(backend.resolve("modules"))) {
-            modules.addAll(domains.filter(Files::isDirectory).toList());
+        List<Path> sources = new ArrayList<>(List.of(backend.resolve("standalone/src/main/java"),
+                backend.resolve("runtime-composition/src/main/java"), backend.resolve("control-plane/src/main/java"),
+                backend.resolve("worker/src/main/java"), backend.resolve("shared-kernel/src/main/java"),
+                backend.resolve("event-stream/src/main/java")));
+        try (Stream<Path> domains = Files.find(backend.resolve("modules"), 8,
+                (path, attrs) -> attrs.isDirectory() && path.endsWith("src/main/java"))) {
+            sources.addAll(domains.toList());
         }
-        for (Path module : modules) {
-            Path source = module.resolve("src/main/java");
-            if (!Files.isDirectory(source)) {
-                continue;
-            }
+        for (Path source : sources) {
             try (Stream<Path> paths = Files.walk(source)) {
                 for (Path path : paths.filter(file -> file.toString().endsWith(".java")).toList()) {
                     String text = Files.readString(path);

@@ -351,28 +351,30 @@ record RegistryRow(UUID id, UUID projectId, Instant updatedAt,
 
 ### Шаг 11 — Очистить исторические режимы исполнения (high)
 
+Детальный порядок выполнения после завершения декомпозиции backend, включая реестр переноса и удаления исторических тестов, описан в [плане удаления исторических режимов исполнения](../2026-12-18-worker-execution-legacy-cleanup/plan.md).
+
 **Цель** — исключить production-ветвления, существующие для старых тестовых реализаций, после подтверждения эквивалентного покрытия актуальной модели исполнения.
 
 **Файлы и области**
 
-- `backend/core/src/main/java/ru/hgd/sdlc/application/execution/support/WorkerExecutionMode.java`.
-- `backend/core/src/main/java/ru/hgd/sdlc/bootstrap/WorkerSchemaRuntimeConfiguration.java`, `WorkerSchemaAdmission.java`, `WorkerSchemaMarkers.java`.
+- `backend/shared-kernel/src/main/java/ru/hgd/sdlc/application/execution/support/WorkerExecutionMode.java`.
+- `backend/runtime-composition/src/main/java/ru/hgd/sdlc/bootstrap/WorkerSchemaRuntimeConfiguration.java`, `WorkerSchemaAdmission.java`, `WorkerSchemaMarkers.java`.
 - `backend/standalone/src/main/java/ru/hgd/sdlc/bootstrap/ApplicationRoleComponentFilter.java`, `RuntimeSchedulingConfig.java`, `WorkerRuntimeConfiguration.java`, `StandaloneV2RunConfiguration.java`.
-- `backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java` и другие production-потребители `WorkerExecutionMode`, `PreviousSchema`, `Managed`, `V2Schema` и `*_EXPRESSION`.
+- `backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java` и другие production-потребители `WorkerExecutionMode`, `PreviousSchema`, `Managed`, `V2Schema` и `*_EXPRESSION`.
 - `backend/standalone/src/test/resources/worker-execution-test-fixtures`, исторические конфигурации и тестовые реализации в `backend/standalone/src/test/java`.
 - `backend/standalone/src/test/java/ru/hgd/sdlc/ArchitectureTest.java`, `runtime/RuntimeArchitectureTest.java`, role/split PostgreSQL suites.
 
 **Детали реализации**
 
-1. Актуализировать инвентарь 73 production-файлов, использующих условия/выражения `WorkerExecutionMode`. Различить обязательную ролевую конфигурацию API/Worker, актуальные ограничения схемы V2 и ветки, активируемые только test resource `worker-execution-test-fixtures`.
+1. Актуализировать инвентарь 79 production-файлов, использующих условия/выражения `WorkerExecutionMode`. Различить обязательную ролевую конфигурацию API/Worker, актуальные ограничения схемы V2 и ветки, активируемые только test resource `worker-execution-test-fixtures`. Удаление прежних Scheduler-регистраций принято в объём этого шага.
 2. Составить таблицу соответствия действующих LEGACY/FOUNDATION сценариев и V2 тестов с обязательными проверками по Run lifecycle, переходам Gate, публикации, rework, OIDC/ролевой авторизации, Benchmark, Scheduler и recovery. При отсутствии V2 эквивалента сначала перенести проверку на реальный V2 путь.
-3. Исторические тесты миграций и тестовые эталоны, используемые для проверки старых данных, держать в тестовой конфигурации. Удалить старые production branches по типу компонента после переноса его проверок. Не менять бинарный формат долговечных Run, fencing и текущий контракт запуска. Перенос/удаление historical changelog выполняется по отдельным правилам миграции и [плану декомпозиции backend](../2026-12-17-service-decomposition/plan.md).
+3. Сохранить проверки применения master, целостности действующей схемы и повторного старта V2. Перенос данных из выведенных режимов исполнения больше не является требованием, допустима переинициализация их баз. Удалить старые production branches по типу компонента после переноса его проверок. Сохранить актуальный формат долговечных Run, fencing и текущий контракт запуска. Применённые production changesets и checksums сохраняются.
 4. После устранения всех нужных старых зависимостей снять условия `V2Schema`/`Managed`, упростить соответствующие injection settings и убрать production-проверку test fixture marker. Сохранить эквивалентные ограничения роли приложения и admission актуальной схемы.
 5. Выполнить этот шаг как последовательность небольших изменений (по компонентам). При активной декомпозиции включить его в соответствующие этапы переноса модулей, чтобы те же branches и fixtures не очищать дважды.
 
 **Зависит от** — доступная V2 реализация каждого сценария и перенос его интеграционных проверок. Согласуется с планами [Run Lifecycle](../2026-12-16-run-tick-lifecycle/plan.md), [Scheduler](../2026-12-17-scheduler-module/plan.md) и [декомпозиции](../2026-12-17-service-decomposition/plan.md). Шаги 1–10 можно завершить независимо от полного перехода тестов.
 
-**Проверка** — `cd backend && ./gradlew test :verifyBackendModuleGraph`, актуальные role/split PostgreSQL integration suites, миграционные проверки по принятому контракту релиза и E2E в изолированной среде. Автоматическими тестами проверяются реальный V2 runtime, сохранность данных, авторизация по ролям, обслуживание workspace и отсутствие исторических runtime-ветвей на production classpath. Зафиксировать таблицу переноса тестов и результаты исполнения новых сценариев.
+**Проверка** — `cd backend && ./gradlew test :verifyBackendModuleGraph`, актуальные role/split PostgreSQL integration suites, миграционные проверки по принятому контракту релиза и E2E в изолированной среде. Автоматическими тестами проверяются реальный V2 runtime, повторный старт с данными V2, авторизация по ролям, обслуживание workspace, единственная актуальная модель Scheduler и отсутствие исторических runtime-ветвей на production classpath. Зафиксировать таблицу переноса тестов и результаты исполнения новых сценариев по матрице детального плана.
 
 ## Риски и способы их снижения
 
@@ -447,4 +449,4 @@ record RegistryRow(UUID id, UUID projectId, Instant updatedAt,
 
 Пропущенные backend-тесты относятся к локальному окружению, Linux supervisor/workspace и live-интеграциям. В ходе завершения PostgreSQL test contexts встречались сообщения о закрытых соединениях фоновых задач. JUnit не зарегистрировал упавших тестов. Исходная нагрузочная модель старых SQL-запросов не была запущена на прежней ревизии отдельно, поэтому сравнение до/после подтверждено исполнением итоговых SQL-тестов и анализом предыдущего пути чтения без заявления о полученном ускорении в миллисекундах для всего HTTP endpoint.
 
-Шаг 11 остаётся зависимым от миграции исторических интеграционных fixtures. На текущей ревизии 73 production-файла используют условия `WorkerExecutionMode`, 31 тестовый Java-файл зависит от `PreviousSchema`, а `backend/standalone/src/test/resources/application-test.yml` по умолчанию выбирает legacy. Удалять эти условия до переноса тестов на актуальные реализации нельзя без потери действующего покрытия. Выполнение шага следует объединить с этапами из плана декомпозиции backend.
+Шаг 11 остаётся зависимым от миграции исторических интеграционных fixtures. На ревизии `3ff8daebb` 79 production-файлов используют `WorkerExecutionMode`, 32 тестовых Java-файла зависят от `PreviousSchema`, а `backend/standalone/src/test/resources/application-test.yml` по умолчанию выбирает legacy. Выполнять по [детальному плану удаления исторических режимов исполнения](../2026-12-18-worker-execution-legacy-cleanup/plan.md) после переноса необходимых проверок на актуальную модель.

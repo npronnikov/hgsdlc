@@ -16,6 +16,8 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestContextManager;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -132,6 +134,9 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
 
     @LocalServerPort
     int apiPort;
+
+    @Autowired
+    ConfigurableApplicationContext apiContext;
 
     @Autowired
     WorkerRouteDirectory routes;
@@ -390,6 +395,65 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(request("POST", "/api/runs/" + runId + "/cancel", token, null, null).statusCode())
                     .isEqualTo(202);
             waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED);
+        }
+    }
+
+    @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
+    void workerCompletesAnAcceptedRunAfterControlPlaneStops() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("offline-api-workspace"), remote);
+        var project = createProject(remote);
+        Path started = tempDir.resolve("command-started");
+        Path release = tempDir.resolve("command-release");
+        var flow = createPublishedFlow("offline-api", """
+                id: offline-api
+                version: "1.0"
+                canonical_name: offline-api@1.0
+                title: Complete after Control Plane stops
+                status: published
+                start_node_id: command
+                failure_node_id: complete
+                nodes:
+                  - id: command
+                    title: Wait for test release
+                    type: command
+                    instruction: |
+                      touch '%s'
+                      while [ ! -f '%s' ]; do sleep 0.1; done
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(started, release), "command");
+        String token = loginOverHttp("admin", "admin");
+        var database = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(),
+                POSTGRES.getUsername(), POSTGRES.getPassword()));
+        try (var worker = startWorker("offline-api-worker", false)) {
+            UUID runId = launch(token, project.getId(), flow.getCanonicalName());
+            try {
+                await().atMost(Duration.ofSeconds(15)).until(() -> Files.exists(started));
+                assertThat(database.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
+                        .isEqualTo("RUNNING");
+                assertThat(database.queryForObject("SELECT worker_id FROM runs WHERE id=?", String.class, runId))
+                        .isEqualTo(worker.identity().workerId());
+                new TestContextManager(getClass()).getTestContext()
+                        .markApplicationContextDirty(DirtiesContext.HierarchyMode.CURRENT_LEVEL);
+                assertThat(apiContext.isActive()).isFalse();
+            } finally {
+                Files.writeString(release, "continue");
+            }
+            await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
+                    assertThat(database.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
+                            .isEqualTo("COMPLETED"));
+            assertThat(database.queryForObject("SELECT count(*) FROM node_executions WHERE run_id=? AND node_id='command'",
+                    Integer.class, runId)).isEqualTo(1);
         }
     }
 
