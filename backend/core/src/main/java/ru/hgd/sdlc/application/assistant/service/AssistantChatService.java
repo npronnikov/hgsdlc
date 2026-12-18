@@ -186,7 +186,7 @@ public class AssistantChatService implements AssistantTurnHistory {
 
     // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
     @Transactional
-    public void sweepExpiredConversations() {
+    public int sweepExpiredConversations() {
         Instant now = Instant.now();
         Instant cutoff = chatProperties.getRetentionDays() > 0
                 ? now.minus(Duration.ofDays(chatProperties.getRetentionDays())) : null;
@@ -203,6 +203,7 @@ public class AssistantChatService implements AssistantTurnHistory {
         if (bySession > 0 || byRetention > 0) {
             log.info("assistant_chat_sweep bySession={} byRetention={}", bySession, byRetention);
         }
+        return bySession + byRetention;
     }
 
     // Throws NotFoundException for missing OR not-owned (no cross-tenant leak). Call FIRST so a non-owner can't reset another tenant's dedup.

@@ -26,6 +26,7 @@ export function WorkerDetails({ worker, selection, readOnly, monacoTheme }: Work
     ? t('settingsPage.serverState.workerSolo') : worker.worker_id;
   const separator = workerName.lastIndexOf('/');
   const hasScope = separator > 0 && separator < workerName.length - 1;
+  const scheduleLeader = !selection.schedulerEmbedded && worker.schedule_leader;
   const heartbeat = worker.last_heartbeat_at ? new Date(worker.last_heartbeat_at) : undefined;
 
   return (
@@ -38,7 +39,7 @@ export function WorkerDetails({ worker, selection, readOnly, monacoTheme }: Work
             </h2>
             <Badge className="worker-details-status" status={badge} text={t(labelKey)} />
           </div>
-          {(hasScope || heartbeat || worker.schedule_leader) && (
+          {(hasScope || heartbeat || scheduleLeader) && (
             <div className="worker-details-meta">
               {hasScope && <code>{workerName.slice(0, separator)}</code>}
               {heartbeat && (
@@ -49,7 +50,7 @@ export function WorkerDetails({ worker, selection, readOnly, monacoTheme }: Work
                   </time>
                 </span>
               )}
-              {worker.schedule_leader && <span>{t('settingsPage.serverState.scheduleLeader')}</span>}
+              {scheduleLeader && <span>{t('settingsPage.serverState.scheduleLeader')}</span>}
             </div>
           )}
         </div>

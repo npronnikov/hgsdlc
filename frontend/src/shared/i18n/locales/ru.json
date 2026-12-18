@@ -2721,6 +2721,76 @@
     "sectionBackgroundJobs": "Фоновые задачи",
     "sectionBackgroundJobsDesc": "Действующее расписание системных задач API и выбранного воркера.",
     "jobs": {
+      "schedulerPlanner": "Планировщик · Control Plane",
+      "schedulerRunning": "Работает",
+      "schedulerUnavailable": "Недоступен",
+      "lastStoreAccess": "Последний успешный доступ к БД: {{time}}",
+      "schedulerStoreUnavailable": "Хранилище планировщика недоступно. Локальные таймеры воркеров могут продолжать работу.",
+      "localTimers": "Локальные таймеры",
+      "workerTimer": "Таймер воркера",
+      "controlPlaneTimer": "Таймер Control Plane",
+      "controlPlane": "Control Plane",
+      "target": "Адресат",
+      "jobState": "Статус расписания",
+      "nextDue": "Следующий запуск",
+      "lastResult": "Последнее выполнение",
+      "pickedBy": "Планировщик: {{instance}}",
+      "overdue": "Просрочено на {{seconds}} с",
+      "deliveryState": "Доставка HTTP",
+      "result": "Результат",
+      "history": "История выполнений",
+      "allJobs": "Все задания",
+      "allTargets": "Все адресаты",
+      "allStates": "Все статусы",
+      "scheduledFor": "Запланировано на",
+      "startedAt": "Начало",
+      "duration": "Длительность",
+      "durationSeconds": "{{seconds}} с",
+      "processed": "Обработано",
+      "counters": "Обработано: {{processed}} · Создано: {{created}} · Пропущено: {{skipped}} · Ошибок: {{failed}}",
+      "deliveryHistory": "Попытки доставки",
+      "viewAttempts": "Попытки",
+      "deliveryAction": "Действие",
+      "sentAt": "Отправлено",
+      "responseAt": "Ответ",
+      "historyFailed": "Не удалось загрузить историю планировщика.",
+      "previous": "Назад",
+      "next": "Вперёд",
+      "pageRange": "{{first}}–{{last}}",
+      "states": {
+        "SCHEDULED": "Запланировано",
+        "PENDING": "Ожидает",
+        "RUNNING": "Выполняется",
+        "ACCEPTED": "Принято",
+        "SUCCEEDED": "Успешно",
+        "DEFERRED": "Отложено",
+        "FAILED": "Ошибка",
+        "UNKNOWN": "Неопределённо",
+        "OFFLINE": "Не в сети"
+      },
+      "deliveryActions": {
+        "EXECUTE": "Выполнить",
+        "STATUS": "Проверить статус",
+        "WAKE": "Возобновить Run"
+      },
+      "schedulerEntries": {
+        "benchmark-judge": {
+          "name": "Оценка кейсов бенчмарка",
+          "description": "Запускает оценку кейсов на назначенном воркере."
+        },
+        "benchmark-report": {
+          "name": "Отчёты бенчмарков",
+          "description": "Собирает и публикует готовые отчёты."
+        },
+        "scheduler-worker-sync": {
+          "name": "Синхронизация расписаний воркеров",
+          "description": "Сверяет задания с готовыми к работе воркерами."
+        },
+        "scheduler-history-prune": {
+          "name": "Очистка истории планировщика",
+          "description": "Удаляет завершённые записи истории с истёкшим сроком хранения."
+        }
+      },
       "timer": "Таймер",
       "behavior": "Что делает",
       "frequency": "Когда запускается",

@@ -73,12 +73,14 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
     private ApplicationRole role;
     private boolean ownedRuntime;
     private boolean workerSchema;
+    private boolean legacyScheduler;
 
     @Override
     public void setEnvironment(Environment environment) {
         role = ApplicationRole.read(environment);
         ownedRuntime = WorkerExecutionMode.from(environment).managed();
         workerSchema = WorkerExecutionMode.from(environment).schemaV2();
+        legacyScheduler = ru.hgd.sdlc.bootstrap.scheduling.SystemJobs.legacyTimers(environment);
     }
 
     @Override
@@ -87,6 +89,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
         if (name.equals(OwnedAcpAttemptStart.class.getName())) {
             return role == ApplicationRole.API || !ownedRuntime;
         }
+        if (!legacyScheduler && name.equals(RunScheduleDispatchJob.class.getName())) return true;
         if (workerSchema && name.equals(RunScheduleDispatchJob.class.getName())) {
             return role == ApplicationRole.API;
         }

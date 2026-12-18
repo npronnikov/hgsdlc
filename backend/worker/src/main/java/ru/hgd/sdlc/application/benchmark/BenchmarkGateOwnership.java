@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -66,6 +67,7 @@ public class BenchmarkGateOwnership {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockAutomaticCase(GateTarget target, Identity owner) {
+        WorkerSchedulerFence.guardTransaction();
         if (!registry.lockCurrentIncarnation(owner) || registry.findByWorkerId(owner.workerId())
                 .filter(row -> row.state() == State.READY || row.state() == State.DRAINING).isEmpty()) {
             throw new RunWorkerUnavailableException("The benchmark case worker is unavailable");

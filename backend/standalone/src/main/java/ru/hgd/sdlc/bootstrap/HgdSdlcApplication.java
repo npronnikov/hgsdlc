@@ -62,7 +62,11 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunModelPreflightController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateCommandController;
 import ru.hgd.sdlc.bootstrap.api.ApiFlowAuthoringConfiguration;
+import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
+import ru.hgd.sdlc.bootstrap.api.ApiSchedulerTransportConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduler.StandaloneSchedulerTransportConfiguration;
 import ru.hgd.sdlc.bootstrap.api.ApiTakeoverConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
 import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
@@ -91,6 +95,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ApiRunPreflightConfiguration.class, RunModelPreflightController.class,
                         RunMcpPreflightController.class, ExternalGatePreflightController.class,
                         ApiRunReadConfiguration.class, ApiRunEventConfiguration.class, RunEventProjectionConfiguration.class,
+                        ApiSchedulerDomainConfiguration.class, ApiSchedulerTransportConfiguration.class, WorkerSchedulerConfiguration.class,
+                        StandaloneSchedulerTransportConfiguration.class,
                         ru.hgd.sdlc.adapters.rest.events.RunEventStreamController.class,
                         RuntimeController.class, RunCancellationController.class, FailureSnapshotController.class,
                         RunContinuationController.class, WorkerRunLifecycleController.class,
@@ -124,6 +130,8 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                 })
 })
 @Import({CoreModuleConfiguration.class, EventStreamConfiguration.class, WorkerSystemJobs.class,
+        SchedulerRuntimeConfiguration.class, ApiSchedulerDomainConfiguration.class, WorkerSchedulerConfiguration.class,
+        StandaloneSchedulerTransportConfiguration.class, ApiSchedulerTransportConfiguration.class,
         OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class, ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class,
@@ -140,6 +148,9 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         ApiExternalGateCallbackConfiguration.class, ExternalGateCallbackConfiguration.class, ExternalGateDispatchRetry.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {
-        SpringApplication.run(HgdSdlcApplication.class, args);
+        var application = new SpringApplication(HgdSdlcApplication.class);
+        application.setDefaultProperties(java.util.Map.of("hgsdlc.scheduler.enabled", "true",
+                "hgsdlc.scheduler.legacy-timers", "false"));
+        application.run(args);
     }
 }

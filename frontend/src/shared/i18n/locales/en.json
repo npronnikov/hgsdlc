@@ -2717,6 +2717,76 @@
     "sectionBackgroundJobs": "Background Jobs",
     "sectionBackgroundJobsDesc": "Active system job schedules for the API and the selected worker.",
     "jobs": {
+      "schedulerPlanner": "Scheduler · Control Plane",
+      "schedulerRunning": "Running",
+      "schedulerUnavailable": "Unavailable",
+      "lastStoreAccess": "Last successful database access: {{time}}",
+      "schedulerStoreUnavailable": "The scheduling store is unavailable. Local worker timers can continue.",
+      "localTimers": "Local timers",
+      "workerTimer": "Worker timer",
+      "controlPlaneTimer": "Control Plane timer",
+      "controlPlane": "Control Plane",
+      "target": "Target",
+      "jobState": "Schedule status",
+      "nextDue": "Next due",
+      "lastResult": "Last execution",
+      "pickedBy": "Planner: {{instance}}",
+      "overdue": "Overdue by {{seconds}} s",
+      "deliveryState": "HTTP delivery",
+      "result": "Result",
+      "history": "Execution history",
+      "allJobs": "All jobs",
+      "allTargets": "All targets",
+      "allStates": "All states",
+      "scheduledFor": "Scheduled for",
+      "startedAt": "Started",
+      "duration": "Duration",
+      "durationSeconds": "{{seconds}} s",
+      "processed": "Processed",
+      "counters": "Processed: {{processed}} · Created: {{created}} · Skipped: {{skipped}} · Failed: {{failed}}",
+      "deliveryHistory": "Delivery attempts",
+      "viewAttempts": "View attempts",
+      "deliveryAction": "Action",
+      "sentAt": "Sent",
+      "responseAt": "Response",
+      "historyFailed": "Could not load scheduler history.",
+      "previous": "Previous",
+      "next": "Next",
+      "pageRange": "{{first}}–{{last}}",
+      "states": {
+        "SCHEDULED": "Scheduled",
+        "PENDING": "Pending",
+        "RUNNING": "Running",
+        "ACCEPTED": "Accepted",
+        "SUCCEEDED": "Succeeded",
+        "DEFERRED": "Deferred",
+        "FAILED": "Failed",
+        "UNKNOWN": "Unknown",
+        "OFFLINE": "Offline"
+      },
+      "deliveryActions": {
+        "EXECUTE": "Execute",
+        "STATUS": "Check status",
+        "WAKE": "Wake Run"
+      },
+      "schedulerEntries": {
+        "benchmark-judge": {
+          "name": "Benchmark case evaluation",
+          "description": "Starts case evaluation on the assigned worker."
+        },
+        "benchmark-report": {
+          "name": "Benchmark reports",
+          "description": "Assembles and publishes completed reports."
+        },
+        "scheduler-worker-sync": {
+          "name": "Worker schedule synchronization",
+          "description": "Reconciles scheduled tasks with ready workers."
+        },
+        "scheduler-history-prune": {
+          "name": "Scheduler history cleanup",
+          "description": "Removes expired completed scheduler history."
+        }
+      },
       "timer": "Job",
       "behavior": "What it does",
       "frequency": "When it runs",

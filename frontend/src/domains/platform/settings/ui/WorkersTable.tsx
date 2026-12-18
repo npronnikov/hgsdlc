@@ -47,12 +47,12 @@ export function WorkersTable({ selection }: { selection: WorkerSelection }): JSX
         </>;
       },
     },
-    {
+    ...(!selection.schedulerEmbedded ? [{
       title: t('settingsPage.serverState.scheduleLeader'),
       dataIndex: 'schedule_leader',
       width: '17%',
       render: (leader?: boolean) => t(leader ? 'common.yes' : 'common.no'),
-    },
+    }] : []),
     {
       title: t('settingsPage.serverState.lastHeartbeat'),
       dataIndex: 'last_heartbeat_at',

@@ -73,7 +73,8 @@ class ClusterConfigurationMigrationPostgresTest {
             "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers", "sessions",
             "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
     private static final List<String> ADDED = List.of(
-            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease");
+            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease",
+            "run_read_revisions", "scheduled_tasks", "scheduler_job_executions", "scheduler_delivery_attempts");
     private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
     private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
     private static final byte[] TEST_KEY = new byte[32];
@@ -216,15 +217,16 @@ class ClusterConfigurationMigrationPostgresTest {
         insertRun(jdbc, UUID.randomUUID(), "active-owner");
         var before = snapshot(jdbc, List.of("audit_events", "run_schedules"));
         var beforeRuns = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_snapshot_json')::text FROM runs t ORDER BY 1", String.class);
-        var beforeWorkers = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner')::text FROM run_workers t ORDER BY 1", String.class);
+        var beforeWorkers = jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner' - 'schedule_leader')::text FROM run_workers t ORDER BY 1", String.class);
 
         bootApi(ds, "active-owner");
 
         assertThat(snapshot(jdbc, List.copyOf(before.keySet()))).isEqualTo(before);
         assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_snapshot_json')::text FROM runs t ORDER BY 1", String.class))
                 .isEqualTo(beforeRuns);
-        assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner')::text FROM run_workers t ORDER BY 1", String.class))
+        assertThat(jdbc.queryForList("SELECT (to_jsonb(t) - 'catalog_owner' - 'schedule_leader')::text FROM run_workers t ORDER BY 1", String.class))
                 .isEqualTo(beforeWorkers);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers WHERE schedule_leader", Integer.class)).isZero();
     }
 
     @Test
@@ -255,7 +257,7 @@ class ClusterConfigurationMigrationPostgresTest {
         assertThat(jdbc.queryForList("SELECT target_kind FROM workspace_cleanup_jobs", String.class)).containsExactly("RUN");
         assertThat(jdbc.queryForObject("SELECT pr_url FROM publication_jobs WHERE id=?", String.class, job))
                 .isEqualTo("https://example.test/pr/1");
-        assertThat(jdbc.queryForObject("SELECT schedule_leader FROM run_workers WHERE worker_id='catalog-owner'", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT schedule_leader FROM run_workers WHERE worker_id='catalog-owner'", Boolean.class)).isFalse();
         assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='run_workers'", String.class))
                 .doesNotContain("catalog_owner");
         assertThat(jdbc.queryForList("SELECT catalog_key FROM catalog_operation_lease", String.class)).containsExactly("catalog");

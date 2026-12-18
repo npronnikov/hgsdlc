@@ -77,6 +77,19 @@ public final class SystemJobs {
     public static final Job WORKER_EXTERNAL_GATE_POLL = new Job("worker-external-gate-poll", "owned-external-gate-timer",
             "fixed delay " + ExternalGateProperties.POLL_INTERVAL);
 
+    public static boolean legacyTimers(Environment environment) {
+        boolean scheduler = environment.getProperty("hgsdlc.scheduler.enabled", Boolean.class, false);
+        return !scheduler && environment.getProperty("hgsdlc.scheduler.legacy-timers", Boolean.class, true);
+    }
+
+    public static final class LegacyTimers implements org.springframework.context.annotation.Condition {
+        @Override
+        public boolean matches(org.springframework.context.annotation.ConditionContext context,
+                               org.springframework.core.type.AnnotatedTypeMetadata metadata) {
+            return legacyTimers(context.getEnvironment());
+        }
+    }
+
     private SystemJobs() {
     }
 

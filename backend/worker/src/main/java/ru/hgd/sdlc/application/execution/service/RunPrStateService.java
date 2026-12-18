@@ -20,6 +20,8 @@ import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -97,6 +99,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
         do {
             page = workerQueue.findOwnedAwaitingMerge(owner, after, MERGE_PAGE_SIZE);
             for (RunWork work : page) {
+                WorkerSchedulerFence.nextItem();
                 if (!registration.canAccessOwnedWorkspace() || Thread.currentThread().isInterrupted()) {
                     return;
                 }
@@ -105,6 +108,8 @@ public class RunPrStateService implements LocalRunPrStateReader {
                     if (current != null && current.status() == RunStatus.AWAITING_MERGE && current.fence().equals(work)) {
                         finalizeIfAllPrsMerged(work.runId(), work, transitions);
                     }
+                } catch (SchedulerLeaseLostException stale) {
+                    throw stale;
                 } catch (Exception ex) {
                     log.warn("run_pr_state_poll_failed run_id={} error={}", work.runId(), ex.getMessage());
                 }

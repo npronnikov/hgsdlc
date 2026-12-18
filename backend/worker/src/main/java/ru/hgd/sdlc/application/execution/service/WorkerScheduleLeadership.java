@@ -31,6 +31,12 @@ public final class WorkerScheduleLeadership implements ScheduleLeadership {
         return session.identity();
     }
 
+    @Override
+    public java.util.UUID incarnationId() {
+        return identity().incarnationId();
+    }
+
+    @Override
     public boolean elect() {
         if (!session.acceptsWork()) {
             return false;

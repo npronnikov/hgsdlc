@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -30,6 +32,7 @@ public class OwnedBenchmarkGateDispatch {
             return;
         }
         for (var target : cases.pending(local.identity().workerId())) {
+            WorkerSchedulerFence.nextItem();
             if (!local.acceptsWork()) {
                 return;
             }
@@ -41,6 +44,8 @@ public class OwnedBenchmarkGateDispatch {
                 }
             } catch (ConflictException | RunWorkerUnavailableException stale) {
                 log.debug("Benchmark Gate {} changed before owner processing", target.gateId());
+            } catch (SchedulerLeaseLostException stale) {
+                throw stale;
             } catch (RuntimeException failure) {
                 log.warn("Benchmark Gate {} processing failed ({})", target.gateId(),
                         failure.getClass().getSimpleName());

@@ -43,6 +43,10 @@ public final class JobRegistry implements AutoCloseable {
         scheduler.setBeanFactory(context.getBeanFactory());
     }
 
+    public boolean legacyTimers() {
+        return SystemJobs.legacyTimers(context.getEnvironment());
+    }
+
     public <T> void cron(SystemJobs.Cron definition, Class<T> target, Function<T, Runnable> handler) {
         var job = definition.job();
         defer(job, target, handler, invocation -> {

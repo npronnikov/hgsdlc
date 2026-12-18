@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.Termin
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -164,6 +165,7 @@ public class OwnedExternalGateWork {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     void reschedulePoll(RunWork work, Candidate expected, PollPending pending, Duration delay,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response, String errorCode) {
+        WorkerSchedulerFence.guardTransaction();
         var current = lockCurrent(work);
         if (!sameCandidate(current, expected) || current.action() != Action.POLL) return;
         var gate = current.gate();
@@ -181,12 +183,14 @@ public class OwnedExternalGateWork {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     void saveTerminalPoll(RunWork work, Candidate expected, TerminalResult result,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
+        WorkerSchedulerFence.guardTransaction();
         savePollResult(work, expected, ExternalGateCallbackResult.polled(result), request, response);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     void savePollError(RunWork work, Candidate expected, String code, String message,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response) {
+        WorkerSchedulerFence.guardTransaction();
         savePollResult(work, expected,
                 ExternalGateCallbackResult.technicalError(code, message, ExternalGateCallbackResult.Source.POLL),
                 request, response);

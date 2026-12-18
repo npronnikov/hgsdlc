@@ -8,7 +8,9 @@ public class SystemJobConfiguration {
     @Bean
     JobRegistry jobRegistry(ConfigurableApplicationContext context) {
         var jobs = new JobRegistry(context);
-        jobs.cron(SystemJobs.ASSISTANT_CHAT_EXPIRY, AssistantChatService.class, chat -> chat::sweepExpiredConversations);
+        if (jobs.legacyTimers()) {
+            jobs.cron(SystemJobs.ASSISTANT_CHAT_EXPIRY, AssistantChatService.class, chat -> chat::sweepExpiredConversations);
+        }
         return jobs;
     }
 }

@@ -17,6 +17,7 @@ CHANGELOGS = {
     "150-catalog-operation-lease.sql",
     "151-remove-worker-catalog-owner.sql",
     "152-run-read-revisions.sql",
+    "153-scheduler-journal.sql",
 }
 EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/RunEventFeed.class",
@@ -130,7 +131,9 @@ core_name = f"core-{version}.jar"
 api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
 event_stream_name = f"event-stream-{version}.jar"
-require({api_name, worker_name, event_stream_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
+scheduling_name = f"scheduling-{version}.jar"
+scheduler_dependency = "db-scheduler-17.0.0.jar"
+require({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
 api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
@@ -158,16 +161,20 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(dependencies[core_name] == core_classes, f"{path}: core classes differ")
     if path == args.api:
         require(dependencies.get(event_stream_name) == event_stream_classes, f"{path}: event stream classes differ")
+        require(dependencies[scheduling_name] == standalone_libraries[scheduling_name], f"{path}: scheduling classes differ")
+        require(scheduler_dependency in dependencies, f"{path}: missing db-scheduler")
     else:
         require(event_stream_name not in dependencies, f"{path}: unexpected event stream library")
         require(not packaged & event_stream_classes, f"{path}: unexpected event stream classes")
+        require(scheduling_name not in dependencies and scheduler_dependency not in dependencies,
+                f"{path}: control-plane scheduler engine present in worker")
     for library, classes in dependencies.items():
-        if library != core_name and not (path == args.api and library == event_stream_name):
+        if library not in {core_name, scheduling_name, event_stream_name}:
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
     full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
-    for name in (core_name, api_name, worker_name, event_stream_name):
+    for name in (core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency):
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

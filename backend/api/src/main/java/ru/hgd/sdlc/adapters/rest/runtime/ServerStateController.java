@@ -14,6 +14,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
+import ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery;
 
 import java.time.Instant;
 import java.util.List;
@@ -28,12 +29,15 @@ public class ServerStateController {
     private final AuthorizationService authorizationService;
     private final ServerMetricQueryService serverMetricQueryService;
     private final Optional<WorkerLiveObservability> workerLive;
+    private final Optional<SchedulerDiagnosticsQuery> scheduler;
 
     public ServerStateController(AuthorizationService authorizationService,
-            ServerMetricQueryService serverMetricQueryService, Optional<WorkerLiveObservability> workerLive) {
+            ServerMetricQueryService serverMetricQueryService, Optional<WorkerLiveObservability> workerLive,
+            Optional<SchedulerDiagnosticsQuery> scheduler) {
         this.authorizationService = authorizationService;
         this.serverMetricQueryService = serverMetricQueryService;
         this.workerLive = workerLive;
+        this.scheduler = scheduler;
     }
 
     @GetMapping("/runtime/server-state/workers")
@@ -43,7 +47,7 @@ public class ServerStateController {
         Map<String, WorkerLoad> loads = platformOperator
                 ? workerLive.map(WorkerLiveObservability::loads).orElseGet(Map::of) : Map.of();
         boolean workerScoped = serverMetricQueryService.workerScoped();
-        return new ServerStateWorkersResponse(workerScoped,
+        return new ServerStateWorkersResponse(workerScoped, scheduler.isPresent(),
                 workerScoped ? serverMetricQueryService.findExecutionSettingsRevision().orElse(null) : null,
                 serverMetricQueryService.findWorkers().stream()
                         .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId()), platformOperator))
@@ -72,6 +76,7 @@ public class ServerStateController {
 
     public record ServerStateWorkersResponse(
             @JsonProperty("selection_required") boolean selectionRequired,
+            @JsonProperty("scheduler_embedded") boolean schedulerEmbedded,
             @JsonProperty("execution_settings_revision") @JsonInclude(JsonInclude.Include.NON_NULL) Long executionSettingsRevision,
             @JsonProperty("workers") List<ServerStateWorkerResponse> workers
     ) {}

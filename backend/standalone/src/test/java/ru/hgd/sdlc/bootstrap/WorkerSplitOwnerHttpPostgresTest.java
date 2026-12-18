@@ -32,6 +32,15 @@ import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.adapters.internal.scheduler.HttpSchedulerWorkerDelivery;
+import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerHttpProtocol;
+import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
+import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -120,6 +129,49 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     WorkerHttpClient ownerHttp;
 
     private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void privateSchedulerTransportAcceptsOnePrScanOnTheRealWorkerRole() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("scheduler-api-workspace"), remote);
+        String workerId = "scheduler-private-worker";
+        Path root = Files.createDirectory(tempDir.resolve(workerId)).toRealPath();
+        UUID volume = UUID.randomUUID();
+        Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
+        int internalPort;
+        try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            internalPort = reservation.getLocalPort();
+        }
+        String key = Base64.getEncoder().encodeToString(new byte[32]);
+        try (var worker = startLocalOwner(workerId, root, volume, false, "worker",
+                "--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.legacy-timers=false",
+                "--hgsdlc.scheduler.internal-port=" + internalPort, "--hgsdlc.scheduler.transport-key=" + key)) {
+            var target = SchedulerTarget.worker(workerId, worker.identity().incarnationId());
+            var journal = new JdbcSchedulerInvocationJournal(jdbcTemplate,
+                    new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource())), registry);
+            var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, workerId, Instant.now());
+            journal.createOrRead(task);
+            journal.bindTarget(task.invocationId(), target);
+            var protocol = new SchedulerHttpProtocol(key);
+            var delivery = new HttpSchedulerWorkerDelivery(routes, protocol, internalPort);
+            assertThat(worker.context().getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name())
+                    .doesNotContain("pr-queue", "worker-external-gate-poll", "benchmark-dispatch",
+                            "benchmark-evidence", "benchmark-judge");
+            assertThat(delivery.execute(task, target).httpStatus()).isEqualTo(202);
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                    assertThat(journal.find(task.invocationId()).orElseThrow().state()).isEqualTo(SchedulerExecutionState.SUCCEEDED));
+            assertThat(delivery.execute(task, target).httpStatus()).isEqualTo(200);
+            assertThat(journal.find(task.invocationId()).orElseThrow().attemptGeneration()).isEqualTo(1);
+
+            int mainPort = ((WebServerApplicationContext) worker.context()).getWebServer().getPort();
+            URI forbidden = URI.create("http://127.0.0.1:" + mainPort + SchedulerHttpProtocol.EXECUTE_PATH
+                    .replace("{invocationId}", task.invocationId().toString()));
+            var response = http.send(protocol.request(forbidden, "POST", task.invocationId(), target)
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
+            assertThat(response.statusCode()).isEqualTo(403);
+        }
+    }
 
     @Test
     void apiWakesNetworkWorkerForLaunchAndStopWithoutPolling() throws Exception {
@@ -842,7 +894,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         return startLocalOwner(name, root, volumeId, localWake, "worker");
     }
 
-    private WorkerNode startLocalOwner(String name, Path root, UUID volumeId, boolean localWake, String role) throws Exception {
+    private WorkerNode startLocalOwner(String name, Path root, UUID volumeId, boolean localWake, String role,
+            String... extraArgs) throws Exception {
         boolean worker = "worker".equals(role);
         boolean macWorker = worker && OS.MAC.isCurrentOs();
         var application = new SpringApplicationBuilder(worker ? WorkerApplication.class : HgdSdlcApplication.class)
@@ -862,7 +915,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = reservation.getLocalPort();
             }
-            context = application.run("--server.address=127.0.0.1", "--server.port=" + port,
+            var arguments = new ArrayList<>(List.of("--server.address=127.0.0.1", "--server.port=" + port,
                             "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
@@ -874,7 +927,9 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--hgsdlc.process-supervisor.path=" + supervisorPath(),
                             "--server.forward-headers-strategy=none",
                             "--hgsdlc.worker.execution-profile-key=split-http",
-                            "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
+                            "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port));
+            arguments.addAll(List.of(extraArgs));
+            context = application.run(arguments.toArray(String[]::new));
             var resources = context.getBean(WorkerProcessConfiguration.WorkerProcessResources.class);
             lease = resources.lease();
             var registration = context.getBean(WorkerRegistrationSession.class);

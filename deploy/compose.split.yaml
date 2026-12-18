@@ -31,6 +31,8 @@ x-worker: &worker
   image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_WORKER_IMAGE_TAG:-${HGSDLC_IMAGE_TAG:?Set the shared image tag}}
   restart: unless-stopped
   stop_grace_period: 180s
+  expose:
+    - "8081"
   pre_stop:
     - command:
         - curl

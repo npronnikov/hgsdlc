@@ -65,6 +65,11 @@ $$;
 REVOKE ALL ON FUNCTION public.hgsdlc_worker_session_user(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.hgsdlc_worker_session_user(text) TO hgsdlc_worker;
 
+-- Addressed scheduler receivers update an admitted invocation, while only API owns the engine and delivery history.
+GRANT SELECT ON scheduler_job_executions, scheduler_delivery_attempts TO hgsdlc_worker;
+GRANT UPDATE (state, attempt_generation, started_at, last_heartbeat_at, lease_expires_at,
+  finished_at, result_code, result_summary) ON scheduler_job_executions TO hgsdlc_worker;
+
 GRANT SELECT ON run_workers TO hgsdlc_worker;
 GRANT INSERT (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at, capacity,
   workspace_root, execution_profile_key, workspace_binding_id) ON run_workers TO hgsdlc_worker;

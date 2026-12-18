@@ -26,6 +26,8 @@ import ru.hgd.sdlc.application.execution.port.out.ScheduledRunPreparation;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -61,6 +63,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.function.Consumer;
 
 @Service
 public class RunScheduleService {
@@ -338,42 +341,58 @@ public class RunScheduleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void dispatchOwnedDueSchedule(UUID scheduleId, ScheduleLeadership leadership) {
+        dispatchCalendar(scheduleId, leadership, action -> finalization.execute(ignored -> action.get()),
+                runWorkers::wakeAfterCommit);
+    }
+
+    public enum CalendarOutcome { CREATED, SKIPPED, FAILED, DEFERRED }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CalendarOutcome dispatchScheduledDueSchedule(UUID scheduleId, ScheduledJobHandler.Context invocation,
+            ScheduledRunWake wake) {
+        return dispatchCalendar(scheduleId, null, invocation::transaction,
+                runId -> wake.wakeAfterCommit(invocation.task().invocationId(), runId));
+    }
+
+    private CalendarOutcome dispatchCalendar(UUID scheduleId, ScheduleLeadership leadership,
+            java.util.function.Function<Supplier<CalendarOutcome>, CalendarOutcome> commit, Consumer<UUID> wake) {
         if (startupAdmission != null) startupAdmission.requireReady();
         RunScheduleEntity snapshot = scheduleRepository.findById(scheduleId).orElse(null);
         if (snapshot == null || snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
-            return;
+            return CalendarOutcome.SKIPPED;
         }
         Instant pending = ownedCalendar.pendingFire(scheduleId);
         Instant fireAt = firstFire(pending, dueWindow(snapshot, ownedCalendar.now()));
         if (fireAt == null) {
-            return;
+            return CalendarOutcome.SKIPPED;
         }
         try (ScheduleLaunch launch = prepareLaunch(snapshot, fireAt, overlapBlocks(snapshot))) {
-            finalization.executeWithoutResult(status -> finalizeOwnedSchedule(launch, leadership, pending, fireAt));
+            return commit.apply(() -> finalizeOwnedSchedule(launch, leadership, pending, fireAt, wake));
         }
     }
 
-    private void finalizeOwnedSchedule(ScheduleLaunch launch, ScheduleLeadership leadership, Instant pending,
-            Instant fireAt) {
+    private CalendarOutcome finalizeOwnedSchedule(ScheduleLaunch launch, ScheduleLeadership leadership, Instant pending,
+            Instant fireAt, Consumer<UUID> wake) {
         RunScheduleEntity snapshot = launch.snapshot();
         if (projectRepository.lockById(snapshot.getProjectId()).isEmpty()) {
-            return;
+            return CalendarOutcome.SKIPPED;
         }
-        leadership.lockElection();
+        if (leadership != null) leadership.lockElection();
         var persistRun = launch.lockWorkerCandidates();
-        if (!leadership.lockCurrentLeader()) {
-            return;
+        if (leadership != null && !leadership.lockCurrentLeader()) {
+            return CalendarOutcome.DEFERRED;
         }
         UUID scheduleId = snapshot.getId();
         RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
         if (schedule == null || schedule.getStatus() != RunScheduleStatus.ACTIVE || !sameVersion(snapshot, schedule)
-                || !leadership.isCurrentLeader() || !Objects.equals(pending, ownedCalendar.pendingFire(scheduleId))) {
-            return;
+                || (leadership != null && !leadership.isCurrentLeader())
+                || !Objects.equals(pending, ownedCalendar.pendingFire(scheduleId))) {
+            return CalendarOutcome.SKIPPED;
         }
         Instant now = ownedCalendar.now();
         Instant window = dueWindow(schedule, now);
         if (!fireAt.equals(firstFire(pending, window))) {
-            return;
+            return CalendarOutcome.SKIPPED;
         }
 
         String key = fireAt.truncatedTo(ChronoUnit.MICROS).toString();
@@ -385,10 +404,10 @@ public class RunScheduleService {
                 result = LaunchResult.BLOCKED;
             } else {
                 if (isRetryableLaunchFailure(launch.failure())) {
-                    return;
+                    return CalendarOutcome.DEFERRED;
                 }
                 result = launchAndMark(schedule, persistRun, launch.failure(),
-                        schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY);
+                        schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY, wake);
                 if (result == LaunchResult.CREATED) {
                     recordCalendarLaunch(schedule, scope, key, now);
                 }
@@ -407,6 +426,10 @@ public class RunScheduleService {
             schedule.setUpdatedAt(now);
             scheduleRepository.save(schedule);
         }
+        if (replay || result == LaunchResult.BLOCKED) {
+            return CalendarOutcome.SKIPPED;
+        }
+        return result == LaunchResult.CREATED ? CalendarOutcome.CREATED : CalendarOutcome.FAILED;
     }
 
     private void recordCalendarLaunch(RunScheduleEntity schedule, String scope, String key, Instant now) {
@@ -574,6 +597,11 @@ public class RunScheduleService {
 
     private LaunchResult launchAndMark(RunScheduleEntity schedule, Supplier<RunEntity> persistRun,
             RuntimeException failure, boolean reportBlock) {
+        return launchAndMark(schedule, persistRun, failure, reportBlock, runWorkers::wakeAfterCommit);
+    }
+
+    private LaunchResult launchAndMark(RunScheduleEntity schedule, Supplier<RunEntity> persistRun,
+            RuntimeException failure, boolean reportBlock, Consumer<UUID> wake) {
         try {
             if (failure != null) { throw failure; }
             RunEntity run = persistRun.get();
@@ -581,7 +609,7 @@ public class RunScheduleService {
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
             schedule.setLastLaunchErrorMessage(null);
-            runWorkers.wakeAfterCommit(run.getId());
+            wake.accept(run.getId());
             return LaunchResult.CREATED;
         } catch (RunParallelismConflictException ex) {
             if (reportBlock) {

@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -73,9 +74,11 @@ public class OwnedBenchmarkDispatcher {
         }
         var owner = local.identity();
         for (var linked : dispatch.active(owner.workerId())) {
+            WorkerSchedulerFence.nextItem();
             dispatch.syncCandidate(linked, owner);
         }
         for (var item : dispatch.pending(owner.workerId())) {
+            WorkerSchedulerFence.nextItem();
             if (!local.acceptsWork()) {
                 return;
             }

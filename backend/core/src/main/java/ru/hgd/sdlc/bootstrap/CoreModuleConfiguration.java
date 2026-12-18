@@ -27,10 +27,12 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.settings.CatalogOperations;
 import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduling.CoreSchedulerConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
         SystemJobConfiguration.class,
+        CoreSchedulerConfiguration.class,
         CorePersistenceConfiguration.class,
         BenchmarkOwnerReadQueriesConfiguration.class,
         ScmReadConfiguration.class,

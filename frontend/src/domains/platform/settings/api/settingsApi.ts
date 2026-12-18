@@ -28,7 +28,7 @@ import type {
   ServerStateWorkers,
   WorkerRecoveryConfirmation,
 } from '../model';
-import type { SystemJobSchedules } from '../model/systemJobs';
+import type { SchedulerDeliveryAttempt, SchedulerExecution, SchedulerHistoryFilter, SchedulerHistoryPage, SystemJobSchedules } from '../model/systemJobs';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
 export function getRuntimeSettings(): Promise<RuntimeSettingsData> {
@@ -37,6 +37,19 @@ export function getRuntimeSettings(): Promise<RuntimeSettingsData> {
 
 export function getSystemJobSchedules(workerId?: string, signal?: AbortSignal): Promise<SystemJobSchedules> {
   return apiRequest(workerPath('/settings/jobs', workerId), { signal });
+}
+
+export function getSchedulerHistory(filter: SchedulerHistoryFilter, signal?: AbortSignal): Promise<SchedulerHistoryPage<SchedulerExecution>> {
+  const query = new URLSearchParams({ offset: String(filter.offset), limit: String(filter.limit) });
+  if (filter.jobName) query.set('job_name', filter.jobName);
+  if (filter.workerId) query.set('worker_id', filter.workerId);
+  if (filter.state) query.set('state', filter.state);
+  return apiRequest(`/settings/jobs/history?${query}`, { signal });
+}
+
+export function getSchedulerDeliveries(invocationId: string, offset: number, limit: number, signal?: AbortSignal): Promise<SchedulerHistoryPage<SchedulerDeliveryAttempt>> {
+  const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return apiRequest(`/settings/jobs/history/${encodeURIComponent(invocationId)}/deliveries?${query}`, { signal });
 }
 
 /** GET /settings/scm-providers (configured providers list). */

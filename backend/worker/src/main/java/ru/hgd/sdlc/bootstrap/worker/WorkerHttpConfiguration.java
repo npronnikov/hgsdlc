@@ -13,10 +13,12 @@ import ru.hgd.sdlc.bootstrap.WorkerRunWorkspaceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRunLifecycleConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerTakeoverConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerHttpConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
         WorkerHttpProtocolConfiguration.class,
+        WorkerSchedulerHttpConfiguration.class,
         WorkerObservabilityHttpConfiguration.class,
         WorkerRunWorkspaceConfiguration.class,
         WorkerGateAskConfiguration.class,

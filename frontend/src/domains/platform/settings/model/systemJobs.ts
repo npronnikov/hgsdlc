@@ -11,8 +11,98 @@ export interface SystemJobSchedule {
   timing: SystemJobTiming | null;
 }
 
+export type SchedulerExecutionState = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'DEFERRED' | 'FAILED';
+export type SchedulerScheduleStatus = 'SCHEDULED' | 'RUNNING' | 'DEFERRED' | 'FAILED' | 'OFFLINE';
+export type SchedulerDeliveryOutcome = 'PENDING' | 'ACCEPTED' | 'SUCCEEDED' | 'DEFERRED' | 'FAILED' | 'UNKNOWN';
+
+export interface SchedulerTarget {
+  kind: 'GLOBAL' | 'WORKER';
+  workerId: string | null;
+  incarnationId: string | null;
+}
+
+export interface SchedulerExecution {
+  task: {
+    jobName: string;
+    instanceId: string;
+    invocationId: string;
+    scheduledFor: string;
+  };
+  target: SchedulerTarget;
+  state: SchedulerExecutionState;
+  attemptGeneration: number;
+  startedAt: string | null;
+  lastHeartbeatAt: string | null;
+  leaseExpiresAt: string | null;
+  finishedAt: string | null;
+  result: {
+    state: SchedulerExecutionState;
+    code: string;
+    summary: { processed: number; created: number; skipped: number; failed: number };
+  } | null;
+  advancedAt: string | null;
+}
+
+export interface SchedulerDeliveryAttempt {
+  id: string;
+  invocationId: string;
+  action: 'EXECUTE' | 'STATUS' | 'WAKE';
+  target: SchedulerTarget;
+  runId: string | null;
+  sentAt: string;
+  responseAt: string | null;
+  outcome: SchedulerDeliveryOutcome;
+  httpStatus: number | null;
+  errorCode: string | null;
+}
+
+export interface SchedulerSchedule {
+  jobName: string;
+  instanceId: string;
+  targetKind: SchedulerTarget['kind'];
+  workerId: string | null;
+  incarnationId: string | null;
+  timing: SystemJobTiming;
+  status: SchedulerScheduleStatus;
+  nextExecution: string | null;
+  overdueMillis: number;
+  picked: boolean;
+  pickedBy: string | null;
+  lastSuccess: string | null;
+  lastFailure: string | null;
+  consecutiveFailures: number;
+  currentExecution: SchedulerExecution | null;
+  lastExecution: SchedulerExecution | null;
+  latestDelivery: SchedulerDeliveryAttempt | null;
+}
+
+export interface SchedulerSnapshot {
+  running: boolean;
+  databaseAvailable: boolean;
+  observedAt: string;
+  lastSuccessfulReadAt: string | null;
+  entries: SchedulerSchedule[];
+}
+
+export interface SchedulerHistoryFilter {
+  jobName?: string;
+  workerId?: string;
+  state?: SchedulerExecutionState;
+  offset: number;
+  limit: number;
+}
+
+export interface SchedulerHistoryPage<T> {
+  enabled: boolean;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  entries: T[];
+}
+
 export interface SystemJobSchedules {
   local: SystemJobSchedule[];
+  scheduler?: SchedulerSnapshot | null;
   worker: {
     workerId: string;
     incarnationId: string;

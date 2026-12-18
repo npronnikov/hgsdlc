@@ -11,6 +11,11 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
+import ru.hgd.sdlc.application.execution.port.out.ScheduleLeadership;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
+import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 
 import java.time.Instant;
@@ -30,7 +35,7 @@ public class RunScheduleDispatchJob {
     @Autowired(required = false)
     private OwnedRunScheduleState ownedCalendar;
     @Autowired(required = false)
-    private WorkerScheduleLeadership leadership;
+    private ScheduleLeadership leadership;
     private static final int PAGE_SIZE = 50;
     private static final int MAX_PER_TICK = 200;
 
@@ -72,6 +77,48 @@ public class RunScheduleDispatchJob {
                 return;
             }
         }
+    }
+
+    public synchronized SchedulerJobResult dispatchScheduled(ScheduledJobHandler.Context invocation,
+            ScheduledRunWake wake) {
+        if (startupAdmission != null && !startupAdmission.isReady()) {
+            return SchedulerJobResult.deferred("RUNTIME_NOT_READY");
+        }
+        Instant now = ownedCalendar == null ? clockPort.now() : ownedCalendar.now();
+        long processed = 0;
+        long created = 0;
+        long skipped = 0;
+        long failed = 0;
+        for (int page = 0; page < MAX_PER_TICK; page += PAGE_SIZE) {
+            List<UUID> candidates = candidateIds(now);
+            for (UUID scheduleId : candidates) {
+                if (!invocation.ownsLease()) throw new SchedulerLeaseLostException();
+                try {
+                    if (ownedCalendar == null) {
+                        runScheduleService.dispatchDueSchedule(scheduleId, now);
+                        skipped++;
+                    } else {
+                        switch (runScheduleService.dispatchScheduledDueSchedule(scheduleId, invocation, wake)) {
+                            case CREATED -> created++;
+                            case SKIPPED, DEFERRED -> skipped++;
+                            case FAILED -> failed++;
+                        }
+                    }
+                } catch (SchedulerLeaseLostException lost) {
+                    throw lost;
+                } catch (RuntimeException problem) {
+                    failed++;
+                    log.warn("schedule_dispatch_failed schedule_id={}", scheduleId, problem);
+                }
+                processed++;
+                cursor = scheduleId;
+            }
+            if (candidates.size() < PAGE_SIZE) {
+                cursor = null;
+                break;
+            }
+        }
+        return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(processed, created, skipped, failed));
     }
 
     private List<UUID> candidateIds(Instant now) {

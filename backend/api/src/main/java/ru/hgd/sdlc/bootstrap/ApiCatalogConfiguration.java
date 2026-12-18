@@ -24,6 +24,8 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
         CatalogScmProviderResolver.class, PublicationPipeline.class, PublicationPrPollService.class})
 public class ApiCatalogConfiguration {
     public ApiCatalogConfiguration(JobRegistry jobs) {
-        jobs.fixedDelay(SystemJobs.CATALOG_PR_QUEUE, PublicationPrPollService.class, job -> job::pollPrMergeStatus);
+        if (jobs.legacyTimers()) {
+            jobs.fixedDelay(SystemJobs.CATALOG_PR_QUEUE, PublicationPrPollService.class, job -> job::pollPrMergeStatus);
+        }
     }
 }

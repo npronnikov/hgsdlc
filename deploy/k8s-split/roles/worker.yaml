@@ -11,6 +11,9 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    - name: scheduler
+      port: 8081
+      targetPort: scheduler
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -97,6 +100,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: scheduler
+              containerPort: 8081
           env:
             - name: HGSDLC_APPLICATION_ROLE
               value: worker
@@ -232,3 +237,26 @@ spec:
           secret:
             secretName: split-qwen
             defaultMode: 0440
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worker-scheduler-private
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hgsdlc-worker
+  policyTypes: [Ingress]
+  ingress:
+    # Preserve the existing user-authenticated Worker HTTP path and health checks.
+    - ports:
+        - protocol: TCP
+          port: 8080
+    # System scheduling transport is available solely from API Pods in this namespace.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hgsdlc-api
+      ports:
+        - protocol: TCP
+          port: 8081

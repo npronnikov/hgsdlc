@@ -219,6 +219,11 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
         if (!lockRetentionLeader.getAsBoolean()) {
             return 0;
         }
+        return deleteExpiredForScheduler(now, retentionDays, limit);
+    }
+
+    @Override
+    public int deleteExpiredForScheduler(Instant now, int retentionDays, int limit) {
         var databaseNow = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
         return jdbc.update("""
                 DELETE FROM worker_metric_samples WHERE id IN (

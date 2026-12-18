@@ -78,6 +78,9 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.domain.execution")) {
                     return true;
                 }
+                if (input.getName().equals("ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery")) {
+                    return true;
+                }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
                         && ("ExecutionCommandUseCase".equals(simpleName)
                         || "ExecutionCancelUseCase".equals(simpleName)

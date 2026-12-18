@@ -30,6 +30,7 @@ catalog:
 bench:
   scheduler:
     enabled: false
+    legacy-timers: true
 
 benchmark:
   # Тесты диспетчера вызывают tick() сами. Фоновое автосогласование меняет
@@ -65,6 +66,9 @@ logging:
 # Короткий грейс TERM→SIGKILL для ACP-процессов: тестам не нужно 2s ожидания
 # перед SIGKILL (моки/быстрые потомки завершаются мгновенно)
 hgsdlc:
+  scheduler:
+    enabled: false
+    legacy-timers: true
   acp:
     termination-grace: 300ms
 

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 
 import org.springframework.http.HttpHeaders;
@@ -9,6 +10,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.scheduling.SchedulerDeliveryAttempt;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecution;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
+import ru.hgd.sdlc.application.scheduling.SchedulerHistoryQueries;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -24,6 +31,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -37,16 +45,21 @@ public class SettingsController {
     private final AuthorizationService authorizationService;
     private final JobRegistry jobRegistry;
     private final Optional<WorkerLiveObservability> workerLive;
+    private final Optional<SchedulerDiagnosticsQuery> scheduler;
+    private final Optional<SchedulerHistoryQueries> schedulerHistory;
 
     public SettingsController(SettingsQueryUseCase settingsQueryUseCase, SettingsCommandUseCase settingsCommandUseCase,
             SettingsRestMapper mapper, AuthorizationService authorizationService, JobRegistry jobRegistry,
-            Optional<WorkerLiveObservability> workerLive) {
+            Optional<WorkerLiveObservability> workerLive, Optional<SchedulerDiagnosticsQuery> scheduler,
+            Optional<SchedulerHistoryQueries> schedulerHistory) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
         this.jobRegistry = jobRegistry;
         this.workerLive = workerLive;
+        this.scheduler = scheduler;
+        this.schedulerHistory = schedulerHistory;
     }
 
     @GetMapping("/runtime")
@@ -62,18 +75,75 @@ public class SettingsController {
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         authorizationService.requireSettingsView(user);
         var local = jobRegistry.schedules();
+        var embedded = scheduler.map(SchedulerDiagnosticsQuery::snapshot).orElse(null);
+        WorkerObservation<List<SystemJobSchedule>> worker = null;
         if (workerId != null && workerLive.isPresent()) {
             try {
-                return new JobSchedulesResponse(local, workerLive.get().jobs(workerId, authorization));
+                worker = workerLive.get().jobs(workerId, authorization);
             } catch (RunWorkerUnavailableException unavailable) {
-                return new JobSchedulesResponse(local, null);
+                // The shared Scheduler store and local timers are still observable while a worker is offline.
             }
         }
-        return new JobSchedulesResponse(local, null);
+        return new JobSchedulesResponse(local, worker, embedded);
     }
 
     public record JobSchedulesResponse(List<SystemJobSchedule> local,
-            WorkerObservation<List<SystemJobSchedule>> worker) {}
+            WorkerObservation<List<SystemJobSchedule>> worker,
+            @JsonInclude(JsonInclude.Include.NON_NULL) SchedulerDiagnosticsQuery.Snapshot scheduler) {}
+
+    @GetMapping("/jobs/history")
+    public JobHistoryPage<SchedulerExecution> getJobHistory(@AuthenticationPrincipal User user,
+            @RequestParam(name = "job_name", required = false) String jobName,
+            @RequestParam(name = "worker_id", required = false) String workerId,
+            @RequestParam(required = false) String state,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "25") int limit) {
+        authorizationService.requireSettingsView(user);
+        validateHistoryPage(offset, limit);
+        SchedulerHistoryQueries.Filter filter;
+        try {
+            if (workerId != null && (workerId.isBlank() || workerId.length() > 160)) {
+                throw new IllegalArgumentException("Invalid scheduler worker ID");
+            }
+            filter = new SchedulerHistoryQueries.Filter(jobName == null ? null : SchedulerJobName.of(jobName),
+                    workerId, state == null ? null : SchedulerExecutionState.valueOf(state.toUpperCase(Locale.ROOT)),
+                    offset, limit + 1);
+        } catch (IllegalArgumentException invalid) {
+            throw new ValidationException("Invalid scheduler history filter");
+        }
+        return schedulerHistory.filter(ignored -> scheduler.isPresent())
+                .map(history -> JobHistoryPage.from(history.executions(filter), offset, limit))
+                .orElseGet(() -> JobHistoryPage.disabled(offset, limit));
+    }
+
+    @GetMapping("/jobs/history/{invocationId}/deliveries")
+    public JobHistoryPage<SchedulerDeliveryAttempt> getJobDeliveries(@AuthenticationPrincipal User user,
+            @PathVariable UUID invocationId,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "25") int limit) {
+        authorizationService.requireSettingsView(user);
+        validateHistoryPage(offset, limit);
+        return schedulerHistory.filter(ignored -> scheduler.isPresent())
+                .map(history -> JobHistoryPage.from(history.deliveries(invocationId, offset, limit + 1), offset, limit))
+                .orElseGet(() -> JobHistoryPage.disabled(offset, limit));
+    }
+
+    private static void validateHistoryPage(int offset, int limit) {
+        if (offset < 0 || offset > 1_000_000 || limit < 1 || limit > 100) {
+            throw new ValidationException("Invalid scheduler history page");
+        }
+    }
+
+    public record JobHistoryPage<T>(boolean enabled, int offset, int limit, boolean hasMore, List<T> entries) {
+        private static <T> JobHistoryPage<T> from(List<T> fetched, int offset, int limit) {
+            return new JobHistoryPage<>(true, offset, limit, fetched.size() > limit,
+                    List.copyOf(fetched.subList(0, Math.min(limit, fetched.size()))));
+        }
+
+        private static <T> JobHistoryPage<T> disabled(int offset, int limit) {
+            return new JobHistoryPage<>(false, offset, limit, false, List.of());
+        }
+    }
 
     @GetMapping("/publish-modes")
     public PublishModesResponse getAvailablePublishModes(

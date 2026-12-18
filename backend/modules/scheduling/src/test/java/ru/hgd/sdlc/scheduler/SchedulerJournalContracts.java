@@ -1,0 +1,223 @@
+package ru.hgd.sdlc.scheduler;
+
+import com.zaxxer.hikari.HikariDataSource;
+import liquibase.integration.spring.SpringLiquibase;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.*;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.anySet;
+
+abstract class SchedulerJournalContracts {
+    HikariDataSource datasource;
+    JdbcTemplate jdbc;
+    JdbcSchedulerInvocationJournal journal;
+    WorkerRegistryRepository registry;
+    static final SchedulerTarget GLOBAL = SchedulerTarget.global();
+    static final SchedulerJobResult SUCCESS = SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(1, 1, 0, 0));
+
+    abstract HikariDataSource datasource();
+
+    @BeforeEach void setup() throws Exception {
+        datasource = datasource();
+        jdbc = new JdbcTemplate(datasource);
+        jdbc.execute("DROP TABLE IF EXISTS scheduler_delivery_attempts");
+        jdbc.execute("DROP TABLE IF EXISTS scheduler_job_executions");
+        jdbc.execute("DROP TABLE IF EXISTS scheduled_tasks");
+        jdbc.execute("DROP TABLE IF EXISTS databasechangelog");
+        jdbc.execute("DROP TABLE IF EXISTS databasechangeloglock");
+        jdbc.execute("DROP TABLE IF EXISTS business_effects");
+        jdbc.execute("DROP TABLE IF EXISTS run_workers");
+        jdbc.execute("CREATE TABLE run_workers (schedule_leader boolean NOT NULL)");
+        jdbc.execute("INSERT INTO run_workers VALUES (TRUE)");
+        SpringLiquibase liquibase = new SpringLiquibase();
+        liquibase.setDataSource(datasource);
+        liquibase.setChangeLog("classpath:db/changelog/153-scheduler-journal.sql");
+        liquibase.afterPropertiesSet();
+        assertThat(jdbc.queryForObject("SELECT schedule_leader FROM run_workers", Boolean.class)).isFalse();
+        jdbc.execute("CREATE TABLE business_effects (id uuid primary key)");
+        registry = mock(WorkerRegistryRepository.class);
+        when(registry.lockReadyIncarnations(anySet())).thenReturn(true);
+        journal = new JdbcSchedulerInvocationJournal(jdbc, new DataSourceTransactionManager(datasource), registry);
+    }
+
+    @AfterEach void cleanup() {
+        datasource.close();
+    }
+
+    SchedulerTaskData task() {
+        return SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, Instant.now());
+    }
+
+    @Test void concurrentCreationAndAdmissionOnlyOneGeneration() throws Exception {
+        var task = task();
+        var otherJournal = new JdbcSchedulerInvocationJournal(jdbc, new DataSourceTransactionManager(datasource), registry);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> {
+                start.await();
+                journal.createOrRead(task);
+                return journal.claim(task.invocationId(), GLOBAL, Duration.ofSeconds(30));
+            });
+            var b = pool.submit(() -> {
+                start.await();
+                otherJournal.createOrRead(task);
+                return otherJournal.claim(task.invocationId(), GLOBAL, Duration.ofSeconds(30));
+            });
+            start.countDown();
+            var claims = List.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS));
+            assertThat(claims).filteredOn(SchedulerExecution.Claim::accepted).hasSize(1);
+            var lease = claims.stream().filter(SchedulerExecution.Claim::accepted).findFirst().orElseThrow().lease();
+            assertThat(lease.generation()).isEqualTo(1);
+            assertThat(journal.finishWithoutActiveLease(task.invocationId(), SchedulerJobResult.failed("TIMEOUT")).state())
+                    .isEqualTo(SchedulerExecutionState.RUNNING);
+            assertThat(journal.complete(lease, SUCCESS).result()).isEqualTo(SUCCESS);
+            assertThat(otherJournal.claim(task.invocationId(), GLOBAL, Duration.ofSeconds(30)).execution().result()).isEqualTo(SUCCESS);
+            assertThat(otherJournal.complete(lease, SUCCESS).result()).isEqualTo(SUCCESS);
+        }
+    }
+
+    @Test void expiredGenerationCannotCommitProtectedBusinessChangesOrResult() {
+        var task = task();
+        journal.createOrRead(task);
+        var stale = journal.claim(task.invocationId(), GLOBAL, Duration.ofMillis(120)).lease();
+        await().atMost(Duration.ofSeconds(3)).until(() -> !journal.heartbeat(stale, Duration.ofMillis(1)));
+        var fresh = journal.claim(task.invocationId(), GLOBAL, Duration.ofSeconds(30)).lease();
+        assertThat(fresh.generation()).isEqualTo(2);
+        assertThatThrownBy(() -> journal.inFence(stale,
+                () -> jdbc.update("INSERT INTO business_effects VALUES (?)", task.invocationId())))
+                .isInstanceOf(SchedulerLeaseLostException.class);
+        assertThatThrownBy(() -> journal.complete(stale, SUCCESS)).isInstanceOf(SchedulerLeaseLostException.class);
+        journal.inFence(fresh, () -> jdbc.update("INSERT INTO business_effects VALUES (?)", task.invocationId()));
+        assertThat(journal.complete(fresh, SUCCESS).result()).isEqualTo(SUCCESS);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_effects", Integer.class)).isEqualTo(1);
+    }
+
+    @Test void targetBindingStaysImmutableAndHistoryRetainsUnadvancedResults() {
+        var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, "worker-one", Instant.now());
+        var target = SchedulerTarget.worker("worker-one", UUID.randomUUID());
+        journal.createOrRead(task);
+        assertThat(journal.bindTarget(task.invocationId(), target).target()).isEqualTo(target);
+        var replacement = SchedulerTarget.worker("worker-one", UUID.randomUUID());
+        assertThat(journal.bindTarget(task.invocationId(), replacement).target()).isEqualTo(target);
+        assertThatThrownBy(() -> journal.claim(task.invocationId(), replacement, Duration.ofSeconds(30)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var delivery = journal.beginDelivery(task.invocationId(), SchedulerDeliveryAttempt.Action.EXECUTE, target, null);
+        journal.completeDelivery(delivery.id(), new SchedulerDeliveryAttempt.Result(SchedulerDeliveryAttempt.Outcome.UNKNOWN,
+                null, "DELIVERY_TIMEOUT"));
+        var accepted = journal.claim(task.invocationId(), target, Duration.ofSeconds(30)).lease();
+        journal.complete(accepted, SUCCESS);
+        var pending = task();
+        journal.createOrRead(pending);
+        assertThat(journal.pruneHistory(Instant.now().plusSeconds(5), 100)).isZero();
+        assertThat(journal.deliveries(task.invocationId(), 0, 20)).hasSize(1);
+        assertThat(journal.executions(new SchedulerHistoryQueries.Filter(SchedulerJobName.PR_QUEUE, "worker-one",
+                SchedulerExecutionState.SUCCEEDED, 0, 20))).hasSize(1);
+        assertThat(journal.latestCompletedExecution(task.job(), task.instanceId())).get()
+                .extracting(SchedulerExecution::result).isEqualTo(SUCCESS);
+        assertThat(journal.latestDelivery(task.invocationId())).get()
+                .extracting(SchedulerDeliveryAttempt::outcome).isEqualTo(SchedulerDeliveryAttempt.Outcome.UNKNOWN);
+        journal.markAdvanced(task.invocationId());
+        assertThat(journal.pruneHistory(Instant.now().plusSeconds(5), 100)).isEqualTo(1);
+        assertThat(journal.deliveries(task.invocationId(), 0, 20)).isEmpty();
+        assertThat(journal.find(pending.invocationId())).isPresent();
+    }
+
+    @Test void staleWorkerRegistrationCannotAcceptOrFenceDomainChanges() {
+        var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, "worker-one", Instant.now());
+        var target = SchedulerTarget.worker("worker-one", UUID.randomUUID());
+        journal.createOrRead(task);
+        journal.bindTarget(task.invocationId(), target);
+        when(registry.lockReadyIncarnations(anySet())).thenReturn(false);
+        assertThat(journal.claim(task.invocationId(), target, Duration.ofSeconds(30)).accepted()).isFalse();
+        when(registry.lockReadyIncarnations(anySet())).thenReturn(true);
+        var lease = journal.claim(task.invocationId(), target, Duration.ofSeconds(30)).lease();
+        when(registry.lockReadyIncarnations(anySet())).thenReturn(false);
+        assertThatThrownBy(() -> journal.inFence(lease,
+                () -> jdbc.update("INSERT INTO business_effects VALUES (?)", task.invocationId())))
+                .isInstanceOf(SchedulerLeaseLostException.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_effects", Integer.class)).isZero();
+    }
+
+    @Test void wakeRequiresExactPersistedCalendarBindingAndInterruptedDeliveryIsReconciled() {
+        var task = task();
+        journal.createOrRead(task);
+        var lease = journal.claim(task.invocationId(), GLOBAL, Duration.ofSeconds(30)).lease();
+        var target = SchedulerTarget.worker("worker-one", UUID.randomUUID());
+        var runId = UUID.randomUUID();
+        var wake = journal.beginDelivery(task.invocationId(), SchedulerDeliveryAttempt.Action.WAKE, target, runId);
+        assertThat(journal.hasPendingWake(task.invocationId(), runId, target)).isTrue();
+        assertThat(journal.hasPendingWake(task.invocationId(), UUID.randomUUID(), target)).isFalse();
+        assertThat(journal.hasPendingWake(task.invocationId(), runId, SchedulerTarget.worker("worker-one", UUID.randomUUID()))).isFalse();
+        journal.complete(lease, SUCCESS);
+        var next = SchedulerTaskData.create(task.job(), null, task.scheduledFor().plusSeconds(30));
+        // Simulate persistence of the next task and a crash before the advancement marker.
+        journal.markSuperseded(next);
+        assertThat(journal.find(task.invocationId()).orElseThrow().advancedAt()).isNotNull();
+        assertThat(journal.deliveries(task.invocationId(), 0, 10).getFirst().outcome())
+                .isEqualTo(SchedulerDeliveryAttempt.Outcome.UNKNOWN);
+        assertThat(journal.hasPendingWake(task.invocationId(), runId, target)).isFalse();
+        var late = journal.completeDelivery(wake.id(), new SchedulerDeliveryAttempt.Result(SchedulerDeliveryAttempt.Outcome.ACCEPTED, 202, null));
+        assertThat(late.outcome()).isEqualTo(SchedulerDeliveryAttempt.Outcome.ACCEPTED);
+    }
+
+    @Test void independentlyRenewedAsyncReceiverAdmissionSurvivesLongHandlerAndRejectsOverCapacity() throws Exception {
+        var first = task();
+        var second = task();
+        journal.createOrRead(first);
+        journal.createOrRead(second);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        ScheduledJobHandler handler = new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.RUN_SCHEDULE_DISPATCH; }
+            @Override public SchedulerJobResult execute(Context context) {
+                calls.incrementAndGet();
+                entered.countDown();
+                try {
+                    if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timed out");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                context.transaction(() -> jdbc.update("INSERT INTO business_effects VALUES (?)", context.task().invocationId()));
+                return SUCCESS;
+            }
+        };
+        try (var receiver = new SchedulerInvocationExecutor(journal, List.of(handler), Duration.ofMillis(600), Duration.ofMillis(100), 1)) {
+            try {
+                assertThat(receiver.accept(first.invocationId(), GLOBAL).state()).isEqualTo(SchedulerExecutionState.RUNNING);
+                assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+                assertThat(receiver.accept(second.invocationId(), GLOBAL).state()).isEqualTo(SchedulerExecutionState.PENDING);
+                await().atMost(Duration.ofSeconds(4)).until(() -> {
+                    var execution = journal.find(first.invocationId()).orElseThrow();
+                    return execution.lastHeartbeatAt().isAfter(execution.startedAt().plusMillis(700));
+                });
+                assertThat(receiver.accept(first.invocationId(), GLOBAL).attemptGeneration()).isEqualTo(1);
+            } finally {
+                release.countDown();
+            }
+            await().atMost(Duration.ofSeconds(4)).until(() -> journal.find(first.invocationId()).orElseThrow().state().terminal());
+            assertThat(journal.find(first.invocationId()).orElseThrow().result()).isEqualTo(SUCCESS);
+            assertThat(receiver.execute(first.invocationId(), GLOBAL).result()).isEqualTo(SUCCESS);
+            assertThat(calls).hasValue(1);
+        }
+    }
+}

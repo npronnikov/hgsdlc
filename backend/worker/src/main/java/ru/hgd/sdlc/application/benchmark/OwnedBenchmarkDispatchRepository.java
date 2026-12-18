@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
@@ -267,6 +268,7 @@ public class OwnedBenchmarkDispatchRepository {
 
     @Transactional
     public void syncCandidate(ActiveCase item, Identity owner) {
+        WorkerSchedulerFence.guardTransaction();
         if (!registry.lockReadyIncarnations(Set.of(owner)) || !lockParent(item.benchmarkRunId(), null)) {
             return;
         }

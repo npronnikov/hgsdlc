@@ -11,7 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
+import ru.hgd.sdlc.application.execution.port.out.ScheduleLeadership;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
+import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -46,11 +49,11 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         compareCompletedRuns(null);
     }
 
-    public void compareCompletedAsLeader(WorkerScheduleLeadership leadership) {
+    public void compareCompletedAsLeader(ScheduleLeadership leadership) {
         compareCompletedRuns(Objects.requireNonNull(leadership));
     }
 
-    private void compareCompletedRuns(WorkerScheduleLeadership leadership) {
+    private void compareCompletedRuns(ScheduleLeadership leadership) {
         List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED'",
                 (rs, row) -> rs.getObject(1, UUID.class));
         for (UUID id : completed) {
@@ -66,7 +69,30 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         }
     }
 
-    void compareIfLeader(UUID runId, WorkerScheduleLeadership leadership) {
+    public SchedulerJobResult publishScheduled(ScheduledJobHandler.Context invocation) {
+        List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED' ORDER BY id",
+                (rs, row) -> rs.getObject(1, UUID.class));
+        long created = 0;
+        long skipped = 0;
+        long failed = 0;
+        for (UUID id : completed) {
+            try {
+                if (invocation.transaction(() -> compareIfChanged(id, null))) {
+                    created++;
+                } else {
+                    skipped++;
+                }
+            } catch (SchedulerLeaseLostException lost) {
+                throw lost;
+            } catch (RuntimeException problem) {
+                failed++;
+                log.error("benchmark_comparison_failed run_id={}", id, problem);
+            }
+        }
+        return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(completed.size(), created, skipped, failed));
+    }
+
+    void compareIfLeader(UUID runId, ScheduleLeadership leadership) {
         var transaction = new TransactionTemplate(transactionManager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         transaction.executeWithoutResult(ignored -> {
@@ -81,12 +107,12 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         compareIfChanged(runId, null);
     }
 
-    private void compareIfChanged(UUID runId, WorkerScheduleLeadership leadership) {
+    private boolean compareIfChanged(UUID runId, ScheduleLeadership leadership) {
         // Serialize version allocation with other publishers and benchmark run status changes.
         List<String> statuses = jdbc.query("SELECT status FROM benchmark_runs WHERE id=? FOR UPDATE",
                 (rs, row) -> rs.getString(1), runId);
         if (statuses.isEmpty()) throw new NotFoundException("Benchmark Run not found: " + runId);
-        if (!"COMPLETED".equals(statuses.getFirst())) return;
+        if (!"COMPLETED".equals(statuses.getFirst())) return false;
 
         var run = runs.get(runId);
         List<Evaluation> latest = jdbc.query("""
@@ -112,7 +138,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
                 """, (rs, row) -> new PreviousComparison(rs.getString(1), rs.getObject(2, UUID.class), rs.getString(3)), runId);
         if (!previous.isEmpty() && previous.getFirst().evaluationIdsJson().equals(idsJson)
                 && (comparable == 0 || (previous.getFirst().recommendationId() != null
-                && Objects.equals(previous.getFirst().recommendedFlow(), choice.flow())))) return;
+                && Objects.equals(previous.getFirst().recommendedFlow(), choice.flow())))) return false;
         String schemaHash = latest.isEmpty() ? "NO_VALID_EVALUATIONS" : latest.getFirst().schemaHash();
         if (latest.stream().anyMatch(e -> !schemaHash.equals(e.schemaHash()))) {
             throw new ConflictException("Final Judge evaluations use incompatible schema hashes");
@@ -132,7 +158,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         UUID snapshotId = UUID.randomUUID();
         // A report may have waited for a concurrent Judge retry. Check the heartbeat again before writing.
         if (leadership != null && !leadership.isCurrentLeader()) {
-            return;
+            return false;
         }
         jdbc.update("INSERT INTO benchmark_comparison_snapshots(id, benchmark_run_id, version_no, schema_hash, evaluation_ids_json, summary_json, created_at) VALUES(?,?,?,?,?,?,?)",
                 snapshotId, runId, version, schemaHash, idsJson, encode(summary), Timestamp.from(Instant.now()));
@@ -141,7 +167,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
                     UUID.randomUUID(), runId, snapshotId, choice.flow(), choice.reason(), Timestamp.from(Instant.now()));
         }
         UUID benchmarkId = run.benchmarkId();
-        UUID incarnationId = leadership == null ? null : leadership.identity().incarnationId();
+        UUID incarnationId = leadership == null ? null : leadership.incarnationId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -149,6 +175,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
                         benchmarkId, runId, snapshotId, version, incarnationId);
             }
         });
+        return true;
     }
 
     private static Map<String, Object> aggregate(List<Evaluation> values, boolean reference) {

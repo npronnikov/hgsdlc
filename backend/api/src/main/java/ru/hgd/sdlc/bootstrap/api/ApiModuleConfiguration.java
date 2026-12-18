@@ -95,6 +95,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
 
 import ru.hgd.sdlc.bootstrap.WebMvcConfig;
+import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration;
 
 import ru.hgd.sdlc.application.settings.initialize.CatalogSeedProperties;
 
@@ -104,6 +105,8 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
 @EnableScheduling
 @Import({
         EventStreamConfiguration.class, CoreRuntimeSupportConfiguration.class,
+        SchedulerRuntimeConfiguration.class, ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration.class,
+        ApiSchedulerTransportConfiguration.class,
         WebMvcConfig.class, StrayAsyncDispatchInterceptor.class,
         CatalogSeedProperties.class, CatalogSettingsSeedInitializer.class,
         ApiAuthConfiguration.class, HealthController.class, ApiDashboardConfiguration.class, ExternalRuntimeController.class,

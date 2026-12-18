@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -95,6 +96,7 @@ public class OwnedBenchmarkEvidenceService {
                 row.getObject("candidate_run_id", UUID.class), row.getString("source_manifest_json"),
                 row.getString("config_json")), local.identity().workerId());
         for (Case item : pending) {
+            WorkerSchedulerFence.nextItem();
             if (!local.acceptsWork()) return;
             dispatcher.submit(item.id(), false, () -> collectIfReady(local, item));
         }

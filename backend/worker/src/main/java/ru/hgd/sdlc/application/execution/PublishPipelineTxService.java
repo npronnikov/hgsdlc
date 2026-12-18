@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -347,6 +348,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean completeOwnedMerge(RunWork work, int totalRepositories) {
+        WorkerSchedulerFence.guardTransaction();
         if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
             return false;
         }
@@ -357,6 +359,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean rejectOwnedMerge(RunWork work, List<String> rejectedAliases, int totalRepositories) {
+        WorkerSchedulerFence.guardTransaction();
         if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
             return false;
         }

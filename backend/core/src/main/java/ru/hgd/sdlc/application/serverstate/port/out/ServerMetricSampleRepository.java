@@ -16,6 +16,11 @@ public interface ServerMetricSampleRepository {
 
     int deleteExpired(Instant now, int retentionDays, int limit);
 
+    /** Called only in the Control Plane scheduler's fenced retention transaction. */
+    default int deleteExpiredForScheduler(Instant now, int retentionDays, int limit) {
+        return deleteExpired(now, retentionDays, limit);
+    }
+
     default boolean workerScoped() {
         return false;
     }

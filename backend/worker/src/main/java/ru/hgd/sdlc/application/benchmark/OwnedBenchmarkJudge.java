@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -60,6 +61,7 @@ public class OwnedBenchmarkJudge {
         var pending = claims.pending(local.identity().workerId());
         acp.setBenchmarkJudgePending(!pending.isEmpty());
         for (var item : pending) {
+            WorkerSchedulerFence.nextItem();
             work.submit(item.caseId(), true, () -> evaluate(local, item));
         }
     }

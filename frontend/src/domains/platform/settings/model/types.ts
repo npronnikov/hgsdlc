@@ -325,6 +325,7 @@ export interface WorkerRecoveryConfirmation {
 
 export interface ServerStateWorkers {
   selection_required: boolean;
+  scheduler_embedded?: boolean;
   execution_settings_revision?: number;
   workers: ServerStateWorker[];
 }

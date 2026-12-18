@@ -55,9 +55,10 @@ public class PublicationPrPollService {
         this.publicationService = publicationService;
     }
 
-    public void pollPrMergeStatus() {
+    public int pollPrMergeStatus() {
         var lease = operations.tryAcquire(Kind.POLL);
-        if (lease.isEmpty()) return;
+        if (lease.isEmpty()) return 0;
+        int processed = 0;
         try (var ignored = lease.get()) {
             publicationService.recoverInterruptedPublications();
             String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
@@ -69,14 +70,16 @@ public class PublicationPrPollService {
                 try {
                     operations.checkCurrent();
                     pollSavedPr(request, job, repoUrl, defaultBranch);
+                    processed++;
                 } catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
-                    return;
+                    return processed;
                 } catch (Exception ex) {
                     log.error("pr_poll_failed request_id={}", request.getId(), ex);
                 }
             }
         }
+        return processed;
     }
 
     private void pollSavedPr(PublicationRequest request, PublicationJob job, String repoUrl, String defaultBranch)

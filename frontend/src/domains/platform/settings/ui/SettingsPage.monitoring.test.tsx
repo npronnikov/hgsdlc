@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
@@ -17,6 +17,8 @@ const workerApi = vi.hoisted(() => ({
     ],
   }),
   getSystemJobSchedules: vi.fn(),
+  getSchedulerHistory: vi.fn(),
+  getSchedulerDeliveries: vi.fn(),
   shutdownWorker: vi.fn().mockResolvedValue(undefined),
   confirmWorkerRecovery: vi.fn().mockResolvedValue(undefined),
 }));
@@ -224,4 +226,56 @@ describe('SettingsPage workers', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Confirm shutdown' }));
     expect(workerApi.confirmWorkerRecovery).toHaveBeenCalledWith('worker-a', 'generation-a', 'old-a', 'Verified exit');
   });
+
+  it('shows embedded Scheduler state, execution history and HTTP delivery outcome independently', async () => {
+    const execution = {
+      task: { jobName: 'pr-queue', instanceId: 'worker:worker-a', invocationId: 'invocation-a', scheduledFor: '2026-12-18T00:01:00Z' },
+      target: { kind: 'WORKER', workerId: 'worker-a', incarnationId: 'generation-a' },
+      state: 'SUCCEEDED', startedAt: '2026-12-18T00:01:00Z', finishedAt: '2026-12-18T00:01:02Z',
+      result: { state: 'SUCCEEDED', code: 'OK', summary: { processed: 7, created: 0, skipped: 0, failed: 0 } },
+    };
+    const delivery = {
+      id: 'delivery-a', invocationId: 'invocation-a', action: 'EXECUTE', target: execution.target,
+      sentAt: '2026-12-18T00:01:00Z', responseAt: '2026-12-18T00:01:01Z', outcome: 'ACCEPTED', httpStatus: 202,
+    };
+    workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
+      local: [],
+      worker: workerId ? { workerId, incarnationId: 'generation-a', value: [] } : null,
+      scheduler: { running: true, databaseAvailable: true, lastSuccessfulReadAt: '2026-12-18T00:01:02Z', entries: [{
+        jobName: 'pr-queue', instanceId: 'worker:worker-a', targetKind: 'WORKER', workerId: 'worker-a', incarnationId: 'generation-a',
+        timing: { intervalMillis: 30_000, fixedRate: false }, status: 'SCHEDULED', nextExecution: '2026-12-18T00:01:32Z', overdueMillis: 0,
+        lastExecution: execution, latestDelivery: delivery,
+      }, {
+        jobName: 'pr-queue', instanceId: 'worker:worker-b', targetKind: 'WORKER', workerId: 'worker-b', incarnationId: 'generation-b',
+        timing: { intervalMillis: 30_000, fixedRate: false }, status: 'OFFLINE', nextExecution: null, overdueMillis: 0,
+      }] },
+    }));
+    workerApi.getSchedulerHistory.mockImplementation(async (filter) => ({ enabled: true, offset: filter.offset, limit: 25, hasMore: filter.offset === 0, entries: [execution] }));
+    workerApi.getSchedulerDeliveries.mockResolvedValue({ enabled: true, offset: 0, limit: 25, hasMore: false, entries: [delivery] });
+    render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /></MemoryRouter>);
+    expect(await screen.findByText('Scheduler · Control Plane')).toBeInTheDocument();
+    const history = await screen.findByRole('region', { name: 'Execution history' });
+    expect(within(history).getByText('Succeeded')).toBeInTheDocument();
+    expect(within(history).getByText('7')).toBeInTheDocument();
+    expect(screen.getByText('Accepted')).toBeInTheDocument();
+    expect(screen.getByText('HTTP 202')).toBeInTheDocument();
+    fireEvent.click(within(history).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 25, limit: 25 }, expect.any(AbortSignal)));
+    fireEvent.click(await within(history).findByRole('button', { name: 'View attempts' }));
+    const drawer = await screen.findByRole('dialog');
+    expect(await within(drawer).findByText('HTTP 202')).toBeInTheDocument();
+    expect(within(drawer).getByText('Accepted')).toBeInTheDocument();
+    expect(workerApi.getSchedulerDeliveries).toHaveBeenCalledWith('invocation-a', 0, 25, expect.any(AbortSignal));
+  });
+
+  it('hides the legacy worker leader when the directory reports embedded scheduling', async () => {
+    workerApi.getServerStateWorkers.mockResolvedValueOnce({ selection_required: true, scheduler_embedded: true, workers: [{
+      worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY', schedule_leader: true,
+    }] });
+    render(<MemoryRouter initialEntries={['/settings?section=workers']}><SettingsPage /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'worker-a' });
+    expect(screen.queryByRole('columnheader', { name: 'Schedule leader' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'worker-a' })).queryByText('Schedule leader')).not.toBeInTheDocument();
+  });
+
 });

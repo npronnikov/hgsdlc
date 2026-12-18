@@ -7,6 +7,7 @@ export interface WorkerSelection {
   workers: ServerStateWorker[];
   executionSettingsRevision?: number;
   workerSelectionRequired: boolean;
+  schedulerEmbedded?: boolean;
   workerDiscoveryFailed: boolean;
   workerDirectoryLoaded: boolean;
   selectedWorker: ServerStateWorker | undefined;
@@ -39,6 +40,7 @@ export function useWorkerSelection(enabled: boolean): WorkerSelection & { refres
   );
 
   return { workers, executionSettingsRevision: directory?.execution_settings_revision,
+    schedulerEmbedded: directory?.scheduler_embedded,
     workerSelectionRequired, workerDiscoveryFailed, workerDirectoryLoaded: directory != null,
     selectedWorker, selectWorker, refreshDirectory };
 }

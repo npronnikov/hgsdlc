@@ -40,7 +40,9 @@ public class WorkerMetricSamplingConfiguration {
             var interval = job.activeInterval();
             return interval == null ? null : Timing.fixedRate(interval);
         }, job::stop);
-        jobRegistry.cron(SystemJobs.WORKER_METRIC_PRUNE, ServerMetricSamplerJob.class, metrics -> metrics::pruneWorkerSamples);
+        if (jobRegistry.legacyTimers()) {
+            jobRegistry.cron(SystemJobs.WORKER_METRIC_PRUNE, ServerMetricSamplerJob.class, metrics -> metrics::pruneWorkerSamples);
+        }
         return job;
     }
 }

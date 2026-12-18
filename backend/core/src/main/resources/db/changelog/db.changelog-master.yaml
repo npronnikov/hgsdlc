@@ -31,3 +31,5 @@ databaseChangeLog:
       file: db/changelog/151-remove-worker-catalog-owner.sql
   - include:
       file: db/changelog/152-run-read-revisions.sql
+  - include:
+      file: db/changelog/153-scheduler-journal.sql

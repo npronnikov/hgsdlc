@@ -133,7 +133,7 @@ import java.util.stream.Collectors;
 @Import({
         CoreRuntimeSupportConfiguration.class,
         WorkerAssistantRuntimeConfiguration.class,
-        WorkerSystemJobs.class,
+        WorkerSystemJobs.class, ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerConfiguration.class,
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
         WorkerScheduleDispatchConfiguration.class,

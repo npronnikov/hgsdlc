@@ -122,6 +122,10 @@ class ApiRoleHttpTest {
         var data = json.readTree(response.getBody()).path("data");
         assertThat(data.path("local").isArray()).isTrue();
         assertThat(data.path("worker").isNull()).isTrue();
+        assertThat(data.hasNonNull("scheduler")).isFalse();
+        var history = http.exchange("/api/settings/jobs/history", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        assertThat(history.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json.readTree(history.getBody()).path("data").path("enabled").asBoolean()).isFalse();
     }
 
     @Test

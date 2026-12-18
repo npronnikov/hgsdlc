@@ -12,11 +12,13 @@ COPY backend/event-stream/build.gradle.kts ./event-stream/
 COPY backend/api/build.gradle.kts ./api/
 COPY backend/worker/build.gradle.kts ./worker/
 COPY backend/standalone/build.gradle.kts ./standalone/
+COPY backend/modules/scheduling/build.gradle.kts ./modules/scheduling/
 COPY backend/app-resources ./app-resources
 COPY backend/core/src ./core/src
 COPY backend/event-stream/src ./event-stream/src
 COPY backend/api/src ./api/src
 COPY backend/worker/src ./worker/src
+COPY backend/modules/scheduling/src ./modules/scheduling/src
 
 ARG HGSDLC_BUILD_COMMIT
 
@@ -137,6 +139,7 @@ USER app
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/backend-entrypoint.sh"]
 
 FROM worker-tools AS worker-runtime
+EXPOSE 8081
 COPY --from=worker-builder /workspace/worker/build/libs/hgsdlc-worker.jar /app/app.jar
 ENV HGSDLC_APPLICATION_ROLE=worker
 

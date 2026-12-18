@@ -1,0 +1,114 @@
+package ru.hgd.sdlc.scheduler;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.SchedulerHistoryQueries;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDelivery;
+
+import javax.sql.DataSource;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.EnumSet;
+import java.util.Arrays;
+import java.util.stream.Collectors;
+import java.util.List;
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "hgsdlc.scheduler.enabled", havingValue = "true")
+public class SchedulerRuntimeConfiguration {
+    @Bean
+    SchedulerJobCatalog schedulerJobCatalog(Environment environment) {
+        return new SchedulerJobCatalog(environment);
+    }
+
+    @Bean
+    SchedulerJobProcessor schedulerJobProcessor(SchedulerInvocationJournal journal, SchedulerInvocationExecutor executor,
+                                               SchedulerWorkerDelivery workers, Environment environment) {
+        return new SchedulerJobProcessor(journal, executor, workers,
+                environment.getProperty("hgsdlc.scheduler.max-delivery-attempts", Integer.class, 3));
+    }
+
+    @Bean
+    @DependsOnDatabaseInitialization
+    SchedulerEngine schedulerEngine(DataSource datasource, SchedulerInvocationJournal journal, SchedulerJobCatalog catalog,
+                                    SchedulerJobProcessor processor, Environment environment, List<ScheduledJobHandler> handlers) {
+        String allJobs = Arrays.stream(SchedulerJobName.values()).map(SchedulerJobName::id).collect(Collectors.joining(","));
+        String configuredJobs = environment.getProperty("hgsdlc.scheduler.jobs", allJobs);
+        var enabled = EnumSet.noneOf(SchedulerJobName.class);
+        for (String id : configuredJobs.split(",")) {
+            if (!id.isBlank()) enabled.add(SchedulerJobName.of(id.trim()));
+        }
+        for (SchedulerJobName job : enabled) {
+            if (job.scope() == SchedulerJobName.Scope.GLOBAL && handlers.stream().noneMatch(handler -> handler.job() == job)) {
+                throw new IllegalStateException("Scheduled global job lacks a handler: " + job.id());
+            }
+        }
+        var config = new SchedulerEngine.Configuration(
+                environment.getProperty("hgsdlc.scheduler.threads", Integer.class, 4),
+                environment.getProperty("hgsdlc.scheduler.polling-interval", Duration.class, Duration.ofSeconds(1)),
+                environment.getProperty("hgsdlc.scheduler.heartbeat-interval", Duration.class, Duration.ofSeconds(15)),
+                environment.getProperty("hgsdlc.scheduler.missed-heartbeats-limit", Integer.class, 4),
+                environment.getProperty("hgsdlc.scheduler.retry-delay", Duration.class, Duration.ofSeconds(2)),
+                environment.getProperty("hgsdlc.scheduler.shutdown-max-wait", Duration.class, Duration.ofSeconds(20)));
+        return new SchedulerEngine(datasource, journal, catalog, processor, Clock.systemUTC(), enabled, config);
+    }
+
+    @Bean
+    SchedulerDiagnostics schedulerDiagnostics(SchedulerEngine engine, SchedulerJobCatalog catalog,
+                                              SchedulerHistoryQueries history, WorkerRegistryRepository registry,
+                                              JdbcTemplate jdbc) {
+        return new SchedulerDiagnostics(engine, catalog, history, registry, jdbc, Clock.systemUTC());
+    }
+
+    @Bean
+    HealthIndicator schedulerHealthIndicator(SchedulerDiagnostics diagnostics) {
+        return diagnostics::health;
+    }
+
+    @Bean
+    ScheduledJobHandler schedulerWorkerSync(WorkerRegistryRepository registry, ObjectProvider<SchedulerEngine> engine) {
+        return new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.SCHEDULER_WORKER_SYNC; }
+            @Override public SchedulerJobResult execute(Context context) {
+                var ready = registry.findRoutes().stream()
+                        .filter(route -> route.state() == WorkerRegistryRepository.State.READY)
+                        .map(route -> route.identity().workerId()).toList();
+                engine.getObject().reconcileWorkers(ready);
+                return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(ready.size(), 0, 0, 0));
+            }
+        };
+    }
+
+    @Bean
+    ScheduledJobHandler schedulerHistoryPrune(SchedulerInvocationJournal journal, Environment environment,
+                                               ObjectProvider<SchedulerEngine> engine) {
+        return new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.SCHEDULER_HISTORY_PRUNE; }
+            @Override public SchedulerJobResult execute(Context context) {
+                int days = environment.getProperty("hgsdlc.scheduler.history-retention-days", Integer.class, 7);
+                if (days < 1) throw new IllegalArgumentException("Invalid scheduler history retention");
+                engine.getObject().reconcileAdvancementMarkers();
+                var cutoff = Clock.systemUTC().instant().minus(Duration.ofDays(days));
+                long deleted = 0;
+                for (int batch = 0; batch < 10; batch++) {
+                    int count = context.transaction(() -> journal.pruneHistory(cutoff, 1000));
+                    deleted += count;
+                    if (count < 1000) break;
+                }
+                return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(deleted, 0, 0, 0));
+            }
+        };
+    }
+}

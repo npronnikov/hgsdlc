@@ -17,7 +17,7 @@ export function useSystemJobSchedules(selection: WorkerSelection) {
       if (!signal.aborted) {
         const observedWorker = schedules.worker;
         const current = observedWorker?.workerId === workerId && observedWorker?.incarnationId === incarnation;
-        setSnapshot({ key, schedules: { local: schedules.local, worker: current ? observedWorker : null } });
+        setSnapshot({ key, schedules: { local: schedules.local, scheduler: schedules.scheduler, worker: current ? observedWorker : null } });
       }
     } catch {
       if (!signal.aborted) setSnapshot({ key });

@@ -1,6 +1,8 @@
 export {
   getRuntimeSettings,
   getSystemJobSchedules,
+  getSchedulerHistory,
+  getSchedulerDeliveries,
   listScmProviderConfigs,
   getAcpStatus,
   getAgentLaunchCommand,

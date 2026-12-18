@@ -1,0 +1,180 @@
+package ru.hgd.sdlc.scheduler;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+import ru.hgd.sdlc.application.scheduling.*;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
+
+abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
+    @Test void twoEnginesAdvanceCommittedResultWithoutRepeatingBusinessHandler() {
+        var original = task();
+        journal.createOrRead(original);
+        var lease = journal.claim(original.invocationId(), GLOBAL, Duration.ofSeconds(30)).lease();
+        journal.inFence(lease, () -> jdbc.update("INSERT INTO business_effects VALUES (?)", original.invocationId()));
+        journal.complete(lease, SUCCESS);
+        var calls = new AtomicInteger();
+        try (var receiver = receiver(calls)) {
+            var a = engine(receiver);
+            var b = engine(receiver);
+            assertThat(a.ensureScheduled(original)).isTrue();
+            assertThat(b.ensureScheduled(task())).isFalse();
+            // The first engine begins with an invocation whose journal commit survived a crash.
+            a.start();
+            b.start();
+            try {
+                awaitAdvance(a, original);
+                assertThat(calls).hasValue(0);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_effects", Integer.class)).isEqualTo(1);
+            } finally {
+                a.stop();
+                b.stop();
+            }
+            var restarted = engine(receiver);
+            restarted.start();
+            try {
+                var current = restarted.schedules(original.job()).getFirst();
+                assertThat(current.task().invocationId()).isNotEqualTo(original.invocationId());
+                assertThat(current.task().scheduledFor()).isEqualTo(current.nextExecution());
+            } finally {
+                restarted.stop();
+            }
+        }
+    }
+
+    @Test void expiredAcceptedInvocationDeliveredExactlyOnceToTwoEngines() {
+        var original = task();
+        journal.createOrRead(original);
+        var dead = journal.claim(original.invocationId(), GLOBAL, Duration.ofMillis(70)).lease();
+        // Simulate process loss after journal acceptance and before domain effects.
+        await().atMost(Duration.ofSeconds(3)).until(() -> !journal.heartbeat(dead, Duration.ofMillis(1)));
+        var calls = new AtomicInteger();
+        try (var receiver = receiver(calls)) {
+            var a = engine(receiver);
+            var b = engine(receiver);
+            a.ensureScheduled(original);
+            a.start();
+            b.start();
+            try {
+                awaitAdvance(a, original);
+                assertThat(calls).hasValue(1);
+                assertThat(journal.find(original.invocationId()).orElseThrow().attemptGeneration()).isEqualTo(2);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_effects", Integer.class)).isEqualTo(1);
+            } finally {
+                a.stop();
+                b.stop();
+            }
+        }
+    }
+
+    @Test void ambiguousRemoteDeliveryReadsDurableSuccessAndDoesNotExecuteAgain() {
+        var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, "worker-one", Instant.now());
+        var incarnation = UUID.randomUUID();
+        var calls = new AtomicInteger();
+        SchedulerWorkerDelivery workers = new SchedulerWorkerDelivery() {
+            @Override public Optional<UUID> readyIncarnation(String workerId) { return Optional.of(incarnation); }
+            @Override public SchedulerDeliveryAttempt.Result execute(SchedulerTaskData requested, SchedulerTarget target) {
+                calls.incrementAndGet();
+                var lease = journal.claim(requested.invocationId(), target, Duration.ofSeconds(30)).lease();
+                journal.complete(lease, SUCCESS);
+                throw new IllegalStateException("simulated lost response");
+            }
+            @Override public SchedulerDeliveryAttempt.Result status(UUID invocation, SchedulerTarget target) {
+                throw new AssertionError("completed invocation was polled");
+            }
+        };
+        try (var receiver = new SchedulerInvocationExecutor(journal, List.of(), Duration.ofSeconds(2), Duration.ofMillis(200))) {
+            var processor = new SchedulerJobProcessor(journal, receiver, workers, 3);
+            assertThat(processor.process(task).result()).isEqualTo(SUCCESS);
+            assertThat(processor.process(task).result()).isEqualTo(SUCCESS);
+            assertThat(calls).hasValue(1);
+            assertThat(journal.deliveries(task.invocationId(), 0, 10)).singleElement()
+                    .extracting(SchedulerDeliveryAttempt::outcome).isEqualTo(SchedulerDeliveryAttempt.Outcome.UNKNOWN);
+        }
+    }
+
+    @Test void unavailableWorkerIsPausedAndResumedWithoutChangingPendingIdentity() {
+        SchedulerWorkerDelivery workers = new SchedulerWorkerDelivery() {
+            @Override public Optional<UUID> readyIncarnation(String workerId) { return Optional.empty(); }
+            @Override public SchedulerDeliveryAttempt.Result execute(SchedulerTaskData task, SchedulerTarget target) {
+                throw new AssertionError("Unexpected delivery");
+            }
+            @Override public SchedulerDeliveryAttempt.Result status(UUID invocation, SchedulerTarget target) {
+                throw new AssertionError("Unexpected status");
+            }
+        };
+        try (var receiver = new SchedulerInvocationExecutor(journal, List.of(), Duration.ofSeconds(2), Duration.ofMillis(200))) {
+            var processor = new SchedulerJobProcessor(journal, receiver, workers, 3);
+            var engine = new SchedulerEngine(datasource, journal, new SchedulerJobCatalog(new MockEnvironment()),
+                    processor, Clock.systemUTC(), Set.of(SchedulerJobName.PR_QUEUE), SchedulerEngine.Configuration.defaults());
+            engine.reconcileWorkers(List.of("worker-one"));
+            var original = engine.schedules(SchedulerJobName.PR_QUEUE).getFirst();
+            assertThat(original.paused()).isFalse();
+            engine.reconcileWorkers(List.of());
+            var paused = engine.schedules(SchedulerJobName.PR_QUEUE).getFirst();
+            assertThat(paused.paused()).isTrue();
+            assertThat(paused.task()).isEqualTo(original.task());
+            engine.reconcileWorkers(List.of("worker-one"));
+            var resumed = engine.schedules(SchedulerJobName.PR_QUEUE).getFirst();
+            assertThat(resumed.paused()).isFalse();
+            assertThat(resumed.task()).isEqualTo(original.task());
+            assertThat(resumed.nextExecution()).isBefore(Instant.now().plusSeconds(1));
+        }
+    }
+
+    private SchedulerInvocationExecutor receiver(AtomicInteger calls) {
+        ScheduledJobHandler handler = new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.RUN_SCHEDULE_DISPATCH; }
+            @Override public SchedulerJobResult execute(Context context) {
+                calls.incrementAndGet();
+                context.transaction(() -> jdbc.update("INSERT INTO business_effects VALUES (?)", context.task().invocationId()));
+                return SUCCESS;
+            }
+        };
+        return new SchedulerInvocationExecutor(journal, List.of(handler), Duration.ofSeconds(2), Duration.ofMillis(200));
+    }
+
+    private SchedulerEngine engine(SchedulerInvocationExecutor receiver) {
+        var noWorkers = new SchedulerWorkerDelivery() {
+            @Override public Optional<UUID> readyIncarnation(String workerId) { return Optional.empty(); }
+            @Override public SchedulerDeliveryAttempt.Result execute(SchedulerTaskData task, SchedulerTarget target) {
+                throw new AssertionError("Unexpected worker delivery");
+            }
+            @Override public SchedulerDeliveryAttempt.Result status(UUID invocation, SchedulerTarget target) {
+                throw new AssertionError("Unexpected worker delivery status");
+            }
+        };
+        var processor = new SchedulerJobProcessor(journal, receiver, noWorkers, 3);
+        var env = new MockEnvironment().withProperty("runtime.scheduler.run-schedules.dispatch-interval-ms", "60000");
+        var catalog = new SchedulerJobCatalog(env);
+        var config = new SchedulerEngine.Configuration(2, Duration.ofMillis(100), Duration.ofMillis(250), 4,
+                Duration.ofMillis(150), Duration.ofSeconds(2));
+        return new SchedulerEngine(datasource, journal, catalog, processor, Clock.systemUTC(),
+                Set.of(SchedulerJobName.RUN_SCHEDULE_DISPATCH), config);
+    }
+
+    private void awaitAdvance(SchedulerEngine engine, SchedulerTaskData original) {
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            var schedules = engine.schedules(original.job());
+            assertThat(schedules).hasSize(1);
+            var schedule = schedules.getFirst();
+            assertThat(schedule.task().invocationId()).isNotEqualTo(original.invocationId());
+            assertThat(schedule.task().scheduledFor()).isEqualTo(schedule.nextExecution());
+            var execution = journal.find(original.invocationId()).orElseThrow();
+            assertThat(execution.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            assertThat(execution.result()).isEqualTo(SUCCESS);
+            assertThat(execution.advancedAt()).isNotNull();
+            assertThat(schedule.nextExecution()).isAfter(execution.finishedAt().plusSeconds(59));
+        });
+    }
+}

@@ -16,10 +16,11 @@ version = "0.0.1-SNAPSHOT"
 val testcontainersBom = "org.testcontainers:testcontainers-bom:1.21.4"
 val allowedModuleDependencies = mapOf(
     ":core" to emptySet<String>(),
-    ":api" to setOf(":core", ":event-stream"),
+    ":api" to setOf(":core", ":event-stream", ":modules:scheduling"),
     ":event-stream" to setOf(":core"),
+    ":modules:scheduling" to setOf(":core"),
     ":worker" to setOf(":core"),
-    ":standalone" to setOf(":core", ":api", ":worker", ":event-stream"),
+    ":standalone" to setOf(":core", ":api", ":worker", ":event-stream", ":modules:scheduling"),
 )
 val moduleClasspaths = listOf(
     "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
@@ -63,6 +64,7 @@ subprojects {
     }
 
     val modulePath = module.path
+    if (modulePath == ":modules") return@subprojects
     val allowed = allowedModuleDependencies.getValue(modulePath)
     tasks.register("verifyBackendModuleGraph") {
         doLast {
