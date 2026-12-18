@@ -136,6 +136,7 @@ api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
 event_stream_name = f"event-stream-{version}.jar"
 scheduling_name = f"scheduling-{version}.jar"
+scheduler_receiver_name = f"scheduler-receiver-{version}.jar"
 shared_kernel_name = f"shared-kernel-{version}.jar"
 notifications_api_name = f"notifications-api-{version}.jar"
 notifications_name = f"notifications-{version}.jar"
@@ -143,7 +144,7 @@ analytics_api_name = f"analytics-api-{version}.jar"
 analytics_name = f"analytics-{version}.jar"
 analytics_metrics_name = f"analytics-metrics-{version}.jar"
 shared_domain_libraries = {shared_kernel_name, notifications_api_name, notifications_name, analytics_api_name,
-                           analytics_metrics_name}
+                           analytics_metrics_name, scheduler_receiver_name}
 scheduler_dependency = "db-scheduler-17.0.0.jar"
 identity_name = f"identity-{version}.jar"
 projects_name = f"projects-{version}.jar"
@@ -166,6 +167,9 @@ integrations_classes = standalone_libraries[integrations_name]
 catalog_classes = standalone_libraries[catalog_name]
 authoring_classes = standalone_libraries[authoring_name]
 require(PACKAGE + "application/benchmark/BenchmarkReportPublication.class" in standalone_libraries[evaluation_name], "evaluation: report publication")
+require(PACKAGE + "application/scheduling/SchedulerInvocationExecutor.class" in standalone_libraries[scheduler_receiver_name], "scheduler receiver: executor")
+require(PACKAGE + "adapters/persistence/scheduling/JdbcSchedulerInvocationJournal.class" in standalone_libraries[scheduler_receiver_name], "scheduler receiver: journal")
+require(PACKAGE + "adapters/internal/scheduler/SchedulerHttpProtocol.class" in standalone_libraries[scheduler_receiver_name], "scheduler receiver: protocol")
 require(PACKAGE + "domain/catalog/workflow/FlowVersion.class" in catalog_classes, "catalog: FlowVersion")
 require(PACKAGE + "domain/settings/ScmProviderConfig.class" in integrations_classes, "integrations: provider config")
 assistant_classes = standalone_libraries[assistant_name]

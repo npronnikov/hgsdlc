@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     api(project(":shared-kernel"))
+    api(project(":modules:scheduling:receiver"))
     api(project(":modules:identity"))
     api(project(":modules:projects"))
     api(project(":modules:integrations"))

@@ -9,7 +9,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.*;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -23,13 +22,12 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.anySet;
 
 abstract class SchedulerJournalContracts {
     HikariDataSource datasource;
     JdbcTemplate jdbc;
     JdbcSchedulerInvocationJournal journal;
-    WorkerRegistryRepository registry;
+    SchedulerWorkerAdmission workerAdmission;
     static final SchedulerTarget GLOBAL = SchedulerTarget.global();
     static final SchedulerJobResult SUCCESS = SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(1, 1, 0, 0));
 
@@ -53,9 +51,9 @@ abstract class SchedulerJournalContracts {
         liquibase.afterPropertiesSet();
         assertThat(jdbc.queryForObject("SELECT schedule_leader FROM run_workers", Boolean.class)).isFalse();
         jdbc.execute("CREATE TABLE business_effects (id uuid primary key)");
-        registry = mock(WorkerRegistryRepository.class);
-        when(registry.lockReadyIncarnations(anySet())).thenReturn(true);
-        journal = new JdbcSchedulerInvocationJournal(jdbc, new DataSourceTransactionManager(datasource), registry);
+        workerAdmission = mock(SchedulerWorkerAdmission.class);
+        when(workerAdmission.lockReady(anyString(), any(UUID.class))).thenReturn(true);
+        journal = new JdbcSchedulerInvocationJournal(jdbc, new DataSourceTransactionManager(datasource), workerAdmission);
     }
 
     @AfterEach void cleanup() {
@@ -68,7 +66,7 @@ abstract class SchedulerJournalContracts {
 
     @Test void concurrentCreationAndAdmissionOnlyOneGeneration() throws Exception {
         var task = task();
-        var otherJournal = new JdbcSchedulerInvocationJournal(jdbc, new DataSourceTransactionManager(datasource), registry);
+        var otherJournal = new JdbcSchedulerInvocationJournal(jdbc, new DataSourceTransactionManager(datasource), workerAdmission);
         var start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
             var a = pool.submit(() -> {
@@ -145,15 +143,16 @@ abstract class SchedulerJournalContracts {
         var target = SchedulerTarget.worker("worker-one", UUID.randomUUID());
         journal.createOrRead(task);
         journal.bindTarget(task.invocationId(), target);
-        when(registry.lockReadyIncarnations(anySet())).thenReturn(false);
+        when(workerAdmission.lockReady(anyString(), any(UUID.class))).thenReturn(false);
         assertThat(journal.claim(task.invocationId(), target, Duration.ofSeconds(30)).accepted()).isFalse();
-        when(registry.lockReadyIncarnations(anySet())).thenReturn(true);
+        when(workerAdmission.lockReady(anyString(), any(UUID.class))).thenReturn(true);
         var lease = journal.claim(task.invocationId(), target, Duration.ofSeconds(30)).lease();
-        when(registry.lockReadyIncarnations(anySet())).thenReturn(false);
+        when(workerAdmission.lockReady(anyString(), any(UUID.class))).thenReturn(false);
         assertThatThrownBy(() -> journal.inFence(lease,
                 () -> jdbc.update("INSERT INTO business_effects VALUES (?)", task.invocationId())))
                 .isInstanceOf(SchedulerLeaseLostException.class);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_effects", Integer.class)).isZero();
+        verify(workerAdmission, times(3)).lockReady(target.workerId(), target.incarnationId());
     }
 
     @Test void wakeRequiresExactPersistedCalendarBindingAndInterruptedDeliveryIsReconciled() {

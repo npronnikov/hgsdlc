@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.internal.scheduler.HttpSchedulerWorkerDelivery;
 import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerHttpProtocol;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
+import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
@@ -88,7 +89,7 @@ class SchedulerWorkerPrivateHttpTest {
         new JdbcTemplate(ds).execute("CREATE TABLE run_workers (schedule_leader boolean)");
         new ResourceDatabasePopulator(new ClassPathResource("db/changelog/153-scheduler-journal.sql")).execute(ds);
         transactions = new DataSourceTransactionManager(ds);
-        journal = new JdbcSchedulerInvocationJournal(new JdbcTemplate(ds), transactions, registry);
+        journal = new JdbcSchedulerInvocationJournal(new JdbcTemplate(ds), transactions, new SchedulerWorkerAdmissionAdapter(registry));
         when(registry.lockReadyIncarnations(Set.of(identity))).thenReturn(true);
         when(session.identity()).thenReturn(identity);
         when(session.acceptsWork()).thenReturn(true);

@@ -35,6 +35,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.adapters.internal.scheduler.HttpSchedulerWorkerDelivery;
 import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerHttpProtocol;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
+import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
@@ -148,7 +149,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "--hgsdlc.scheduler.internal-port=" + internalPort, "--hgsdlc.scheduler.transport-key=" + key)) {
             var target = SchedulerTarget.worker(workerId, worker.identity().incarnationId());
             var journal = new JdbcSchedulerInvocationJournal(jdbcTemplate,
-                    new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource())), registry);
+                    new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource())),
+                    new SchedulerWorkerAdmissionAdapter(registry));
             var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, workerId, Instant.now());
             journal.createOrRead(task);
             journal.bindTarget(task.invocationId(), target);

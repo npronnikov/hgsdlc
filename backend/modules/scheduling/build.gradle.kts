@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":modules:scheduling:receiver"))
     implementation("com.github.kagkarlsson:db-scheduler:17.0.0")
     implementation("org.springframework:spring-context")
     implementation("org.springframework:spring-jdbc")

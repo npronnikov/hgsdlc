@@ -9,7 +9,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.scheduling.SchedulerDeliveryAttempt;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerAdmission;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecution;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
 import ru.hgd.sdlc.application.scheduling.SchedulerHistoryQueries;
@@ -31,21 +31,20 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.Set;
 import java.util.function.Supplier;
 
 public final class JdbcSchedulerInvocationJournal implements SchedulerInvocationJournal, SchedulerHistoryQueries {
     private final JdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;
     private final ObjectMapper mapper = new ObjectMapper();
-    private final WorkerRegistryRepository registry;
+    private final SchedulerWorkerAdmission workerAdmission;
     private final TransactionTemplate journalTransaction;
     private final TransactionTemplate fencedTransaction;
 
-    public JdbcSchedulerInvocationJournal(JdbcTemplate jdbc, PlatformTransactionManager transactions, WorkerRegistryRepository registry) {
+    public JdbcSchedulerInvocationJournal(JdbcTemplate jdbc, PlatformTransactionManager transactions, SchedulerWorkerAdmission workerAdmission) {
         this.jdbc = Objects.requireNonNull(jdbc);
         this.dialect = RuntimePersistenceDialect.from(jdbc);
-        this.registry = Objects.requireNonNull(registry);
+        this.workerAdmission = Objects.requireNonNull(workerAdmission);
         this.journalTransaction = new TransactionTemplate(transactions);
         journalTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.fencedTransaction = new TransactionTemplate(transactions);
@@ -351,8 +350,7 @@ public final class JdbcSchedulerInvocationJournal implements SchedulerInvocation
     }
 
     private boolean readyTarget(SchedulerTarget target) {
-        return target.kind() == SchedulerJobName.Scope.GLOBAL || registry.lockReadyIncarnations(Set.of(
-                new WorkerRegistryRepository.Identity(target.workerId(), target.incarnationId())));
+        return target.kind() == SchedulerJobName.Scope.GLOBAL || workerAdmission.lockReady(target.workerId(), target.incarnationId());
     }
 
     private static void requireTarget(SchedulerExecution execution, SchedulerTarget expected) {
