@@ -1,8 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -229,63 +227,10 @@ public class AcpProcessLauncher {
                 }
             }
             case "claude" -> {
-                String original = worker.getOrDefault("CLAUDE_CONFIG_DIR", "");
-                Path source = original.isBlank()
-                        ? Path.of(worker.getOrDefault("HOME", System.getProperty("user.home")), ".claude")
-                        : Path.of(original);
-                env.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", worker.getOrDefault("CLAUDE_SECURESTORAGE_CONFIG_DIR", original));
-                env.put("CLAUDE_CONFIG_DIR", storageDirectory(root, ".claude-profile").toString());
-                Path settings = root.resolve(source).resolve("settings.json").normalize();
-                return () -> claudeSessionMeta(settings, root);
+                return new ClaudeRunProfile(objectMapper, root).configure(worker, env, storageDirectory(root, ".claude-profile"));
             }
         }
         return null;
-    }
-
-    private Map<String, Object> claudeSessionMeta(Path source, Path root) {
-        try {
-            if (!Files.isRegularFile(source) || source.toRealPath().startsWith(root.toRealPath())) {
-                return null;
-            }
-        } catch (IOException ex) {
-            throw new AcpRuntimeException("ACP_SETTINGS_READ_FAILED", "Cannot resolve Claude user settings.json");
-        }
-        ObjectNode user = readClaudeSettings(source, "user");
-        if (user.get("env") instanceof ObjectNode env) {
-            env.remove(List.of("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME"));
-        }
-        // ACP settings outrank the project files. Leave their values to Claude, including local overrides.
-        for (String file : List.of("settings.json", "settings.local.json")) {
-            Path project = root.resolve(".claude").resolve(file);
-            if (!Files.isRegularFile(project)) {
-                continue;
-            }
-            ObjectNode settings = readClaudeSettings(project, "project");
-            if (user.get("env") instanceof ObjectNode env) {
-                settings.path("env").fieldNames().forEachRemaining(env::remove);
-            }
-            for (String key : List.of("model", "apiKeyHelper")) {
-                if (settings.has(key)) user.remove(key);
-            }
-        }
-        return Map.of("claudeCode", Map.of("options", Map.of("settings", user)));
-    }
-
-    private ObjectNode readClaudeSettings(Path path, String scope) {
-        try (var input = Files.newInputStream(path);
-             var parser = objectMapper.getFactory().createParser(input)) {
-            if (parser.nextToken() == null) {
-                return objectMapper.createObjectNode();
-            }
-            ObjectNode settings = objectMapper.readerFor(ObjectNode.class)
-                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(parser);
-            if (settings != null && (!settings.has("env") || settings.get("env").isObject())) {
-                return settings;
-            }
-        } catch (IOException ex) {
-            // Jackson diagnostics can include credentials from the input.
-        }
-        throw new AcpRuntimeException("ACP_SETTINGS_READ_FAILED", "Cannot read Claude " + scope + " " + path.getFileName());
     }
 
     private Path storageDirectory(Path root, String... names) throws IOException {

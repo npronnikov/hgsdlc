@@ -370,16 +370,65 @@ class AcpProcessLauncherTest {
         Files.writeString(home.resolve("settings.json"), "{\"env\":{\"TOKEN\":invalidSecretValue}}");
         Path workspace = tempDir.resolve("run");
         var launcher = peer("claude", "true", Map.of("CLAUDE_CONFIG_DIR", home.toString()));
-        var started = launcher.startRun("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), null);
+        var failure = Assertions.assertThrows(AcpRuntimeException.class, () ->
+                launcher.startRun("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), null));
+        Assertions.assertEquals("ACP_SETTINGS_READ_FAILED", failure.getErrorCode());
+        Assertions.assertFalse(failure.getMessage().contains("invalidSecretValue"));
+        Assertions.assertFalse(Files.exists(tempDir.resolve("peer/requests.jsonl")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void claudeRestoresLoginAndOnlyProjectsDefaultModeBeforeHandshake(boolean mcpLogin) throws Exception {
+        Path home = Files.createDirectory(tempDir.resolve("home"));
+        Path settings = Files.createDirectory(home.resolve(".claude")).resolve("settings.json");
+        if (mcpLogin) Files.writeString(home.resolve(".claude/.credentials.json"), "{\"mcpOAuth\":{}}");
+        Files.writeString(home.resolve(".claude.json"), """
+                {"primaryApiKey":"fixture-managed","projects":{"private":{}}}
+                """);
+        Files.writeString(settings, """
+                {"permissions":{"defaultMode":"plan","deny":["Read"]},"env":{"TEAM":"private"}}
+                """);
+        Path root = tempDir.resolve("run");
+        var launcher = peer("claude", """
+                if [ "$ANTHROPIC_API_KEY" = fixture-managed ]; then touch managed; fi
+                """.stripTrailing(), Map.of("HOME", home.toString()));
+        var started = launcher.startRun("claude", root, UUID.randomUUID(), List.of(), Map.of(), null);
         try {
-            var failure = Assertions.assertThrows(AcpRuntimeException.class, () ->
-                    started.connection().newSession(workspace, Duration.ofSeconds(5)));
-            Assertions.assertEquals("ACP_SETTINGS_READ_FAILED", failure.getErrorCode());
-            Assertions.assertFalse(failure.getMessage().contains("invalidSecretValue"));
-            Assertions.assertEquals(1, Files.readAllLines(tempDir.resolve("peer/requests.jsonl")).size());
+            started.connection().newSession(root, Duration.ofSeconds(5));
+            Assertions.assertTrue(Files.exists(root.resolve("managed")));
+            Assertions.assertEquals("{\"permissions\":{\"defaultMode\":\"plan\"}}",
+                    Files.readString(root.resolve(".claude-profile/settings.json")));
+            Assertions.assertFalse(Files.exists(root.resolve(".claude-profile/.claude.json")));
+            Assertions.assertFalse(Files.readString(tempDir.resolve("peer/requests.jsonl")).contains("fixture-managed"));
         } finally {
             launcher.stop(started);
         }
+        Files.delete(settings);
+        Files.delete(root.resolve("managed"));
+        launcher.stop(launcher.startRun("claude", root, UUID.randomUUID(), List.of(),
+                Map.of("ANTHROPIC_AUTH_TOKEN", "explicit"), null));
+        Assertions.assertFalse(Files.exists(root.resolve(".claude-profile/settings.json")));
+        Assertions.assertFalse(Files.exists(root.resolve("managed")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"oauth", "helper", "project", "worker"})
+    void claudeNeverOverridesConfiguredAuthorization(String auth) throws Exception {
+        Path source = Files.createDirectory(tempDir.resolve("profile"));
+        Path root = tempDir.resolve("run");
+        Files.writeString(source.resolve(".claude.json"), "{\"primaryApiKey\":\"fixture-managed\"}");
+        var environment = new java.util.HashMap<>(Map.of("CLAUDE_CONFIG_DIR", source.toString()));
+        switch (auth) {
+            case "oauth" -> Files.writeString(source.resolve(".credentials.json"), "{\"claudeAiOauth\":{}}");
+            case "helper" -> Files.writeString(source.resolve("settings.json"), "{\"apiKeyHelper\":\"helper\"}");
+            case "worker" -> environment.put("ANTHROPIC_API_KEY", "explicit");
+            case "project" -> Files.writeString(Files.createDirectories(root.resolve(".claude")).resolve("settings.local.json"),
+                    "{\"env\":{\"ANTHROPIC_AUTH_TOKEN\":\"explicit\"}}");
+        }
+        var launcher = peer("claude", "if [ \"$ANTHROPIC_API_KEY\" = fixture-managed ]; then touch managed; fi", environment);
+        launcher.stop(launcher.startRun("claude", root, UUID.randomUUID(), List.of(), Map.of(), null));
+        Assertions.assertFalse(Files.exists(root.resolve("managed")));
     }
 
     @Test
@@ -489,7 +538,8 @@ class AcpProcessLauncherTest {
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
         Mockito.doAnswer(call -> {
             var builder = (ProcessBuilder) call.callRealMethod();
-            builder.environment().remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+            builder.environment().keySet().removeIf(key -> key.startsWith("CLAUDE_") || key.startsWith("ANTHROPIC_"));
+            builder.environment().put("HOME", tempDir.resolve("test-home").toString());
             builder.environment().putAll(workerEnv);
             return builder;
         }).when(launcher).newProcessBuilder(Mockito.anyString());
