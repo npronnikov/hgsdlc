@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.internal.worker;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -13,10 +14,12 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerWorkspaceCleanupController {
     private final ObjectProvider<WorkerWorkspaceCleanupJob> cleanup;
     private final ObjectProvider<WorkerWorkspaceCleanupSchedule> schedule;
