@@ -689,7 +689,7 @@ abstract class AssistantChatIntegrationTestBase {
 // proxy), so they cannot reproduce the shared-tx rollback-only poisoning that surfaces as
 // UnexpectedRollbackException at the outer commit on a legit idempotent-key replay.
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationTestBase {
 
@@ -749,7 +749,7 @@ class AssistantChatServiceIdempotentReplayTest extends AssistantChatIntegrationT
 
 // LC-1: deletion is a soft mark — rows and messages stay for audit while every read hides them.
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBase {
 
@@ -814,7 +814,7 @@ class AssistantConversationSoftDeleteTest extends AssistantChatIntegrationTestBa
 
 // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTestBase {
 
@@ -947,7 +947,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
 
 // Page-context keyed ASSISTANT chats: both list variants are ASSISTANT-only and the key filter holds on every cursor page.
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class AssistantConversationContextKeyTest extends AssistantChatIntegrationTestBase {
 

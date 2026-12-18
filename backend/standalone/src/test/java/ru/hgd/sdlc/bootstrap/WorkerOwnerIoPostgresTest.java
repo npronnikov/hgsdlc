@@ -75,7 +75,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -348,7 +348,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = socket.getLocalPort();
             }
-            worker = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+            worker = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         var definitions = (BeanDefinitionRegistry) beans;
                         definitions.removeBeanDefinition("workerProcessResources");

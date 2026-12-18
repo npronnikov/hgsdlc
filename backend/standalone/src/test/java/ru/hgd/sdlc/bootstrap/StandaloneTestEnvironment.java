@@ -28,7 +28,7 @@ import static org.mockito.Mockito.when;
 
 public class StandaloneTestEnvironment implements ApplicationContextInitializer<GenericApplicationContext> {
     static ConfigurableApplicationContext startPersistentContext(String database, String username, String password, Path workspace) {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .run("--server.port=0", "--spring.datasource.url=" + database,
                         "--spring.datasource.username=" + username, "--spring.datasource.password=" + password,
                         "--hgsdlc.application.role=standalone", "--hgsdlc.worker.workspace-root=" + workspace,
@@ -81,10 +81,8 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
                 }
             });
             try {
-                if (context.getEnvironment().matchesProfiles("test-v2")) {
-                    WorkerSchemaTestDatabase.migrate(database);
-                    WorkerSchemaTestDatabase.setQueuePollInterval(database, Duration.ofHours(1));
-                }
+                WorkerSchemaTestDatabase.migrate(database);
+                WorkerSchemaTestDatabase.setQueuePollInterval(database, Duration.ofHours(1));
                 TestPropertyValues.of(
                         "spring.datasource.url=" + database.getUrl(),
                         "hgsdlc.worker.id=",

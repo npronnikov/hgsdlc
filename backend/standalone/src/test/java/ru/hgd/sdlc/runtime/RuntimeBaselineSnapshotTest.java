@@ -32,7 +32,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeSnapshotAssertions;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)

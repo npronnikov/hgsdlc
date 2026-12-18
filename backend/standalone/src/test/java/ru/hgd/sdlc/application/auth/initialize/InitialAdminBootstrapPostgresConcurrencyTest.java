@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
         classes = HgdSdlcApplication.class,
         properties = "auth.initialization.mode=none"
 )
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @DirtiesContext
 class InitialAdminBootstrapPostgresConcurrencyTest {
     @Container

@@ -35,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
 @DirtiesContext

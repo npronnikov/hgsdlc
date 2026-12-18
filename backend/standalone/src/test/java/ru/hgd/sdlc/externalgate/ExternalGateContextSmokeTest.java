@@ -17,7 +17,7 @@ import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
 @DirtiesContext

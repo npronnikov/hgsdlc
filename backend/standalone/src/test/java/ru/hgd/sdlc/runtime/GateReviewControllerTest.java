@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /** Real HTTP/security, H2 receipts and role policies; executor dispatch is counted at its boundary. */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)

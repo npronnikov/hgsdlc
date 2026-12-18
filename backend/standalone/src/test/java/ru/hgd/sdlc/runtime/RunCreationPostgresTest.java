@@ -84,7 +84,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real independent PostgreSQL transactions; also inherits the schedule/runtime regression suite. */
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
-@ActiveProfiles(value = {"test", "test-v2"}, inheritProfiles = false)
+@ActiveProfiles(value = "test", inheritProfiles = false)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=run-schedule-dispatch",
         "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=3600000"

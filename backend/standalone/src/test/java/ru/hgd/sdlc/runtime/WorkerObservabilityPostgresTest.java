@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerMetricOwnerFence;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
@@ -35,6 +37,7 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
+import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerMetricBindings;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
@@ -86,6 +89,33 @@ class WorkerObservabilityPostgresTest {
     @BeforeEach
     void clearSamples() {
         jdbc.execute("TRUNCATE worker_metric_samples, run_workers CASCADE");
+    }
+
+    @Test
+    void finalSchemaApiReadsRenamedMetricsWithLiquibaseDisabled() {
+        UUID sample = UUID.randomUUID();
+        OffsetDateTime captured = jdbc.queryForObject("SELECT date_trunc('second', clock_timestamp())", OffsetDateTime.class);
+        UUID incarnation = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO worker_metric_samples(id,captured_at,mem_used_bytes,mem_total_bytes,worker_id,incarnation_id)
+                VALUES (?, ?, 13, 30, 'worker-1', ?)
+                """, sample, captured, incarnation);
+
+        try (var api = startApi("--spring.liquibase.enabled=false", "--hgsdlc.worker.execution-profile-key=local")) {
+            assertThat(api.getBeansOfType(SpringLiquibase.class)).isEmpty();
+            assertThat(api.getBeansOfType(OwnedRunWorkspaceRetention.class)).isEmpty();
+            var metrics = api.getBean(ServerMetricStore.class);
+            var history = metrics.findHistory("worker-1", captured.toInstant().minusSeconds(1),
+                    captured.toInstant().plusSeconds(1), 10);
+            assertThat(history.workerId()).isEqualTo("worker-1");
+            assertThat(history.latest().incarnationId()).isEqualTo(incarnation);
+            assertThat(history.latest().memUsedBytes()).isEqualTo(13);
+            assertThat(history.latest().memTotalBytes()).isEqualTo(30);
+            assertThat(history.samples()).containsExactly(history.latest());
+            metrics.save(new MetricSample(UUID.randomUUID(), Instant.now(), null, 0, 0));
+            assertThat(jdbc.queryForList("SELECT id FROM worker_metric_samples", UUID.class)).containsExactly(sample);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers", Integer.class)).isZero();
+        }
     }
 
     @Test
@@ -174,6 +204,7 @@ class WorkerObservabilityPostgresTest {
             journal.createOrRead(task);
             var result = executor.execute(task.invocationId(), SchedulerTarget.global());
             assertThat(result.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            assertThat(result.result().summary().processed()).isEqualTo(2);
             assertThat(executor.execute(task.invocationId(), SchedulerTarget.global())).isEqualTo(result);
         }
         assertThat(jdbc.queryForList("SELECT cpu_percent FROM worker_metric_samples", Double.class))
@@ -498,7 +529,7 @@ class WorkerObservabilityPostgresTest {
                         "--spring.jmx.enabled=false", "--hgsdlc.application.role=api",
                         "--hgsdlc.worker.execution-profile-key=test"));
         arguments.addAll(List.of(overrides));
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .run(arguments.toArray(String[]::new));
     }
 

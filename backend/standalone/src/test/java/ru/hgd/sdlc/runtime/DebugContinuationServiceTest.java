@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
 @DirtiesContext

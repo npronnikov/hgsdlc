@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledOnOs(OS.LINUX)
 @EnabledIfSystemProperty(named = "hgsdlc.process-supervisor.path", matches = ".+")
 @EnabledIfSystemProperty(named = "hgsdlc.test.native-postgres.url", matches = ".+")
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)

@@ -12,10 +12,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpClient;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
@@ -40,14 +44,19 @@ import static org.mockito.Mockito.doAnswer;
                 "server.address=127.0.0.1",
                 "hgsdlc.application.role=api"
         })
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
+@Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
 class ApiRoleHttpTest {
-    private static final String DATABASE = "jdbc:h2:mem:hgsdlc_api_http;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
+    @Container
+    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        WorkerSchemaTestDatabase.migrate(DATABASE, "sa", "");
-        registry.add("spring.datasource.url", () -> DATABASE);
+        WorkerSchemaTestDatabase.migrate(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
+        registry.add("spring.datasource.username", DATABASE::getUsername);
+        registry.add("spring.datasource.password", DATABASE::getPassword);
     }
 
     @Autowired

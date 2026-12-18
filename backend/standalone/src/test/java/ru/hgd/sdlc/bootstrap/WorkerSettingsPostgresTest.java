@@ -69,7 +69,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
 @AutoConfigureMockMvc

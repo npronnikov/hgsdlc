@@ -29,7 +29,7 @@ import static org.hamcrest.Matchers.hasItem;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)

@@ -105,7 +105,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIf("hasProcessSupervisor")
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api",
@@ -965,13 +965,13 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return new SpringApplicationBuilder(ApiApplication.class).profiles("test", "test-v2")
+        return new SpringApplicationBuilder(ApiApplication.class).profiles("test")
                 .run("--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+                        "--hgsdlc.application.role=api",
                         "--hgsdlc.worker.execution-profile-key=split-http");
     }
 
@@ -1064,7 +1064,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 launchWorker ? "-Xmx512m" : "-Xmx384m", "-cp", classpath, "ru.hgd.sdlc.bootstrap." + mainClass,
                 "--server.address=127.0.0.1", "--server.port=" + port,
                 "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                "--spring.profiles.active=" + (launchWorker && !packagedRole ? "test,test-v2" : "workspace-fixture"),
+                "--spring.profiles.active=" + (launchWorker && !packagedRole ? "test" : "workspace-fixture"),
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-fixture.ready-file=" + readyFile));
         if ("worker".equals(role)) {
@@ -1083,7 +1083,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 command.add("--hgsdlc.worker.local-wake-enabled=true");
             }
         } else if (launchWorker) {
-            command.addAll(List.of("--hgsdlc.test.worker-fixture=v2", "--hgsdlc.worker.local-wake-enabled=true",
+            command.addAll(List.of("--hgsdlc.worker.local-wake-enabled=true",
                     "--server.forward-headers-strategy=none", "--hgsdlc.worker.execution-profile-key=split-http"));
         } else {
             command.add("--spring.config.import=classpath:scm-defaults.properties");
@@ -1156,7 +1156,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         boolean worker = "worker".equals(role);
         boolean macWorker = worker && OS.MAC.isCurrentOs();
         var application = new SpringApplicationBuilder(worker ? WorkerApplication.class : HgdSdlcApplication.class)
-                .profiles("test", "test-v2");
+                .profiles("test");
         ConfigurableApplicationContext context = null;
         WorkerWorkspaceLease lease = null;
         try {
@@ -1177,7 +1177,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                            "--hgsdlc.application.role=" + role, "--hgsdlc.test.worker-fixture=v2",
+                            "--hgsdlc.application.role=" + role,
                             "--hgsdlc.worker.id=" + name, "--hgsdlc.worker.workspace-root=" + root,
                             "--hgsdlc.worker.workspace-volume-id=" + volumeId,
                             "--hgsdlc.worker.local-wake-enabled=" + localWake,

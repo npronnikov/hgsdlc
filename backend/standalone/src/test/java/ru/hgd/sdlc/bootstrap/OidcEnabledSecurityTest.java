@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = OidcEnabledSecurityTest.TestApplication.class,
         properties = "auth.oidc.jwk-set-uri=http://localhost:9/jwks")
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 class OidcEnabledSecurityTest {

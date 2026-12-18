@@ -9,11 +9,14 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.scheduling.*;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.scheduler.SchedulerDiagnostics;
 
 import java.time.Instant;
@@ -29,10 +32,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false"
 })
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
-@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@ActiveProfiles("test")
 @DirtiesContext
+@Testcontainers(disabledWithoutDocker = true)
 class SchedulerDiagnosticsControllerTest {
+    @Container
+    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
+        registry.add("spring.datasource.username", DATABASE::getUsername);
+        registry.add("spring.datasource.password", DATABASE::getPassword);
+    }
+
     private static final Instant NOW = Instant.parse("2026-12-18T00:00:00Z");
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;

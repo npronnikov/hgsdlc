@@ -142,59 +142,6 @@ public abstract class RuntimeIntegrationTestBase {
     private static final Map<String, String> PASSWORD_HASH_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     protected void resetRuntimeData() {
-        if (fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
-            resetOwnedRuntimeData();
-            return;
-        }
-        List<String> statements = List.of(
-                "DELETE FROM benchmark_user_decisions",
-                "DELETE FROM benchmark_recommendations",
-                "DELETE FROM benchmark_comparison_snapshots",
-                "DELETE FROM benchmark_evaluations",
-                "DELETE FROM benchmark_process_metrics",
-                "DELETE FROM benchmark_case_evidence",
-                "DELETE FROM benchmark_run_cases",
-                "UPDATE benchmark_runs SET judge_config_id=NULL",
-                "DELETE FROM benchmark_judge_configs",
-                "DELETE FROM benchmark_runs",
-                "DELETE FROM benchmarks",
-                "DELETE FROM benchmark_basket_cases",
-                "DELETE FROM benchmark_baskets",
-                "DELETE FROM run_purge_audit",
-                "DELETE FROM gate_conversation_link",
-                "DELETE FROM run_workspace_cleanup_log",
-                "DELETE FROM server_metric_samples",
-                "DELETE FROM assistant_chat_messages",
-                "DELETE FROM assistant_proposals",
-                "DELETE FROM assistant_conversations",
-                "DELETE FROM publication_approvals",
-                "DELETE FROM publication_jobs",
-                "DELETE FROM publication_requests",
-                "DELETE FROM outbound_hook_record",
-                "DELETE FROM run_outbound_hook",
-                "DELETE FROM audit_events",
-                "DELETE FROM artifact_versions",
-                "DELETE FROM gate_instances",
-                "DELETE FROM external_gate_execution",
-                "DELETE FROM run_external_gate_binding",
-                "DELETE FROM node_executions",
-                "DELETE FROM run_repositories",
-                "DELETE FROM runs",
-                "DELETE FROM run_schedules",
-                "DELETE FROM outbound_hook",
-                "DELETE FROM flows",
-                "DELETE FROM external_adapter_config",
-                "DELETE FROM external_gate_secrets",
-                "DELETE FROM project_repositories",
-                "DELETE FROM projects",
-                "DELETE FROM scm_providers",
-                "DELETE FROM idempotency_keys",
-                "DELETE FROM system_settings WHERE setting_key NOT IN ('_internal.settings_revision', '_internal.execution_profiles')"
-        );
-        jdbcTemplate.batchUpdate(statements.toArray(new String[0]));
-    }
-
-    private void resetOwnedRuntimeData() {
         stopOwnedFixtureWork();
         clearOwnedRuntimeData();
     }
@@ -347,7 +294,7 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
         var session = fixtureContext.getBeanProvider(WorkerRegistrationSession.class).getIfAvailable();
-        if (session != null && fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
+        if (session != null) {
             workspaceRoot = Path.of(session.workspaceRoot());
         }
         UUID catalogProviderId = scmProviderConfigService.create(
@@ -375,7 +322,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "runtime-test@example.com",
                 "test"
         );
-        if (session != null && fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
+        if (session != null) {
             awaitWorkerSettingsApplied(session.identity().workerId());
         }
     }

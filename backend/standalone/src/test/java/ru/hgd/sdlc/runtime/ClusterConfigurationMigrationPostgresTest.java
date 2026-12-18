@@ -288,7 +288,7 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     private void bootApi(DriverManagerDataSource ds, String... liveWorkers) {
-        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .run("--server.port=0", "--hgsdlc.application.role=api",
                         "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
                         "--spring.datasource.password=" + ds.getPassword())) {

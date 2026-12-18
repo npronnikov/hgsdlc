@@ -14,6 +14,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -53,12 +56,16 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Testcontainers(disabledWithoutDocker = true)
 class ApiGateCommandHttpTest {
+    @Container
+    final PostgreSQLContainer<?> database = new PostgreSQLContainer<>("postgres:16-alpine");
+
     private static final String APPROVAL_MARKER = "{\"human_approval_contract\":\"role_review_v1\"}";
 
     @Test
     void gateHistoryRemainsReadableOfflineAndAskUsesTheAuthenticatedOwner() throws Exception {
-        try (var context = startApi("gate_conversation_http")) {
+        try (var context = startApi()) {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             createInputGate(context, runId, gateId);
@@ -130,7 +137,7 @@ class ApiGateCommandHttpTest {
 
     @Test
     void takeoverStartAndReturnRecoverTheirCommittedReceiptsAfterAnAmbiguousOwnerReply() throws Exception {
-        try (var context = startApi("gate_takeover_http")) {
+        try (var context = startApi()) {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             long version = createGate(context, runId, gateId, "review", NodeKind.HUMAN_APPROVAL, GateKind.HUMAN_APPROVAL,
@@ -217,7 +224,7 @@ class ApiGateCommandHttpTest {
 
     @Test
     void clarificationAnswerChecksAssigneeAndReplaysOneDurableQueuedDecision() throws Exception {
-        try (var context = startApi("gate_clarification_http")) {
+        try (var context = startApi()) {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             createGate(context, runId, gateId, "build", NodeKind.AI, GateKind.AI_CLARIFICATION,
@@ -271,7 +278,7 @@ class ApiGateCommandHttpTest {
 
     @Test
     void submitInputChecksAccessAndReplaysOnePersistedCommand() throws Exception {
-        try (var context = startApi("gate_http")) {
+        try (var context = startApi()) {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             long gateVersion = createInputGate(context, runId, gateId);
@@ -337,7 +344,7 @@ class ApiGateCommandHttpTest {
 
     @Test
     void reviewCycleAndDiscussionCompleteWithoutAnOnlineWorker() throws Exception {
-        try (var context = startApi("gate_review_http")) {
+        try (var context = startApi()) {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             String sha = "a".repeat(40);
@@ -396,12 +403,14 @@ class ApiGateCommandHttpTest {
         }
     }
 
-    private static ServletWebServerApplicationContext startApi(String database) {
+    private ServletWebServerApplicationContext startApi() {
         var application = SpringApplication.from(ApiApplication::main).run(
                 "--server.address=127.0.0.1",
                 "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "--server.port=0",
-                "--spring.datasource.url=jdbc:h2:mem:" + database + ";MODE=PostgreSQL",
-                "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
+                "--spring.datasource.url=" + database.getJdbcUrl(),
+                "--spring.datasource.username=" + database.getUsername(),
+                "--spring.datasource.password=" + database.getPassword(),
+                "--spring.jpa.hibernate.ddl-auto=validate",
                 "--spring.config.import=classpath:scm-defaults.properties",
                 "--hgsdlc.worker.execution-profile-key=default", "--app.version=99.1.0",
                 "--auth.initialization.mode=seed",

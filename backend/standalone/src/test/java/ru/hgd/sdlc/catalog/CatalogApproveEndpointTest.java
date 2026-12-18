@@ -51,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * and job stay CONSISTENT on both the happy path and the publish-failure path.
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @AutoConfigureMockMvc

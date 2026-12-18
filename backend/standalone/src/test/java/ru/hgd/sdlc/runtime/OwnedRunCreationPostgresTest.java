@@ -185,7 +185,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "hgsdlc.worker.execution-profile-key=local", "catalog.seed.repo-url="
 })
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @Import({RuntimeIntegrationTestConfig.class, OwnedRunCreationPostgresTest.RequirementsConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext

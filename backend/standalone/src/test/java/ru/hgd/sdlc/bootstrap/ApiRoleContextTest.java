@@ -9,17 +9,19 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestContextManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
-import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
@@ -42,11 +44,13 @@ import static org.assertj.core.api.Assertions.assertThat;
         "hgsdlc.scheduler.enabled=true",
         "hgsdlc.scheduler.jobs=run-schedule-dispatch,assistant-chat-expiry,catalog-pr-queue"
 })
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 @DirtiesContext
+@Testcontainers(disabledWithoutDocker = true)
 class ApiRoleContextTest {
-    private static final String DATABASE = "jdbc:h2:mem:hgsdlc_api_role;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
+    @Container
+    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
     private static final String TEMP_DIRECTORY_PROPERTY = "java.io.tmpdir";
     private static Path tempDirectory;
     private static Path orphanWorkspace;
@@ -59,8 +63,9 @@ class ApiRoleContextTest {
 
     @DynamicPropertySource
     static void prepareFixturesBeforeContextStarts(DynamicPropertyRegistry registry) throws IOException {
-        WorkerSchemaTestDatabase.migrate(DATABASE, "sa", "");
-        registry.add("spring.datasource.url", () -> DATABASE);
+        registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
+        registry.add("spring.datasource.username", DATABASE::getUsername);
+        registry.add("spring.datasource.password", DATABASE::getPassword);
 
         tempDirectory = Files.createTempDirectory("hgsdlc-api-role-test-");
         orphanWorkspace = Files.createDirectory(tempDirectory.resolve("hgsdlc-assistant-orphan"));
@@ -72,7 +77,6 @@ class ApiRoleContextTest {
         try {
             new TestContextManager(ApiRoleContextTest.class).getTestContext()
                     .markApplicationContextDirty(DirtiesContext.HierarchyMode.CURRENT_LEVEL);
-            new JdbcTemplate(new DriverManagerDataSource(DATABASE, "sa", "")).execute("SHUTDOWN");
         } finally {
             if (orphanWorkspace != null) {
                 System.setProperty(TEMP_DIRECTORY_PROPERTY, previousTempDirectory);
@@ -84,8 +88,10 @@ class ApiRoleContextTest {
 
     @Test
     void apiKeepsMvcWithoutWorkerBackgroundTasks() {
-        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
-        assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
+        assertThat(context.containsBean("runtimeRecoveryInitializer")).isFalse();
+        assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
+        assertThat(context.getBeansOfType(OwnedRunStartupRecovery.class)).isEmpty();
+        assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).isEmpty();
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).isEmpty();
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class)).isEmpty();

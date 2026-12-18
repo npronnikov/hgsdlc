@@ -58,7 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = "catalog.seed.repo-url=")
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext

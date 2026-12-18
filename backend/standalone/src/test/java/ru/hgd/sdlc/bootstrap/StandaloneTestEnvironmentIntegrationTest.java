@@ -30,35 +30,6 @@ class StandaloneTestEnvironmentIntegrationTest {
     private final TestRestTemplate http = new TestRestTemplate();
 
     @Test
-    void legacyContextAndCurrentContextUseDifferentDatabasesDuringMigration() throws Exception {
-        String oldUrl = "jdbc:h2:mem:legacy-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
-        var oldDatabase = new JdbcTemplate(new DriverManagerDataSource(oldUrl, "sa", ""));
-        try {
-            try (var legacy = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                    .run("--server.port=0", "--spring.datasource.url=" + oldUrl, "--catalog.seed.repo-url=")) {
-                assertThat(legacy.getBean(JdbcTemplate.class).queryForObject("""
-                        SELECT count(*) FROM information_schema.tables WHERE upper(table_name)='SERVER_METRIC_SAMPLES'
-                        """, Long.class)).isEqualTo(1);
-                assertThat(legacy.getBean(JdbcTemplate.class).queryForObject("""
-                        SELECT count(*) FROM information_schema.tables WHERE upper(table_name)='WORKER_METRIC_SAMPLES'
-                        """, Long.class)).isZero();
-            }
-            try (var current = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
-                    .initializers(new StandaloneTestEnvironment()).run("--server.port=0")) {
-                assertReady(current);
-                assertThat(current.getBean(JdbcTemplate.class).queryForObject("""
-                        SELECT count(*) FROM information_schema.tables WHERE upper(table_name)='WORKER_METRIC_SAMPLES'
-                        """, Long.class)).isEqualTo(1);
-                assertThat(oldDatabase.queryForObject("""
-                        SELECT count(*) FROM information_schema.tables WHERE upper(table_name)='SERVER_METRIC_SAMPLES'
-                        """, Long.class)).isEqualTo(1);
-            }
-        } finally {
-            oldDatabase.execute("SHUTDOWN");
-        }
-    }
-
-    @Test
     void contextsKeepIdenticalUsersAndWorkerRegistrationsIsolatedAndRestartTheSameVolume() throws Exception {
         Path workspace = Files.createDirectory(temp.resolve("persistent-volume"));
         String database = "jdbc:h2:mem:owned-restart-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
@@ -71,10 +42,18 @@ class StandaloneTestEnvironmentIntegrationTest {
             var first = StandaloneTestEnvironment.startPersistentContext(database, "sa", "", workspace);
             var lease = first.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
             try (first; var isolated = new SpringApplicationBuilder(HgdSdlcApplication.class)
-                    .profiles("test", "test-v2").initializers(new StandaloneTestEnvironment()).run("--server.port=0")) {
+                    .profiles("test").initializers(new StandaloneTestEnvironment()).run("--server.port=0")) {
                 assertReady(first);
                 assertReady(isolated);
                 var isolatedJdbc = isolated.getBean(JdbcTemplate.class);
+                for (var databaseContext : List.of(jdbc, isolatedJdbc)) {
+                    assertThat(databaseContext.queryForObject("""
+                            SELECT count(*) FROM information_schema.tables WHERE upper(table_name)='WORKER_METRIC_SAMPLES'
+                            """, Long.class)).isEqualTo(1);
+                    assertThat(databaseContext.queryForObject("""
+                            SELECT count(*) FROM information_schema.tables WHERE upper(table_name)='SERVER_METRIC_SAMPLES'
+                            """, Long.class)).isZero();
+                }
                 assertThat(isolatedJdbc.queryForList("SELECT worker_id FROM run_workers", String.class)).containsExactly("worker_solo");
                 identity = first.getBean(WorkerRegistrationSession.class).identity();
                 assertThat(isolated.getBean(WorkerRegistrationSession.class).identity()).isNotEqualTo(identity);

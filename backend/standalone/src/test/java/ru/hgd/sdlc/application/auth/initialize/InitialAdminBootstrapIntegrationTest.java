@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
                 "auth.bootstrap.username=First_Admin"
         }
 )
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 class InitialAdminBootstrapIntegrationTest {

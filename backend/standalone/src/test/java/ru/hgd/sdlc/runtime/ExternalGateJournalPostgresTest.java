@@ -49,7 +49,7 @@ import static ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackS
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext

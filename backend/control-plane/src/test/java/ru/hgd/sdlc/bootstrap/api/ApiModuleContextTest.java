@@ -15,6 +15,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.PostgreSQLContainer;
 
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
@@ -80,16 +82,26 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ApiModuleContextTest {
     @Test
     void productionMainStartsApiWithAuthAndWorkerDirectory() throws Exception {
+        assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "PostgreSQL requires Docker");
+        try (var database = new PostgreSQLContainer<>("postgres:16-alpine")) {
+            database.start();
+            assertProductionMainStartsApiWithAuthAndWorkerDirectory(database);
+        }
+    }
+
+    private static void assertProductionMainStartsApiWithAuthAndWorkerDirectory(PostgreSQLContainer<?> database) throws Exception {
         var application = SpringApplication.from(ApiApplication::main).run(
                 "--server.address=127.0.0.1",
                 "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "--server.port=0",
-                "--spring.datasource.url=jdbc:h2:mem:production_api;MODE=PostgreSQL",
-                "--spring.datasource.username=sa",
+                "--spring.datasource.url=" + database.getJdbcUrl(),
+                "--spring.datasource.username=" + database.getUsername(),
+                "--spring.datasource.password=" + database.getPassword(),
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--spring.config.import=classpath:scm-defaults.properties",
                 "--hgsdlc.worker.execution-profile-key=api-context",

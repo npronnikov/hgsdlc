@@ -43,7 +43,7 @@ public record WorkerObservabilityTestWorker(ConfigurableApplicationContext conte
             try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
                 port = reservation.getLocalPort();
             }
-            var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+            var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         var definitions = (BeanDefinitionRegistry) beans;
                         definitions.removeBeanDefinition("workerProcessResources");

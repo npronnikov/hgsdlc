@@ -36,7 +36,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 class FlowControllerTest {

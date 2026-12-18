@@ -81,7 +81,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
@@ -676,7 +676,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .initializers(context -> context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
                     @Override
                     public Object postProcessAfterInitialization(Object bean, String beanName) {
@@ -687,7 +687,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false", "--hgsdlc.test.worker-fixture=v2",
+                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                         "--hgsdlc.application.role=api",
                         "--hgsdlc.worker.execution-profile-key=local");
     }
@@ -760,7 +760,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                     new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
             var application = role == ApplicationRole.WORKER ? WorkerApplication.class : HgdSdlcApplication.class;
-            var context = new SpringApplicationBuilder(application).profiles("test", "test-v2")
+            var context = new SpringApplicationBuilder(application).profiles("test")
                     .initializers(candidate -> candidate.addBeanFactoryPostProcessor(beans -> {
                         var definition = (AbstractBeanDefinition) beans.getBeanDefinition("workerProcessResources");
                         definition.setInstanceSupplier(() -> resources);
@@ -769,7 +769,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false", "--hgsdlc.test.worker-fixture=v2",
+                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                         "--hgsdlc.application.role=" + roleName,
                         "--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.execution-profile-key=local",
                         "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port,

@@ -82,11 +82,9 @@ class RuntimeArchitectureTest {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
-                        && ("ExecutionCommandUseCase".equals(simpleName)
-                        || "RunCancellationViews".equals(simpleName)
+                        && ("RunCancellationViews".equals(simpleName)
                         || "RunModelPreflightUseCase".equals(simpleName)
                         || "RunContinuationUseCase".equals(simpleName)
-                        || "ExecutionQueryUseCase".equals(simpleName)
                         || "RuntimeMonitoringQuery".equals(simpleName)
                         || "RunPurgeUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.RuntimeMonitoringQuery$")
@@ -126,9 +124,7 @@ class RuntimeArchitectureTest {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.service")) {
-                    return "RuntimeCommandService".equals(simpleName)
-                            || "RuntimeQueryService".equals(simpleName)
-                            || "RunScheduleViews".equals(simpleName);
+                    return "RunScheduleViews".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.serverstate.service")) {
                     return "ServerMetricQueryService".equals(simpleName)
@@ -168,7 +164,7 @@ class RuntimeArchitectureTest {
     @Test
     void runtimeQueriesDoNotDependOnLocalRunCodeImplementation() {
         noClasses()
-                .that().haveSimpleName("RuntimeQueryService").or().haveSimpleName("RunWorkspaceQueryService")
+                .that().haveSimpleName("RunReadQueryService").or().haveSimpleName("RunWorkspaceQueryService")
                 .should().dependOnClassesThat().haveSimpleName("RunCodeViewService")
                 .check(RUNTIME_CLASSES);
     }
@@ -236,7 +232,6 @@ class RuntimeArchitectureTest {
         noClasses()
                 .that()
                 .haveSimpleName("RuntimeController")
-                .or().haveSimpleName("LegacyRuntimeController")
                 .should()
                 .dependOnClassesThat()
                 .resideInAnyPackage("..adapters.plugin.agent.acp..")
@@ -247,8 +242,7 @@ class RuntimeArchitectureTest {
     void querySideMustNotDependOnCommandPackage() {
         noClasses()
                 .that()
-                .haveSimpleName("RuntimeQueryService")
-                .or().haveSimpleName("RunReadQueryService")
+                .haveSimpleName("RunReadQueryService")
                 .or()
                 .haveSimpleName("RunWorkspaceQueryService")
                 .or()
@@ -295,18 +289,10 @@ class RuntimeArchitectureTest {
     void commandSideMustNotDependOnQuerySideServices() {
         noClasses()
                 .that()
-                .haveSimpleName("RuntimeCommandService")
-                .or()
-                .haveSimpleName("RunLifecycleService")
-                .or()
-                .haveSimpleName("LegacyRunStepService")
-                .or()
                 .haveSimpleName("RunStepService")
-                .or()
-                .haveSimpleName("GateDecisionService")
                 .should()
                 .dependOnClassesThat()
-                .haveSimpleName("RuntimeQueryService")
+                .haveSimpleName("RunReadQueryService")
                 .orShould()
                 .dependOnClassesThat()
                 .haveSimpleName("RunWorkspaceQueryService")
@@ -361,17 +347,8 @@ class RuntimeArchitectureTest {
     void writeSideServicesDependOnSplitTxServices() {
         classes()
                 .that()
-                .haveSimpleName("RunLifecycleService")
-                .or()
-                .haveSimpleName("LegacyRunStepService")
-                .or()
                 .haveSimpleName("RunStepService")
-                .or()
-                .haveSimpleName("GateDecisionService")
                 .should()
-                .dependOnClassesThat()
-                .haveSimpleName("RunStateTxService")
-                .orShould()
                 .dependOnClassesThat()
                 .haveSimpleName("NodeExecutionTxService")
                 .orShould()

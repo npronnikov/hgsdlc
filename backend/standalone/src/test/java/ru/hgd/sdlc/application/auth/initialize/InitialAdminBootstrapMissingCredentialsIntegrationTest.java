@@ -22,7 +22,7 @@ class InitialAdminBootstrapMissingCredentialsIntegrationTest {
         application.setWebApplicationType(WebApplicationType.SERVLET);
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> application.run(
-                "--spring.profiles.active=test,test-v2",
+                "--spring.profiles.active=test",
                 "--hgsdlc.worker.workspace-root=" + workspace,
                 "--catalog.seed.repo-url=",
                 "--spring.datasource.url=" + databaseUrl,

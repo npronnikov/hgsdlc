@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=gate-chat-test"

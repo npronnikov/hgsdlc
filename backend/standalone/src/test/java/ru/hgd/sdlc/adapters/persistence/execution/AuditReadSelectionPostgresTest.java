@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
-@ActiveProfiles(value = {"test", "test-v2"}, inheritProfiles = false)
+@ActiveProfiles(value = "test", inheritProfiles = false)
 @ContextConfiguration(inheritInitializers = false)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
 class AuditReadSelectionPostgresTest extends AuditReadSelectionTest {

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -25,9 +26,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-@SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=api")
-@ActiveProfiles({"test", "test-v2"})
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = "hgsdlc.application.role=standalone")
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 class GateChatStoreImplTest {
 
     @Autowired

@@ -57,7 +57,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @DirtiesContext
 @AutoConfigureMockMvc
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -245,7 +245,7 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica(ScmPrService scm) {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test", "test-v2")
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                     if (scm != null) {
                         var definition = BeanDefinitionBuilder.genericBeanDefinition(ScmPrService.class, () -> scm)

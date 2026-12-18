@@ -20,12 +20,10 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkCommandController;
-import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -59,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @EnabledOnOs(OS.MAC)
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
@@ -167,9 +165,9 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void publicLaunchAndStopUseTheEmbeddedOwnerAndManagedProcess() throws Exception {
-        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
+        assertThat(context.containsBean("runtimeRecoveryInitializer")).isFalse();
         assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).hasSize(1);
-        assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
+        assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
         assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBean(JobRegistry.class).registrations())

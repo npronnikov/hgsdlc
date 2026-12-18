@@ -54,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {"hgsdlc.application.role=worker",
         "spring.datasource.url=jdbc:h2:mem:hgsdlc_worker_gate_http;MODE=PostgreSQL"})
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class WorkerGateConversationHttpTest {
     private static final String VERSION_HEADER = "X-HGSDLC-Worker-Protocol-Version";

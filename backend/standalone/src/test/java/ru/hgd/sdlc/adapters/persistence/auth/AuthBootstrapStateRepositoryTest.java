@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
         properties = {
                 "auth.initialization.mode=none"
         })
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 class AuthBootstrapStateRepositoryTest {

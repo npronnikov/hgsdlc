@@ -33,7 +33,7 @@ import static org.awaitility.Awaitility.await;
         "hgsdlc.scheduler.jobs=notification-delivery", "hgsdlc.scheduler.polling-interval=100ms",
         "hgsdlc.notifications.delivery-interval=200ms"
 })
-@ActiveProfiles({"test","test-v2"})
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
 @Testcontainers(disabledWithoutDocker = true)

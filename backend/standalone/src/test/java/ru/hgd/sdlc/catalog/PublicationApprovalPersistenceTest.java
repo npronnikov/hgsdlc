@@ -36,7 +36,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @AutoConfigureMockMvc

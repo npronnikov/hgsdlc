@@ -125,15 +125,13 @@ class ServerMetricSamplerJobTest {
         when(settings.readSchedule()).thenThrow(new ValidationException("broken metric settings"));
         job.reschedule();
         callback.getValue().run();
-        job.pruneWorkerSamples();
         verify(samplerService, times(2)).tick(30);
-        verify(samplerService).pruneWorkerSamples(30);
         verify(future, never()).cancel(anyBoolean());
         verify(taskScheduler).scheduleAtFixedRate(any(Runnable.class), any(Duration.class));
     }
 
     @Test
-    void samplingAndPruningWaitForTheFirstValidReadAndSamplingSwallowsFailures() {
+    void samplingWaitsForTheFirstValidReadAndSwallowsFailures() {
         ServerMetricSamplerService samplerService = Mockito.mock(ServerMetricSamplerService.class);
         ServerMetricSettings settings = Mockito.mock(ServerMetricSettings.class);
         TaskScheduler taskScheduler = Mockito.mock(TaskScheduler.class);
@@ -143,7 +141,6 @@ class ServerMetricSamplerJobTest {
         ServerMetricSamplerJob job = new ServerMetricSamplerJob(samplerService, settings, taskScheduler);
 
         job.reschedule();
-        job.pruneWorkerSamples();
         assertNull(job.effectiveSchedule());
         verifyNoInteractions(taskScheduler, samplerService);
 
@@ -151,10 +148,11 @@ class ServerMetricSamplerJobTest {
         job.reschedule();
         var callback = ArgumentCaptor.forClass(Runnable.class);
         verify(taskScheduler).scheduleAtFixedRate(callback.capture(), eq(Duration.ofSeconds(10)));
-        job.pruneWorkerSamples();
-        verify(samplerService).pruneWorkerSamples(7);
+        callback.getValue().run();
+        verify(samplerService).tick(7);
 
         doThrow(new RuntimeException("sample boom")).when(samplerService).tick(anyInt());
         assertDoesNotThrow(callback.getValue()::run);
+        verify(samplerService, times(2)).tick(7);
     }
 }

@@ -32,7 +32,7 @@ import static org.awaitility.Awaitility.await;
 @EnabledOnOs(OS.LINUX)
 @EnabledIfSystemProperty(named = "hgsdlc.test.native-postgres.url", matches = ".+")
 @EnabledIfSystemProperty(named = "hgsdlc.test.s5.volume-root", matches = ".+")
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=standalone", "hgsdlc.worker.id=linux-fence-test",

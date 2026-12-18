@@ -38,7 +38,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=cleanup-test"

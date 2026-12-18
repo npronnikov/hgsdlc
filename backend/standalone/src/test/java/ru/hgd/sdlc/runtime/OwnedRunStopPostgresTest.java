@@ -79,7 +79,7 @@ import static org.mockito.Mockito.mock;
 
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = "catalog.seed.repo-url=")
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext

@@ -10,6 +10,9 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -24,15 +27,20 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Testcontainers(disabledWithoutDocker = true)
 class ApiAssistantModuleHttpTest {
+    @Container
+    final PostgreSQLContainer<?> database = new PostgreSQLContainer<>("postgres:16-alpine");
+
     @Test
     void createsConversationAndRoutesAuthenticatedStreamToTheStoredOwner() throws Exception {
         var application = SpringApplication.from(ApiApplication::main).run(
                 "--server.address=127.0.0.1",
                 "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "--server.port=0",
-                "--spring.datasource.url=jdbc:h2:mem:assistant_api;MODE=PostgreSQL",
-                "--spring.datasource.username=sa",
+                "--spring.datasource.url=" + database.getJdbcUrl(),
+                "--spring.datasource.username=" + database.getUsername(),
+                "--spring.datasource.password=" + database.getPassword(),
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--spring.config.import=classpath:scm-defaults.properties",
                 "--hgsdlc.worker.execution-profile-key=assistant-test",

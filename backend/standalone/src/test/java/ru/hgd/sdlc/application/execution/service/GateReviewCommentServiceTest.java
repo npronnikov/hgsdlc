@@ -44,7 +44,7 @@ import static org.mockito.Mockito.reset;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)

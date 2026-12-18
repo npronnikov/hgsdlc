@@ -37,7 +37,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 /** Exercises real command execution and the public discussion/decision API, without an AI adapter. */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)

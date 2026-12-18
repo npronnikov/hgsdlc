@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
                 "auth.initialization.mode=none"
         }
 )
-@ActiveProfiles({"test", "test-v2"})
+@ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 class InitialAdminBootstrapConcurrencyTest {
