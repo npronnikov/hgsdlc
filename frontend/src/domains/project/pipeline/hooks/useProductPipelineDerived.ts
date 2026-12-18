@@ -202,12 +202,13 @@ export function useProductPipelineDerived(
   }, [context, gateDraftIdentity, selectedId, runId, gateVersion, hasLegacyGatePermissions, hasHumanInputGate, permissionRevision, t]);
   const currentRead = read?.draftIdentity === gateDraftIdentity ? read : null;
   const currentPermissions = currentRead?.context === context && !currentRead.loading && !currentRead.error;
-  const canSubmitInput = hasHumanInputGate && currentPermissions && currentRead.canSubmit === true;
-  const canApproveGate = !hasHumanInputGate && currentPermissions && currentRead.canApprove === true;
+  const gatePayloadReady = currentGate?.event_payload_pending !== true;
+  const canSubmitInput = hasHumanInputGate && gatePayloadReady && currentPermissions && currentRead.canSubmit === true;
+  const canApproveGate = !hasHumanInputGate && gatePayloadReady && currentPermissions && currentRead.canApprove === true;
   const showsInlineHumanInputPanel = hasHumanInputGate && currentRead?.canView === true;
   const showsInlineGatePanel = hasLegacyGatePermissions && currentRead?.canView === true;
   const gatePermissionsError = currentRead?.context === context ? currentRead.error : null;
-  const gatePermissionsLoading = hasLegacyGatePermissions && (!currentPermissions && !gatePermissionsError);
+  const gatePermissionsLoading = hasLegacyGatePermissions && (!gatePayloadReady || (!currentPermissions && !gatePermissionsError));
   const gateRole = String(currentGate?.assignee_role || '').trim();
   const nonProductOwnerGateStatusText = hasLegacyGatePermissions && !canSubmitInput && !canApproveGate
     ? t('pipeline.waitingForGate', {

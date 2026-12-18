@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Card, Col, List, Row, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
@@ -23,6 +23,7 @@ import {
 import { formatDateTimeShortRu } from '@shared/lib/format';
 import { getGateDetailPath } from '@shared/lib/runRoutes';
 import { useRunPolling } from '@shared/lib/useRunPolling';
+import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
 
 const { Text } = Typography;
 const numberFormat = new Intl.NumberFormat('ru-RU');
@@ -170,14 +171,37 @@ export function OverviewPage(): JSX.Element {
     health: { status: 'degraded', reason: t('overview.healthLoading'), observed_at: null },
   }));
 
+  const stream = useRunEventFeed({ view: 'overview' });
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+
+  useEffect(() => {
+    if (stream.invalidated) {
+      setOverview(initialOverview);
+      return;
+    }
+    if (!stream.ready || stream.overview == null) return;
+    const data = stream.overview as Partial<OverviewData>;
+    setOverview({
+      metrics: data.metrics || {},
+      health: data.health || { status: 'degraded', reason: t('overview.healthSignalUnavailable'), observed_at: null },
+      recent_runs: data.recent_runs || [],
+      gate_inbox: data.gate_inbox || [],
+    });
+    setLoading(false);
+    setLastUpdatedAt(new Date().toISOString());
+  }, [stream.invalidated, stream.ready, stream.overview, t]);
+
   useRunPolling(async (signal, reason): Promise<void> => {
+    const invalidated = streamRef.current.invalidated;
     const silent = reason === 'poll';
     if (!silent) {
       setLoading(true);
     }
     try {
       const data = await apiRequest<Partial<OverviewData>>('/overview', { signal });
-      if (signal.aborted) return;
+      if (signal.aborted || (streamRef.current.ready && streamRef.current.overview != null)
+          || (streamRef.current.invalidated && !invalidated)) return;
       setOverview({
         metrics: data?.metrics || {},
         health: data?.health || { status: 'degraded', reason: t('overview.healthSignalUnavailable'), observed_at: null },
@@ -194,7 +218,7 @@ export function OverviewPage(): JSX.Element {
         setLoading(false);
       }
     }
-  }, [t], { intervalMs: REFRESH_INTERVAL_MS });
+  }, [t, stream.scopeKey], { enabled: !stream.ready || stream.overview == null, intervalMs: REFRESH_INTERVAL_MS });
 
   const metrics = useMemo<Metric[]>(() => {
     const waitingDecision = Number(overview.metrics.awaiting_decision_gates || 0);

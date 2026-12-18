@@ -1,3 +1,4 @@
+import { RunEventSessionContext } from './RunEventSessionContext';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiRequest, UNAUTHORIZED_EVENT } from '@shared/api/request';
@@ -237,7 +238,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     reloadRoleCatalog,
     oidc, oidcReturnPath, oidcCallbackError,
   }), [user, token, loading, login, logout, refreshUser, permissionsLoading, permissionsError, catalogState, sessionKey, reloadRoleCatalog, oidc, oidcReturnPath, oidcCallbackError]);
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  const runEventSession = user ? `${user.id ?? user.username}:${sessionRevision.current}` : null;
+  return (
+    <AuthContext.Provider value={value}>
+      <RunEventSessionContext.Provider value={runEventSession}>{children}</RunEventSessionContext.Provider>
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthContextValue {

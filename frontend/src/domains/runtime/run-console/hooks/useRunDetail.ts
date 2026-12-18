@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { message, writeLastRunId } from '@shared/index';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import { useRunPolling } from '@shared/lib/useRunPolling';
+import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import type { RunProjection } from '@shared/lib/runEventFeed';
+import { attemptDetailsChanged, mergeAttemptProjections, mergeRunProjection, runDetailChanged } from '@shared/lib/runEventProjection';
 import { isSamePollPayload } from '@domains/runtime/lib';
 import {
   fetchRun,
@@ -46,6 +49,11 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [dataOwner, setDataOwner] = useState('');
+  const stream = useRunEventFeed(runId ? { runIds: [runId] } : null);
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+  const observed = useRef<RunProjection>();
+  const targeted = useRef<{ run?: AbortController; nodes?: AbortController }>({});
   const requestRef = useRef(0);
   const runCommittedRequestRef = useRef(0);
   const nodesCommittedRequestRef = useRef(0);
@@ -66,16 +74,27 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   }, []);
 
   const reload = useCallback(
-    async ({ silent = false, includeRuntimeSettings = true, signal }: { silent?: boolean; includeRuntimeSettings?: boolean; signal?: AbortSignal } = {}): Promise<void> => {
+    async ({ silent = false, includeRuntimeSettings = true, signal, target = 'all' }: {
+      silent?: boolean; includeRuntimeSettings?: boolean; signal?: AbortSignal; target?: 'all' | 'run' | 'nodes';
+    } = {}): Promise<void> => {
       if (!runId || !mountedRef.current || runOwnerRef.current !== runId) {
         return;
       }
       const requestId = ++requestRef.current;
       const requestOwner = runId;
+      const scope = streamRef.current.scopeKey;
+      const invalidated = streamRef.current.invalidated === true;
+      const requestedRun = target !== 'nodes';
+      const requestedNodes = target !== 'run';
+      const activeProjection = streamRef.current.ready
+        ? streamRef.current.runs.find((item) => item.runId === runId) : undefined;
+      const requestedAudit = target === 'all' && activeProjection?.auditCount == null;
       const settingsRequestId = includeRuntimeSettings ? ++settingsRequestRef.current : null;
       const ownsContext = (): boolean => (
         mountedRef.current
         && runOwnerRef.current === requestOwner
+        && streamRef.current.scopeKey === scope
+        && (!streamRef.current.invalidated || invalidated)
       );
       if (!silent) {
         loadingRequestRef.current = requestId;
@@ -86,16 +105,17 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
           ? fetchRuntimeSettings(signal)
           : Promise.resolve(null);
         const [runResult, nodeResult, settingsResult, auditResult] = await Promise.allSettled([
-          fetchRun(runId, signal),
-          fetchRunNodes(runId, signal),
+          requestedRun ? fetchRun(runId, signal) : Promise.resolve(null),
+          requestedNodes ? fetchRunNodes(runId, signal) : Promise.resolve(null),
           settingsRequest,
-          fetchRunAuditCount(runId, signal),
+          requestedAudit ? fetchRunAuditCount(runId, signal) : Promise.resolve(null),
         ]);
 
         const ownsSettings = includeRuntimeSettings
           && settingsRequestId === settingsRequestRef.current
           && mountedRef.current
           && runOwnerRef.current === requestOwner
+          && streamRef.current.scopeKey === scope
           && !signal?.aborted;
         if (ownsSettings && settingsResult.status === 'fulfilled') {
           setRuntimeSettings(settingsResult.value || null);
@@ -105,6 +125,14 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
           return;
         }
 
+        const feed = streamRef.current;
+        const projection = feed.ready ? feed.runs.find((item) => item.runId === requestOwner) : undefined;
+        if (feed.ready && !projection) {
+          setRun(null);
+          setNodes([]);
+          setAuditEventsCount(0);
+          return;
+        }
         const errors: unknown[] = [];
         if (runResult.status === 'rejected') {
           errors.push(runResult.reason);
@@ -122,18 +150,19 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
         // transport errors to null. Ownership and total-load failure therefore depend
         // only on the required run/nodes/audit resources. In particular, a nodes-only
         // silent poll must not poison the pending initial run request or clear loading.
-        const expectedFailures = 3;
+        const expectedFailures = Number(requestedRun) + Number(requestedNodes) + Number(requestedAudit);
         const hasUsableRun = runResult.status === 'fulfilled' && runResult.value != null;
-        const canCommitRun = hasUsableRun && requestId >= runCommittedRequestRef.current;
-        const canCommitNodes = hasUsableRun
+        const canCommitRun = requestedRun && hasUsableRun && requestId >= runCommittedRequestRef.current;
+        const canCommitNodes = requestedNodes && (hasUsableRun || Boolean(projection))
           && nodeResult.status === 'fulfilled'
           && requestId >= nodesCommittedRequestRef.current;
-        const canCommitAudit = hasUsableRun
+        const canCommitAudit = requestedAudit && hasUsableRun && projection?.auditCount == null
           && auditResult.status === 'fulfilled'
           && requestId >= auditCommittedRequestRef.current;
         if (canCommitRun) {
           runCommittedRequestRef.current = requestId;
-          setRun((prev: any) => (isSamePollPayload(prev, runResult.value) ? prev : runResult.value));
+          const nextRun = projection ? mergeRunProjection(runResult.value as object, projection) : runResult.value;
+          setRun((prev: any) => (isSamePollPayload(prev, nextRun) ? prev : nextRun));
           setDataOwner(requestOwner);
           if (loadingRequestRef.current !== 0 && requestId >= loadingRequestRef.current) {
             loadingRequestRef.current = 0;
@@ -142,7 +171,7 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
         }
         if (canCommitNodes) {
           nodesCommittedRequestRef.current = requestId;
-          const nextNodes = nodeResult.value || [];
+          const nextNodes = projection ? mergeAttemptProjections((nodeResult.value || []) as object[], projection) : nodeResult.value || [];
           setNodes((prev: any[]) => (isSamePollPayload(prev, nextNodes) ? prev : nextNodes));
         }
         if (canCommitAudit) {
@@ -180,13 +209,52 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
     setDataOwner(runId);
     setLoading(Boolean(runId));
     writeLastRunId(runId);
+    observed.current = undefined;
     void reloadRef.current();
     return () => {
+      targeted.current.run?.abort();
+      targeted.current.nodes?.abort();
+      targeted.current = {};
       requestRef.current += 1;
       loadingRequestRef.current = 0;
       settingsRequestRef.current += 1;
     };
-  }, [runId]);
+  }, [runId, stream.scopeKey]);
+
+  useEffect(() => {
+    if (stream.invalidated) {
+      targeted.current.run?.abort();
+      targeted.current.nodes?.abort();
+      setRun(null);
+      setNodes([]);
+      setAuditEventsCount(0);
+      observed.current = undefined;
+      return;
+    }
+    if (!stream.ready || !runId) return;
+    const projection = stream.runs.find((item) => item.runId === runId);
+    if (!projection) {
+      setRun(null);
+      setNodes([]);
+      setAuditEventsCount(0);
+      setLoading(false);
+      return;
+    }
+    const previous = observed.current;
+    observed.current = projection;
+    setRun((current: any) => mergeRunProjection(current, projection));
+    setNodes((current: any[]) => mergeAttemptProjections(current, projection));
+    if (projection.auditCount != null) setAuditEventsCount(projection.auditCount);
+    setDataOwner(runId);
+    const refresh = (target: 'run' | 'nodes') => {
+      targeted.current[target]?.abort();
+      const controller = new AbortController();
+      targeted.current[target] = controller;
+      void reloadRef.current({ silent: true, includeRuntimeSettings: false, signal: controller.signal, target });
+    };
+    if (runDetailChanged(previous, projection)) refresh('run');
+    if (attemptDetailsChanged(previous, projection)) refresh('nodes');
+  }, [stream.invalidated, stream.ready, stream.runs, runId]);
 
   // Поллинг каждые 2с, пока run активен (или до первой загрузки, пока run ещё null).
   // На терминальном статусе планировщик отключается. useRunPolling закрывает три бага
@@ -198,10 +266,10 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
     async (signal) => {
       await reloadRef.current({ silent: true, includeRuntimeSettings: false, signal });
     },
-    [runId, run?.status],
+    [runId, run?.status, stream.scopeKey],
     {
       intervalMs: POLL_INTERVAL_MS,
-      enabled: Boolean(runId) && (!run || isRunActive(run.status)),
+      enabled: Boolean(runId) && !stream.ready && (!run || isRunActive(run.status)),
     },
   );
 

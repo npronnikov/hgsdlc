@@ -56,6 +56,7 @@ export interface RunRecord {
     assignee_role?: string;
     payload?: { user_instructions?: string; human_input_artifacts?: unknown };
     resource_version?: number;
+    event_payload_pending?: boolean;
   } | null;
   flow_snapshot?: { nodes?: RunNode[] } | null;
   [key: string]: unknown;

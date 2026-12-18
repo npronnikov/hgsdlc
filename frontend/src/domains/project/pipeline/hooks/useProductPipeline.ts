@@ -39,6 +39,9 @@ import {
 import { fetchProjectLaunchProfiles, type ProjectLaunchProfile } from '@domains/runtime/run-launch';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import { useRunPolling } from '@shared/lib/useRunPolling';
+import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import type { RunProjection } from '@shared/lib/runEventFeed';
+import { mergeAttemptProjections, mergeRunProjection, runDetailChanged } from '@shared/lib/runEventProjection';
 import {
   buildFlowNodeMeta,
   encodeBase64Utf8,
@@ -165,16 +168,27 @@ export function useProductPipeline(): ProductPipelineState {
   }, []);
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const stream = useRunEventFeed(activeRunId ? { runIds: [activeRunId] } : null);
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+  const observedProjection = useRef<RunProjection>();
+  const richRunRequest = useRef<AbortController | null>(null);
+  const runReadSequence = useRef(0);
+  const committedRunRead = useRef(0);
   const runtimeSelectionRef = useRef<{ runId: string | null }>({ runId: null });
   const runtimeRequestRef = useRef<AbortController | null>(null);
   const selectRun = useCallback((runId: string | null) => {
     runtimeRequestRef.current?.abort();
     runtimeRequestRef.current = null;
+    richRunRequest.current?.abort();
+    observedProjection.current = undefined;
     // A new selection invalidates pending responses, even when returning to the same run.
     runtimeSelectionRef.current = { runId };
     setActiveRunId(runId);
   }, []);
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null);
+  const activeRunRef = useRef(activeRun);
+  activeRunRef.current = activeRun;
   const [runNodes, setRunNodes] = useState<RunNode[]>([]);
   const [flowNodeTitlesById, setFlowNodeTitlesById] = useState<Record<string, string>>({});
   const [flowNodeOrder, setFlowNodeOrder] = useState<string[]>([]);
@@ -303,6 +317,7 @@ export function useProductPipeline(): ProductPipelineState {
     () => () => {
       runtimeSelectionRef.current = { runId: null };
       runtimeRequestRef.current?.abort();
+      richRunRequest.current?.abort();
       clearTimers();
     },
     [clearTimers],
@@ -331,6 +346,8 @@ export function useProductPipeline(): ProductPipelineState {
   const loadRunRuntime = useCallback(
     async (runId: string | null, opts: { silent?: boolean; signal?: AbortSignal } = {}): Promise<void> => {
       const selection = runtimeSelectionRef.current;
+      const scope = streamRef.current.scopeKey;
+      const invalidated = streamRef.current.invalidated;
       if (!runId || runId !== selection.runId || opts.signal?.aborted) {
         return;
       }
@@ -338,6 +355,7 @@ export function useProductPipeline(): ProductPipelineState {
       runtimeRequestRef.current?.abort();
       const request = new AbortController();
       runtimeRequestRef.current = request;
+      const runRead = ++runReadSequence.current;
       const abort = () => request.abort();
       opts.signal?.addEventListener('abort', abort, { once: true });
       try {
@@ -345,15 +363,27 @@ export function useProductPipeline(): ProductPipelineState {
           getRun(runId, request.signal),
           getRunNodes(runId, request.signal),
         ]);
-        if (runtimeSelectionRef.current !== selection || request.signal.aborted) return;
+        if (runtimeSelectionRef.current !== selection || request.signal.aborted || streamRef.current.scopeKey !== scope
+            || (streamRef.current.invalidated && !invalidated)) return;
+        const feed = streamRef.current;
+        const projection = feed.ready ? feed.runs.find((item) => item.runId === runId) : undefined;
+        if (feed.ready && !projection) {
+          setActiveRun(null);
+          setRunNodes([]);
+          return;
+        }
         const errors: unknown[] = [];
         if (runResult.status === 'fulfilled') {
-          setActiveRun(runResult.value || null);
+          if (runRead >= committedRunRead.current) {
+            committedRunRead.current = runRead;
+            setActiveRun(projection ? mergeRunProjection<RunRecord>(runResult.value, projection) : runResult.value || null);
+          }
         } else {
           errors.push(runResult.reason);
         }
         if (nodeResult.status === 'fulfilled') {
-          setRunNodes(Array.isArray(nodeResult.value) ? nodeResult.value : []);
+          const nodes = Array.isArray(nodeResult.value) ? nodeResult.value : [];
+          setRunNodes(projection ? mergeAttemptProjections(nodes, projection) : nodes);
         } else {
           errors.push(nodeResult.reason);
         }
@@ -372,10 +402,54 @@ export function useProductPipeline(): ProductPipelineState {
     [t],
   );
 
-  useRunPolling((signal) => loadRunRuntime(activeRunId, { silent: true, signal }), [activeRunId, t], {
+  useEffect(() => {
+    if (stream.invalidated) {
+      runtimeRequestRef.current?.abort();
+      richRunRequest.current?.abort();
+      setActiveRun(null);
+      setRunNodes([]);
+      observedProjection.current = undefined;
+      return;
+    }
+    if (!activeRunId || !stream.ready) return;
+    const projection = stream.runs.find((item) => item.runId === activeRunId);
+    if (!projection) {
+      setActiveRun(null);
+      setRunNodes([]);
+      richRunRequest.current?.abort();
+      return;
+    }
+    const previous = observedProjection.current;
+    observedProjection.current = projection;
+    setActiveRun((current) => mergeRunProjection<RunRecord>(current, projection));
+    setRunNodes((current) => mergeAttemptProjections(current, projection));
+    // The inline form requires the authorized rich gate payload; its version changes independently of Run status.
+    const currentGate = activeRunRef.current?.current_gate;
+    const needsInitialGate = !previous && projection.currentGate != null
+      && (currentGate?.gate_id !== projection.currentGate.gateId
+        || currentGate.resource_version !== projection.currentGate.resourceVersion || currentGate.event_payload_pending === true);
+    if (!needsInitialGate && !runDetailChanged(previous, projection)) return;
+    richRunRequest.current?.abort();
+    const controller = new AbortController();
+    richRunRequest.current = controller;
+    const runRead = ++runReadSequence.current;
+    const selection = runtimeSelectionRef.current;
+    const scope = stream.scopeKey;
+    void getRun(activeRunId, controller.signal).then((run) => {
+      if (controller.signal.aborted || runtimeSelectionRef.current !== selection || streamRef.current.scopeKey !== scope) return;
+      const latest = streamRef.current;
+      const current = latest.ready ? latest.runs.find((item) => item.runId === activeRunId) : undefined;
+      if (current && runRead >= committedRunRead.current) {
+        committedRunRead.current = runRead;
+        setActiveRun(mergeRunProjection<RunRecord>(run, current));
+      }
+    }).catch(() => undefined);
+  }, [stream.invalidated, stream.ready, stream.runs, stream.scopeKey, activeRunId]);
+
+  useRunPolling((signal) => loadRunRuntime(activeRunId, { silent: true, signal }), [activeRunId, t, stream.scopeKey], {
     enabled: Boolean(activeRunId && isRunningFlow),
     intervalMs: 2000,
-    repeat: activeRun?.status === undefined || isRunActive(activeRun?.status),
+    repeat: !stream.ready && (activeRun?.status === undefined || isRunActive(activeRun?.status)),
   });
 
   useEffect(() => {

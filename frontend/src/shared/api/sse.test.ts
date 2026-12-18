@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { parseSseFrame, streamAssistantEvents, type AssistantSseEvent } from './sse';
+import { parseSseFrame, streamAssistantEvents, streamSseEvents, type AssistantSseEvent } from './sse';
 import { TOKEN_KEY, UNAUTHORIZED_EVENT } from './request';
 import { isOidcSession, tryRefreshOidcSession } from '@shared/auth/oidc';
 
@@ -52,6 +52,34 @@ function sseResponse(): Response {
   });
   return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
 }
+
+describe('streamSseEvents Run compatibility', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('accepts a disabled 204 without a protocol error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    const onEvent = vi.fn();
+    await expect(streamSseEvents({ path: '/events/runs', signal: new AbortController().signal,
+      allowDisabled: true, onEvent })).resolves.toBe('disabled');
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('parses split frames but discards an unterminated final frame', async () => {
+    const encoder = new TextEncoder();
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: run.updated\r\ndata: {"revision":'));
+        controller.enqueue(encoder.encode('2}\r\n\r\nevent: run.updated\ndata: {"revision":3'));
+        controller.close();
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    const onEvent = vi.fn();
+    await expect(streamSseEvents({ path: '/events/runs', signal: new AbortController().signal, onEvent })).resolves.toBe('closed');
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledWith({ event: 'run.updated', data: '{"revision":2}' });
+  });
+});
 
 describe('streamAssistantEvents (session)', () => {
   const events: AssistantSseEvent[] = [];

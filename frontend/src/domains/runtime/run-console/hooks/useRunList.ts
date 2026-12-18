@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import { mergeRunPage } from '@shared/lib/runEventProjection';
 import { fetchProjects, fetchRunCreators, fetchRunListCounts, fetchRuns } from '../api';
 
 /**
@@ -76,12 +78,23 @@ export function useRunList({
   });
 
   const statuses = useMemo(() => statusesForFilter(filters.status), [filters.status]);
+  const stream = useRunEventFeed({ page, size: pageSize, createdBy: filters.createdBy,
+    projectIds: filters.projectId ? [filters.projectId] : undefined, statuses, search: filters.search, debugMode: false });
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+
+  const applyCounts = useCallback((counts: { total: number; byStatus: Record<string, number> }) => {
+    setTotal(counts.total);
+    setByStatus(Object.fromEntries(Object.entries(counts.byStatus).map(([status, count]) => [status.toLowerCase(), count])));
+  }, []);
 
   // seq-токен: медленный ответ на устаревшие фильтры не должен перезаписывать свежий
   const seqRef = useRef(0);
 
   const reload = useCallback(async (): Promise<void> => {
     const seq = ++seqRef.current;
+    const scope = stream.scopeKey;
+    const invalidated = streamRef.current.invalidated;
     setLoading(true);
     try {
       const query = {
@@ -99,33 +112,56 @@ export function useRunList({
         fetchProjects(),
         fetchRunCreators(false),
       ]);
-      if (seq !== seqRef.current) return;
+      if (seq !== seqRef.current || streamRef.current.scopeKey !== scope || (streamRef.current.invalidated && !invalidated)) return;
       const nextRuns = (runsData as any[]) || [];
-      const nextTotal = countsData?.count ?? 0;
+      const feed = streamRef.current;
+      const nextTotal = feed.ready && feed.counts ? feed.counts.total : countsData?.count ?? 0;
       // страница вышла за диапазон (раны удалили/отфильтровали) — возвращаемся на первую
-      if (nextRuns.length === 0 && page > 0 && nextTotal > 0) {
+      if ((feed.ready ? feed.runs.length : nextRuns.length) === 0 && page > 0 && nextTotal > 0) {
         setPage(0);
         return;
       }
-      setRuns(nextRuns);
-      setTotal(nextTotal);
-      setByStatus(countsData?.by_status ?? {});
+      setRuns(feed.ready ? mergeRunPage(nextRuns, feed.runs) : nextRuns);
+      if (feed.ready && feed.counts) applyCounts(feed.counts);
+      else {
+        setTotal(nextTotal);
+        setByStatus(countsData?.by_status ?? {});
+      }
       setProjects((projectsData as any[]) || []);
       setCreators((creatorsData as string[]) || []);
     } catch (err) {
-      if (seq === seqRef.current) {
+      if (seq === seqRef.current && streamRef.current.scopeKey === scope) {
         message.errorFrom(err, t('runConsole.loadRunsFailed'));
       }
     } finally {
-      if (seq === seqRef.current) {
+      if (seq === seqRef.current && streamRef.current.scopeKey === scope) {
         setLoading(false);
       }
     }
-  }, [filters.createdBy, filters.projectId, filters.search, page, pageSize, statuses, t]);
+  }, [filters.createdBy, filters.projectId, filters.search, page, pageSize, statuses, t, stream.scopeKey, applyCounts]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    if (stream.invalidated) {
+      setRuns([]);
+      setTotal(0);
+      setByStatus({});
+      void reload();
+      return;
+    }
+    if (!stream.ready) return;
+    if (!stream.runs.length && page > 0 && (stream.counts?.total ?? 0) > 0) {
+      setPage(0);
+      return;
+    }
+    setRuns((previous) => mergeRunPage(previous, stream.runs));
+    if (stream.counts) applyCounts(stream.counts);
+    setCreators((previous) => [...new Set([...previous, ...stream.runs.map((run) => run.createdBy).filter(Boolean)])].sort());
+    setLoading(false);
+  }, [stream.invalidated, stream.ready, stream.runs, stream.counts, page, applyCounts, reload]);
 
   const applyFilters = useCallback((patch: Partial<RunListFilters>): void => {
     setFilters((current) => ({ ...current, ...patch }));

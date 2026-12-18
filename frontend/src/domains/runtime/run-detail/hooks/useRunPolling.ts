@@ -17,6 +17,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest, isRunActive, useRunPolling as useRunScheduler } from '@shared/index';
 import type { NodeExecutionLike, RunLike } from '../model/types';
+import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import type { RunProjection } from '@shared/lib/runEventFeed';
+import { attemptDetailsChanged, mergeAttemptProjections, mergeRunProjection, runDetailChanged } from '@shared/lib/runEventProjection';
 
 const ACTIVE_POLL_MS = 2000;
 const IDLE_POLL_MS = 10000;
@@ -35,6 +38,11 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
   const [nodeExecutions, setNodeExecutions] = useState<NodeExecutionLike[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const stream = useRunEventFeed(runId ? { runIds: [runId] } : null);
+  const streamRef = useRef(stream);
+  streamRef.current = stream;
+  const observed = useRef<RunProjection>();
+  const targeted = useRef<{ run?: AbortController; nodes?: AbortController }>({});
 
   // Адаптивный интервал: 2s для активного прогона, 10s для завершённого.
   // Обновляется load'ом после получения runData; читается функцией intervalMs планировщика.
@@ -44,28 +52,51 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
   // Эпоха: пока висит refresh() предыдущего runId, смена выбора не должна дать ему
   // записать чужие данные (и снять loading нового рана).
   const latestRunIdRef = useRef<string | null>(runId);
+  latestRunIdRef.current = runId;
+  const requestSequence = useRef(0);
+  const committed = useRef({ run: 0, nodes: 0 });
 
-  const load = useCallback(async (signal?: AbortSignal): Promise<RunLike | null> => {
+  const load = useCallback(async (signal?: AbortSignal, target: 'all' | 'run' | 'nodes' = 'all'): Promise<RunLike | null> => {
     if (!runId) return null;
     let aborted = false;
+    const request = ++requestSequence.current;
+    const scope = streamRef.current.scopeKey;
+    const invalidated = streamRef.current.invalidated;
     try {
       const [runData, nodesData] = await Promise.all([
-        apiRequest<RunLike>(`/runs/${runId}`, signal ? { signal } : undefined),
-        apiRequest<NodeExecutionLike[]>(`/runs/${runId}/nodes`, signal ? { signal } : undefined),
+        target !== 'nodes' ? apiRequest<RunLike>(`/runs/${runId}`, signal ? { signal } : undefined) : Promise.resolve(undefined),
+        target !== 'run' ? apiRequest<NodeExecutionLike[]>(`/runs/${runId}/nodes`, signal ? { signal } : undefined) : Promise.resolve(undefined),
       ]);
-      if (latestRunIdRef.current !== runId) {
+      if (latestRunIdRef.current !== runId || signal?.aborted || streamRef.current.scopeKey !== scope
+          || (streamRef.current.invalidated && !invalidated)) {
         aborted = true;
         return null;
       }
-      setRun(runData);
-      setNodeExecutions(nodesData || []);
+      const feed = streamRef.current;
+      const projection = feed.ready ? feed.runs.find((item) => item.runId === runId) : undefined;
+      if (feed.ready && !projection) {
+        setRun(null);
+        setNodeExecutions([]);
+        isActiveRef.current = false;
+        return null;
+      }
+      if (target !== 'nodes' && request >= committed.current.run) {
+        committed.current.run = request;
+        const nextRun = projection ? mergeRunProjection<RunLike>(runData, projection) : runData ?? null;
+        setRun(nextRun);
+        isActiveRef.current = Boolean(nextRun && isRunActive(String(nextRun.status || '')));
+      }
+      if (target !== 'run' && request >= committed.current.nodes) {
+        committed.current.nodes = request;
+        setNodeExecutions(projection ? mergeAttemptProjections(nodesData || [], projection) : nodesData || []);
+      }
       setError(null);
-      isActiveRef.current = runData ? isRunActive(String(runData.status || '')) : false;
-      return runData;
+      return runData ?? null;
     } catch (err) {
       // AbortError — это отмена гонки (смена runId / скрыли вкладку / новый тик), не ошибка:
       // не пишем в setError и не трогаем флаги первичной загрузки.
-      if ((err as Error)?.name === 'AbortError' || latestRunIdRef.current !== runId) {
+      if ((err as Error)?.name === 'AbortError' || latestRunIdRef.current !== runId || signal?.aborted
+          || streamRef.current.scopeKey !== scope || (streamRef.current.invalidated && !invalidated)) {
         aborted = true;
         return null;
       }
@@ -106,7 +137,45 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
       return;
     }
     setLoading(true);
-  }, [runId]);
+    observed.current = undefined;
+    committed.current = { run: requestSequence.current, nodes: requestSequence.current };
+    return () => { targeted.current.run?.abort(); targeted.current.nodes?.abort(); targeted.current = {}; };
+  }, [runId, stream.scopeKey]);
+
+  useEffect(() => {
+    if (stream.invalidated) {
+      targeted.current.run?.abort();
+      targeted.current.nodes?.abort();
+      setRun(null);
+      setNodeExecutions([]);
+      observed.current = undefined;
+      isActiveRef.current = false;
+      return;
+    }
+    if (!stream.ready || !runId) return;
+    const projection = stream.runs.find((item) => item.runId === runId);
+    if (!projection) {
+      setRun(null);
+      setNodeExecutions([]);
+      setLoading(false);
+      isActiveRef.current = false;
+      return;
+    }
+    const previous = observed.current;
+    observed.current = projection;
+    setRun((current) => mergeRunProjection<RunLike>(current, projection));
+    setNodeExecutions((current) => mergeAttemptProjections(current, projection));
+    setError(null);
+    isActiveRef.current = isRunActive(projection.status.toLowerCase());
+    const refresh = (target: 'run' | 'nodes') => {
+      targeted.current[target]?.abort();
+      const controller = new AbortController();
+      targeted.current[target] = controller;
+      void load(controller.signal, target);
+    };
+    if (runDetailChanged(previous, projection)) refresh('run');
+    if (attemptDetailsChanged(previous, projection)) refresh('nodes');
+  }, [stream.invalidated, stream.ready, stream.runs, runId, load]);
 
   const isActive = run ? isRunActive(String(run.status || '')) : false;
 
@@ -118,10 +187,11 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
     async (signal) => {
       await load(signal);
     },
-    [runId],
+    [runId, stream.scopeKey],
     {
       intervalMs: () => (isActiveRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS),
-      enabled: Boolean(runId) && (isActive || !run),
+      enabled: Boolean(runId) && (stream.ready || isActive || !run),
+      repeat: !stream.ready,
     },
   );
 

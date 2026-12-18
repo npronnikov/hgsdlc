@@ -53,6 +53,8 @@ import {
 } from '@domains/runtime/lib';
 import { DEFAULT_VERSION } from '@domains/catalog/lib';
 import { useRunPolling } from '@domains/runtime/run-detail';
+import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import { mergeRunPage } from '@shared/lib/runEventProjection';
 import { toVersionOption, isDraftVersion, type DraftVersion } from './flowDebuggerHelpers';
 import { useFlowDebuggerVersioning, type RawVersionEntry } from './useFlowDebuggerVersioning';
 import { useFlowDebuggerNodeSelection } from './useFlowDebuggerNodeSelection';
@@ -240,6 +242,23 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const [projects, setProjects] = useState<PipelineProject[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [debugCanonicalName, setDebugCanonicalName] = useState<string | null>(null);
+  const debugFeed = useRunEventFeed(debugCanonicalName ? { debugMode: true, flowCanonicalName: debugCanonicalName, page: 0, size: 50 } : null);
+  const debugFeedRef = useRef({ name: debugCanonicalName, feed: debugFeed });
+  debugFeedRef.current = { name: debugCanonicalName, feed: debugFeed };
+  const selectedRunFeed = useRunEventFeed(selectedRunId ? { runIds: [selectedRunId] } : null);
+  useEffect(() => {
+    if (debugFeed.invalidated) {
+      setDebugRuns([]);
+      if (debugCanonicalName) {
+        void loadDebugRuns(debugCanonicalName).then((runs) => {
+          const current = debugFeedRef.current;
+          if (current.name === debugCanonicalName && !current.feed.ready) setDebugRuns(runs);
+        }).catch(() => undefined);
+      }
+    } else if (debugFeed.ready) {
+      setDebugRuns((previous) => mergeRunPage(previous, debugFeed.runs));
+    }
+  }, [debugFeed.invalidated, debugFeed.ready, debugFeed.runs, debugCanonicalName]);
   const [loading, setLoading] = useState(true);
   const loadEpochRef = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -349,7 +368,10 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       const activeProjects = (projectsData || []).filter((project) => project.status === 'active');
       setFlow(flowData as Record<string, unknown>);
       setRawVersions(nextVersions);
-      setDebugRuns(runsData || []);
+      const latest = debugFeedRef.current;
+      const runsArray = latest.name === resolvedCanonicalName && latest.feed.ready
+        ? mergeRunPage(runsData || [], latest.feed.runs) : runsData || [];
+      setDebugRuns(runsArray);
       setProjects(activeProjects);
       setDraftIsMultirepository(draftMeta.isMultirepository);
       setDraftFlowAliases(draftMeta.flowAliases);
@@ -359,7 +381,6 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         if (!prev) return null;
         return activeProjects.some((project) => project.id === prev) ? prev : null;
       });
-      const runsArray = runsData || [];
       const nextRunId = [preferredRunIdRef.current, selectedRunIdRef.current]
         .find((id) => id && runsArray.some((item) => item.run_id === id))
         || runsArray[0]?.run_id || null;
@@ -530,14 +551,14 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       || continuationOptions?.attempts?.some((attempt) => attempt.reason === 'WORKER_ACTIVE' || attempt.reason === 'RUN_ACTIVE'));
     if (!waitingForQuiescence && continuationOperation?.status !== 'RESTORING' && continuationOperation?.status !== 'PREPARED') return;
     const timer = window.setInterval(() => {
-      void refresh();
+      if (!selectedRunFeed.ready) void refresh();
       if (continuationNodeId) void refreshContinuationOptions();
       if (continuationOperation && continuationOperation.status !== 'COMMITTED') {
         void loadCurrentOperation(selectedRunId);
       }
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [selectedRunId, continuationNodeId, continuationOptions, continuationOperation, run?.status, loadCurrentOperation, refresh, refreshContinuationOptions]);
+  }, [selectedRunId, continuationNodeId, continuationOptions, continuationOperation, run?.status, loadCurrentOperation, refresh, refreshContinuationOptions, selectedRunFeed.ready]);
 
   // Auto-switch center tab on gate open/close. При несохранённом драфте не дёргаем табы —
   // пользователь правит YAML (в т.ч. по подсказке после неудачного прогона).
@@ -576,7 +597,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     }
     try {
       const runsData = await loadDebugRuns(debugCanonicalName);
-      setDebugRuns(runsData || []);
+      const latest = debugFeedRef.current;
+      if (latest.name === debugCanonicalName) setDebugRuns(latest.feed.ready ? mergeRunPage(runsData || [], latest.feed.runs) : runsData || []);
     } catch {
       // ignore
     }
@@ -776,7 +798,11 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       });
       const newRunId = created.run_id;
       const runsData = await loadDebugRuns(debugCanonicalName);
-      setDebugRuns(runsData || []);
+      const latest = debugFeedRef.current;
+      if (latest.name === debugCanonicalName) {
+        setDebugRuns(latest.feed.ready && latest.feed.runs.some((run) => run.runId === newRunId)
+          ? mergeRunPage(runsData || [], latest.feed.runs) : runsData || []);
+      }
       selectRun(newRunId);
       setCenterTab('graph');
       message.success(t('flowDebug.toastDebugRunStarted'));

@@ -14,7 +14,7 @@ import {
   withOidcTokenRefresh,
 } from './request';
 
-export interface AssistantSseEvent {
+export interface SseEvent {
   /** Имя кадра (`event:`), по умолчанию 'message' (спецификация SSE). */
   event: string;
   /** Тело кадра (`data:`) без финального перевода строки. */
@@ -26,7 +26,9 @@ export interface AssistantSseEvent {
  * heartbeat) и неизвестные поля игнорируются; несколько `data:`-строк склеиваются
  * через '\n' по спецификации. Возвращает null, если в кадре нет ни одной data-строки.
  */
-export function parseSseFrame(frame: string): AssistantSseEvent | null {
+export type AssistantSseEvent = SseEvent;
+
+export function parseSseFrame(frame: string): SseEvent | null {
   let eventName = 'message';
   const dataLines: string[] = [];
   for (const rawLine of frame.split('\n')) {
@@ -50,15 +52,19 @@ export function parseSseFrame(frame: string): AssistantSseEvent | null {
  * Резолвится при завершении стрима (обрыв/закрытие) — вызывающий решает,
  * переподписываться ли; бросается при ошибке запроса/стрима (кроме abort).
  */
-export async function streamAssistantEvents({
+export async function streamSseEvents({
   path,
   signal,
   onEvent,
+  allowDisabled = false,
+  onActivity,
 }: {
   path: string;
   signal: AbortSignal;
-  onEvent: (event: AssistantSseEvent) => void;
-}): Promise<void> {
+  onEvent: (event: SseEvent) => void;
+  allowDisabled?: boolean;
+  onActivity?: () => void;
+}): Promise<'closed' | 'disabled'> {
   const token = localStorage.getItem(TOKEN_KEY);
   const headers: Record<string, string> = { Accept: 'text/event-stream' };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -68,6 +74,8 @@ export async function streamAssistantEvents({
   // Токен мог обновиться, пока запрос шёл (например, перечитыванием предложений
   // перед подпиской): устаревший 401 обновляет сессию, а не сбрасывает её.
   const response = await withOidcTokenRefresh(await send(headers), headers, false, send);
+
+  if (allowDisabled && response.status === 204) return 'disabled';
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
@@ -87,35 +95,36 @@ export async function streamAssistantEvents({
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  const maxFrameChars = 4 * 1024 * 1024;
 
-  const dispatchBuffer = (flush: boolean): void => {
+  const dispatchBuffer = (): void => {
     // Кадры разделяются пустой строкой; неполный хвост остаётся в буфере.
     let boundary = buffer.indexOf('\n\n');
     while (boundary !== -1) {
+      if (boundary > maxFrameChars) throw new Error('SSE frame exceeds limit');
       const frame = parseSseFrame(buffer.slice(0, boundary));
       if (frame) onEvent(frame);
       buffer = buffer.slice(boundary + 2);
       boundary = buffer.indexOf('\n\n');
     }
-    if (flush && buffer.trim()) {
-      // Сокет закрылся на середине кадра — отдаём то, что накопилось.
-      const frame = parseSseFrame(buffer);
-      if (frame) onEvent(frame);
-      buffer = '';
-    }
+    if (buffer.length > maxFrameChars) throw new Error('SSE frame exceeds limit');
   };
 
   try {
     let read = await reader.read();
     while (!read.done) {
+      onActivity?.();
       buffer += decoder.decode(read.value, { stream: true });
       // Нормализуем CRLF-разделители кадров к \n\n до поиска границы.
       buffer = buffer.replace(/\r\n/g, '\n');
-      dispatchBuffer(false);
+      dispatchBuffer();
       read = await reader.read();
     }
     buffer += decoder.decode();
-    dispatchBuffer(true);
+    buffer = buffer.replace(/\r\n/g, '\n');
+    dispatchBuffer();
+    // An unterminated SSE frame is incomplete and is discarded on reconnect.
+    return 'closed';
   } finally {
     try {
       await reader.cancel();
@@ -123,4 +132,13 @@ export async function streamAssistantEvents({
       // reader уже отпущен/отменён — игнорируем.
     }
   }
+}
+
+/** Backwards-compatible Assistant/app-log reader using the same bearer SSE transport. */
+export async function streamAssistantEvents(options: {
+  path: string;
+  signal: AbortSignal;
+  onEvent: (event: AssistantSseEvent) => void;
+}): Promise<void> {
+  await streamSseEvents(options);
 }
