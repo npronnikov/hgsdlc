@@ -29,6 +29,7 @@ import java.util.UUID;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -49,6 +50,8 @@ class ExternalGateDispatchWorkerTest {
     private ExternalGateTxService txService;
     private ExternalGateResolutionService resolutionService;
     private ExternalGateDispatchWorker worker;
+    private ExecutionRunRepository runRepository;
+    private final UUID runId = UUID.randomUUID();
     private ExternalGateProviderPort provider;
     private ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService requestParameters;
 
@@ -68,10 +71,10 @@ class ExternalGateDispatchWorkerTest {
         provider = mock(ExternalGateProviderPort.class);
         requestParameters = mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class);
         when(provider.type()).thenReturn("jenkins");
-        var runRepository = mock(ExecutionRunRepository.class);
+        runRepository = mock(ExecutionRunRepository.class);
 
         ExternalGateExecutionEntity execution = ExternalGateExecutionEntity.builder()
-                .id(executionId).runId(UUID.randomUUID())
+                .id(executionId).runId(runId)
                 .nodeExecutionId(UUID.randomUUID()).nodeId("g")
                 .bindingId(bindingId).adapterId("jenkins@t").providerType("jenkins")
                 .completionMode(ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.POLLING)
@@ -167,5 +170,58 @@ class ExternalGateDispatchWorkerTest {
 
         verify(txService).markDeliveryUnknown(executionId, "HTTP 503");
         verify(txService, never()).scheduleDispatchRetry(any(), any());
+    }
+
+    @Test
+    void triggerThatNeverLeftTheBackendIsJournaledAsAFailedIntegrationCall() {
+        when(secretStore.resolve("encdb://1")).thenReturn("secret".getBytes(StandardCharsets.UTF_8));
+        var config = mock(ExternalGateProviderPort.ProviderConfig.class);
+        when(provider.parseAndValidate(anyString())).thenReturn(config);
+        when(provider.buildTriggerRequest(eq(config), anyString(), any())).thenReturn(
+                new ExternalGateProviderPort.ExternalGateHttpRequest("POST", "https://ci/trigger",
+                        java.util.Map.of(), null));
+        when(provider.buildCrumbRequest(eq(config), anyString())).thenReturn(Optional.empty());
+        when(txService.beginDispatch(executionId)).thenReturn(true);
+        when(transport.execute(any(), any())).thenThrow(new ExternalHttpTransportPort.ExternalGateTransportException(
+                "Connection refused", false, null));
+        ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder integrationCalls =
+                mock(ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(worker, "integrationCalls", integrationCalls);
+
+        worker.dispatchPending();
+
+        verify(txService).scheduleDispatchRetry(eq(executionId), any());
+        verify(integrationCalls).call(eq("external_gate"), eq("jenkins@t"), any(), isNull(), eq(false),
+                eq("transport_error"), eq("Connection refused"));
+    }
+
+    @Test
+    void acceptedTriggerIsJournaledWithTheProjectOfTheRun() {
+        UUID projectId = UUID.randomUUID();
+        RunEntity run = new RunEntity();
+        run.setId(runId);
+        run.setProjectId(projectId);
+        run.setStatus(ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE);
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(secretStore.resolve("encdb://1")).thenReturn("secret".getBytes(StandardCharsets.UTF_8));
+        var config = mock(ExternalGateProviderPort.ProviderConfig.class);
+        when(provider.parseAndValidate(anyString())).thenReturn(config);
+        when(provider.buildTriggerRequest(eq(config), anyString(), any())).thenReturn(
+                new ExternalGateProviderPort.ExternalGateHttpRequest("POST", "https://ci/trigger",
+                        java.util.Map.of(), null));
+        when(provider.buildCrumbRequest(eq(config), anyString())).thenReturn(Optional.empty());
+        when(txService.beginDispatch(executionId)).thenReturn(true);
+        when(transport.execute(any(), any())).thenReturn(
+                new ExternalGateProviderPort.ExternalGateHttpResponse(201, java.util.Map.of(), "queued"));
+        when(provider.parseTriggerResponse(eq(config), any())).thenReturn(
+                new ExternalGateProviderPort.TriggerOutcome(true, "job-7", null, null));
+        ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder integrationCalls =
+                mock(ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(worker, "integrationCalls", integrationCalls);
+
+        worker.dispatchPending();
+
+        verify(integrationCalls).call(eq("external_gate"), eq("jenkins@t"), eq(runId), eq(projectId), eq(true),
+                eq("http_201"), isNull());
     }
 }

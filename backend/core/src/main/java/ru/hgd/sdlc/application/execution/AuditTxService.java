@@ -14,6 +14,7 @@ import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
@@ -84,6 +85,22 @@ public class AuditTxService {
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
         return saved;
+    }
+
+    /** Текст поля полезной нагрузки последнего события запуска этого типа; пусто, если события или поля нет. */
+    public Optional<String> lastPayloadText(UUID runId, String eventType, String key) {
+        Optional<AuditEventEntity> latest = auditEventRepository
+                .findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, eventType);
+        if (latest.isEmpty() || latest.get().getPayloadJson() == null || latest.get().getPayloadJson().isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(jsonPayloads.parseMap(latest.get().getPayloadJson()).get(key))
+                    .filter(String.class::isInstance).map(String.class::cast);
+        } catch (ValidationException unreadable) {
+            log.debug("audit_payload_unreadable run_id={} event_type={}", runId, eventType);
+            return Optional.empty();
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -131,9 +132,10 @@ public class RunGateOrchestrationService {
     }
 
     public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        RunStatus terminalStatus = runTerminals.resolveTerminalStatus(run.getId());
-        if (terminalStatus == RunStatus.FAILED) {
-            runStateTxService.completeRun(run.getId(), execution.getId(), node.getId(), RunStatus.FAILED);
+        RunTerminalService.TerminalOutcome terminal = runTerminals.resolveTerminal(run.getId());
+        if (terminal.status() == RunStatus.FAILED) {
+            runStateTxService.completeRun(run.getId(), execution.getId(), node.getId(), RunStatus.FAILED,
+                    terminal.errorCode(), terminal.errorMessage());
             acpProcessLifecyclePort.stop(run.getId(), "run failed at terminal node");
             return false;
         }

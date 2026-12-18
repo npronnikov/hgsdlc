@@ -12,7 +12,16 @@ import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.external.ExternalRuntimeController;
+import ru.hgd.sdlc.adapters.rest.useractivity.ActivityDecisionBodyAdvice;
+import ru.hgd.sdlc.adapters.rest.useractivity.ActivityEntityChanges;
+import ru.hgd.sdlc.adapters.http.useractivity.ActivityEntityProjection;
+import ru.hgd.sdlc.adapters.http.useractivity.ActivityEntityResolver;
+import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityController;
+import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor;
+import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityRestMapper;
+import ru.hgd.sdlc.adapters.rest.useractivity.UserActivitySettingsController;
 import ru.hgd.sdlc.adapters.rest.system.HealthController;
+import ru.hgd.sdlc.adapters.rest.auth.LoginFailureAdvice;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementController;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementRestMapper;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
@@ -65,6 +74,9 @@ import ru.hgd.sdlc.application.settings.mcp.McpSettingsNormalizer;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsValidator;
 import ru.hgd.sdlc.application.system.AppVersionService;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityQueryService;
+import ru.hgd.sdlc.application.useractivity.service.UserActivitySettingsService;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityViewCoalescer;
 import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.bootstrap.ApiAssistantConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiDashboardConfiguration;
@@ -136,7 +148,11 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         McpServerSecretRepositoryImpl.class, ScmProviderSettingsController.class, ScmProviderConfigService.class,
         CatalogDestinationChangeGuard.class, SettingsWriteOperations.class,
         RoleRunScheduleConfiguration.class, RunScheduleController.class, RunScheduleRestMapper.class,
-        AppVersionController.class, AppVersionService.class
+        AppVersionController.class, AppVersionService.class,
+        UserActivityHttpInterceptor.class, ActivityDecisionBodyAdvice.class, LoginFailureAdvice.class,
+        ActivityEntityChanges.class, ActivityEntityProjection.class, ActivityEntityResolver.class,
+        UserActivityRestMapper.class, UserActivityController.class, UserActivitySettingsController.class,
+        UserActivitySettingsService.class, UserActivityQueryService.class, UserActivityViewCoalescer.class
 })
 public class ApiModuleConfiguration {
     @Bean

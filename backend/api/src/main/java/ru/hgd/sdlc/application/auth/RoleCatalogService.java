@@ -36,10 +36,15 @@ public class RoleCatalogService {
         }
         List<String> globalRoles = Arrays.stream(GlobalRole.values()).map(Enum::name).toList();
         List<String> teamRoles = Arrays.stream(TeamRole.values()).map(Enum::name).toList();
+        // Аудитор не участвует в гейтах: назначать ему ввод или согласование нельзя
+        List<String> humanInputRoles = roles.stream()
+                .map(RoleCatalogResult.Descriptor::id)
+                .filter(id -> !GlobalRole.AUDITOR.name().equals(id))
+                .toList();
         return new RoleCatalogResult(List.copyOf(roles), Map.of(
                 "global_roles", globalRoles, "team_roles", teamRoles,
                 "approval_assignees", teamRoles, "approval_reviewers", teamRoles,
-                "human_input_roles", roles.stream().map(RoleCatalogResult.Descriptor::id).toList()),
+                "human_input_roles", humanInputRoles),
                 Map.of("approval_assignee", RoleAssignments.DEFAULT_APPROVAL_ASSIGNEE.name(),
                         "approval_assignee_roles", RoleAssignments.DEFAULT_APPROVAL_ASSIGNEES.stream().map(Enum::name).toList(),
                         "human_input_roles", RoleAssignments.DEFAULT_INPUT_ROLES),

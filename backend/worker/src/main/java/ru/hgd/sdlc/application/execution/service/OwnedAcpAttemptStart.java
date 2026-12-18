@@ -59,7 +59,8 @@ public class OwnedAcpAttemptStart {
         try (var prepared = acp.prepareNodeTurn(request)) {
             var model = prepared.modelSelection();
             var session = new SessionRef(prepared.sessionId(), model == null ? request.requestedModel() : model.requestedModel(),
-                    model == null ? null : model.effectiveModel(), model == null ? null : model.selectionReason());
+                    model == null ? null : model.effectiveModel(), model == null ? null : model.selectionReason(),
+                    request.codingAgent());
             var started = NodeExecutionTxService.commitOwnedAttempt(transactions, queued, plan, session);
             if (started.isPresent() && invocation.traceStart() != null) {
                 invocation.traceStart().run();

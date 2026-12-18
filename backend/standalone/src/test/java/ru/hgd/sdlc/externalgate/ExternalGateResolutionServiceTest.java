@@ -241,6 +241,19 @@ class ExternalGateResolutionServiceTest {
     }
 
     @Test
+    void timeoutIsAuditedWithItsCodeAndMessage() {
+        service.applyTimeout(executionId);
+
+        ArgumentCaptor<Object> auditedPayload = ArgumentCaptor.forClass(Object.class);
+        verify(auditTxService).appendAudit(eq(runId), eq(nodeExecutionId), isNull(), eq("external_gate_timed_out"),
+                any(), any(), auditedPayload.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) auditedPayload.getValue();
+        assertThat(payload).containsEntry("error_code", "EXTERNAL_GATE_DEADLINE")
+                .containsEntry("error_message", "External gate did not complete before deadline");
+    }
+
+    @Test
     void timeoutLosesRaceWhenGateAlreadyClaimedOrResolved() {
         when(txService.claimForResolving(executionId)).thenReturn(Optional.empty());
         when(txService.claimForTerminal(eq(executionId), any())).thenReturn(Optional.empty());

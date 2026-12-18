@@ -91,6 +91,8 @@ cd backend
 
 `:standalone:bootRun` по умолчанию использует роль `standalone` и профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске Liquibase создаёт или обновляет схему, затем backend регистрирует встроенного воркера. Backend доступен на `http://localhost:8080`.
 
+С PostgreSQL консоль базы данных (H2 console) выключена: журнал действий читается только через приложение. Консоль также выключена при заданных `DB_URL` или `SPRING_DATASOURCE_URL`.
+
 Если Java 21 не выбрана автоматически, сначала настройте `JAVA_HOME` способом вашей ОС.
 
 ## Запустить frontend

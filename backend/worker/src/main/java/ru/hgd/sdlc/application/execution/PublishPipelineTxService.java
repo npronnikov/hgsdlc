@@ -140,8 +140,9 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
         return run;
     }
 
+    /** @param repositoryAlias репозиторий, в котором создан коммит с этим хешем */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity markPublishCommitSucceeded(UUID runId, String publishCommitSha) {
+    public RunEntity markPublishCommitSucceeded(UUID runId, String repositoryAlias, String publishCommitSha) {
         RunEntity run = lockRun(runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
@@ -155,7 +156,10 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
                 "publish_commit_succeeded",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf("publish_commit_sha", TextUtil.trimToNull(publishCommitSha))
+                jsonPayloads.mapOf(
+                        "publish_commit_sha", TextUtil.trimToNull(publishCommitSha),
+                        "repository_alias", repositoryAlias
+                )
         );
         return run;
     }
@@ -180,8 +184,9 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
         return run;
     }
 
+    /** @param repositoryAliases репозитории, ветка которых отправлена */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity markPublishPushSucceeded(UUID runId) {
+    public RunEntity markPublishPushSucceeded(UUID runId, List<String> repositoryAliases) {
         RunEntity run = lockRun(runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
@@ -189,12 +194,13 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(runId, null, null, "publish_push_succeeded", ActorType.SYSTEM, "runtime",
-                jsonPayloads.mapOf("work_branch", run.getWorkBranch()));
+                jsonPayloads.mapOf("work_branch", run.getWorkBranch(), "repositories", repositoryAliases));
         return run;
     }
 
+    /** @param repositoryAlias репозиторий, в котором открыт этот pull request */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity markPublishPrSucceeded(UUID runId, String prUrl, Integer prNumber) {
+    public RunEntity markPublishPrSucceeded(UUID runId, String repositoryAlias, String prUrl, Integer prNumber) {
         RunEntity run = lockRun(runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
@@ -210,7 +216,8 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
                 "runtime",
                 jsonPayloads.mapOf(
                         "pr_url", TextUtil.trimToNull(prUrl),
-                        "pr_number", prNumber
+                        "pr_number", prNumber,
+                        "repository_alias", repositoryAlias
                 )
         );
         return run;
@@ -346,11 +353,11 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean completeOwnedMerge(RunWork work, int totalRepositories) {
+    public boolean completeOwnedMerge(RunWork work, List<String> repositories) {
         if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
             return false;
         }
-        markPublishCompleted(work.runId(), "publish_pr_group_merged", Map.of("repositories", totalRepositories));
+        markPublishCompleted(work.runId(), "publish_pr_group_merged", Map.of("repositories", repositories));
         return true;
     }
 
@@ -409,6 +416,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
             return run;
         }
         List<String> aliases = rejectedAliases == null ? List.of() : rejectedAliases.stream().filter(Objects::nonNull).toList();
+        String errorCode = "PR_CLOSED_WITHOUT_MERGE";
         String errorMessage = "Pull request closed without merge: " + String.join(", ", aliases);
         appendAuditInternal(
                 runId,
@@ -418,16 +426,18 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
                 ActorType.SYSTEM,
                 "runtime",
                 jsonPayloads.mapOf(
-                        "rejected_repositories", String.join(", ", aliases),
+                        "rejected_repositories", aliases,
                         "repositories", totalRepositories,
-                        "merge_hint", "pull request was closed without merge; retry publish opens a fresh pull request from the work branch"
+                        "merge_hint", "pull request was closed without merge; retry publish opens a fresh pull request from the work branch",
+                        "error_code", errorCode,
+                        "error_message", errorMessage
                 )
         );
         markRejectedRepositories(runId, aliases);
         run.setStatus(RunStatus.PUBLISH_FAILED);
         run.setPublishStatus(RunPublishStatus.FAILED);
         run.setPublishErrorStep("merge");
-        run.setErrorCode("PR_CLOSED_WITHOUT_MERGE");
+        run.setErrorCode(errorCode);
         run.setErrorMessage(errorMessage);
         run.setFinishedAt(null);
         runRepository.save(run);

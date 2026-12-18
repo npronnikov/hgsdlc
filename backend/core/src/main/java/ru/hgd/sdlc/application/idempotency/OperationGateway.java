@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -26,14 +27,22 @@ public class OperationGateway {
     private final ObjectMapper mapper;
     private final RunWakeUseCase wakeup;
     private final TransactionTemplate transaction;
+    /** Контекст запроса журнала действий; null — вне HTTP-запроса (фоновый поток). */
+    private final ActivityRequestContextPort requestContext;
 
     public OperationGateway(IdempotencyRepository receipts, ObjectMapper mapper, RunWakeUseCase wakeup,
             PlatformTransactionManager transactions) {
+        this(receipts, mapper, wakeup, transactions, null);
+    }
+
+    public OperationGateway(IdempotencyRepository receipts, ObjectMapper mapper, RunWakeUseCase wakeup,
+            PlatformTransactionManager transactions, ActivityRequestContextPort requestContext) {
         this.receipts = receipts;
         this.mapper = mapper;
         this.wakeup = wakeup;
         this.transaction = new TransactionTemplate(transactions);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.requestContext = requestContext;
     }
 
     /** DB_READ can run on any API instance using the current access context. */
@@ -152,11 +161,18 @@ public class OperationGateway {
             }
             int status = receipts.findOperationStatus(record.getId())
                     .orElseThrow(() -> new ConflictException("Operation receipt has no HTTP status"));
+            Response<T> response;
             try {
-                return new Response<>(status, mapper.readValue(record.getResponseJson(), request.responseType()));
+                response = new Response<>(status, mapper.readValue(record.getResponseJson(), request.responseType()));
             } catch (JsonProcessingException e) {
                 throw new ValidationException("Failed to deserialize operation response");
             }
+            // the stored answer is returned again: the command did not run in this request, and the journal must not
+            // record it as a new action
+            if (requestContext != null) {
+                requestContext.markReplayed();
+            }
+            return response;
         });
     }
 

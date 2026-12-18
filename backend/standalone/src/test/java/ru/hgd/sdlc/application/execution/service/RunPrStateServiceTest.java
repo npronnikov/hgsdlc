@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -19,6 +20,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -114,7 +116,7 @@ class RunPrStateServiceTest {
         Mockito.verify(fx.publishPipelineTxService).markPublishCompleted(
                 ArgumentMatchers.eq(runId),
                 ArgumentMatchers.eq("publish_pr_group_merged"),
-                ArgumentMatchers.eq(Map.of("repositories", 2)));
+                ArgumentMatchers.eq(Map.of("repositories", List.of("api", "web"))));
         Mockito.verify(fx.publishPipelineTxService, Mockito.never())
                 .appendPublishAuditEvent(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
     }
@@ -191,11 +193,81 @@ class RunPrStateServiceTest {
 
         if (current) {
             Mockito.verify(fx.scmPrService).fetchPrState(coordinates, "token", "gitverse", "https://api", "user");
-            Mockito.verify(fx.publishPipelineTxService).completeOwnedMerge(work, 1);
+            Mockito.verify(fx.publishPipelineTxService).completeOwnedMerge(work, List.of("api"));
         } else {
             Mockito.verifyNoInteractions(fx.scmPrService, fx.publishPipelineTxService);
         }
         Mockito.verifyNoMoreInteractions(fx.publishPipelineTxService);
+    }
+
+    @Test
+    void pollIsJournaledOnlyWhenTheObservedPullRequestStateChanges() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Fixture fx = fixture(runId, List.of(repository(runId, "api", 7), repository(runId, "web", 9)));
+        var integrationCalls = Mockito.mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(fx.service, "integrationCalls", integrationCalls);
+        // четыре тика опроса: открыты → смёржен один → то же → смёржен второй
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null), new PrState(true, true, "sha"), new PrState(true, true, "sha"),
+                        new PrState(true, true, "sha"));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null), new PrState(false, false, null), new PrState(false, false, null),
+                        new PrState(true, true, "sha-2"));
+
+        // группа открыта с момента создания PR: первое наблюдение ничего не меняет
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+        Mockito.verifyNoInteractions(integrationCalls);
+
+        // смёржен один PR группы
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+        Mockito.verify(integrationCalls).call("scm", "gitverse", runId, fx.run.getProjectId(), true, "ok", null,
+                Map.of("changed", List.of("api"), "pr_states", Map.of("api", "merged", "web", "open")));
+
+        // состояние то же — опрос не попадает в журнал
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+        Mockito.verify(integrationCalls, Mockito.times(1)).call(ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.anyBoolean(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        // смёржен второй PR — вместе с завершением запуска
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+        Mockito.verify(integrationCalls).call("scm", "gitverse", runId, fx.run.getProjectId(), true, "ok", null,
+                Map.of("changed", List.of("web"), "pr_states", Map.of("api", "merged", "web", "merged")));
+        Mockito.verify(fx.publishPipelineTxService).markPublishCompleted(runId, "publish_pr_group_merged",
+                Map.of("repositories", List.of("api", "web")));
+    }
+
+    @Test
+    void closedPullRequestIsJournaledOnceWithTheRejection() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Fixture fx = fixture(runId, List.of(repository(runId, "api", 7), repository(runId, "web", 9)));
+        var integrationCalls = Mockito.mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(fx.service, "integrationCalls", integrationCalls);
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, true, null));
+
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+
+        Mockito.verify(integrationCalls).call("scm", "gitverse", runId, fx.run.getProjectId(), true, "ok", null,
+                Map.of("changed", List.of("web"), "pr_states", Map.of("api", "open", "web", "closed")));
+        Mockito.verify(fx.publishPipelineTxService).markPublishPrRejected(runId, List.of("web"), 2);
+    }
+
+    @Test
+    void pollThatCouldNotReadTheStateIsNotJournaled() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Fixture fx = fixture(runId, List.of(repository(runId, "api", 7)));
+        var integrationCalls = Mockito.mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(fx.service, "integrationCalls", integrationCalls);
+        Mockito.when(fx.scmPrService.fetchPrState(ArgumentMatchers.any(), ArgumentMatchers.anyString(),
+                        ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenThrow(new IOException("gitverse down"));
+
+        fx.service.finalizeIfAllPrsMerged(fx.run);
+
+        Mockito.verifyNoInteractions(integrationCalls, fx.publishPipelineTxService);
     }
 
     private record Fixture(

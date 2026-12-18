@@ -29,6 +29,8 @@ export interface UserFormValues {
   team_role?: string;
   team_id?: string;
   enabled?: boolean;
+  /** Причина блокировки: необязательна, уходит только вместе с отключением учётной записи. */
+  reason?: string;
 }
 
 export interface PasswordFormValues {
@@ -67,9 +69,12 @@ export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
       const payload = normalizePayload(values);
       try {
         if (userId) {
+          const reason = (values.reason || '').trim();
           await apiUpdateUser(userId, {
             ...(payload as UpdateUserPayload),
             enabled: values.enabled,
+            // поле причины скрыто, когда учётную запись не отключают, — введённый текст не уходит
+            ...(values.enabled === false && reason ? { reason } : {}),
           });
           message.success(t('users.userUpdated'));
         } else {

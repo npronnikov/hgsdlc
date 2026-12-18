@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -38,6 +40,9 @@ public class AssistantTurnExecution implements AssistantTurns {
     private final AssistantTurnArtifacts benchmarkArtifacts;
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean owned;
+    /** Контекст запроса журнала действий: необязателен — исполнитель собирается вручную в тестах без запроса. */
+    @Autowired(required = false)
+    private ActivityRequestContextPort requestContext;
     private final Set<UUID> activeConversations = ConcurrentHashMap.newKeySet();
 
     @Override
@@ -49,6 +54,7 @@ public class AssistantTurnExecution implements AssistantTurns {
 
         Optional<String> replayed = chatService.findIdempotentReply(id, idemKey);
         if (replayed.isPresent()) {
+            markReplayed();
             return new Reply(replayed.get(), Instant.now().toString());
         }
 
@@ -65,6 +71,7 @@ public class AssistantTurnExecution implements AssistantTurns {
         try {
             Optional<String> raced = persistUserMessage(id, user, message, idemKey);
             if (raced.isPresent()) {
+                markReplayed();
                 return new Reply(raced.get(), Instant.now().toString());
             }
             accepted = true;
@@ -109,6 +116,7 @@ public class AssistantTurnExecution implements AssistantTurns {
 
         Optional<String> replayed = chatService.findIdempotentReply(id, idemKey);
         if (replayed.isPresent()) {
+            markReplayed();
             return out -> streamHandler.emitCachedReply(out, replayed.get());
         }
 
@@ -169,6 +177,13 @@ public class AssistantTurnExecution implements AssistantTurns {
                 release(id, user);
             }
         };
+    }
+
+    /** Ответ взят из сохранённого: ход в этом запросе не выполнялся, и журнал не пишет его как новое действие. */
+    private void markReplayed() {
+        if (requestContext != null) {
+            requestContext.markReplayed();
+        }
     }
 
     private Optional<String> persistUserMessage(UUID id, User user, String message, String key) {

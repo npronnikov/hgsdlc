@@ -54,7 +54,7 @@ kubectl --context "$ctx" -n "$ns" create configmap hgsdlc-worker-volume \
 |---|---|
 | `hgsdlc-postgres` | `username`, `password` владельца БД для PostgreSQL и API |
 | `hgsdlc-worker-postgres` | `username`, `password` отдельной роли worker |
-| `hgsdlc-runtime` | `encryption-key`, 32 байта в Base64 |
+| `hgsdlc-runtime` | `encryption-key`, 32 байта в Base64; необязательно `audit-chain-key` — ключ хеша строк журнала действий (см. [Журнал действий](#журнал-действий)) |
 | `hgsdlc-qwen` | `settings.json` служебного профиля |
 | `hgsdlc-initial-admin` | `username`, `password` первичного администратора |
 
@@ -70,6 +70,20 @@ kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-initial-admin \
 Файлы имён пользователей и паролей передаются побайтно. Подготовьте их без завершающего перевода строки. Укажите доступную модель и доверенный CA в служебном Qwen-профиле.
 
 Сохраните команду агента в Runtime и нажмите «Проверить агента», чтобы получить список моделей из среды worker. Учётные данные Qwen хранятся в служебном профиле worker. При переходе на общий каталог обновите API и воркеры согласованно.
+
+## Журнал действий
+
+Роли API и worker получают настройки журнала действий (`docs/user-guide/operations/activity-journal.md`) из базовых манифестов `deploy/k8s-split/roles`: буфер не доставленных событий (`AUDIT_USER_ACTIVITY_SPOOL_DIR`, у worker — свой подкаталог на PVC `workspace`, у API — pod-локальный `/tmp`) и архив перед удалением (`AUDIT_USER_ACTIVITY_ARCHIVE_DIR`, у worker на том же PVC).
+
+Ключ хеша строк цепочки читается из необязательного ключа `audit-chain-key` Secret `hgsdlc-runtime` — один и тот же для API и worker. Без ключа строки хешируются простым SHA-256, который пересчитает любой, у кого есть запись в базу; с профилем `prod` экземпляр стартует и пишет предупреждение `user_activity_chain_unkeyed`. При использовании ключа задайте его на всех ролях за один приём:
+
+```bash
+umask 077
+printf '%s' "$(openssl rand -base64 32)" > "$AUDIT_CHAIN_KEY_FILE"
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-runtime \
+  --from-file=encryption-key="$ENCRYPTION_KEY_FILE" \
+  --from-file=audit-chain-key="$AUDIT_CHAIN_KEY_FILE" --dry-run=client -o yaml | kubectl apply -f -
+```
 
 ## Развернуть роли
 

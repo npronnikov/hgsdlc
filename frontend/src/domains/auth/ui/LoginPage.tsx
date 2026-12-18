@@ -4,7 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@shared/auth/AuthContext';
 import { beginOidcLogin, isOidcRedirectInFlight } from '@shared/auth/oidc';
+import { errorText } from '@shared/lib/errorMessages';
 import { markJustLoggedIn } from '@shared/lib/loginTransition';
+import { landingPath } from '@shared/rbac/roleModel';
 
 const { Title, Text } = Typography;
 
@@ -113,7 +115,7 @@ export function LoginPage(): JSX.Element {
 
   useEffect(() => {
     if (user && !animatingRef.current) {
-      navigate('/overview', { replace: true });
+      navigate(landingPath(user), { replace: true });
     }
   }, [user, navigate]);
 
@@ -135,11 +137,12 @@ export function LoginPage(): JSX.Element {
 
       setTimeout(() => {
         markJustLoggedIn();
-        navigate('/overview', { replace: true });
+        navigate(landingPath(user), { replace: true });
       }, 1100);
     } catch (err) {
       animatingRef.current = false;
-      setError(err instanceof Error ? err.message : t('login.loginFailed'));
+      // отказ сервера словами интерфейса: у известного кода своя фраза, иначе — текст как пришёл
+      setError(errorText(err, t('login.loginFailed')));
     }
   };
 

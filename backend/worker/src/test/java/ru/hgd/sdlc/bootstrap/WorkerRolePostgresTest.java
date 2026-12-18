@@ -119,7 +119,7 @@ class WorkerRolePostgresTest {
                     .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
                             "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-judge",
                             "pr-queue", "run-schedule-dispatch", "server-metric-sample", "worker-heartbeat",
-                            "worker-metric-prune",
+                            "worker-metric-prune", "user-activity-cleanup", "user-activity-integrity-check", "session-expiry-sweep",
                             "worker-run-queue", "worker-external-gate-poll", "workspace-cleanup-queue");
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .filteredOn(registration -> registration.job().name().equals("benchmark-dispatch"))

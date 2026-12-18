@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 public interface RunPrMergeTransitions {
-    boolean completeOwnedMerge(RunWork work, int totalRepositories);
+    boolean completeOwnedMerge(RunWork work, List<String> repositories);
 
     boolean rejectOwnedMerge(RunWork work, List<String> rejectedAliases, int totalRepositories);
 

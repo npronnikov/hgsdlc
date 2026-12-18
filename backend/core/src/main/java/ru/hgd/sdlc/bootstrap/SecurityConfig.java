@@ -19,10 +19,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
+import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter;
+import ru.hgd.sdlc.adapters.http.auth.AuditorScopeFilter;
 import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.adapters.http.auth.JwtAuthFilter;
 import ru.hgd.sdlc.adapters.http.auth.TokenAuthFilter;
+import ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder;
+import ru.hgd.sdlc.adapters.http.useractivity.AppLogStreamAccessFilter;
+import ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter;
 import ru.hgd.sdlc.adapters.persistence.auth.WorkerSessionAuthenticator;
 import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
@@ -30,11 +35,14 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration("securityConfig")
 @EnableMethodSecurity
 @EnableConfigurationProperties({AuthProperties.class, AuthBootstrapProperties.class})
+@Import(UserActivitySecurityConfiguration.class)
 public class SecurityConfig {
     @Bean
     public TokenAuthFilter tokenAuthFilter(AuthQueryUseCase authQueryUseCase, Environment environment,
@@ -47,19 +55,29 @@ public class SecurityConfig {
     }
 
     @Bean
-    public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase) {
-        return new ApiKeyAuthFilter(apiKeyQueryUseCase);
+    // Журнал действий — необязательная зависимость: в урезанных security-контекстах тестов
+    // его бинов нет, и фильтр должен собираться без них (просто ничего не записывая)
+    public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase,
+                                             ObjectProvider<UserActivityRecorder> userActivityRecorder,
+                                             ObjectProvider<AuditUserActivityProperties> auditUserActivityProperties,
+                                             ObjectProvider<ServletRequestContextAdapter> requestContextAdapter) {
+        return new ApiKeyAuthFilter(apiKeyQueryUseCase, userActivityRecorder.getIfAvailable(),
+                auditUserActivityProperties.getIfAvailable(AuditUserActivityProperties::new).getApiKeyCoalesceSeconds(),
+                requestContextAdapter.getIfAvailable());
     }
 
     @Bean
-    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper) {
-        return new JsonAuthErrorHandler(objectMapper);
+    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper,
+                                                      ObjectProvider<AccessDeniedRecorder> accessDeniedRecorder) {
+        return new JsonAuthErrorHandler(objectMapper, accessDeniedRecorder.getIfAvailable());
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenAuthFilter tokenAuthFilter,
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
+                                                   AuditorScopeFilter auditorScopeFilter,
+                                                   AppLogStreamAccessFilter appLogStreamAccessFilter,
                                                    ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
                                                    JsonAuthErrorHandler jsonAuthErrorHandler,
                                                    AuthorizeUseCase authorization) throws Exception {
@@ -94,8 +112,8 @@ public class SecurityConfig {
                         // security-цепочку заново. Без permitAll её отбивал anyRequest()
                         // с пустым SecurityContext → AccessDeniedException в логах Tomcat.
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/api/external/v1/**").hasRole("API_KEY")
-                        .requestMatchers("/api/analytics/**")
+                        .requestMatchers(JsonAuthErrorHandler.EXTERNAL_API_PATH + "**").hasRole("API_KEY")
+                        .requestMatchers(JsonAuthErrorHandler.ANALYTICS_PATH + "**")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 authentication.get().getPrincipal() instanceof User user
                                         && authorization.canViewAnalytics(user)))
@@ -110,7 +128,11 @@ public class SecurityConfig {
                 // Порядок ApiKey → JWT → opaque обязателен: TokenAuthFilter начинается
                 // с clearContext() и должен пропускать JWT-shaped Bearer до затирания
                 // контекста, установленного JwtAuthFilter.
-                .addFilterBefore(tokenAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(tokenAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                // За всеми аутентифицирующими фильтрами: аудитору открыты только журнал и вход
+                .addFilterAfter(auditorScopeFilter, UsernamePasswordAuthenticationFilter.class)
+                // Отказ неоператору в журнале приложения пишется здесь — с кодом ответа, который получит клиент
+                .addFilterAfter(appLogStreamAccessFilter, AuditorScopeFilter.class);
 
         if (jwtAuthFilter != null) {
             http.addFilterBefore(jwtAuthFilter, TokenAuthFilter.class)

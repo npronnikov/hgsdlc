@@ -8,10 +8,16 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      # Необязательная роль приложения (docs/user-guide/operations/activity-journal.md): когда задана,
+      # backend подключается ею, а не владельцем базы. Скрипт создаёт её при первом запуске, пока
+      # каталог данных пуст; для существующей базы его выполняют вручную (см. sql/app-role.sh).
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./sql/app-role.sh:/docker-entrypoint-initdb.d/20-app-role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -22,6 +28,7 @@ services:
   backend:
     image: ${BACKEND_IMAGE_REPO}:${BACKEND_TAG}
     restart: unless-stopped
+    # Писатель журнала дописывает накопленное до 15 секунд после SIGTERM (docs/user-guide/operations/activity-journal.md)
     stop_grace_period: 60s
     depends_on:
       postgres:
@@ -34,8 +41,9 @@ services:
       HGSDLC_WORKER_WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:-}
       AUTH_INITIALIZATION_MODE: bootstrap
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
-      DB_USERNAME: ${POSTGRES_USER}
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Без роли приложения — как прежде, владельцем базы (он же выполняет миграции)
+      DB_USERNAME: ${POSTGRES_APP_USER:-${POSTGRES_USER}}
+      DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}
       HGSDLC_SECRET_STORE_ENCRYPTION_KEY: ${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:?Set a persistent Base64-encoded 32-byte key}
       HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: ${HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL:-}
       HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT: ${HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT:-15s}
@@ -50,6 +58,34 @@ services:
       AUTH_OIDC_AUDIENCE: ${AUTH_OIDC_AUDIENCE:-hgsdlc-backend}
       AUTH_OIDC_CLIENT_ID: ${AUTH_OIDC_CLIENT_ID:-hgsdlc-frontend}
       AUTH_OIDC_JIT_PROVISION_ENABLED: ${AUTH_OIDC_JIT_PROVISION_ENABLED:-true}
+      # Журнал действий: обратные прокси, которым доверяем X-Forwarded-For (иначе в журнал идёт
+      # адрес nginx). 172.16.0.0/12 — стандартные сети Docker, откуда frontend проксирует /api/.
+      # Здесь "${VAR-…}" без двоеточия: пустая переменная отключает доверие, а не подменяется
+      # дефолтом. Своя сеть Docker — укажите её CIDR
+      # (docs/user-guide/getting-started/docker-installation.md).
+      AUDIT_USER_ACTIVITY_TRUSTED_PROXIES: ${AUDIT_USER_ACTIVITY_TRUSTED_PROXIES-172.16.0.0/12}
+      # Политика журнала действий: обязательные категории, минимальный срок, архив перед удалением,
+      # локальный буфер на диске и квота (docs/user-guide/getting-started/docker-installation.md).
+      # Дефолты те же, что в application.yml. Обе переменные политики — через "-": пустое значение
+      # снимает часть политики, а не подменяется дефолтом.
+      # Каталоги архива и буфера должны лежать на томе, который переживает пересоздание контейнера;
+      # буфер — отдельный у каждого экземпляра.
+      AUDIT_USER_ACTIVITY_MANDATORY_CATEGORIES: ${AUDIT_USER_ACTIVITY_MANDATORY_CATEGORIES-auth,admin,export,user_mutation,scheduler_mutation,secret_view,api_key_used,system,user_view}
+      AUDIT_USER_ACTIVITY_MIN_RETENTION_DAYS: ${AUDIT_USER_ACTIVITY_MIN_RETENTION_DAYS-365}
+      AUDIT_USER_ACTIVITY_ARCHIVE_DIR: ${AUDIT_USER_ACTIVITY_ARCHIVE_DIR:-}
+      AUDIT_USER_ACTIVITY_SPOOL_DIR: ${AUDIT_USER_ACTIVITY_SPOOL_DIR:-}
+      AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS: ${AUDIT_USER_ACTIVITY_STORAGE_MAX_ROWS:-0}
+      # Ключ хеша строк журнала (HMAC-SHA256); пусто — хеш без ключа. Прежние ключи — после смены.
+      AUDIT_USER_ACTIVITY_CHAIN_KEY: ${AUDIT_USER_ACTIVITY_CHAIN_KEY:-}
+      AUDIT_USER_ACTIVITY_CHAIN_PREVIOUS_KEYS: ${AUDIT_USER_ACTIVITY_CHAIN_PREVIOUS_KEYS:-}
+      # Узел, который записывает события. Пусто — имя контейнера.
+      AUDIT_USER_ACTIVITY_SOURCE_NODE: ${AUDIT_USER_ACTIVITY_SOURCE_NODE:-}
+      # Хранилище событий: jdbc (таблица в базе) или kafka (топик; брокер задаётся SPRING_KAFKA_*).
+      AUDIT_USER_ACTIVITY_SINK: ${AUDIT_USER_ACTIVITY_SINK:-jdbc}
+      AUDIT_USER_ACTIVITY_KAFKA_TOPIC: ${AUDIT_USER_ACTIVITY_KAFKA_TOPIC:-user-activity-events}
+      AUDIT_USER_ACTIVITY_KAFKA_CONSUMER_ENABLED: ${AUDIT_USER_ACTIVITY_KAFKA_CONSUMER_ENABLED:-false}
+      AUDIT_USER_ACTIVITY_KAFKA_GROUP_ID: ${AUDIT_USER_ACTIVITY_KAFKA_GROUP_ID:-user-activity-audit}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:-}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport}
       HOME: /home/app
       QWEN_BIN: ${QWEN_BIN:-qwen}
@@ -59,6 +95,12 @@ services:
     volumes:
       - ${QWEN_SETTINGS_FILE}:/home/app/.qwen/settings.json:ro
       - ${WORKSPACE_HOST_PATH:-/opt/hgsdlc/workspace}:/tmp/workspace
+      # Журнал действий: пакеты архива и локальный буфер переживают пересоздание контейнера.
+      # Каталоги внутри контейнера — /var/lib/hgsdlc/audit-archive и /var/lib/hgsdlc/audit-spool:
+      # их указывают в AUDIT_USER_ACTIVITY_ARCHIVE_DIR и AUDIT_USER_ACTIVITY_SPOOL_DIR. Именованный
+      # том буфера общий у реплик сервиса — при нескольких экземплярах подключите каждой свой путь хоста.
+      - audit_archive:/var/lib/hgsdlc/audit-archive
+      - audit_spool:/var/lib/hgsdlc/audit-spool
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health/readiness >/dev/null || exit 1"]
       interval: 15s
@@ -83,3 +125,5 @@ services:
 
 volumes:
   postgres_data:
+  audit_archive:
+  audit_spool:

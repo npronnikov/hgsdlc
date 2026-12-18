@@ -62,6 +62,9 @@ dependencies {
     testImplementation("org.liquibase:liquibase-core")
     testImplementation("org.testcontainers:junit-jupiter")
     testImplementation("org.testcontainers:postgresql")
+    testImplementation("org.testcontainers:kafka")
+    // Тесты собирают адаптеры журнала в Kafka вручную (UserActivityStoreConfigTest, круговой тест)
+    testImplementation("org.springframework.kafka:spring-kafka")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -82,6 +85,8 @@ tasks.named<Test>("test") {
     exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
     exclude("**/RunExecutionColumnCleanupPostgresTest.class")
     exclude("**/ClusterConfigurationMigrationPostgresTest.class")
+    // Поднимает Kafka в контейнере: отдельно от основного прогона, как миграции на Postgres
+    exclude("**/UserActivityKafkaRoundTripTest.class")
     listOf("api", "worker").forEach { role ->
         val roleTestClasspath = project(":$role").extensions.getByType<SourceSetContainer>()
             .getByName("test").runtimeClasspath
@@ -108,6 +113,23 @@ tasks.register<Test>("postgresMigrationTest") {
         includeTestsMatching("*.AiClarificationMigrationPostgresTest")
         includeTestsMatching("*.RunExecutionColumnCleanupPostgresTest")
         includeTestsMatching("*.ClusterConfigurationMigrationPostgresTest")
+        includeTestsMatching("*.UserActivityMigrationPostgresTest")
+        includeTestsMatching("*.UserActivityWriterPostgresTest")
+    }
+    maxParallelForks = 1
+}
+
+// Адаптеры журнала действий в Kafka на настоящем брокере: площадка пишет в топик,
+// читатель кладёт прочитанное в базу.
+tasks.register<Test>("auditKafkaTest") {
+    description = "Runs the user activity journal Kafka adapters against a real broker"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    workingDir = rootProject.projectDir
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.UserActivityKafkaRoundTripTest")
     }
     maxParallelForks = 1
 }

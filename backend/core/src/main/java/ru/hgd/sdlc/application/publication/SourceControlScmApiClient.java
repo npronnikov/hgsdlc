@@ -13,10 +13,12 @@ import ru.hgd.sdlc.application.publication.port.out.ScmApiClient;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.PR_CREATION_FAILED;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JSON;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.parseRepoCoordinates;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.nestedStringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.transportFailure;
 
 import java.io.IOException;
 import java.net.URI;
@@ -39,7 +41,7 @@ public class SourceControlScmApiClient implements ScmApiClient {
     private static final String REPOS_PATH = "/repos/";
     private static final String PULLS_PATH = "/pulls";
     private static final String API_HOST_PREFIX = "api.";
-    private static final String PR_CREATION_FAILED_PREFIX = "PR creation failed: ";
+    private static final String PR_CREATION_FAILED_PREFIX = PR_CREATION_FAILED;
     private static final String INVALID_API_URL = "scm_api_base_url must be an absolute HTTP(S) URL with a valid host,"
             + " a port from 1 to 65535 if specified, and no query or fragment";
     private static final Pattern TENANT_ID_PATTERN = Pattern.compile("[A-Za-z0-9._~-]+");
@@ -145,9 +147,9 @@ public class SourceControlScmApiClient implements ScmApiClient {
             throw new ValidationException(PR_CREATION_FAILED_PREFIX + "HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new ValidationException(PR_CREATION_FAILED_PREFIX + ex.getMessage());
+            throw new ValidationException(PR_CREATION_FAILED_PREFIX + transportFailure(ex));
         } catch (IOException ex) {
-            throw new ValidationException(PR_CREATION_FAILED_PREFIX + ex.getMessage());
+            throw new ValidationException(PR_CREATION_FAILED_PREFIX + transportFailure(ex));
         }
     }
 

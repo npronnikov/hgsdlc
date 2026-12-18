@@ -371,10 +371,14 @@ public class ExternalGateResolutionService {
         txService.markTimedOut(executionId, summaryJson);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getNodeExecutionId(),
                 node.getId(), summaryJson);
+        String errorCode = "EXTERNAL_GATE_DEADLINE";
+        String errorMessage = "External gate did not complete before deadline";
         auditTxService.appendAudit(run.getId(), execution.getNodeExecutionId(), null,
                 "external_gate_timed_out", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("external_gate_id", execution.getId().toString(),
-                        "deadline_at", execution.getDeadlineAt().toString()));
+                        "deadline_at", execution.getDeadlineAt().toString(),
+                        "error_code", errorCode,
+                        "error_message", errorMessage));
         runStateTxService.applyTransition(run.getId(), execution.getNodeExecutionId(), null,
                 handler.getTransition(), TransitionName.ON_TIMEOUT,
                 jsonPayloads.mapOf("external_gate_id", execution.getId().toString()));

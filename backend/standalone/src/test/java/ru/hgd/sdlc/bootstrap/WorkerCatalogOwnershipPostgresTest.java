@@ -34,10 +34,12 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import org.mockito.ArgumentMatchers;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService.CallScope;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentProvider;
@@ -249,7 +251,8 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
         var scm = mock(ScmPrService.class, invocation -> switch (invocation.getMethod().getName()) {
             case "createOrFindPullRequest" -> {
                 prCreations.incrementAndGet();
-                branchWithPr.set(invocation.getArgument(6));
+                // (scope, repoUrl, defaultBranch, provider, apiBaseUrl, token, gitUsername, branchName, …)
+                branchWithPr.set(invocation.getArgument(7));
                 throw new ValidationException("Simulated lost SCM response");
             }
             case "findExistingPullRequest" -> {
@@ -300,8 +303,9 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
 
     private ScmPrService fakeScm() {
         var scm = mock(ScmPrService.class);
-        when(scm.createOrFindPullRequest(anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
-                anyString(), anyString(), anyString())).thenReturn(new PrResult("https://example.test/catalog/repo/pull/42", 42));
+        when(scm.createOrFindPullRequest(ArgumentMatchers.any(CallScope.class), anyString(), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new PrResult("https://example.test/catalog/repo/pull/42", 42));
         return scm;
     }
 

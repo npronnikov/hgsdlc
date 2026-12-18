@@ -227,7 +227,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
                 run, attempt, "a".repeat(40), "refs/checkpoints/late", Instant.now()).getCheckpointRef());
         assertThrows(ConflictException.class, () -> nodeExecutions.createNodeExecution(run, "input", "shell", 2));
         var stopped = assertThrows(AcpRuntimeException.class, () -> nodeExecutions.assignAgentSessionAndModel(
-                run, attempt, AiSessionMode.SHARED_RUN_SESSION, "late-session", "default", "qwen", "default"));
+                run, attempt, AiSessionMode.SHARED_RUN_SESSION, "late-session", "default", "qwen", "default", "claude"));
         assertEquals("RUN_CANCELLED", stopped.getErrorCode());
         assertNull(runRepository.findById(run).orElseThrow().getRunSessionId());
         assertRunStillStopping(run, attempt);
@@ -243,8 +243,9 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
 
         assertEquals(RunStatus.STOPPING, publishing.markRunWaitingPublish(run, attempt, "input").getStatus());
         assertEquals(RunStatus.STOPPING, publishing.markPublishRunning(run).getStatus());
-        assertEquals(RunPublishStatus.PENDING, publishing.markPublishCommitSucceeded(run, "late").getPublishStatus());
-        assertEquals(RunPublishStatus.PENDING, publishing.markPublishPushSucceeded(run).getPublishStatus());
+        assertEquals(RunPublishStatus.PENDING,
+                publishing.markPublishCommitSucceeded(run, "input", "late").getPublishStatus());
+        assertEquals(RunPublishStatus.PENDING, publishing.markPublishPushSucceeded(run, List.of("input")).getPublishStatus());
         assertEquals(RunStatus.STOPPING, publishing.markPublishAwaitingMerge(run).getStatus());
         assertEquals(RunStatus.STOPPING, publishing.markPublishFailed(run, "push", "LATE_ERROR", "Late result").getStatus());
         assertEquals(RunStatus.STOPPING, publishing.markPublishCompleted(run, "publish_pr_group_merged",

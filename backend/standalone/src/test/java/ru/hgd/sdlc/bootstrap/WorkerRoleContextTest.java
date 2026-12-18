@@ -67,7 +67,8 @@ class WorkerRoleContextTest {
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("assistant-chat-expiry", "pr-queue",
                         "acp-deferred-cleanup", "acp-process-sweep",
-                        "assistant-acp-session-sweep", "server-metric-sample", "worker-metric-prune");
+                        "assistant-acp-session-sweep", "server-metric-sample", "worker-metric-prune",
+                        "user-activity-cleanup", "session-expiry-sweep", "user-activity-integrity-check");
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
         assertThat(context.getBeansOfType(ExternalGateDispatchWorker.class)).isEmpty();

@@ -39,4 +39,7 @@ export const cleanupAndMetricJobs = [
   { id: 'workspace-cleanup-queue', location: 'worker' },
   { id: 'server-metric-sample', location: 'worker' },
   { id: 'worker-metric-prune', location: 'leader' },
+  { id: 'user-activity-cleanup', location: 'worker' },
+  { id: 'session-expiry-sweep', location: 'apiAndWorker' },
+  { id: 'user-activity-integrity-check', location: 'worker' },
 ] as const;

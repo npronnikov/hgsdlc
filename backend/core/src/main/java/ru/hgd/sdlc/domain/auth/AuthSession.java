@@ -30,4 +30,7 @@ public class AuthSession {
 
     @Column(nullable = false)
     private Instant createdAt;
+    /** Момент, когда истечение сессии записано в журнал действий; null — событие ещё не записано. */
+    @Column
+    private Instant expiredReportedAt;
 }

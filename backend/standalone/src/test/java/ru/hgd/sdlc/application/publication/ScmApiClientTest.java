@@ -357,6 +357,7 @@ class ScmApiClientTest {
         server.start();
 
         PrResult result = sourceControlRouter.createOrFindPullRequest(
+                ScmPrService.CallScope.UNSCOPED,
                 "https://scm.example.com/scm/test-owner/test-repo.git",
                 "main",
                 "source control",

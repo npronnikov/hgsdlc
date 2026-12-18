@@ -28,12 +28,14 @@ export interface CreateUserPayload {
   roles?: undefined;
 }
 
+/** PATCH /admin/users/:id. `reason` относится к блокировке: журнал сохраняет его, учётная запись — нет. */
 export interface UpdateUserPayload {
   display_name?: string;
   global_role?: string;
   team_role?: string;
   team_id?: string;
   enabled?: boolean;
+  reason?: string;
   roles?: undefined;
 }
 

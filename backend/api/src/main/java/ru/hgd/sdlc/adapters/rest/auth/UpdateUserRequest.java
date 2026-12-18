@@ -11,5 +11,6 @@ public record UpdateUserRequest(
         @JsonProperty("global_role") String globalRole,
         @JsonProperty("team_role") String teamRole,
         @JsonProperty("team_id") UUID teamId,
-        @JsonProperty("enabled") Boolean enabled
+        @JsonProperty("enabled") Boolean enabled,
+        @JsonProperty("reason") String reason
 ) {}

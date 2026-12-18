@@ -1,6 +1,8 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:hgsdlc_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    # LOCK_TIMEOUT — ожидание блокировки строки (у H2 по умолчанию 2 с): запись в журнал ждёт голову
+    # цепочки, которую до коммита держит транзакция другой нити; под нагрузкой это дольше двух секунд
+    url: jdbc:h2:mem:hgsdlc_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;LOCK_TIMEOUT=10000
     username: sa
     password:
   jpa:
@@ -50,6 +52,17 @@ runtime:
   external-gate:
     # Только для тестовой H2; не использовать для реальных секретов.
     secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+# Политика журнала по умолчанию (application.yml) — обязательные категории, минимальный срок и
+# просмотры. Тесты, проверяющие переключатели категорий, работают на пустой политике; политику
+# по умолчанию проверяет DefaultJournalPolicyIntegrationTest со своим контекстом.
+audit:
+  user-activity:
+    mandatory-categories: ""
+    min-retention-days: 0
+    events:
+      user-view:
+        enabled: false
 
 # Прогон тестов не нуждается в INFO-шуме приложения (runtime_event, liquibase,
 # hibernate): синхронный лог на каждый чих — это заметные секунды на сьют

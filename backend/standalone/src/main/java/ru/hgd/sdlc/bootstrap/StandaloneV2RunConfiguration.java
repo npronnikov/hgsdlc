@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunControlService;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.bootstrap.api.ApiDebugContinuationConfiguration;
 import ru.hgd.sdlc.bootstrap.api.ApiGateConversationRoutesConfiguration;
 import ru.hgd.sdlc.domain.auth.User;
@@ -55,8 +56,9 @@ class StandaloneV2RunConfiguration {
 
     @Bean
     @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
-    RunContinuationUseCase runContinuation(AuthorizationService authorization, RunOwnerLifecycle owner) {
-        return new RoutedRunContinuation(authorization, owner);
+    RunContinuationUseCase runContinuation(AuthorizationService authorization, RunOwnerLifecycle owner,
+            ActivityRequestContextPort requestContext) {
+        return new RoutedRunContinuation(authorization, owner, requestContext);
     }
 
     @Bean

@@ -333,7 +333,9 @@ public class OwnedExternalGateCallbackResolver {
             gateTransactions.completeOwnedCallback(gate, TransitionName.ON_TIMEOUT, summary, null);
             audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null, "external_gate_timed_out",
                     ActorType.SYSTEM, "runtime", json.mapOf("external_gate_id", gate.getId().toString(),
-                            "deadline_at", gate.getDeadlineAt().toString()));
+                            "deadline_at", gate.getDeadlineAt().toString(),
+                            "error_code", "EXTERNAL_GATE_DEADLINE",
+                            "error_message", "External gate did not complete before deadline"));
         }
     }
 

@@ -78,7 +78,7 @@ class WorkerAssistantRoleContextTest {
                     handler.getBeanType().equals(WorkerCatalogRepairController.class));
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
-                    .contains("pr-queue", "acp-process-sweep", "assistant-chat-expiry")
+                    .contains("pr-queue", "acp-process-sweep", "assistant-chat-expiry", "session-expiry-sweep")
                     .doesNotContain("api-key-cleanup");
             assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
             assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);

@@ -17,6 +17,23 @@ public final class SystemJobs {
     // Закрывает чаты с завершённой сессией входа или истёкшим сроком хранения. Каждый час в HH:11 по зоне планировщика.
     public static final Cron ASSISTANT_CHAT_EXPIRY = new Cron("assistant-chat-expiry", "0 11 * * * *");
 
+    // Удаляет из журнала действий строки с истёкшим сроком хранения и приводит его к квоте. По умолчанию
+    // ежедневно в 03:17 по зоне планировщика; расписание задаётся audit.user-activity.cleanup-cron.
+    public static final Cron USER_ACTIVITY_CLEANUP = new Cron("user-activity-cleanup",
+            "${audit.user-activity.cleanup-cron:0 17 3 * * *}");
+
+    // Записывает в журнал действий сессии входа с истёкшим сроком, даже если с таким токеном больше не пришли.
+    // По умолчанию раз в минуту, первый вызов через минуту.
+    public static final FixedDelay SESSION_EXPIRY_SWEEP = springDelay("session-expiry-sweep",
+            "${audit.user-activity.session-expiry-sweep-interval-ms:60000}",
+            "${audit.user-activity.session-expiry-sweep-initial-delay-ms:60000}");
+
+    // Сверяет цепочку строк журнала с их содержимым; нарушенная строка или разрыв — событием журнала
+    // о самом себе. По умолчанию ежедневно в 03:47 по зоне планировщика; расписание задаётся
+    // audit.user-activity.integrity-cron.
+    public static final Cron USER_ACTIVITY_INTEGRITY_CHECK = new Cron("user-activity-integrity-check",
+            "${audit.user-activity.integrity-cron:0 47 3 * * *}");
+
     // Лидер проверяет календарь и создаёт Run для наступивших окон. По умолчанию раз в 30 с, первый вызов через 10 с.
     public static final FixedDelay RUN_SCHEDULE_DISPATCH = springDelay("run-schedule-dispatch",
             "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:30000}}",

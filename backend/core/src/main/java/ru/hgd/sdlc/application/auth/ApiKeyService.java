@@ -2,20 +2,28 @@ package ru.hgd.sdlc.application.auth;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
+import ru.hgd.sdlc.application.useractivity.service.ActivityDetailsSanitizer;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.useractivity.ActivityResult;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -25,27 +33,40 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     private static final Logger log = LoggerFactory.getLogger(ApiKeyService.class);
     private static final String TOKEN_PREFIX = "hgd_";
     private static final int PREFIX_HEX_LENGTH = 8;
+    /** Ширина колонки name: более длинное имя база отвергает при записи. */
+    private static final int MAX_NAME_LENGTH = 255;
 
     private final ApiKeyRepository repository;
     private final PasswordEncoder passwordEncoder;
+    private final UserActivityRecorder activityRecorder;
+    private final ActivityDetailsSanitizer sanitizer;
     private final SecureRandom secureRandom = new SecureRandom();
+    /** Контекст запроса журнала действий: отклонённую попытку записывает сама служба, и перехватчик её не повторяет. */
+    @Autowired(required = false)
+    private ActivityRequestContextPort requestContext;
 
-    public ApiKeyService(ApiKeyRepository repository, PasswordEncoder passwordEncoder) {
+    public ApiKeyService(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
+                         UserActivityRecorder activityRecorder, ActivityDetailsSanitizer sanitizer) {
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
+        this.activityRecorder = activityRecorder;
+        this.sanitizer = sanitizer;
     }
 
     @Override
     @Transactional
     public CreateApiKeyResult createApiKey(String name, Instant expiresAt, Set<String> allowedProjectIds, String createdBy) {
         if (name == null || name.isBlank()) {
-            throw new ValidationException("API key name is required");
+            throw rejected(name, createdBy, "API key name is required");
+        }
+        if (name.codePointCount(0, name.length()) > MAX_NAME_LENGTH) {
+            throw rejected(name, createdBy, "API key name must be at most " + MAX_NAME_LENGTH + " characters");
         }
         if (allowedProjectIds == null || allowedProjectIds.isEmpty()) {
-            throw new ValidationException("At least one allowed project must be specified");
+            throw rejected(name, createdBy, "At least one allowed project must be specified");
         }
         if (expiresAt == null || !expiresAt.isAfter(Instant.now())) {
-            throw new ValidationException("expires_at must be a future timestamp");
+            throw rejected(name, createdBy, "expires_at must be a future timestamp");
         }
 
         byte[] randomBytes = new byte[32];
@@ -66,8 +87,41 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
                 allowedProjectIds
         );
         repository.save(entity);
-        log.info("API key created: id={} name={} createdBy={}", entity.getId(), name, createdBy);
+        // имя ключа вводит пользователь и в нём бывает секрет: журнал приложения маскирует его так же, как журнал действий
+        log.info("API key created: id={} name={} createdBy={}", entity.getId(), sanitizer.sanitizeValue(name), createdBy);
+        // Ключ показывается один раз — это раскрытие секрета, и оно всегда под аудитом
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.SECRET_VIEW)
+                .action("api_key.created")
+                .userId(createdBy)
+                .entityType("api_key")
+                .entityId(entity.getId().toString())
+                .entityTitle(name)
+                .details(Map.of("allowed_projects", allowedProjectIds.size(), "expires_at", String.valueOf(expiresAt)))
+                .build());
         return new CreateApiKeyResult(entity, plaintext);
+    }
+
+    /** Попытка завести ключ, отклонённая проверкой, — тоже событие о секрете: пишется независимо от отката. */
+    private ValidationException rejected(String name, String createdBy, String reason) {
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("name", name);
+        details.put("reason", reason);
+        if (requestContext != null) {
+            requestContext.markFailureRecorded();
+        }
+        activityRecorder.recordIndependent(UserActivityRecord.builder()
+                .type(UserActivityType.SECRET_VIEW)
+                .action("api_key.create_failed")
+                .userId(createdBy)
+                .entityType("api_key")
+                .entityTitle(name)
+                .result(ActivityResult.DENIED)
+                .errorCode("validation_error")
+                .errorMessage(reason)
+                .details(details)
+                .build());
+        return new ValidationException(reason);
     }
 
     @Override

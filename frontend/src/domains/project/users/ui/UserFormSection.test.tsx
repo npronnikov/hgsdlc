@@ -91,6 +91,51 @@ describe('UserFormSection', () => {
   });
 });
 
+describe('block reason', () => {
+  const editing = {
+    id: 'user-1', username: 'alice', display_name: 'Alice',
+    team_role: 'TEAM_MEMBER', team_id: 'team-1', enabled: true,
+  };
+  const renderEditing = (onSubmit: ReturnType<typeof vi.fn>, user = editing) => render(
+    <UserFormSection editingUser={user} open submitting={false} teamOptions={teamOptions} isSelf={() => false} onSubmit={onSubmit} onClose={vi.fn()} />,
+  );
+
+  it('offers an optional reason once the account is being disabled and submits it', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    renderEditing(onSubmit);
+    // пока учётную запись не отключают, поля причины нет
+    expect(screen.queryByLabelText('Reason for blocking (optional)')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('switch'));
+    const reason = screen.getByLabelText('Reason for blocking (optional)');
+    expect(reason).not.toBeRequired();
+    // e2e находит поле причины по data-testid из реестра
+    expect(screen.getByTestId('user-block-reason')).toBe(reason);
+    await user.type(reason, 'Left the project');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, reason: 'Left the project' })));
+  });
+
+  it('keeps the reason out of the submitted values when the account is not being disabled', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    renderEditing(onSubmit);
+    await user.click(screen.getByRole('switch'));
+    await user.type(screen.getByLabelText('Reason for blocking (optional)'), 'Changed my mind');
+    // переключатель вернули во включённое положение: поле причины скрыто, введённый текст не уходит
+    await user.click(screen.getByRole('switch'));
+    expect(screen.queryByLabelText('Reason for blocking (optional)')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ enabled: true })));
+    expect(onSubmit.mock.calls[0]?.[0]?.reason).toBeUndefined();
+  });
+
+  it('has no reason field for a disabled account', () => {
+    renderEditing(vi.fn(), { ...editing, enabled: false });
+    expect(screen.queryByLabelText('Reason for blocking (optional)')).not.toBeInTheDocument();
+  });
+});
+
 describe('exact team role assignments', () => {
   it.each(['DEV', 'QA', 'SA'])('creates a user with one %s role and one team', async (role) => {
     const user = userEvent.setup();

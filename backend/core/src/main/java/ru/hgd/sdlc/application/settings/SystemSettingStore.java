@@ -8,6 +8,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -480,6 +481,50 @@ public class SystemSettingStore implements ServerMetricSettings {
         return repository.findAll().stream()
                 .filter(setting -> !setting.getSettingKey().startsWith("_internal."))
                 .collect(Collectors.toMap(SystemSetting::getSettingKey, s -> s));
+    }
+
+    /**
+     * Действующие значения настроек по ключам строк хранилища: сохранённая строка, а пока её нет —
+     * значение по умолчанию, с которым платформа уже работает. Первое сохранение формы создаёт
+     * строки, которых не было; журнал действий сравнивает действующие значения до и после, чтобы
+     * такое сохранение не выглядело сменой всех настроек сразу. Ключи — те же, что пишет сохранение
+     * для незаполненных полей, и берутся из тех же чтений.
+     */
+    public Map<String, String> effectiveSettings() {
+        Map<String, String> values = new LinkedHashMap<>();
+        String agent = normalizer.normalizeCodingAgent(getRuntimeCodingAgent());
+        values.put(SettingsService.WORKSPACE_ROOT_KEY, getWorkspaceRoot());
+        values.put(SettingsService.CODING_AGENT_KEY, getRuntimeCodingAgent());
+        values.put(SettingsService.DEFAULT_CODING_MODEL_KEY, getDefaultCodingModel());
+        values.put(SettingsService.AI_TIMEOUT_SECONDS_KEY, String.valueOf(getAiTimeoutSeconds()));
+        values.put(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(getAcpIdleTimeoutSeconds()));
+        values.put(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(getAcpGateIdleTimeoutSeconds()));
+        values.put(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, String.valueOf(getAcpMaxLiveProcesses()));
+        values.put(SettingsService.ASSISTANT_MAX_SESSIONS_KEY, String.valueOf(getAssistantMaxSessions()));
+        values.put(SettingsService.BENCHMARK_MAX_SESSIONS_KEY, String.valueOf(getAcpCapacityLimits().benchmark()));
+        values.put(SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY, String.valueOf(getAssistantCharsPerToken()));
+        values.put(SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY, String.valueOf(getAssistantStalenessMarginTokens()));
+        values.put(SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY, String.valueOf(getAssistantTurnTimeoutSeconds()));
+        values.put(SettingsService.DISK_MIN_FREE_GB_KEY, String.valueOf(getDiskMinFreeGb()));
+        values.put(SettingsService.WORKSPACE_RETENTION_DAYS_TERMINAL_KEY, String.valueOf(getWorkspaceRetentionDaysTerminal()));
+        values.put(SettingsService.WORKSPACE_RETENTION_DAYS_ACTIVE_KEY, String.valueOf(getWorkspaceRetentionDaysActive()));
+        values.put(SettingsService.WORKSPACE_CLEANUP_CRON_KEY, workspaceRetention.getWorkspaceCleanupCron());
+        values.put(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY, String.valueOf(getServerMetricIntervalSeconds()));
+        values.put(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, String.valueOf(getServerMetricRetentionDays()));
+        values.put(SettingsService.ALLOW_PARALLEL_RUNS_KEY, String.valueOf(isAllowParallelRuns()));
+        values.put(SettingsService.PROMPT_LANGUAGE_KEY, getPromptLanguage());
+        values.put(agentTemplateLoader.agentLaunchCommandKey(agent), getRuntimeAgentLaunchCommand(agent));
+        values.put(agentTemplateLoader.agentSettingsJsonEnabledKey(agent), String.valueOf(isRuntimeAgentSettingsJsonEnabled(agent)));
+        values.put(agentTemplateLoader.agentSettingsJsonKey(agent), getRuntimeAgentSettingsJson(agent));
+        values.put(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY, String.valueOf(isAgentLoginShellEnabled()));
+        values.put(SettingsService.BENCH_JUDGE_FLOW_KEY, getBenchJudgeFlow());
+        values.put(SettingsService.CATALOG_REPO_URL_KEY, getCatalogRepoUrl());
+        values.put(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, getCatalogDefaultBranch());
+        values.put(SettingsService.CATALOG_VERIFY_CHECKSUM_KEY, String.valueOf(isCatalogVerifyChecksum()));
+        values.put(SettingsService.CATALOG_PUBLISH_MODE_KEY, getCatalogPublishMode());
+        values.put(SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY, getLocalGitIdentityName());
+        values.put(SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY, getLocalGitIdentityEmail());
+        return values;
     }
 
     public SystemSetting latestOf(SystemSetting... settings) {

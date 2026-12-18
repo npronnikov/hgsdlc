@@ -4,6 +4,8 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
+import ru.hgd.sdlc.application.execution.support.RunOperationWithoutEffect;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -16,15 +18,22 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
     private static final Set<RunStatus> CONTINUED = Set.of(RunStatus.QUEUED, RunStatus.RUNNING);
     private final AuthorizationService authorizationService;
     private final RunOwnerLifecycle owner;
+    private final ActivityRequestContextPort requestContext;
 
-    public RoutedRunContinuation(AuthorizationService authorizationService, RunOwnerLifecycle owner) {
+    public RoutedRunContinuation(AuthorizationService authorizationService, RunOwnerLifecycle owner,
+            ActivityRequestContextPort requestContext) {
         this.authorizationService = authorizationService;
         this.owner = owner;
+        this.requestContext = requestContext;
     }
 
     @Override
     public RunEntity resumeRun(UUID runId, User user, String authorization) {
         var before = authorizationService.requireRunOperate(runId, user);
+        // отметка войдёт в журнал, только если ответ успешен: неудачу запроса перехватчик записывает и так
+        if (RunOperationWithoutEffect.resumeChangesNothing(before.getStatus())) {
+            RunOperationWithoutEffect.mark(requestContext, before.getStatus());
+        }
         return observeOwnerTransition(before, user, CONTINUED,
                 () -> owner.resume(runId, before.getResourceVersion(), user, authorization));
     }
@@ -53,6 +62,7 @@ public class RoutedRunContinuation implements RunContinuationUseCase {
     public RunEntity retryPublish(UUID runId, User user, String authorization) {
         var before = authorizationService.requireRunOperate(runId, user);
         if (before.getStatus() == RunStatus.COMPLETED) {
+            RunOperationWithoutEffect.mark(requestContext, before.getStatus());
             return before;
         }
         return observeOwnerTransition(before, user,

@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpConnectTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +16,8 @@ import java.util.Locale;
 public final class ScmApiClientHelper {
 
     public static final ObjectMapper JSON = new ObjectMapper();
+    /** Начало текста, в который клиенты заворачивают и отказ хранилища, и сбой транспорта. */
+    public static final String PR_CREATION_FAILED = "PR creation failed: ";
 
     public static String normalizeScmProvider(String rawProvider, String defaultProvider, List<String> supportedProviders) {
         String normalizedDefaultProvider = defaultProvider == null ? "" : defaultProvider.trim().toLowerCase(Locale.ROOT);
@@ -36,6 +40,25 @@ public final class ScmApiClientHelper {
             throw new ValidationException("scm_api_base_url must start with http:// or https://");
         }
         return normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
+    }
+
+    /**
+     * Текст сбоя транспорта при создании merge request. У отказа соединения и у прерывания JDK не пишет
+     * своего сообщения: берётся первое сообщение по цепочке причин, иначе сбой назван по виду исключения.
+     */
+    public static String transportFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause.getMessage() != null && !cause.getMessage().isBlank()) {
+                return cause.getMessage();
+            }
+        }
+        if (failure instanceof ConnectException) {
+            return "connection to the SCM API refused or host unreachable";
+        }
+        if (failure instanceof HttpConnectTimeoutException) {
+            return "connection to the SCM API timed out";
+        }
+        return failure.getClass().getSimpleName();
     }
 
     public static RepoCoordinates parseRepoCoordinates(String repoUrl) {

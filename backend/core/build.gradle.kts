@@ -27,6 +27,10 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework:spring-tx")
 
+    // Журнал действий: адаптеры записи и чтения событий в Kafka. Включаются настройками
+    // audit.user-activity.sink и audit.user-activity.kafka.consumer.enabled; без них не активны.
+    implementation("org.springframework.kafka:spring-kafka")
+
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:junit-jupiter")
     testImplementation("org.testcontainers:postgresql")

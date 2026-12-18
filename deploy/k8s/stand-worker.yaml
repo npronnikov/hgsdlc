@@ -45,6 +45,14 @@ spec:
                 secretKeyRef:
                   name: hgsdlc-runtime
                   key: encryption-key
+            # Ключ хеша строк журнала действий: необязательный ключ того же Secret; без него
+            # при профиле prod в журнале приложения пишется предупреждение
+            - name: AUDIT_USER_ACTIVITY_CHAIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-runtime
+                  key: audit-chain-key
+                  optional: true
       volumes:
         - name: workspace
           persistentVolumeClaim:

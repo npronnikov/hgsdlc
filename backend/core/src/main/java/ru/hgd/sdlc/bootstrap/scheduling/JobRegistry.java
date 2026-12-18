@@ -46,7 +46,8 @@ public final class JobRegistry implements AutoCloseable {
     public <T> void cron(SystemJobs.Cron definition, Class<T> target, Function<T, Runnable> handler) {
         var job = definition.job();
         defer(job, target, handler, invocation -> {
-            var trigger = new CronTrigger(definition.expression());
+            // выражение может задаваться настройкой (audit.user-activity.cleanup-cron), а не только константой
+            var trigger = new CronTrigger(context.getEnvironment().resolveRequiredPlaceholders(definition.expression()));
             var zone = new AtomicReference<ZoneId>();
             return () -> activate(job, () -> Timing.cron(trigger.getExpression(), zone.get()),
                     scheduler.schedule(invocation, triggerContext -> {

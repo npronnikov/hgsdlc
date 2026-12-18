@@ -9,3 +9,13 @@ databaseChangeLog:
       file: db/changelog/147-finalize-external-adapter-secret-deletion.sql
   - include:
       file: db/changelog/148-global-external-gate-polling.sql
+  - include:
+      file: db/changelog/149-user-activity-events.sql
+  - include:
+      file: db/changelog/150-user-activity-event-contract.sql
+  - include:
+      file: db/changelog/151-auth-session-expiry-reported.sql
+  - include:
+      file: db/changelog/152-user-activity-integrity.sql
+  - include:
+      file: db/changelog/153-user-activity-chain-head-binding.sql

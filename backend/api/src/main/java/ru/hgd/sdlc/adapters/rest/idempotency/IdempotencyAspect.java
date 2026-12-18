@@ -62,7 +62,8 @@ public class IdempotencyAspect {
                 scope,
                 requestHash,
                 responseType,
-                () -> proceed(joinPoint)
+                () -> proceed(joinPoint),
+                () -> markReplay(attributes)
         );
     }
 
@@ -84,6 +85,10 @@ public class IdempotencyAspect {
         } catch (Throwable ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    private static void markReplay(ServletRequestAttributes attributes) {
+        IdempotencyInterceptor.markReplay(attributes.getRequest());
     }
 
     private Map<String, Object> buildPayload(ServletRequestAttributes attributes, Object[] args) {

@@ -73,8 +73,10 @@ class ClusterConfigurationMigrationPostgresTest {
             "outbound_hook", "project_launch_profile", "project_publication_templates", "project_repositories", "projects",
             "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers", "sessions",
             "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
+    // Журнал действий появляется при обновлении (149–151 идут в обоих корнях после 148) и не очищается переходом
     private static final List<String> ADDED = List.of(
-            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog");
+            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "user_activity_events",
+            "user_activity_chain_head", "user_activity_chain_gaps", "user_activity_job_lease");
     private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
     private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
     private static final byte[] TEST_KEY = new byte[32];
@@ -207,7 +209,9 @@ class ClusterConfigurationMigrationPostgresTest {
         var ds = database("preview_history");
         migrate(ds, MASTER, new Contexts());
         var jdbc = new JdbcTemplate(ds);
-        seed(ds, jdbc);
+        // текущий master уже содержит журнал действий
+        seed(ds, jdbc, List.of("user_activity_events", "user_activity_chain_head", "user_activity_chain_gaps",
+                "user_activity_job_lease"));
         jdbc.update("UPDATE runs SET status='COMPLETED' WHERE status='SUCCEEDED'");
         migrate(ds, PREVIEW_SCHEMA, new Contexts(SCHEMA_CONTEXT));
         assertThat(jdbc.queryForList("SELECT DISTINCT worker_id FROM runs", String.class))
@@ -510,7 +514,14 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     private String seed(DriverManagerDataSource ds, JdbcTemplate jdbc) {
-        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
+        return seed(ds, jdbc, List.of());
+    }
+
+    /** @param extraOld таблицы, которые есть у старой базы сверх выпуска до кластера (master после него) */
+    private String seed(DriverManagerDataSource ds, JdbcTemplate jdbc, List<String> extraOld) {
+        var oldTables = new ArrayList<>(oldTableInventory());
+        oldTables.addAll(extraOld);
+        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTables);
         String ref = secretStore(jdbc).store(TEST_SECRET);
         new ResourceDatabasePopulator(new ClassPathResource("db/fixtures/worker-execution-v2-pre-cutover.sql")).execute(ds);
         assertThat(jdbc.queryForObject("SELECT secret_ref FROM external_adapter_config", String.class)).isEqualTo(ref);

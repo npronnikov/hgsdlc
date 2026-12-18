@@ -42,7 +42,11 @@ class AuthorizationPersistenceContextTest {
     void coreRegistersPolicyRepositories() {
         assertThat(context.getBeansOfType(ProjectRepository.class)).containsOnlyKeys("projectRepository");
         assertThat(context.getBeansOfType(TeamRepository.class)).containsOnlyKeys("teamRepository");
-        assertThat(context.getBeansOfType(ExecutionAuditEventRepository.class)).containsOnlyKeys("executionAuditEventRepository");
+        // JPA-хранилище аудита — отдельный бин (транзакционность), порт поверх него — с мостом в журнал действий
+        assertThat(context.getBeansOfType(ExecutionAuditEventRepository.class))
+                .containsOnlyKeys("executionAuditEventRepository", "auditEventRepository");
+        assertThat(context.getBean(ExecutionAuditEventRepository.class))
+                .isSameAs(context.getBean("executionAuditEventRepository"));
         assertThat(context.getBeansOfType(ExecutionGateInstanceRepository.class)).containsOnlyKeys("executionGateInstanceRepository");
         assertThat(context.getBeansOfType(ExecutionRunRepository.class)).containsOnlyKeys("executionRunRepository");
         assertThat(context.getBeansOfType(ExecutionRunScheduleRepository.class)).containsOnlyKeys("executionRunScheduleRepository");

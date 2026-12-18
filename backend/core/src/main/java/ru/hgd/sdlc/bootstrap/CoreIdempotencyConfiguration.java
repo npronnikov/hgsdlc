@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 
 @Configuration(proxyBeanMethods = false)
 public class CoreIdempotencyConfiguration {
@@ -18,7 +19,8 @@ public class CoreIdempotencyConfiguration {
 
     @Bean
     OperationGateway operationGateway(IdempotencyRepository receipts, ObjectMapper mapper,
-            RunWakeUseCase wakeup, PlatformTransactionManager transactions) {
-        return new OperationGateway(receipts, mapper, wakeup, transactions);
+            RunWakeUseCase wakeup, PlatformTransactionManager transactions,
+            ActivityRequestContextPort requestContext) {
+        return new OperationGateway(receipts, mapper, wakeup, transactions, requestContext);
     }
 }

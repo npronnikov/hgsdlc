@@ -191,6 +191,26 @@ class AssistantStreamHandlerTest {
     }
 
     @Test
+    void streamTurnReportsTheTerminalLineItWrote() throws Exception {
+        UUID conv = UUID.randomUUID();
+        TurnRunner failing = (key, prompt, listener) -> {
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "internal boom");
+        };
+        TurnRunner gone = (key, prompt, listener) -> {
+            throw new AcpClientGoneException(new IOException("broken pipe"));
+        };
+
+        assertEquals(AssistantStreamHandler.Outcome.DONE, handler.streamTurn(req(new ByteArrayOutputStream(), conv, "hi",
+                (key, prompt, listener) -> "end_turn", k -> {})));
+        // отключившемуся клиенту терминальной строки не было — журналу нечего сообщать об ошибке
+        assertEquals(AssistantStreamHandler.Outcome.DONE, handler.streamTurn(req(new ByteArrayOutputStream(), conv, "hi", gone, k -> {})));
+
+        AssistantStreamHandler.Outcome outcome = handler.streamTurn(req(new ByteArrayOutputStream(), conv, "hi", failing, k -> {}));
+        assertEquals("ACP_ASSISTANT_FAILED", outcome.errorCode());
+        assertEquals("Assistant failed to respond. Please try again.", outcome.errorMessage());
+    }
+
+    @Test
     void emitCachedReplyReplaysMessageThenDone() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 

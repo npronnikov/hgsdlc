@@ -2,12 +2,28 @@ package ru.hgd.sdlc.application.publication.port.out;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface ScmPrService {
+
+    /**
+     * Запуск, ради которого платформа обращается к хранилищу исходников: вызов относится к нему в журнале
+     * действий. {@link #UNSCOPED} — вызов вне запуска (публикация каталога). {@code destination} — имя
+     * провайдера в настройках: провайдеры одного типа различаются только им; пусто — адресатом остаётся
+     * тип провайдера.
+     */
+    record CallScope(UUID runId, UUID projectId, String destination) {
+        public static final CallScope UNSCOPED = new CallScope(null, null, null);
+
+        public CallScope(UUID runId, UUID projectId) {
+            this(runId, projectId, null);
+        }
+    }
 
     PrCoordinates parsePrUrl(String prUrl);
 
     PrResult createOrFindPullRequest(
+            CallScope scope,
             String repoUrl,
             String defaultBranch,
             String scmProvider,

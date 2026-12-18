@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.ScmApiClient;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.bootstrap.ScmReadConfiguration;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -86,6 +87,7 @@ class ScmProviderEnablementTest {
             ScmApiClientRouter router = context.getBean(ScmApiClientRouter.class);
             assertThat(router.availableProviders()).isEmpty();
             assertThrows(ValidationException.class, () -> router.createOrFindPullRequest(
+                    ScmPrService.CallScope.UNSCOPED,
                     "https://example.com/org/repo.git", "main", provider, "https://example.com",
                     "token", "bot", "feature", "Title", "Body"));
             assertThrows(ValidationException.class, () -> router.fetchPrState(

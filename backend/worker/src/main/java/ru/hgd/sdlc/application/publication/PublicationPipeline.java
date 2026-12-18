@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService.CallScope;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
@@ -214,9 +215,11 @@ public class PublicationPipeline implements CatalogPublicationExecution {
             job.setStep(CREATE_PR);
             publicationRepository.saveJob(job);
         }
-        PrResult result = scmPrService.createOrFindPullRequest(settings.repoUrl(), settings.defaultBranch(),
-                settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(), settings.gitUsername(),
-                job.getBranchName(), "Publish " + canonicalName, "Automated publication from SDLC");
+        PrResult result = scmPrService.createOrFindPullRequest(
+                new CallScope(null, null, settings.providerName()), settings.repoUrl(),
+                settings.defaultBranch(), settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(),
+                settings.gitUsername(), job.getBranchName(), "Publish " + canonicalName,
+                "Automated publication from SDLC");
         if (!hasPullRequestUrl(result)) {
             throw new ConflictException("SCM did not confirm the publication pull request");
         }
@@ -266,6 +269,7 @@ public class PublicationPipeline implements CatalogPublicationExecution {
                 gitUsername,
                 normalizedProvider,
                 provider.getId(),
+                provider.getName(),
                 scmApiBaseUrl,
                 scmApiToken,
                 workspaceRoot
@@ -291,6 +295,7 @@ public class PublicationPipeline implements CatalogPublicationExecution {
             String gitUsername,
             String scmProvider,
             UUID providerId,
+            String providerName,
             String scmApiBaseUrl,
             String scmApiToken,
             String workspaceRoot

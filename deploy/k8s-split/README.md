@@ -26,7 +26,7 @@ docker build --target worker-runtime -f deploy/backend.Dockerfile \
 | Secret | Ключи |
 |---|---|
 | `split-postgres` | `username`, `password` |
-| `split-secret-store` | `encryption-key` |
+| `split-secret-store` | `encryption-key`; необязательно `audit-chain-key` — ключ хеша строк журнала действий (см. [Журнал действий](#журнал-действий)) |
 | `split-qwen` | `settings.json` для стендовой учётной записи Qwen |
 | `split-bootstrap` | `username`, `password` первоначального администратора, только для `smoke/` |
 
@@ -79,6 +79,29 @@ kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18081:80
 ```
 
 С активным port-forward открыть `http://127.0.0.1:18081/` или проверить прокси командой `curl --fail http://127.0.0.1:18081/api/auth/config`.
+
+## Журнал действий
+
+Журнал действий (`docs/user-guide/operations/activity-journal.md`) настроен в манифестах ролей:
+
+| Переменная | Где | Значение |
+|---|---|---|
+| `AUDIT_USER_ACTIVITY_SPOOL_DIR` | API | `/tmp/hgsdlc-user-activity/spool` — pod-локальный `emptyDir` `/tmp`: переживает перезапуск контейнера, теряется при пересоздании Pod |
+| `AUDIT_USER_ACTIVITY_SPOOL_DIR` | worker | `/tmp/workspace/.user-activity/spool/$(POD_NAME)` — свой подкаталог на общем PVC `split-workspace`, как `.qwen-runtime`: переживает пересоздание Pod StatefulSet |
+| `AUDIT_USER_ACTIVITY_ARCHIVE_DIR` | worker | `/tmp/workspace/.user-activity/archive` — общий каталог архивных пакетов на том же PVC |
+| `AUDIT_USER_ACTIVITY_CHAIN_KEY` | API, worker | ключ `audit-chain-key` Secret `split-secret-store`, `optional: true` |
+
+Файл буфера при старте читается, но удаляется только после того, как хранилище приняло его события; в подкаталоге `quarantine` лежат события, отбракованные базой по содержимому. Очистка и проверка цепочки идут в роли worker, поэтому архив задан только ей.
+
+Ключ хеша строк — один и тот же на всех ролях: строки, подписанные разными ключами, не сверяются. Без ключа строки хешируются простым SHA-256, который пересчитает любой, у кого есть запись в базу; с профилем `prod` экземпляр при этом стартует и пишет предупреждение `user_activity_chain_unkeyed`. Ключ задают на всех экземплярах за один приём. Создайте его как отдельный файл без завершающего перевода строки и добавьте в Secret до запуска:
+
+```bash
+umask 077
+printf '%s' "$(openssl rand -base64 32)" > "$D4_SECRETS_DIR/audit-chain-key"
+kubectl --context "$ctx" -n "$ns" create secret generic split-secret-store \
+  --from-file=encryption-key="$D4_SECRETS_DIR/encryption-key" \
+  --from-file=audit-chain-key="$D4_SECRETS_DIR/audit-chain-key" --dry-run=client -o yaml | kubectl apply -f -
+```
 
 ## Наблюдение
 

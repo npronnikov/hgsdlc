@@ -10,6 +10,8 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityCleanupJob;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityIntegrityService;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkReportTimer;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry.Step;
@@ -32,5 +34,7 @@ public class WorkerSystemJobs {
         jobs.fixedDelay(SystemJobs.ACP_DEFERRED_CLEANUP, AcpProcessLauncher.class, job -> job::retryDeferredCleanup);
         jobs.fixedDelay(SystemJobs.ASSISTANT_ACP_SESSION_SWEEP, AssistantAcpSessionStore.class,
                 job -> job::sweepIdleAssistantSessions);
+        jobs.cron(SystemJobs.USER_ACTIVITY_CLEANUP, UserActivityCleanupJob.class, job -> job::cleanup);
+        jobs.cron(SystemJobs.USER_ACTIVITY_INTEGRITY_CHECK, UserActivityIntegrityService.class, job -> job::check);
     }
 }

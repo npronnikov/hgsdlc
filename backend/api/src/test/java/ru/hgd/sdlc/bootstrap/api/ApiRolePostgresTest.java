@@ -73,7 +73,7 @@ class ApiRolePostgresTest {
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
-                    .containsExactly("assistant-chat-expiry");
+                    .containsExactly("assistant-chat-expiry", "session-expiry-sweep");
             var http = new TestRestTemplate();
             var mapper = context.getBean(ObjectMapper.class);
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();

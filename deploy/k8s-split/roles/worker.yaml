@@ -69,6 +69,7 @@ spec:
               fi
               mkdir -p "/workspace/.qwen-runtime/$POD_NAME"
               mkdir -p "/workspace/.build-cache/$POD_NAME"/{maven,npm,gradle}
+              mkdir -p "/workspace/.user-activity/spool/$POD_NAME" /workspace/.user-activity/archive
               mkdir -p /worker-home/.qwen
           env:
             - name: WORKSPACE_VOLUME_ID
@@ -168,6 +169,19 @@ spec:
                 secretKeyRef:
                   name: split-secret-store
                   key: encryption-key
+            # Журнал действий: буфер не доставленных событий — свой у каждого Pod на общем томе
+            # (как .qwen-runtime), архив строк перед удалением — общий; ключ хеша строк цепочки
+            # необязателен, без него при профиле prod в журнале приложения пишется предупреждение
+            - name: AUDIT_USER_ACTIVITY_SPOOL_DIR
+              value: /tmp/workspace/.user-activity/spool/$(POD_NAME)
+            - name: AUDIT_USER_ACTIVITY_ARCHIVE_DIR
+              value: /tmp/workspace/.user-activity/archive
+            - name: AUDIT_USER_ACTIVITY_CHAIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: split-secret-store
+                  key: audit-chain-key
+                  optional: true
             - name: QWEN_RUNTIME_DIR
               value: /tmp/workspace/.qwen-runtime/$(POD_NAME)
             - name: MAVEN_OPTS

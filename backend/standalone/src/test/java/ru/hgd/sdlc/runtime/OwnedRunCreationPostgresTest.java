@@ -2809,14 +2809,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertTrue(queue.findOwnedAwaitingMerge(other, null, 1).isEmpty());
         var foreign = new RunWork(runId, other.workerId(), other.incarnationId(), waiting.resourceVersion(),
                 waiting.nodeId(), waiting.attemptId());
-        assertFalse(publication.completeOwnedMerge(foreign, 2));
+        assertFalse(publication.completeOwnedMerge(foreign, List.of("api", "web")));
 
         var replacement = replaceOwnedInputWorker(owner);
         assertTrue(queue.findOwnedAwaitingMerge(owner, null, 1).isEmpty());
-        assertFalse(publication.completeOwnedMerge(waiting, 2));
+        assertFalse(publication.completeOwnedMerge(waiting, List.of("api", "web")));
         var current = queue.findOwnedAwaitingMerge(replacement, null, 1).getFirst();
-        assertTrue(publication.completeOwnedMerge(current, 2));
-        assertFalse(publication.completeOwnedMerge(current, 2));
+        assertTrue(publication.completeOwnedMerge(current, List.of("api", "web")));
+        assertFalse(publication.completeOwnedMerge(current, List.of("api", "web")));
         assertFalse(publication.rejectOwnedMerge(current, List.of("main"), 2));
         assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(1, jdbcTemplate.queryForObject("""
@@ -3450,6 +3450,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(2, jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'agent_invocation_finished'
                 """, Integer.class, finished.getId()));
+        // продолжение по ответу на уточнение — отдельный вызов агента: у каждого конца вызова своё начало
+        assertEquals(2, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'agent_invocation_started'
+                """, Integer.class, finished.getId()));
+        var starts = jdbcTemplate.queryForList("""
+                SELECT payload_json FROM audit_events
+                WHERE node_execution_id = ? AND event_type = 'agent_invocation_started' ORDER BY sequence_no
+                """, String.class, finished.getId());
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var continuationStart = mapper.readTree(starts.get(1));
+        assertEquals(2, continuationStart.path("turn_no").asInt());
+        assertEquals("clarification-session", continuationStart.path("session_id").asText());
+        assertFalse(continuationStart.has("continuation_no"));
+        // тот же агент, что и в начале первого turn-а
+        assertEquals(mapper.readTree(starts.get(0)).path("coding_agent").asText(),
+                continuationStart.path("coding_agent").asText());
     }
 
     @ParameterizedTest

@@ -610,7 +610,11 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
 
     @Test void automaticBenchmarkDeniesAllHumanApprovalPermissionsAndWrites() throws Exception {
         var sha = prepareGit();
-        benchmark("AUTOMATIC");
+        var automaticBenchmark = benchmark("AUTOMATIC");
+        // Статус не RUNNING: плановый BenchmarkDispatcher берёт только такие запуски и сам
+        // согласовывает гейт автоматического режима — тогда запрос получает 409 вместо 403.
+        // Политика запрета смотрит только на gate_mode, поэтому проверкам это не мешает.
+        jdbcTemplate.update("UPDATE benchmark_runs SET status='COMPLETED' WHERE id=?", automaticBenchmark);
         var permissions = data(read(poToken, "review")).path("permissions");
         for (String action : List.of("can_approve", "can_rework", "can_start_review", "can_comment", "can_review_decide", "can_takeover")) {
             assertFalse(permissions.path(action).asBoolean(), action);

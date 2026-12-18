@@ -1,1 +1,3 @@
 org.springframework.boot.sql.init.dependency.DatabaseInitializerDetector=ru.hgd.sdlc.bootstrap.WorkerSchemaAdmission$Detector
+org.springframework.boot.env.EnvironmentPostProcessor=\
+  ru.hgd.sdlc.bootstrap.H2ConsoleEnvironmentPostProcessor

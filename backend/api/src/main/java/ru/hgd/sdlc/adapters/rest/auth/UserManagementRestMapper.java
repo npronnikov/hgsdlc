@@ -44,7 +44,8 @@ public class UserManagementRestMapper {
                 parseGlobalRole(request.globalRole()),
                 parseTeamRole(request.teamRole()),
                 request.teamId(),
-                request.enabled()
+                request.enabled(),
+                request.reason()
         );
     }
 

@@ -90,6 +90,7 @@ export function UserFormSection({
       team_role: undefined,
       team_id: undefined,
       enabled: undefined,
+      reason: undefined,
       ...initialValues,
     });
   }, [form, initialValues, open]);
@@ -212,6 +213,23 @@ export function UserFormSection({
             tooltip={isSelf(editingUser) ? t('users.cannotDisableSelf') : undefined}
           >
             <Switch disabled={isSelf(editingUser)} />
+          </Form.Item>
+        )}
+        {editingUser && (
+          // причина видна только когда учётную запись отключают
+          <Form.Item noStyle dependencies={['enabled']}>
+            {({ getFieldValue }) =>
+              editingUser.enabled !== false && getFieldValue('enabled') === false ? (
+                <Form.Item
+                  label={t('users.blockReasonLabel')}
+                  name="reason"
+                  extra={t('users.blockReasonHelp')}
+                  rules={[{ max: 500, message: t('users.blockReasonMaxLength') }]}
+                >
+                  <Input autoComplete="off" maxLength={500} data-testid={TESTIDS.admin.blockReasonInput} />
+                </Form.Item>
+              ) : null
+            }
           </Form.Item>
         )}
       </Form>

@@ -116,7 +116,7 @@ public class ProjectController {
                 && request.teamId() != null
                 && !request.teamId().equals(project.getTeamId())
                 && !user.hasGlobalRole(GlobalRole.ADMIN)) {
-            throw new ForbiddenException("Only ADMIN can change project team");
+            throw new ForbiddenException("Only ADMIN can change project team", "ADMIN");
         }
         return mapper.toProjectResponse(projectCommandUseCase.update(mapper.toUpdateProjectCommand(projectId, request)));
     }

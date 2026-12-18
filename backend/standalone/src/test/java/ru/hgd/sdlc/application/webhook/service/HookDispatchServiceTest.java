@@ -7,8 +7,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -25,7 +28,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class HookDispatchServiceTest {
@@ -166,6 +171,30 @@ class HookDispatchServiceTest {
         assertThat(records).extracting(OutboundHookRecordEntity::getHookId)
                 .containsExactly(otherHook.getId(), hook.getId());
         assertThat(run.getStatus()).isEqualTo(RunStatus.WAITING_GATE);
+    }
+
+    @Test
+    void hookWhoseRequestCannotBeBuiltIsJournaledWithoutItsAddress() {
+        RunEntity run = run();
+        String token = "tok-canary-" + UUID.randomUUID();
+        OutboundHookEntity hook = hook(WebhookEvent.RUN_COMPLETED);
+        // адрес с пробелом не разбирается, а текст сбоя повторяет адрес — с тем, что лежит в его пути
+        hook.setUrl("https://ci.example.com/ok/" + token + " tail");
+        when(hooks.findOutboundHooksByProjectIdAndEvent(run.getProjectId(), WebhookEvent.RUN_COMPLETED))
+                .thenReturn(List.of(hook));
+        IntegrationCallRecorder integrationCalls = mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(service, "integrationCalls", integrationCalls);
+
+        service.dispatch(run.getId(), WebhookEvent.RUN_COMPLETED);
+
+        assertThat(requests).isEmpty();
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(integrationCalls).call(eq("webhook"), any(), eq(run.getId()), eq(run.getProjectId()), eq(false),
+                eq("transport_error"), message.capture());
+        assertThat(message.getValue()).doesNotContain(token).doesNotContain("ci.example.com");
+        // запись о доставке — данные продукта, она сохраняется как прежде
+        assertThat(records).hasSize(1);
+        assertThat(records.getFirst().getHttpStatus()).isNull();
     }
 
     private RunEntity run() {

@@ -14,9 +14,11 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
+import ru.hgd.sdlc.application.execution.support.RunOperationWithoutEffect;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -24,6 +26,7 @@ import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunStopReason;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.Locale;
 import java.util.UUID;
@@ -33,6 +36,7 @@ import java.util.function.Consumer;
 @RequiredArgsConstructor
 public class OwnedRunStopService {
     private static final Logger log = LoggerFactory.getLogger(OwnedRunStopService.class);
+    private static final int MAX_COMMENT = 500;
 
     private final ExecutionRunRepository runs;
     private final ExecutionRunScheduleRepository schedules;
@@ -45,21 +49,30 @@ public class OwnedRunStopService {
     private final WorkerRegistryRepository registry;
     private final RunWorkerQueueRepository queue;
 
+    // служба собирается и в контекстах без адаптера запроса (тесты остановки): порт необязателен
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ActivityRequestContextPort requestContext;
+
     @Transactional
     public RunEntity requestStop(UUID runId, User user, Consumer<RunEntity> validate) {
+        return requestStop(runId, user, validate, null);
+    }
+
+    /** {@code comment} — необязательный комментарий отмены: он остаётся в аудите запуска и переходит в журнал действий. */
+    @Transactional
+    public RunEntity requestStop(UUID runId, User user, Consumer<RunEntity> validate, String comment) {
         var run = RunStatusChangeLock.lock(runs, schedules, runId);
         if (user != null) {
             authorization.requireRunOperate(runId, user);
         }
-        switch (run.getStatus()) {
-            case STOPPING, COMPLETED, FAILED, CANCELLED -> {
-                return run;
-            }
-            default -> { }
+        if (RunOperationWithoutEffect.cancelChangesNothing(run.getStatus())) {
+            // ответ клиенту прежний; журналу исход известен здесь
+            RunOperationWithoutEffect.mark(requestContext, run.getStatus());
+            return run;
         }
         validate.accept(run);
         recordStopRequested(run, user == null ? ActorType.SYSTEM : ActorType.HUMAN,
-                identities.resolveActorId(user), null);
+                identities.resolveActorId(user), null, comment);
         workers.wakeAfterCommit(runId);
         return run;
     }
@@ -74,10 +87,11 @@ public class OwnedRunStopService {
                 || run.getStatus().isStoppingOrCancelled()) {
             return;
         }
-        recordStopRequested(run, ActorType.HUMAN, actorId, RunStopReason.WORKER_OPERATOR_SHUTDOWN);
+        recordStopRequested(run, ActorType.HUMAN, actorId, RunStopReason.WORKER_OPERATOR_SHUTDOWN, null);
     }
 
-    private void recordStopRequested(RunEntity run, ActorType actorType, String actorId, RunStopReason reason) {
+    private void recordStopRequested(RunEntity run, ActorType actorType, String actorId, RunStopReason reason,
+            String comment) {
         RunStatus previous = run.getStatus();
         run.setStatus(RunStatus.STOPPING);
         if (reason != null) {
@@ -89,6 +103,11 @@ public class OwnedRunStopService {
         var details = json.mapOf("from_status", previous.name().toLowerCase(Locale.ROOT));
         if (reason != null) {
             details.put("reason", reason.name());
+        }
+        String text = TextUtil.trimToNull(comment);
+        if (text != null) {
+            // предел строки журнала: длиннее комментарий нигде не хранится
+            details.put("comment", text.length() > MAX_COMMENT ? text.substring(0, MAX_COMMENT) : text);
         }
         var event = audits.save(AuditEventEntity.builder()
                 .id(UUID.randomUUID())

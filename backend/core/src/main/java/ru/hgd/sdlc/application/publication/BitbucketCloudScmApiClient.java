@@ -27,6 +27,7 @@ import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JS
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.parseRepoCoordinates;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.nestedStringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.transportFailure;
 
 @Component
 @ConditionalOnProperty(prefix = "scm.providers.bitbucket-cloud", name = "enabled", havingValue = "true", matchIfMissing = false)
@@ -130,9 +131,9 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
             throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new ValidationException("PR creation failed: " + ex.getMessage());
+            throw new ValidationException("PR creation failed: " + transportFailure(ex));
         } catch (IOException ex) {
-            throw new ValidationException("PR creation failed: " + ex.getMessage());
+            throw new ValidationException("PR creation failed: " + transportFailure(ex));
         }
     }
 

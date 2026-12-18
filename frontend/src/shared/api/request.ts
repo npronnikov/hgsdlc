@@ -117,6 +117,23 @@ function toBody(body: ApiRequestOptions['body']): BodyInit | null {
   return JSON.stringify(body);
 }
 
+/** Конверт ошибки из тела ответа — та же ошибка, что у apiRequest; тело не конверт — null. */
+function envelopeOf(text: string, statusText: string, status: number): ApiRequestError | null {
+  let payload: ApiErrorEnvelope | null = null;
+  try {
+    payload = JSON.parse(text) as ApiErrorEnvelope;
+  } catch {
+    return null;
+  }
+  return payload?.status === 'error' ? envelopeError(payload, statusText, status) : null;
+}
+
+/** Статус ответа на ошибке: потребители (например, экспорт бенчмарка) классифицируют по нему. */
+function withStatus(err: Error, status: number): Error {
+  (err as Error & { status: number }).status = status;
+  return err;
+}
+
 export async function apiRequest<T = unknown>(
   path: string,
   options: ApiRequestOptions = {},
@@ -178,11 +195,13 @@ export async function apiRequest<T = unknown>(
  * Blob-ответ с теми же гарантиями, что у apiRequest: Bearer из localStorage,
  * /api-префикс, 401 (кроме /auth/*) → UNAUTHORIZED_EVENT. Фикс двух auth-bypass
  * багов v1 (runCodeDataSource/gateCodeDataSource звали сырой fetch без 401-logout).
+ * Возвращает сам Response: того, чего нет в теле, — например, числа строк выгрузки
+ * и признака усечения в заголовках, — из одного Blob не узнать.
  */
-export async function apiRequestBlob(
+export async function apiRequestBlobResponse(
   path: string,
   options: ApiRequestOptions = {},
-): Promise<Blob> {
+): Promise<Response> {
   const extraHeaders = requestHeaders(options);
   const explicitAuthorization = hasExplicitAuthorization(extraHeaders);
   const headers: Record<string, string> = { ...extraHeaders };
@@ -205,14 +224,23 @@ export async function apiRequestBlob(
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
     const text = await response.text();
+    // конверт ошибки разбирается как в apiRequest: вызывающий получает код и текст ошибки, а не сырой JSON
+    if ((response.headers.get('content-type') ?? '').includes('application/json')) {
+      const envelope = envelopeOf(text, response.statusText, response.status);
+      if (envelope) throw envelope;
+    }
     if (response.status === 401) throw unauthorizedError(text);
-    // статус вешаем на ошибку: потребители (например, экспорт бенчмарка) классифицируют по нему
-    const err = new Error(text || response.statusText) as Error & { status: number };
-    err.status = response.status;
-    throw err;
+    throw withStatus(new Error(text || response.statusText), response.status);
   }
 
-  return response.blob();
+  return response;
+}
+
+export async function apiRequestBlob(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<Blob> {
+  return (await apiRequestBlobResponse(path, options)).blob();
 }
 
 /**

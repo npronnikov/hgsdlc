@@ -201,6 +201,7 @@ public class AiNodeExecutionService {
         traceInitialTurn(run, node, execution, turn);
         var baseline = snapshotBeforeTurn(run, node, execution, turn.artifactPolicy());
         if (turn.clarificationAvailable() && !persistAttemptState(run, execution, baseline)) {
+            auditTurnFinished(run, execution, node, turn.codingAgent(), 1, "cancelled", null, null);
             return false;
         }
         var invocation = turn.invocation();
@@ -216,10 +217,13 @@ public class AiNodeExecutionService {
         var preparedAttempt = starter.prepareAttempt(queued, run, attempt);
         var turn = prepareInitialTurn(run, node, attempt, true);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
-        var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
+        // начало первого turn-а записывает стартёр после фиксации попытки: без фиксации начала нет
+        var startWritten = new java.util.concurrent.atomic.AtomicBoolean();
+        var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline, startWritten);
         var paths = turn.invocation();
         var context = new OwnedTurnContext(run, node, turn.codingAgent(), paths.stdoutPath(), paths.stderrPath(),
-                paths.promptPackage().promptChecksum(), turn.clarificationAvailable(), 1, baseline);
+                paths.promptPackage().promptChecksum(), turn.clarificationAvailable(), 1, baseline, attempt.getId(),
+                startWritten);
         return executeOwnedTurn(steps, context, () -> starter.execute(preparedAttempt, invocation));
     }
 
@@ -239,7 +243,11 @@ public class AiNodeExecutionService {
         Path attemptRoot = runWorkspacePaths.nodeExecutionRoot(run, execution);
         int turnNo = reply.answer().answeredTurnNo() + 1;
         var context = new OwnedTurnContext(run, node, codingAgent, attemptRoot.resolve("agent.stdout.log"),
-                attemptRoot.resolve("agent.stderr.log"), null, true, turnNo, baseline);
+                attemptRoot.resolve("agent.stderr.log"), null, true, turnNo, baseline, execution.getId(),
+                new java.util.concurrent.atomic.AtomicBoolean(true));
+        // продолжение по ответу на уточнение — отдельный вызов агента: у него своё начало
+        auditContinuationStarted(run, execution.getId(), node, codingAgent, turnNo, null,
+                TextUtil.trimToNull(execution.getAgentSessionId()));
         return executeOwnedTurn(steps, context, () -> starter.resume(queued, gateId, reply, saved -> {
             prepareTurn(run, execution, true);
             Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
@@ -258,18 +266,28 @@ public class AiNodeExecutionService {
         while (true) {
             long stdoutOffset = context.turnNo() == 1 ? 0 : logSize(context.stdout());
             long stderrOffset = context.turnNo() == 1 ? 0 : logSize(context.stderr());
+            if (repair != null) {
+                // продолжающий turn — отдельный вызов агента: у него своё начало
+                auditContinuationStarted(context.run(), context.executionId(), context.node(), context.codingAgent(),
+                        context.turnNo(), repair.number(), null);
+                context.startWritten().set(true);
+            }
             Optional<OwnedAcpAttemptStart.StartedTurn> started;
             try {
                 started = invoke.get();
             } catch (OwnedAcpAttemptStart.PromptFailure failure) {
                 var work = failure.work();
                 if (!steps.isCurrentOwnedRun(work)) {
+                    auditTurnFinished(context.run(), context.executionId(), context.node(), context.codingAgent(),
+                            context.turnNo(), "cancelled", null, null);
                     return false;
                 }
                 var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
                 tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
                         context.stdout(), context.stderr(), null, context.turnNo(), stdoutOffset, stderrOffset);
                 var error = failure.error();
+                auditTurnFinished(context.run(), execution, context.node(), context.codingAgent(), context.turnNo(),
+                        "failed", error.getErrorCode(), error.getMessage());
                 if ("RUN_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
                     runModelResolutionService.reportUnavailableModel(context.run(), context.codingAgent(), error);
                 }
@@ -279,12 +297,22 @@ public class AiNodeExecutionService {
                 return steps.finishOwnedFailure(work, new NodeFailureException(error.getErrorCode(),
                         error.getMessage(), false, error.getDetails()));
             } catch (RuntimeException failure) {
+                // начало turn-а записано — конец обязан быть; сбой самой записи не подменяет причину отказа
+                if (context.startWritten().get()) {
+                    auditTurnFinished(context.run(), context.executionId(), context.node(), context.codingAgent(),
+                            context.turnNo(), "failed", errorCode(failure), failure.getMessage());
+                }
                 if (repair != null) {
                     return failOwnedRepair(steps, context, repair, failure);
                 }
                 throw failure;
             }
             if (started.isEmpty() || !steps.isCurrentOwnedRun(started.get().work())) {
+                // у первого turn-а начало пишет стартёр после фиксации попытки: нет фиксации — нет и начала
+                if (context.startWritten().get()) {
+                    auditTurnFinished(context.run(), context.executionId(), context.node(), context.codingAgent(),
+                            context.turnNo(), "cancelled", null, null);
+                }
                 return false;
             }
             var completed = started.get();
@@ -297,7 +325,11 @@ public class AiNodeExecutionService {
             if (!nodeExecutionTxService.recordOwnedTurnFinished(work, clarificationState,
                     Duration.ofNanos(baseline.activeNanos()).toMillis(), context.codingAgent(),
                     finishedInvocationPayload(context.node(), context.promptChecksum(), context.stdout(),
-                            context.stderr(), context.turnNo(), completed.result(), completed.activeNanos()))) {
+                            context.stderr(), context.turnNo(), completed.result(), completed.activeNanos(),
+                            context.codingAgent()))) {
+                // агент ответил, но запуск или попытка уже не текущие: успешного конца у вызова нет
+                auditTurnFinished(context.run(), execution, context.node(), context.codingAgent(),
+                        context.turnNo(), "cancelled", null, null);
                 return false;
             }
             var previous = repair == null ? null : repair.previousSummary();
@@ -346,7 +378,8 @@ public class AiNodeExecutionService {
         var previous = "NODE_VALIDATION_FAILED".equals(failure.getErrorCode()) ? result : null;
         var repair = new OwnedRepair(work, repairs + 1, failure, previous);
         var next = new OwnedTurnContext(context.run(), context.node(), context.codingAgent(), context.stdout(),
-                context.stderr(), null, context.clarificationAvailable(), context.turnNo() + 1, baseline);
+                context.stderr(), null, context.clarificationAvailable(), context.turnNo() + 1, baseline,
+                context.executionId(), context.startWritten());
         return Optional.of(new OwnedRetry(next, () -> {
             var continuation = ownedContinuation(next.turnNo(), plan.reply(), baseline);
             var followup = completed.prepared().followup(next.turnNo(), continuation.deadlineNanos(), plan.reply());
@@ -437,20 +470,24 @@ public class AiNodeExecutionService {
         return true;
     }
 
+    /** {@code startWritten} — записано ли начало текущего turn-а: тогда любой выход из него пишет конец. */
     private record OwnedTurnContext(RunEntity run, NodeModel node, String codingAgent, Path stdout, Path stderr,
                                     String promptChecksum, boolean clarificationAvailable, int turnNo,
-                                    AttemptState baseline) {}
+                                    AttemptState baseline, UUID executionId,
+                                    java.util.concurrent.atomic.AtomicBoolean startWritten) {}
 
     /** Builds the normal prompt package after the owner has frozen the attempt checkpoint. */
     public OwnedAcpAttemptStart.PreparedInvocation prepareOwnedTurn(RunEntity run, NodeModel node,
             NodeExecutionEntity execution) {
         var turn = prepareInitialTurn(run, node, execution, true);
         return prepareOwnedInvocation(run, node, execution, turn,
-                snapshotBeforeTurn(run, node, execution, turn.artifactPolicy()));
+                snapshotBeforeTurn(run, node, execution, turn.artifactPolicy()),
+                new java.util.concurrent.atomic.AtomicBoolean());
     }
 
     private OwnedAcpAttemptStart.PreparedInvocation prepareOwnedInvocation(RunEntity run, NodeModel node,
-            NodeExecutionEntity execution, InitialTurn turn, AttemptState attemptBaseline) {
+            NodeExecutionEntity execution, InitialTurn turn, AttemptState attemptBaseline,
+            java.util.concurrent.atomic.AtomicBoolean startWritten) {
         var invocation = turn.invocation();
         var selection = turn.session();
         var mcp = turn.mcpConfig();
@@ -465,8 +502,10 @@ public class AiNodeExecutionService {
                 node.getModel(), selection.sessionMode(), selection.operation(), selection.sessionId(),
                 selection.resumeStrategy(), selection.sessionLookup(), mcp.additionalCliArgs(), mcp.environment(),
                 mcp.fingerprint(), List.of(), continuation);
-        return new OwnedAcpAttemptStart.PreparedInvocation(request, baseline,
-                () -> traceInitialTurn(run, node, execution, turn));
+        return new OwnedAcpAttemptStart.PreparedInvocation(request, baseline, () -> {
+            traceInitialTurn(run, node, execution, turn);
+            startWritten.set(true);
+        });
     }
 
     private AcpRuntimePort.TurnContinuation ownedContinuation(int turnNo, String reply, AttemptState baseline) {
@@ -536,21 +575,18 @@ public class AiNodeExecutionService {
                         turn.flow(),
                         agentInvocationContext.promptPath().toString(),
                         agentInvocationContext.skillsRoot().toString()));
-        auditTxService.appendAudit(
-                run.getId(),
-                execution.getId(),
-                null,
-                "agent_invocation_started",
-                ActorType.SYSTEM,
-                "runtime",
-                executionTraceBuilder.agentInvocationStartedPayload(
-                        node,
-                        agentInvocationContext.promptPackage().promptChecksum(),
-                        agentInvocationContext.workingDirectory().toString(),
-                        agentSessionSelection.sessionMode().apiValue(),
-                        agentSessionSelection.sessionId(),
-                        agentSessionSelection.resumeStrategy(),
-                        agentSessionSelection.sessionLookup()));
+        Map<String, Object> started = executionTraceBuilder.agentInvocationStartedPayload(
+                node,
+                agentInvocationContext.promptPackage().promptChecksum(),
+                agentInvocationContext.workingDirectory().toString(),
+                agentSessionSelection.sessionMode().apiValue(),
+                agentSessionSelection.sessionId(),
+                agentSessionSelection.resumeStrategy(),
+                agentSessionSelection.sessionLookup());
+        started.put("turn_no", 1);
+        started.put("coding_agent", turn.codingAgent());
+        auditTxService.appendAudit(run.getId(), execution.getId(), null, "agent_invocation_started",
+                ActorType.SYSTEM, "runtime", started);
 
     }
 
@@ -597,7 +633,12 @@ public class AiNodeExecutionService {
                 mode, AcpSessionOperation.LOAD_SESSION, sessionId, "explicit", "ai_clarification");
         auditTxService.appendAudit(run.getId(), execution.getId(), null, "agent_invocation_started",
                 ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
-                        "node_id", node.getId(), "session_id", sessionId, "turn_no", answeredTurnNo + 1));
+                        "node_id", node.getId(),
+                        "node_model", node.getModel(),
+                        "session_mode", mode.apiValue(),
+                        "session_id", sessionId,
+                        "coding_agent", codingAgent,
+                        "turn_no", answeredTurnNo + 1));
         return executeTurn(stepService, run, node, execution, codingAgent, selection,
                 runWorkspaceRoot, null, attempt.resolve("agent.stdout.log"), attempt.resolve("agent.stderr.log"),
                 null, mcpConfig, baseline, true, answeredTurnNo + 1, reply);
@@ -634,6 +675,17 @@ public class AiNodeExecutionService {
         while (true) {
             TurnOutcome outcome = null;
             Continuation continuation = null;
+            if (currentTurnNo > turnNo) {
+                // продолжающий turn — отдельный вызов агента: у него своё начало
+                auditTxService.appendAudit(run.getId(), execution.getId(), null, "agent_invocation_started",
+                        ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
+                                "node_id", node.getId(),
+                                "node_model", node.getModel(),
+                                "session_mode", currentSelection.sessionMode().apiValue(),
+                                "coding_agent", codingAgent,
+                                "turn_no", currentTurnNo,
+                                "continuation_no", continuations));
+            }
             long turnStartedNanos = System.nanoTime();
             try {
                 outcome = invokeAgentTurn(run, node, execution, codingAgent, currentSelection, runWorkspaceRoot,
@@ -642,11 +694,14 @@ public class AiNodeExecutionService {
             } catch (CapacityUnavailableException ex) {
                 // Нехватка ёмкости ACP — не ошибка попытки: рун ждёт свободный слот в очереди,
                 // даже если продолжение уже было запланировано
+                auditTurnFinished(run, execution, node, codingAgent, currentTurnNo, "cancelled", null, null);
                 throw ex;
             } catch (RuntimeException ex) {
                 // Время упавшего turn-а расходует общий бюджет активного времени, как и успешного
                 currentBaseline = currentBaseline.withActiveNanos(
                         currentBaseline.activeNanos() + (System.nanoTime() - turnStartedNanos));
+                auditTurnFinished(run, execution, node, codingAgent, currentTurnNo, "failed",
+                        errorCode(ex), ex.getMessage());
                 if (pendingFailure != null) {
                     auditContinuationFailed(run, execution, node, currentTurnNo, continuations, pendingFailure, ex);
                     throw pendingFailure;
@@ -670,6 +725,7 @@ public class AiNodeExecutionService {
                 continue;
             }
             if (outcome == null) {
+                auditTurnFinished(run, execution, node, codingAgent, currentTurnNo, "cancelled", null, null);
                 return false;
             }
             currentBaseline = currentBaseline.withActiveNanos(outcome.activeNanos());
@@ -998,13 +1054,17 @@ public class AiNodeExecutionService {
                 agentResult.sessionId(),
                 agentResult.modelSelection() == null ? node.getModel() : agentResult.modelSelection().requestedModel(),
                 agentResult.modelSelection() == null ? node.getModel() : agentResult.modelSelection().effectiveModel(),
-                agentResult.modelSelection() == null ? null : agentResult.modelSelection().selectionReason()
+                agentResult.modelSelection() == null ? null : agentResult.modelSelection().selectionReason(),
+                codingAgent
         );
         captureTurnUsage(run, execution, codingAgent, stdoutPath, stderrPath, 0, turnNo, stdoutOffset, stderrOffset);
         if (isRunCancelled(run.getId())) {
             return null;
         }
 
+        if (clarificationAvailable && !persistAttemptState(run, execution, baseline.withActiveNanos(activeNanos))) {
+            return null;
+        }
         auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
@@ -1013,21 +1073,86 @@ public class AiNodeExecutionService {
                 ActorType.AGENT,
                 codingAgent,
                 finishedInvocationPayload(node, promptChecksum, stdoutPath, stderrPath, turnNo, agentResult,
-                        activeNanos - baseline.activeNanos()));
+                        activeNanos - baseline.activeNanos(), codingAgent));
 
-        if (clarificationAvailable && !persistAttemptState(run, execution, baseline.withActiveNanos(activeNanos))) {
-            return null;
-        }
         return new TurnOutcome(agentResult, activeNanos);
     }
 
     private Object finishedInvocationPayload(NodeModel node, String promptChecksum, Path stdout, Path stderr,
-            int turnNo, AcpTurnResult result, long activeNanos) {
+            int turnNo, AcpTurnResult result, long activeNanos, String codingAgent) {
         return jsonPayloads.mapOf(
                 "node_id", node.getId(), "prompt_checksum", promptChecksum, "status", "ok", "turn_no", turnNo,
                 "active_duration_ms", Duration.ofNanos(activeNanos).toMillis(), "stop_reason", result.stopReason(),
                 "stdout_path", stdout.toString(), "stderr_path", stderr.toString(),
-                "stdout", TextUtil.truncate(result.text(), 12000), "stderr", "");
+                "stdout", TextUtil.truncate(result.text(), 12000), "stderr", "", "coding_agent", codingAgent);
+    }
+
+
+    /**
+     * Конец вызова, не записанный как успех: начало turn-а уже записано, и без конца начало
+     * остаётся без пары. Пишется на выходе из ошибки: сбой самой записи не должен подменить
+     * причину, по которой работают retry_policy и повтор узла.
+     */
+    private void auditTurnFinished(RunEntity run, NodeExecutionEntity execution, NodeModel node, String codingAgent,
+                                   int turnNo, String status, String errorCode, String errorMessage) {
+        auditTurnFinished(run, execution.getId(), node, codingAgent, turnNo, status, errorCode, errorMessage);
+    }
+
+    private void auditTurnFinished(RunEntity run, UUID executionId, NodeModel node, String codingAgent,
+                                   int turnNo, String status, String errorCode, String errorMessage) {
+        try {
+            auditTxService.appendAudit(
+                    run.getId(),
+                    executionId,
+                    null,
+                    "agent_invocation_finished",
+                    ActorType.AGENT,
+                    codingAgent,
+                    jsonPayloads.mapOf(
+                            "node_id", node.getId(),
+                            "coding_agent", codingAgent,
+                            "status", status,
+                            "turn_no", turnNo,
+                            "error_code", errorCode,
+                            "error_message", TextUtil.truncate(errorMessage, 1000)));
+        } catch (RuntimeException auditFailure) {
+            log.warn("agent_invocation_finish_audit_failed run_id={} node_id={} turn_no={}",
+                    run.getId(), node.getId(), turnNo, auditFailure);
+        }
+    }
+
+    /**
+     * Начало продолжающего turn-а владельского пути записывается до вызова агента — как начало
+     * каждого turn-а остального пути выполнения. {@code continuationNo} — номер повтора по ошибке,
+     * {@code sessionId} — продолжение по ответу на уточнение; у другого вида продолжения ключа нет.
+     */
+    private void auditContinuationStarted(RunEntity run, UUID executionId, NodeModel node, String codingAgent,
+                                          int turnNo, Integer continuationNo, String sessionId) {
+        AiSessionMode mode = run.getAiSessionMode() == null ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS : run.getAiSessionMode();
+        Map<String, Object> started = jsonPayloads.mapOf(
+                "node_id", node.getId(),
+                "node_model", node.getModel(),
+                "session_mode", mode.apiValue(),
+                "coding_agent", codingAgent,
+                "turn_no", turnNo);
+        if (continuationNo != null) {
+            started.put("continuation_no", continuationNo);
+        }
+        if (sessionId != null) {
+            started.put("session_id", sessionId);
+        }
+        auditTxService.appendAudit(run.getId(), executionId, null, "agent_invocation_started",
+                ActorType.SYSTEM, "runtime", started);
+    }
+
+    private static String errorCode(RuntimeException failure) {
+        if (failure instanceof AcpRuntimeException acp) {
+            return acp.getErrorCode();
+        }
+        if (failure instanceof NodeFailureException node) {
+            return node.getErrorCode();
+        }
+        return failure.getClass().getSimpleName();
     }
 
     private long logSize(Path path) {

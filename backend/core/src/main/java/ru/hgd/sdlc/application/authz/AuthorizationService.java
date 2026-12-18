@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -23,6 +24,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ForeignObjectDeniedException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.team.Team;
 
@@ -37,6 +39,16 @@ import java.util.UUID;
 @Service("authorizationService")
 @RequiredArgsConstructor
 public class AuthorizationService implements AuthorizeUseCase {
+    /** Роли, которых не хватило, — в отказе доступа одним перечнем через запятую. */
+    public static final String PLATFORM_OPERATORS = "ADMIN, FLOW_CONFIGURATOR";
+    /** Оператор платформы или участник команды: роли, которым открыто то, что закрыто владельцу продукта. */
+    public static final String OPERATOR_OR_TEAM_MEMBER =
+            PLATFORM_OPERATORS + ", " + names(RoleAssignments.TEAM_MEMBER_ROLES);
+    /** Любая командная роль: достаточно быть отнесённым к команде. */
+    public static final String ANY_TEAM_ROLE = names(List.of(TeamRole.values()));
+    /** Все роли продукта, кроме аудитора: его доступ ограничен журналом действий. */
+    public static final String ANY_ROLE_BUT_AUDITOR = PLATFORM_OPERATORS + ", " + ANY_TEAM_ROLE;
+
     private final ProjectRepository projectRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
@@ -51,7 +63,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     public void requirePlatformOperator(User user, String message) {
         if (!isPlatformOperator(user)) {
-            throw new ForbiddenException(message);
+            throw new ForbiddenException(message, PLATFORM_OPERATORS);
         }
     }
 
@@ -176,18 +188,18 @@ public class AuthorizationService implements AuthorizeUseCase {
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
             UUID teamId = requireTeamId(user);
             if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
-                throw new ForbiddenException("PRODUCT_OWNER can create projects only in own team");
+                throw new ForbiddenException("PRODUCT_OWNER can create projects only in own team", PLATFORM_OPERATORS);
             }
             return teamId;
         }
         if (hasTeamMemberCapabilities(user)) {
             UUID teamId = requireTeamId(user);
             if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
-                throw new ForbiddenException("TEAM_MEMBER can create projects only in own team");
+                throw new ForbiddenException("TEAM_MEMBER can create projects only in own team", PLATFORM_OPERATORS);
             }
             return teamId;
         }
-        throw new ForbiddenException("Actor is not allowed to create projects");
+        throw new ForbiddenException("Actor is not allowed to create projects", ANY_ROLE_BUT_AUDITOR);
     }
 
     @Override
@@ -202,7 +214,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireProjectExternalGateManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage external gates");
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage external gates", OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -210,7 +222,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireProjectMcpManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage project MCP servers");
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage project MCP servers", OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -218,7 +230,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireProjectWebhookManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage project webhooks");
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage project webhooks", OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -226,7 +238,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireProjectRulesEdit(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot edit project rules");
+            throw new ForbiddenException("PRODUCT_OWNER cannot edit project rules", OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -234,7 +246,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireProjectPublicationTemplateEdit(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot edit project publication templates");
+            throw new ForbiddenException("PRODUCT_OWNER cannot edit project publication templates", OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -246,7 +258,8 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireLaunchFromProductUi(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (!canUseProductLaunch(user)) {
-            throw new ForbiddenException("TEAM_MEMBER cannot launch from product UI");
+            throw new ForbiddenException("TEAM_MEMBER cannot launch from product UI",
+                    PLATFORM_OPERATORS + ", PRODUCT_OWNER");
         }
         return project;
     }
@@ -254,7 +267,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public Project requireLaunchFromRunConsole(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (!canUseRunConsole(user)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot launch from run console");
+            throw new ForbiddenException("PRODUCT_OWNER cannot launch from run console", OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -267,7 +280,8 @@ public class AuthorizationService implements AuthorizeUseCase {
     public RunEntity requireRunOperate(UUID runId, User user) {
         RunEntity run = requireScopedRun(runId, user);
         if (!canUseRunConsole(user)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot operate runs from run console");
+            throw new ForbiddenException("PRODUCT_OWNER cannot operate runs from run console",
+                    OPERATOR_OR_TEAM_MEMBER);
         }
         return run;
     }
@@ -279,7 +293,7 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         }
         return gateRepository.findByIdAndProjectTeamId(gateId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+                .orElseThrow(() -> foreignDenied(gateRepository.findById(gateId).isPresent(), "Gate not found: " + gateId));
     }
 
     public RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user) {
@@ -289,9 +303,12 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
         }
         RunScheduleEntity schedule = scheduleRepository.findByIdAndProjectTeamId(scheduleId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+                .orElseThrow(() -> foreignDenied(scheduleRepository.existsById(scheduleId),
+                        "Run schedule not found: " + scheduleId));
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage run schedules");
+            // операторы платформы уже прошли выше: остаётся роль участника команды
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage run schedules",
+                    names(RoleAssignments.TEAM_MEMBER_ROLES));
         }
         return schedule;
     }
@@ -434,9 +451,12 @@ public class AuthorizationService implements AuthorizeUseCase {
         boolean active = isActive(user);
         boolean operator = isPlatformOperator(user);
         boolean admin = active && user.hasGlobalRole(GlobalRole.ADMIN);
+        boolean auditor = isAuditor(user);
         boolean scoped = operator || (active && user.isTeamUser() && user.getTeamId() != null);
         Map<String, Boolean> result = new LinkedHashMap<>();
-        result.put("catalog_view", active);
+        // Каталог глобально читаем любым активным пользователем, кроме аудитора:
+        // его доступ к платформе ограничен журналом действий
+        result.put("catalog_view", active && !auditor);
         result.put("catalog_edit", operator);
         result.put("publication_view", operator);
         result.put("settings_edit", operator);
@@ -451,7 +471,28 @@ public class AuthorizationService implements AuthorizeUseCase {
         result.put("project_team_assign", operator);
         result.put("cross_team_view", operator);
         result.put("flow_debug", operator);
+        result.put("user_activity_view", admin || auditor);
         return Map.copyOf(result);
+    }
+
+    /** Аудитор: глобальная роль с доступом только к журналу действий пользователей. */
+    public boolean isAuditor(User user) {
+        return isActive(user) && user.hasGlobalRole(GlobalRole.AUDITOR);
+    }
+
+    /** Журнал действий доступен только администратору и аудитору, остальным он закрыт. */
+    public boolean canViewUserActivity(User user) {
+        return isActive(user) && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.AUDITOR));
+    }
+
+    /** Переключатели и сроки хранения журнала меняет только администратор. */
+    public void requireUserActivitySettingsManage(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "User activity settings require admin access");
+    }
+
+    /** Целостность журнала проверяет только администратор: аудитор журнал читает, но не сверяет. */
+    public void requireUserActivityIntegrityCheck(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "User activity integrity check requires admin access");
     }
 
     private boolean canUseProductLaunch(User user) {
@@ -471,7 +512,7 @@ public class AuthorizationService implements AuthorizeUseCase {
     public UUID requireTeamId(User user) {
         requireAuthenticated(user, "Authentication is required");
         if (!user.isTeamUser() || user.getTeamId() == null) {
-            throw new ForbiddenException("Actor is not assigned to a team");
+            throw new ForbiddenException("Actor is not assigned to a team", ANY_TEAM_ROLE);
         }
         return user.getTeamId();
     }
@@ -484,7 +525,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     private void requireGlobalRole(User user, GlobalRole role, String message) {
         if (!isActive(user) || !user.hasGlobalRole(role)) {
-            throw new ForbiddenException(message);
+            throw new ForbiddenException(message, role.name());
         }
     }
 
@@ -495,7 +536,7 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException(notFoundMessage));
         }
         return projectRepository.findByIdAndTeamId(projectId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException(notFoundMessage));
+                .orElseThrow(() -> foreignDenied(projectRepository.findById(projectId).isPresent(), notFoundMessage));
     }
 
     private RunEntity requireScopedRun(UUID runId, User user) {
@@ -505,12 +546,21 @@ public class AuthorizationService implements AuthorizeUseCase {
                     .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         }
         return runRepository.findByIdAndProjectTeamId(runId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+                .orElseThrow(() -> foreignDenied(runRepository.findById(runId).isPresent(), "Run not found: " + runId));
+    }
+
+    /** Объект есть, но не в команде актёра: ответ тот же, а журнал узнаёт об отказе. */
+    private static NotFoundException foreignDenied(boolean exists, String notFoundMessage) {
+        return exists ? new ForeignObjectDeniedException(notFoundMessage) : new NotFoundException(notFoundMessage);
     }
 
     private boolean hasTeamMemberCapabilities(User user) {
         return user != null && user.getTeamRole() != null
                 && ru.hgd.sdlc.domain.auth.RoleAssignments.TEAM_MEMBER_ROLES.contains(user.getTeamRole());
+    }
+
+    private static String names(List<? extends Enum<?>> roles) {
+        return roles.stream().map(Enum::name).collect(java.util.stream.Collectors.joining(", "));
     }
 
     private void ensureTeamExists(UUID teamId) {

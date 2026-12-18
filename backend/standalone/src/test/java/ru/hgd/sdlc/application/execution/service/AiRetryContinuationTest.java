@@ -60,6 +60,7 @@ class AiRetryContinuationTest {
     private SettingsService settingsService;
     private RunWorkspacePaths runWorkspacePaths;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private ExecutionRunRepository runRepository;
     private CodingAgentPort codingAgentPort;
     private AiRetryContinuationProperties continuationProperties;
     private LegacyRunStepService stepService;
@@ -81,7 +82,7 @@ class AiRetryContinuationTest {
         RunModelResolutionService runModelResolutionService = Mockito.mock(RunModelResolutionService.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        runRepository = Mockito.mock(ExecutionRunRepository.class);
         TokenUsageCaptureService tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         RunWorkspaceBootstrap runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         McpWorkspaceMaterializer mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
@@ -209,6 +210,69 @@ class AiRetryContinuationTest {
         Mockito.verify(stepService, Mockito.never()).revisit(Mockito.any(), Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
+    }
+
+    @Test
+    void everyTurnIsAuditedAsAnInvocationOfItsOwn() throws Exception {
+        failValidationTimes(1,
+                missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+
+        Assertions.assertTrue(service.execute(stepService, run, node, execution));
+
+        List<Object> started = auditedPayloads("agent_invocation_started", 2);
+        List<Object> finished = auditedPayloads("agent_invocation_finished", 2);
+        for (int turn = 0; turn < 2; turn++) {
+            Map<?, ?> start = (Map<?, ?>) started.get(turn);
+            Map<?, ?> finish = (Map<?, ?>) finished.get(turn);
+            Assertions.assertEquals(turn + 1, start.get("turn_no"));
+            Assertions.assertEquals(turn + 1, finish.get("turn_no"));
+            Assertions.assertEquals("codex", start.get("coding_agent"));
+            Assertions.assertEquals("codex", finish.get("coding_agent"));
+        }
+        Assertions.assertEquals("model-a", ((Map<?, ?>) started.get(1)).get("node_model"));
+    }
+
+    @Test
+    void failedTurnIsAuditedAsAFinishedInvocationWithItsError() throws Exception {
+        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
+                .thenThrow(new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out"));
+
+        Assertions.assertThrows(NodeFailureException.class,
+                () -> service.execute(stepService, run, node, execution));
+
+        Assertions.assertEquals(1, auditedPayloads("agent_invocation_started", 1).size());
+        Map<?, ?> finish = (Map<?, ?>) auditedPayloads("agent_invocation_finished", 1).get(0);
+        Assertions.assertEquals("failed", finish.get("status"));
+        Assertions.assertEquals("ACP_TIMEOUT", finish.get("error_code"));
+        Assertions.assertEquals("ACP call timed out", finish.get("error_message"));
+        Assertions.assertEquals(1, finish.get("turn_no"));
+    }
+
+    @Test
+    void turnCutByCancellationIsAuditedAsACancelledInvocation() throws Exception {
+        RunEntity cancelled = RunEntity.builder().id(run.getId()).status(RunStatus.CANCELLED).build();
+        Mockito.when(runRepository.findById(run.getId())).thenReturn(Optional.of(cancelled));
+
+        Assertions.assertFalse(service.execute(stepService, run, node, execution));
+
+        Assertions.assertEquals(1, auditedPayloads("agent_invocation_started", 1).size());
+        Map<?, ?> finish = (Map<?, ?>) auditedPayloads("agent_invocation_finished", 1).get(0);
+        Assertions.assertEquals("cancelled", finish.get("status"));
+        Assertions.assertNull(finish.get("error_code"));
+    }
+
+    @Test
+    void capacityShortageClosesTheTurnAsCancelledNotAsAFailure() throws Exception {
+        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
+                .thenThrow(new ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException(
+                        "process limit reached", Map.of()));
+
+        Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException.class,
+                () -> service.execute(stepService, run, node, execution));
+
+        Map<?, ?> finish = (Map<?, ?>) auditedPayloads("agent_invocation_finished", 1).get(0);
+        Assertions.assertEquals("cancelled", finish.get("status"));
+        Assertions.assertNull(finish.get("error_code"));
     }
 
     @Test
@@ -603,6 +667,15 @@ class AiRetryContinuationTest {
     private List<AcpRuntimePort.NodeTurnRequest> capturedTurns(int expectedCount) {
         ArgumentCaptor<AcpRuntimePort.NodeTurnRequest> captor = ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
         Mockito.verify(acpRuntimePort, Mockito.times(expectedCount)).executeNodeTurn(captor.capture());
+        return captor.getAllValues();
+    }
+
+    /** Полезные нагрузки событий вызова агента за попытку, в порядке записи. */
+    private List<Object> auditedPayloads(String eventType, int expectedCount) {
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(auditTxService, Mockito.times(expectedCount)).appendAudit(
+                Mockito.eq(run.getId()), Mockito.eq(execution.getId()), Mockito.isNull(),
+                Mockito.eq(eventType), Mockito.any(), Mockito.any(), captor.capture());
         return captor.getAllValues();
     }
 

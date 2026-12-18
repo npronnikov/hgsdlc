@@ -387,7 +387,7 @@ public class RuntimeCommandService implements
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnerLifecycle(RunOwnerLifecycle ownerLifecycle) {
-        this.routedContinuation = new RoutedRunContinuation(authorizationService, ownerLifecycle);
+        this.routedContinuation = new RoutedRunContinuation(authorizationService, ownerLifecycle, null);
     }
 
     public RunEntity retryPublish(UUID runId, User user) {

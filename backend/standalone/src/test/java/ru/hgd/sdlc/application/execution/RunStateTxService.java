@@ -481,6 +481,11 @@ public class RunStateTxService {
         return nodeTransitions.completeRun(runId, executionId, nodeId, terminalStatus);
     }
 
+    public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus,
+            String failureCode, String failureMessage) {
+        return nodeTransitions.completeRun(runId, executionId, nodeId, terminalStatus, failureCode, failureMessage);
+    }
+
     public void reserveRunForManualAiRetry(UUID runId) {
         manualRetry.reserveRunForManualAiRetry(runId);
     }

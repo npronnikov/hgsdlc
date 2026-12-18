@@ -1,6 +1,9 @@
 export {
   getRuntimeSettings,
-  getSystemJobSchedules,
+    getSystemJobSchedules,
+    listUserActivitySettings,
+    updateUserActivityCategory,
+    type UpdateUserActivityCategoryPatch,
   listScmProviderConfigs,
   getAcpStatus,
   getAgentLaunchCommand,

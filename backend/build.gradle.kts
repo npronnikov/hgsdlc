@@ -171,7 +171,7 @@ tasks.register("test") {
     dependsOn(allowedModuleDependencies.keys.map { "$it:test" })
 }
 
-listOf("bootRun", "bootJar", "postgresMigrationTest").forEach { taskName ->
+listOf("bootRun", "bootJar", "postgresMigrationTest", "auditKafkaTest").forEach { taskName ->
     tasks.register(taskName) {
         dependsOn(":standalone:$taskName")
     }

@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
@@ -23,6 +24,7 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -55,6 +57,10 @@ public class ExternalGateDispatchWorker {
     private final ExecutionRunRepository runRepository;
     private final ExternalGateProperties properties;
     private final ExternalGateRequestParameterService requestParameters;
+
+    /** Журнал действий: необязательная зависимость — воркер собирается вручную в тестах. */
+    @Autowired(required = false)
+    private IntegrationCallRecorder integrationCalls;
 
     public ExternalGateDispatchWorker(
             ExternalGateExecutionRepository executionRepository,
@@ -208,6 +214,7 @@ public class ExternalGateDispatchWorker {
                 txService.triggerAccepted(execution.getId(), outcome.queueUrl(), nextPollAt);
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
                         "ACCEPTED", null, durationMs);
+                recordCall(execution, run, true, "http_" + response.statusCode(), null);
             } else {
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
                         "ERROR", outcome.errorCode(), durationMs);
@@ -218,6 +225,7 @@ public class ExternalGateDispatchWorker {
                 } else {
                     resolutionService.technicalFailure(execution.getId(),
                             outcome.errorCode(), outcome.errorMessage());
+                    recordCall(execution, run, false, "http_" + response.statusCode(), outcome.errorMessage());
                 }
             }
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
@@ -227,6 +235,7 @@ public class ExternalGateDispatchWorker {
                 txService.markDeliveryUnknown(execution.getId(), ex.getMessage());
                 ExternalGateExchangeJournalHelper.appendTriggerError(txService, execution, journalRequest,
                         ex.getMessage());
+                recordCall(execution, run, false, "delivery_unknown", ex.getMessage());
             } else {
                 try {
                     txService.appendExchange(new AppendExchangeRequest(
@@ -239,6 +248,7 @@ public class ExternalGateDispatchWorker {
                     log.warn("external_gate_trigger_journal_failed executionId={}", execution.getId(),
                             journalFailure);
                 }
+                recordCall(execution, run, false, "transport_error", ex.getMessage());
                 txService.scheduleDispatchRetry(execution.getId(),
                         Instant.now().plus(properties.getDispatchRetryDelay()));
             }
@@ -246,7 +256,17 @@ public class ExternalGateDispatchWorker {
             // После начала POST любой неожиданный сбой оставляет доставку неизвестной.
             txService.markDeliveryUnknown(execution.getId(), ex.getMessage() == null
                     ? ex.getClass().getSimpleName() : ex.getMessage());
+            recordCall(execution, run, false, "delivery_unknown", ex.getMessage());
             throw ex;
+        }
+    }
+
+    /** Отправка задания во внешний шлюз — событие журнала; имя адаптера без адреса и заголовков. */
+    private void recordCall(ExternalGateExecutionEntity execution, RunEntity run,
+                            boolean success, String status, String message) {
+        if (integrationCalls != null) {
+            integrationCalls.call("external_gate", execution.getAdapterId(), execution.getRunId(),
+                    run == null ? null : run.getProjectId(), success, status, message);
         }
     }
 
