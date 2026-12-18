@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -136,11 +135,23 @@ public final class SseStreamHub {
 
     /** Идемпотентный терминальный cleanup: heartbeat и зарегистрированные ресурсы сняты, стрим вычтен. */
     public void close(Connection connection) {
+        detach(connection);
+    }
+
+    private boolean detach(Connection connection) {
         if (!connection.closed.compareAndSet(false, true)) {
-            return;
+            return false;
         }
         connections.remove(connection.emitter, connection);
         connection.cancelAttached();
+        return true;
+    }
+
+    /** A notification gap requires clients to reconnect and reload their existing snapshot. */
+    public void disconnect(Connection connection) {
+        if (detach(connection)) {
+            forceComplete(connection.emitter);
+        }
     }
 
     private void failSendsStalledPastDeadline() {
@@ -153,8 +164,9 @@ public final class SseStreamHub {
                     name, sendStallTimeoutMillis);
             // Отсоединяемся в самом потоке watchdog'а: снятие heartbeat/ресурсов эмиттер
             // не трогают, watchdog не зависнет на мониторе send.
-            close(connection);
-            forceComplete(connection.emitter);
+            if (detach(connection)) {
+                forceComplete(connection.emitter);
+            }
         }
     }
 
@@ -179,7 +191,7 @@ public final class SseStreamHub {
     public static final class Connection {
         public final SseEmitter emitter;
         private volatile ScheduledFuture<?> heartbeat;
-        private final List<Runnable> cancellations = new CopyOnWriteArrayList<>();
+        private final List<Runnable> cancellations = new java.util.ArrayList<>();
         private volatile long writeDeadlineMillis;
         final AtomicBoolean closed = new AtomicBoolean();
 
@@ -200,10 +212,13 @@ public final class SseStreamHub {
          * компенсирует close(), обогнавший регистрацию.
          */
         public void onCancel(Runnable cancel) {
-            cancellations.add(cancel);
-            if (closed.get()) {
-                cancel.run();
+            synchronized (this) {
+                if (!closed.get()) {
+                    cancellations.add(cancel);
+                    return;
+                }
             }
+            cancel.run();
         }
 
         void cancelAttached() {
@@ -211,7 +226,12 @@ public final class SseStreamHub {
             if (hb != null) {
                 hb.cancel(false);
             }
-            cancellations.forEach(Runnable::run);
+            List<Runnable> attached;
+            synchronized (this) {
+                attached = List.copyOf(cancellations);
+                cancellations.clear();
+            }
+            attached.forEach(Runnable::run);
         }
 
         void writeStarted(long timeoutMillis) {

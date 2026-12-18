@@ -16,9 +16,10 @@ version = "0.0.1-SNAPSHOT"
 val testcontainersBom = "org.testcontainers:testcontainers-bom:1.21.4"
 val allowedModuleDependencies = mapOf(
     ":core" to emptySet<String>(),
-    ":api" to setOf(":core"),
+    ":api" to setOf(":core", ":event-stream"),
+    ":event-stream" to setOf(":core"),
     ":worker" to setOf(":core"),
-    ":standalone" to setOf(":core", ":api", ":worker"),
+    ":standalone" to setOf(":core", ":api", ":worker", ":event-stream"),
 )
 val moduleClasspaths = listOf(
     "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",

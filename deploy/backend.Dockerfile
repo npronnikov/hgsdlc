@@ -8,11 +8,13 @@ WORKDIR /workspace
 COPY backend/settings.gradle.kts backend/build.gradle.kts backend/gradlew backend/gradlew.bat ./
 COPY backend/gradle ./gradle
 COPY backend/core/build.gradle.kts ./core/
+COPY backend/event-stream/build.gradle.kts ./event-stream/
 COPY backend/api/build.gradle.kts ./api/
 COPY backend/worker/build.gradle.kts ./worker/
 COPY backend/standalone/build.gradle.kts ./standalone/
 COPY backend/app-resources ./app-resources
 COPY backend/core/src ./core/src
+COPY backend/event-stream/src ./event-stream/src
 COPY backend/api/src ./api/src
 COPY backend/worker/src ./worker/src
 

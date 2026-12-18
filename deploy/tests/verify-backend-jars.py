@@ -16,6 +16,13 @@ CHANGELOGS = {
     "149-catalog-execution-snapshots.sql",
     "150-catalog-operation-lease.sql",
     "151-remove-worker-catalog-owner.sql",
+    "152-run-read-revisions.sql",
+}
+EVENT_STREAM_IMPLEMENTATION = {
+    "eventstream/RunEventFeed.class",
+    "eventstream/BoundedSseHub.class",
+    "eventstream/PostgresNotificationReceiver.class",
+    "eventstream/EventStreamConfiguration.class",
 }
 WORKER_IMPLEMENTATION = {
     "application/execution/service/RunStepService.class",
@@ -122,16 +129,19 @@ version, standalone_classes, standalone_libraries = inspect(
 core_name = f"core-{version}.jar"
 api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
-require({api_name, worker_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
+event_stream_name = f"event-stream-{version}.jar"
+require({api_name, worker_name, event_stream_name} <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
 api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
+event_stream_classes = standalone_libraries[event_stream_name]
 require(PACKAGE + "domain/execution/RunEntity.class" in core_classes, "core: RunEntity")
 require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes, "api: RuntimeController")
 require(PACKAGE + "application/settings/CatalogService.class" in api_classes, "api: catalog import")
 require(PACKAGE + "application/publication/PublicationPipeline.class" in api_classes, "api: catalog publication")
 require(PACKAGE + "application/publication/PublicationPrPollService.class" in api_classes, "api: catalog PR polling")
 require({PACKAGE + name for name in WORKER_IMPLEMENTATION} <= worker_classes, "worker: implementation classes")
+require({PACKAGE + name for name in EVENT_STREAM_IMPLEMENTATION} <= event_stream_classes, "event-stream: implementation classes")
 
 for path, launcher, title, own_classes, foreign_classes in (
     (args.api, "ApiApplication", "hgsdlc-api", api_classes, worker_classes),
@@ -146,13 +156,18 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(own == own_classes, f"{path}: BOOT-INF/classes differs from its role library")
     require(not ({api_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
     require(dependencies[core_name] == core_classes, f"{path}: core classes differ")
+    if path == args.api:
+        require(dependencies.get(event_stream_name) == event_stream_classes, f"{path}: event stream classes differ")
+    else:
+        require(event_stream_name not in dependencies, f"{path}: unexpected event stream library")
+        require(not packaged & event_stream_classes, f"{path}: unexpected event stream classes")
     for library, classes in dependencies.items():
-        if library != core_name:
+        if library != core_name and not (path == args.api and library == event_stream_name):
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
     full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
-    for name in (core_name, api_name, worker_name):
+    for name in (core_name, api_name, worker_name, event_stream_name):
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

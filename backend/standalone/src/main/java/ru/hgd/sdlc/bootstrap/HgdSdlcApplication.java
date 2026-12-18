@@ -7,6 +7,7 @@ import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.eventstream.EventStreamConfiguration;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkJudgeLogController;
@@ -89,7 +90,9 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ApiRunCreationConfiguration.class, RunCreationController.class,
                         ApiRunPreflightConfiguration.class, RunModelPreflightController.class,
                         RunMcpPreflightController.class, ExternalGatePreflightController.class,
-                        ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class, FailureSnapshotController.class,
+                        ApiRunReadConfiguration.class, ApiRunEventConfiguration.class, RunEventProjectionConfiguration.class,
+                        ru.hgd.sdlc.adapters.rest.events.RunEventStreamController.class,
+                        RuntimeController.class, RunCancellationController.class, FailureSnapshotController.class,
                         RunContinuationController.class, WorkerRunLifecycleController.class,
                         WorkerRunLifecycleConfiguration.class,
                         ApiServerStateConfiguration.class, ServerStateController.class, RuntimeMonitoringController.class,
@@ -120,7 +123,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         ExternalGateCallbackConfiguration.class
                 })
 })
-@Import({CoreModuleConfiguration.class, WorkerSystemJobs.class,
+@Import({CoreModuleConfiguration.class, EventStreamConfiguration.class, WorkerSystemJobs.class,
         OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class, ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class,

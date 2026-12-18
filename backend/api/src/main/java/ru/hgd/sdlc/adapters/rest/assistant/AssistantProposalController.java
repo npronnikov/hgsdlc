@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
+import ru.hgd.sdlc.eventstream.BoundedSseHub;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -40,6 +41,7 @@ public class AssistantProposalController {
     // SSE-механика (writer, heartbeat, stall-watchdog, идемпотентный close) — в хабе;
     // writer-потоки названы "assistant-sse-*" и не смешиваются с чужими стримами.
     private final SseStreamHub sse = SseStreamHub.named("assistant");
+    private BoundedSseHub boundedSse;
 
     private final AssistantProposalService proposalService;
     private final AssistantEventBus eventBus;
@@ -53,6 +55,12 @@ public class AssistantProposalController {
         this.proposalService = proposalService;
         this.eventBus = eventBus;
         this.objectMapper = objectMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureBoundedSse(@org.springframework.beans.factory.annotation.Qualifier("assistantEventSseHub")
+            org.springframework.beans.factory.ObjectProvider<BoundedSseHub> hub) {
+        this.boundedSse = hub.getIfAvailable();
     }
 
     @GetMapping("/capabilities")
@@ -85,7 +93,15 @@ public class AssistantProposalController {
         // watchdog (wf_68069663 #7), while the heartbeat keeps the connection observably
         // alive for the client.
         SseEmitter emitter = new SseEmitter(0L);
-        openStream(emitter, user.getId());
+        if (boundedSse == null) {
+            openStream(emitter, user.getId());
+        } else {
+            try {
+                openBoundedStream(emitter, user.getId());
+            } catch (java.util.concurrent.RejectedExecutionException capacity) {
+                return ResponseEntity.status(503).build();
+            }
+        }
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache")
@@ -161,9 +177,18 @@ public class AssistantProposalController {
         SseStreamHub.Connection connection = sse.open(emitter);
         connection.onCancel(eventBus.subscribe(userId,
                 event -> sse.execute(() -> sse.write(connection,
-                        SseEmitter.event().name(event.type().getWireName()).data(event.json())))));
+                        SseEmitter.event().name(event.type().getWireName()).data(event.json()))),
+                () -> sse.disconnect(connection)));
         sse.execute(() -> sse.write(connection, SseEmitter.event().comment("connected")));
         return connection;
+    }
+
+    private void openBoundedStream(SseEmitter emitter, UUID userId) {
+        var connection = boundedSse.open(emitter);
+        connection.onCancel(eventBus.subscribe(userId,
+                event -> connection.send(boundedSse.jsonFrame(event.type().getWireName(), event.json()), () -> true),
+                connection::close));
+        connection.send(boundedSse.comment("connected"), () -> true);
     }
 
     public record DecideRequest(@JsonProperty("action") String action) {}

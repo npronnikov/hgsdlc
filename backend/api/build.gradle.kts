@@ -9,6 +9,7 @@ springBoot {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":event-stream"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     implementation("org.springframework.boot:spring-boot-starter-web")
@@ -16,6 +17,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-aop")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.security:spring-security-core")
+    implementation("org.springframework.security:spring-security-oauth2-jose")
     implementation("org.springframework:spring-tx")
     implementation("org.springframework:spring-jdbc")
 

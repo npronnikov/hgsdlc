@@ -5,6 +5,7 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.eventstream.EventStreamConfiguration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
@@ -102,7 +103,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 @Import({
-        CoreRuntimeSupportConfiguration.class,
+        EventStreamConfiguration.class, CoreRuntimeSupportConfiguration.class,
         WebMvcConfig.class, StrayAsyncDispatchInterceptor.class,
         CatalogSeedProperties.class, CatalogSettingsSeedInitializer.class,
         ApiAuthConfiguration.class, HealthController.class, ApiDashboardConfiguration.class, ExternalRuntimeController.class,

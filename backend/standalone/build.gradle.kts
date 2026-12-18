@@ -16,6 +16,7 @@ configurations {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":event-stream"))
     implementation(project(":api"))
     implementation(project(":worker"))
 
