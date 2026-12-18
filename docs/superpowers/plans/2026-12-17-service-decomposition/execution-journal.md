@@ -7,7 +7,7 @@
 | Этап | Состояние | Результат / следующий шаг |
 |---|---|---|
 | 1. Исходный эталон и жизненный цикл тика | Реализован, P0/P1 принято | `de2f3928c`, `47030355e`; full backend, целевые, Linux, локальные проверки и кластерные P0/P1 прошли; 107 из 109 full E2E и 2/2 повтор после исправления пути fixture |
-| 1.1. Event Stream и SSE | Реализован, кластерная приёмка пройдена | Writer, projection, backend, frontend: `0f0c77d4e`, `0cde39125`, `b5b2830ea`, `29ec25b73`; full E2E с SSE выполняется |
+| 1.1. Event Stream и SSE | Реализован, принят | Writer, projection, backend, frontend: `0f0c77d4e`, `0cde39125`, `b5b2830ea`, `29ec25b73`; полный E2E с SSE 109/109 |
 | 2. Scheduling | В работе | Проверка движка, журнал, адресные и локальные обработчики, диагностика и поэтапное переключение |
 | 3. Доменные контракты и разбиение core | Ожидает 1.1 и 2 | Перенос вертикалей и владения данными |
 | 4. Принудительные границы | Ожидает 3 | Gradle graph, ArchUnit |
@@ -79,3 +79,5 @@
 - Метрики кластера получены через pg_stat_statements и точное время commit `pg_xact_commit_timestamp(xmin)` для финальной revision каждой из 366 подписок. CPU cgroup delta 281/498/292/473 мс соответственно. Во всех сценариях PostgreSQL NOTIFY queue usage 0, после доставки pending frames/bytes 0, ошибок, overflow и stall нет. Начальные snapshots измерены отдельно: 0/3/27/76 root SELECT. Массовое переподключение 256 клиентов каждой API: 0.471/0.391 с, 257-е соединение HTTP503, очереди и соединения освобождены. Порог задаётся существующим лимитом 256 на API.
 - Mixed rollback: switch false и HTTP204 обеих API до отката Worker1 до `47030355e`; Run `239d2aa6-0bc1-423a-a5da-19d15f0247ce` завершился старым owner, REST отражал итог, revision осталась 1, успешно подтверждён fallback. После восстановления новых Worker и очистки orphan revisions switch включён, Run `c1d08915-1a5b-4572-9c1e-b956e6fd30ef` rev5→12 доставлен обеим API. Текущий изолированный namespace снова на новых образах. Платформа пользователя не изменена.
 - Assistant: PostgreSQL fixture tests подтверждают кластерное fan-out исторического proposal SSE wire contract. В текущем production-v2 режиме capability `proposals_enabled=false`, `/api/assistant/events` HTTP204 на обеих репликах; реальная V2 conversation `ef6c1ed8-424a-4777-8821-95727b760e6b` прошла два fixture turn через разные API, четыре сообщения истории. Ранее реальный Qwen подтверждён этапом 1. Полный текст приёмки и технические данные в `/tmp/hgsdlc-event-acceptance/acceptance.md` на машине тестирования.
+
+- Full E2E `HGSDLC_SECRET_STORE_ENCRYPTION_KEY=<isolated> JAVA_HOME=<Java 21> testing/e2e/scripts/run-local.sh --instance 17`: 109/109 прошло, 8.5 min, exit 0. Изолированная свежая H2, SSE включён через e2e-only seed; сценарии debug, gates, external integrations, Assistant, Run list/detail, schedules, project pipeline и navigation прошли. Этап 1.1 принят.
