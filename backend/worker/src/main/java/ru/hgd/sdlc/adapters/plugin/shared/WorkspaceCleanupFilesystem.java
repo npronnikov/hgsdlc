@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.DirectoryNotEmptyException;
@@ -16,10 +18,18 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.HashSet;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /** Unlinks children through verified directory handles. Never follows links. */
 final class WorkspaceCleanupFilesystem {
-    void delete(WorkerWorkspaceLease lease, Path volume, Path target, boolean removeEmptyParent) throws IOException {
+    private final OpenCodeSessionCleanup sessions;
+
+    WorkspaceCleanupFilesystem(OpenCodeSessionCleanup sessions) {
+        this.sessions = sessions;
+    }
+
+    void delete(WorkerWorkspaceLease lease, Path volume, Path target, boolean removeEmptyParent,
+            BooleanSupplier runAdmitted) throws IOException {
         requireVolume(lease);
         if (!volume.isAbsolute() || !target.isAbsolute() || !target.equals(target.normalize())
                 || target.equals(volume) || !target.startsWith(volume)) {
@@ -33,13 +43,13 @@ final class WorkspaceCleanupFilesystem {
                 throw new IOException("Workspace volume changed while opening it");
             }
             requireVolume(lease);
-            deleteTarget(root, volume, volume.relativize(target), Files.getFileStore(volume), removeEmptyParent);
+            deleteTarget(root, volume, volume.relativize(target), Files.getFileStore(volume), removeEmptyParent, runAdmitted);
         }
         requireVolume(lease);
     }
 
     private void deleteTarget(SecureDirectoryStream<Path> parent, Path absoluteParent, Path remaining, FileStore store,
-            boolean removeEmptyParent) throws IOException {
+            boolean removeEmptyParent, BooleanSupplier runAdmitted) throws IOException {
         Path name = remaining.getName(0);
         Path path = absoluteParent.resolve(name);
         BasicFileAttributes entry = inspect(parent, name, path, store);
@@ -48,9 +58,24 @@ final class WorkspaceCleanupFilesystem {
         }
         try (var child = openDirectory(parent, name, entry)) {
             if (remaining.getNameCount() == 1) {
-                deleteContents(child, path, store);
+                var marker = deleteContents(child, path, store, runAdmitted != null);
+                if (marker != null) {
+                    checkEntry(parent, name, entry);
+                    sessions.clean(path, marker.digest(), () -> {
+                        try {
+                            checkEntry(parent, name, entry);
+                            checkEntry(child, marker.name(), marker.entry());
+                            return runAdmitted.getAsBoolean();
+                        } catch (IOException unavailable) {
+                            return false;
+                        }
+                    });
+                    if (!runAdmitted.getAsBoolean()) throw new IOException("Worker lost cleanup admission");
+                    checkEntry(parent, name, entry);
+                    marker.remove(child);
+                }
             } else {
-                deleteTarget(child, path, remaining.subpath(1, remaining.getNameCount()), store, removeEmptyParent);
+                deleteTarget(child, path, remaining.subpath(1, remaining.getNameCount()), store, removeEmptyParent, runAdmitted);
             }
         }
         if (remaining.getNameCount() == 1) {
@@ -66,7 +91,9 @@ final class WorkspaceCleanupFilesystem {
         }
     }
 
-    private void deleteContents(SecureDirectoryStream<Path> directory, Path path, FileStore store) throws IOException {
+    private OpenCodeRunMarker deleteContents(SecureDirectoryStream<Path> directory, Path path, FileStore store,
+            boolean runRoot) throws IOException {
+        OpenCodeRunMarker marker = null;
         var permissions = directory.getFileAttributeView(PosixFileAttributeView.class);
         if (permissions != null) {
             var mode = new HashSet<>(permissions.readAttributes().permissions());
@@ -81,12 +108,17 @@ final class WorkspaceCleanupFilesystem {
             Path name = child.getFileName();
             Path target = path.resolve(name);
             var entry = inspect(directory, name, target, store);
+            if (runRoot && OpenCodeRunMarker.matches(name)) {
+                if (marker != null) throw new IOException("Multiple OpenCode markers");
+                marker = OpenCodeRunMarker.read(name, entry);
+                continue;
+            }
             if (entry == null) {
                 continue;
             }
             if (entry.isDirectory()) {
                 try (var nested = openDirectory(directory, name, entry)) {
-                    deleteContents(nested, target, store);
+                    deleteContents(nested, target, store, false);
                 }
                 checkEntry(directory, name, entry);
                 directory.deleteDirectory(name);
@@ -97,6 +129,7 @@ final class WorkspaceCleanupFilesystem {
                 throw new IOException("Unexpected file type in cleanup target");
             }
         }
+        return marker;
     }
 
     static BasicFileAttributes inspect(SecureDirectoryStream<Path> parent, Path name, Path absolute, FileStore store)

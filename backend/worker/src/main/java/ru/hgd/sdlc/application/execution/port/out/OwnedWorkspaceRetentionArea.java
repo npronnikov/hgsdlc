@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -16,11 +18,16 @@ public interface OwnedWorkspaceRetentionArea {
 
     Optional<RunDirectory> openRun(UUID runId) throws IOException;
 
+    record Deletion(long freedNow, long totalBytes, WorkspaceCleanupReason reason, boolean complete) {}
+
     interface RunDirectory extends AutoCloseable {
         boolean hasContentsToDelete();
 
         /** Deletes direct children other than .hgsdlc from the opened Run directory. */
-        long deleteContents(BooleanSupplier permit) throws IOException;
+        Deletion deleteContents(BooleanSupplier permit, WorkspaceCleanupReason reason, boolean prelaunch) throws IOException;
+
+        /** Drop pending session metadata only after the cleanup log is durable. */
+        void finishCleanup() throws IOException;
 
         @Override
         void close() throws IOException;

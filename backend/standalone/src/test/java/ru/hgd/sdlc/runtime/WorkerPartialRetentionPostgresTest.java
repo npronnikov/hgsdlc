@@ -18,6 +18,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.DockerClientFactory;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -34,6 +35,7 @@ import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 
 import java.io.IOException;
 import java.net.URI;
@@ -52,12 +54,17 @@ import java.util.function.BooleanSupplier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @EnabledOnOs(OS.LINUX)
 class WorkerPartialRetentionPostgresTest {
     private static PostgreSQLContainer<?> database;
+    private final OpenCodeSessionCleanup sessions = mock(OpenCodeSessionCleanup.class);
 
     private static JdbcTemplate jdbc;
     private static JdbcTransactionManager transactions;
@@ -197,14 +204,18 @@ class WorkerPartialRetentionPostgresTest {
                         @Override public void close() throws IOException { directory.close(); }
 
                         @Override
-                        public long deleteContents(BooleanSupplier permit) throws IOException {
+                        public void finishCleanup() throws IOException { directory.finishCleanup(); }
+
+                        @Override
+                        public Deletion deleteContents(BooleanSupplier permit,
+                                WorkspaceCleanupReason reason, boolean prelaunch) throws IOException {
                             if (failed.compareAndSet(false, true)) {
                                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                                 assertThat(clearedAt(id)).isNotNull();
                                 Files.delete(first.runPath(id).resolve("payload"));
                                 throw new IOException("injected partial deletion");
                             }
-                            return directory.deleteContents(permit);
+                            return directory.deleteContents(permit, reason, prelaunch);
                         }
                     });
                 }
@@ -286,6 +297,58 @@ class WorkerPartialRetentionPostgresTest {
         }
     }
 
+    @Test
+    void prelaunchFreesDiskAndDefersSharedSessionsUntilSuccessfulRetry() throws Exception {
+        try (var first = worker(volume("deferred"))) {
+            var id = run(first, "COMPLETED", 1);
+            var path = first.runPath(id);
+            String digest = "d".repeat(64);
+            var marker = Files.createFile(path.resolve(".opencode-shared-" + digest));
+            var source = Files.writeString(temp.resolve("auth.json"), "fixture");
+            Files.createSymbolicLink(Files.createDirectory(path.resolve(".codex-home")).resolve("auth.json"), source);
+            var service = retention(first, first.area(), 1, ignored -> new DiskSpacePort.DiskSpace(0, 100000));
+            var deferred = service.cleanup("prelaunch", true);
+            assertThat(deferred.bytesFreed()).isEqualTo(10);
+            assertThat(deferred.deletedRunCount()).isZero();
+            assertThat(clearedAt(id)).isNotNull();
+            assertThat(source).hasContent("fixture");
+            assertThat(path.resolve(".codex-home")).doesNotExist();
+            assertThat(path.resolve("payload")).doesNotExist();
+            var pending = Path.of(marker + ".LOW_SPACE.10");
+            assertThat(pending).exists();
+            verifyNoInteractions(sessions);
+
+            doThrow(new IOException("unavailable")).doAnswer(call -> {
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                assertThat(call.getArgument(2, BooleanSupplier.class).getAsBoolean()).isTrue();
+                return null;
+            }).when(sessions).clean(eq(path), eq(digest), any());
+            assertThat(service.cleanup("system", false).deletedRunCount()).isZero();
+            assertThat(pending).exists();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workspace_cleanup_log WHERE run_id=?", Integer.class, id)).isZero();
+            var result = service.cleanup("system", false);
+            assertThat(result.deletedRunCount()).isEqualTo(1);
+            assertThat(result.bytesFreed()).isZero();
+            assertThat(path.resolve(".hgsdlc/checkpoint")).exists();
+            assertThat(pending).doesNotExist();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workspace_cleanup_log WHERE run_id=? AND reason='LOW_SPACE' AND size_bytes=10",
+                    Integer.class, id)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void localDatabaseAndSidecarsAreRemovedWithoutStartingAnAgent() throws Exception {
+        try (var first = worker(volume("local"))) {
+            var id = run(first, "COMPLETED", 10);
+            Path db = Files.createDirectory(first.runPath(id).resolve(".opencode-run"));
+            for (String suffix : List.of("", "-wal", "-shm")) Files.createFile(db.resolve("opencode.db" + suffix));
+            var service = retention(first, first.area(), 0, path -> new DiskSpacePort.DiskSpace(0, 0));
+            assertThat(service.cleanup("system", false).deletedRunCount()).isEqualTo(1);
+            assertThat(db).doesNotExist();
+            verifyNoInteractions(sessions);
+        }
+    }
+
     private Path volume(String name) throws IOException {
         var root = Files.createDirectory(temp.resolve(name)).toRealPath();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
@@ -307,7 +370,7 @@ class WorkerPartialRetentionPostgresTest {
             assertThat(session.acknowledgeSettings(0, 1)).isTrue();
             new TransactionTemplate(transactions).executeWithoutResult(status ->
                     assertThat(session.publishReady(0, ignored -> true)).isTrue());
-            return new Worker(session, lease, new OwnedRunWorkspaceRetentionArea(root, lease, processes),
+            return new Worker(session, lease, new OwnedRunWorkspaceRetentionArea(root, lease, processes, sessions),
                     processes.activities(), volumeId, tickets);
         } catch (IOException | InterruptedException | RuntimeException | Error failure) {
             try {

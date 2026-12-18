@@ -1,7 +1,11 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -24,14 +28,18 @@ import static ru.hgd.sdlc.adapters.plugin.shared.WorkspaceCleanupFilesystem.open
 import static ru.hgd.sdlc.adapters.plugin.shared.WorkspaceCleanupFilesystem.requireVolume;
 
 public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceRetentionArea {
+    private static final Logger log = LoggerFactory.getLogger(OwnedRunWorkspaceRetentionArea.class);
     private final Path root;
     private final WorkerWorkspaceLease lease;
     private final WorkerRunProcesses processes;
+    private final OpenCodeSessionCleanup sessions;
 
-    public OwnedRunWorkspaceRetentionArea(Path root, WorkerWorkspaceLease lease, WorkerRunProcesses processes) {
+    public OwnedRunWorkspaceRetentionArea(Path root, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
+            OpenCodeSessionCleanup sessions) {
         this.root = root;
         this.lease = lease;
         this.processes = processes;
+        this.sessions = sessions;
     }
 
     @Override
@@ -71,8 +79,8 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
                     if (expectedRun != null) {
                         var run = openDirectory(runs, name, expectedRun);
                         try {
-                            return Optional.of(new OpenRun(volume, runs, run, path, store, expectedRuns, expectedRun));
-                        } catch (RuntimeException | Error failure) {
+                            return Optional.of(new OpenRun(runId, volume, runs, run, path, store, expectedRuns, expectedRun));
+                        } catch (IOException | RuntimeException | Error failure) {
                             closeAfterFailure(run, failure);
                             throw failure;
                         }
@@ -99,7 +107,9 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
         }
     }
 
-    private static final class OpenRun implements RunDirectory {
+    private final class OpenRun implements RunDirectory {
+        private final UUID runId;
+        private OpenCodeRunMarker marker;
         private final SecureDirectoryStream<Path> volume;
         private final SecureDirectoryStream<Path> runs;
         private final SecureDirectoryStream<Path> run;
@@ -109,9 +119,10 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
         private final BasicFileAttributes expectedRun;
         private final List<Path> children = new ArrayList<>();
 
-        private OpenRun(SecureDirectoryStream<Path> volume, SecureDirectoryStream<Path> runs,
+        private OpenRun(UUID runId, SecureDirectoryStream<Path> volume, SecureDirectoryStream<Path> runs,
                 SecureDirectoryStream<Path> run, Path path, FileStore store,
-                BasicFileAttributes expectedRuns, BasicFileAttributes expectedRun) {
+                BasicFileAttributes expectedRuns, BasicFileAttributes expectedRun) throws IOException {
+            this.runId = runId;
             this.volume = volume;
             this.runs = runs;
             this.run = run;
@@ -121,7 +132,10 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
             this.expectedRun = expectedRun;
             for (Path child : run) {
                 Path name = child.getFileName();
-                if (!".hgsdlc".equals(name.toString())) {
+                if (OpenCodeRunMarker.matches(name)) {
+                    if (marker != null) throw new IOException("Multiple OpenCode markers");
+                    marker = OpenCodeRunMarker.read(name, inspect(run, name, path.resolve(name), store));
+                } else if (!".hgsdlc".equals(name.toString())) {
                     children.add(name);
                 }
             }
@@ -129,11 +143,12 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
 
         @Override
         public boolean hasContentsToDelete() {
-            return !children.isEmpty();
+            return marker != null || !children.isEmpty();
         }
 
         @Override
-        public long deleteContents(BooleanSupplier permit) throws IOException {
+        public Deletion deleteContents(BooleanSupplier permit, WorkspaceCleanupReason reason, boolean prelaunch)
+                throws IOException {
             verifyRunDirectory();
             long bytes = 0;
             for (Path name : children) {
@@ -143,7 +158,39 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
                 verifyRunDirectory();
                 bytes += delete(run, name, path.resolve(name), store);
             }
-            return bytes;
+            if (marker == null) return new Deletion(bytes, bytes, reason, true);
+            verifyRunDirectory();
+            if (!permit.getAsBoolean()) throw new IOException("Worker lost retention admission");
+            marker = marker.account(run, reason, bytes);
+            boolean complete = false;
+            if (!prelaunch) {
+                try {
+                    sessions.clean(path, marker.digest(), () -> admitted(permit));
+                    complete = true;
+                } catch (IOException failure) {
+                    log.warn("OpenCode cleanup deferred run_id={}", runId, failure);
+                }
+            }
+            return new Deletion(bytes, marker.bytes(), marker.reason(), complete);
+        }
+
+        private boolean admitted(BooleanSupplier permit) {
+            try {
+                verifyRunDirectory();
+                checkEntry(run, marker.name(), marker.entry());
+                return permit.getAsBoolean() && noNativeWriters(runId);
+            } catch (IOException unavailable) {
+                return false;
+            }
+        }
+
+        @Override
+        public void finishCleanup() throws IOException {
+            if (marker != null) {
+                requireVolume(lease);
+                verifyRunDirectory();
+                marker.remove(run);
+            }
         }
 
         private void verifyRunDirectory() throws IOException {

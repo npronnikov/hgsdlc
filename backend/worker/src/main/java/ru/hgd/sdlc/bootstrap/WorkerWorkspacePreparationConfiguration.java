@@ -7,6 +7,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.adapters.plugin.shared.OwnedRunWorkspaceRetentionArea;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -48,13 +51,18 @@ public class WorkerWorkspacePreparationConfiguration {
     }
 
     @Bean
+    OpenCodeSessionCleanup openCodeSessionCleanup(AcpProcessLauncher launcher, AcpProcessManager manager) {
+        return new OpenCodeSessionCleanup(launcher, manager);
+    }
+
+    @Bean
     OwnedRunWorkspaceRetention ownedRunWorkspaceRetention(WorkerRegistrationSession registration,
             WorkerRegistryRepository registry, RunActivityRegistry activities, JdbcTemplate jdbc,
             WorkerProcessConfiguration.WorkerProcessResources resources, WorkspaceRetentionSettings settings,
             DiskSpacePort disks, ClockPort clock, RunWorkspaceCleanupLogRepository logs,
-            PlatformTransactionManager transactions) {
+            PlatformTransactionManager transactions, OpenCodeSessionCleanup sessions) {
         return new OwnedRunWorkspaceRetention(registration, registry, activities, new OwnedWorkspaceRetentionStoreImpl(jdbc),
-                new OwnedRunWorkspaceRetentionArea(resources.root(), resources.lease(), resources.processes()), settings,
+                new OwnedRunWorkspaceRetentionArea(resources.root(), resources.lease(), resources.processes(), sessions), settings,
                 disks, clock, logs, transactions);
     }
 }

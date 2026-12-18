@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWorkspaceCleanupController;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
@@ -57,8 +58,9 @@ public class WorkerWorkspaceCleanupConfiguration {
     @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)
     WorkerWorkspaceCleanupExecutor workerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue,
             WorkerRegistrationSession session, WorkerRegistryRepository registry, WorkerProcessResources processes,
-            CatalogMirrorAccess mirror, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            CatalogMirrorAccess mirror, JdbcTemplate jdbc, PlatformTransactionManager transactions,
+            OpenCodeSessionCleanup sessions) {
         return new WorkerWorkspaceCleanupExecutor(queue, session, registry, processes.lease(), processes.processes(),
-                mirror, processes.root(), jdbc, transactions);
+                mirror, processes.root(), jdbc, transactions, sessions);
     }
 }

@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
@@ -36,11 +37,13 @@ public final class WorkerWorkspaceCleanupExecutor {
     private final Path volume;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
-    private final WorkspaceCleanupFilesystem filesystem = new WorkspaceCleanupFilesystem();
+    private final WorkspaceCleanupFilesystem filesystem;
 
     public WorkerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue, WorkerRegistrationSession session,
             WorkerRegistryRepository registry, WorkerWorkspaceLease lease, WorkerRunProcesses processes,
-            CatalogMirrorCleanupAccess mirror, Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            CatalogMirrorCleanupAccess mirror, Path volume, JdbcTemplate jdbc, PlatformTransactionManager transactions,
+            OpenCodeSessionCleanup sessions) {
+        this.filesystem = new WorkspaceCleanupFilesystem(sessions);
         this.queue = queue;
         this.session = session;
         this.registry = registry;
@@ -125,12 +128,22 @@ public final class WorkerWorkspaceCleanupExecutor {
         if (!processes.previousWritersGone() || !currentJob(job)) {
             return;
         }
-        filesystem.delete(lease, volume, job.path(), job.kind() == Kind.BENCHMARK_EVIDENCE);
+        filesystem.delete(lease, volume, job.path(), job.kind() == Kind.BENCHMARK_EVIDENCE,
+                job.kind() == Kind.RUN ? () -> runAdmitted(job, target) : null);
         transaction.executeWithoutResult(status -> {
             if (lockCurrentOwner()) {
                 queue.complete(job);
             }
         });
+    }
+
+    private boolean runAdmitted(Job job, Target target) {
+        try {
+            return lease.verifyMountedVolume() && currentJob(job) && !sourceExists(Kind.RUN, target.sourceId())
+                    && processes.noRetentionWriters(target.activity(), target.path());
+        } catch (IOException unavailable) {
+            return false;
+        }
     }
 
     private boolean currentJob(Job expected) {

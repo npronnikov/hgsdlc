@@ -14,6 +14,7 @@ import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
@@ -76,6 +77,7 @@ class WorkerWorkspaceCleanupExecutorTest {
     private WorkerWorkspaceLease lease;
     private Path volume;
     private WorkerWorkspaceCleanupExecutor executor;
+    private final OpenCodeSessionCleanup sessions = mock(OpenCodeSessionCleanup.class);
 
     @BeforeEach
     void prepare() throws Exception {
@@ -91,7 +93,7 @@ class WorkerWorkspaceCleanupExecutorTest {
         when(processes.stopCleanupProcesses(any(), any())).thenReturn(true);
         when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
         executor = new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes, mirror, volume,
-                jdbc, transactions);
+                jdbc, transactions, sessions);
     }
 
     @AfterEach
@@ -99,6 +101,43 @@ class WorkerWorkspaceCleanupExecutorTest {
         if (lease != null) {
             lease.close();
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void retriesSharedSessionsAfterRunRowAndFilesAreGone() throws Exception {
+        var id = UUID.randomUUID();
+        var job = pending(Kind.RUN, id.toString(), volume.resolve("runs").resolve(id.toString()));
+        var file = write(job.path().resolve("payload"));
+        String digest = "a".repeat(64);
+        var marker = Files.createFile(job.path().resolve(".opencode-shared-" + digest + ".AGE.12"));
+        when(processes.noRetentionWriters(id, job.path())).thenReturn(true);
+        doThrow(new java.io.IOException("fixture")).doNothing()
+                .when(sessions).clean(eq(job.path()), eq(digest), any());
+        executor.poll();
+        assertThat(marker).exists();
+        assertThat(file).doesNotExist();
+        verify(queue, never()).complete(job);
+        verify(queue).recordError(eq(job), contains("IOException"));
+        executor.poll();
+        assertThat(job.path()).doesNotExist();
+        verify(queue).complete(job);
+        verify(sessions, times(2)).clean(eq(job.path()), eq(digest), any());
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void rejectsForgedMarkerLinkWithoutAnySessionDeletion() throws Exception {
+        var id = UUID.randomUUID();
+        var job = pending(Kind.RUN, id.toString(), volume.resolve("runs").resolve(id.toString()));
+        var outside = write(temporary.resolve("outside"));
+        var marker = Files.createDirectories(job.path()).resolve(".opencode-shared-" + "0".repeat(64));
+        Files.createSymbolicLink(marker, outside);
+        executor.poll();
+        assertThat(outside).hasContent("keep");
+        assertThat(marker).isSymbolicLink();
+        verify(queue, never()).complete(job);
+        org.mockito.Mockito.verifyNoInteractions(sessions);
     }
 
     @Test

@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea;
+import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea.Deletion;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionStore;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionStore.Candidate;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
@@ -96,23 +97,25 @@ public class OwnedRunWorkspaceRetention {
         long bytes = 0;
         for (Candidate candidate : candidates) {
             if (retention.expired(candidate)) {
-                var removed = clean(candidate, actor, WorkspaceCleanupReason.AGE, now, retention);
+                var removed = clean(candidate, actor, WorkspaceCleanupReason.AGE, now, retention, onlyWhenLowDisk);
                 if (removed.isPresent()) {
-                    cleaned++;
-                    bytes += removed.orElseThrow();
+                    if (removed.get().complete()) cleaned++;
+                    bytes += removed.get().freedNow();
                 }
             }
         }
         if (minimumFree > 0) {
             for (Candidate candidate : candidates.stream().filter(row -> row.status().isTerminal())
                     .sorted(Comparator.comparing(Candidate::lastActivity)).toList()) {
+                // AGE already attempted these candidates, including pending session cleanup.
+                if (retention.expired(candidate)) continue;
                 if (!belowLimit(minimumFree)) {
                     break;
                 }
-                var removed = clean(candidate, actor, WorkspaceCleanupReason.LOW_SPACE, now, retention);
+                var removed = clean(candidate, actor, WorkspaceCleanupReason.LOW_SPACE, now, retention, onlyWhenLowDisk);
                 if (removed.isPresent()) {
-                    cleaned++;
-                    bytes += removed.orElseThrow();
+                    if (removed.get().complete()) cleaned++;
+                    bytes += removed.get().freedNow();
                 }
             }
         }
@@ -126,8 +129,8 @@ public class OwnedRunWorkspaceRetention {
         return canUseWorkspace() && disks.of(area.root()).usableBytes() < minimumFree;
     }
 
-    private Optional<Long> clean(Candidate candidate, String actor, WorkspaceCleanupReason reason,
-            Instant now, Retention retention) {
+    private Optional<Deletion> clean(Candidate candidate, String actor, WorkspaceCleanupReason reason,
+            Instant now, Retention retention, boolean prelaunch) {
         Path expected = RunWorkspaceRoot.resolve(area.root(), candidate.runId());
         if (!expected.toString().equals(candidate.workspacePath())) {
             return Optional.empty();
@@ -150,11 +153,18 @@ public class OwnedRunWorkspaceRetention {
                 if (claimed.isEmpty() || !canUseWorkspace() || !area.noNativeWriters(candidate.runId())) {
                     return Optional.empty();
                 }
-                long bytes = contents.deleteContents(this::canUseWorkspace);
+                var deletion = contents.deleteContents(this::canUseWorkspace, reason, prelaunch);
+                if (!deletion.complete()) return Optional.of(deletion);
+                if (!canUseWorkspace() || !area.noNativeWriters(candidate.runId())) return Optional.empty();
                 logs.saveAll(List.of(RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID())
                         .cleanedAt(clock.now()).runId(candidate.runId()).runStatus(claimed.orElseThrow().status())
-                        .sizeBytes(bytes).reason(reason).triggeredBy(actor).build()));
-                return Optional.of(bytes);
+                        .sizeBytes(deletion.totalBytes()).reason(deletion.reason()).triggeredBy(actor).build()));
+                try {
+                    contents.finishCleanup();
+                } catch (IOException ex) {
+                    log.warn("Failed to remove completed cleanup marker run_id={}", candidate.runId(), ex);
+                }
+                return Optional.of(deletion);
             }
         } catch (IOException | UncheckedIOException ex) {
             log.warn("owned_workspace_retention_failed run_id={} worker_id={}", candidate.runId(),

@@ -15,6 +15,7 @@ import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.OpenCodeSessionCleanup;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
@@ -171,7 +172,7 @@ class WorkerWorkspaceCleanupPostgresTest {
             when(mirrors.tryAcquireCleanup(eq(identity), any())).thenAnswer(call ->
                     Optional.of(mock(CatalogMirrorAccess.Lease.class)));
             var executor = new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes,
-                    mirrors, volume, jdbc, transactions);
+                    mirrors, volume, jdbc, transactions, mock(OpenCodeSessionCleanup.class));
             return new Worker(identity, lease, executor, volume, processes.activities());
         } catch (IOException | InterruptedException | RuntimeException | Error failure) {
             try {
