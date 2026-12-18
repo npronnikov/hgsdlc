@@ -31,6 +31,17 @@ public record OpenCodeRunMarker(Path name, BasicFileAttributes entry, String dig
             }
             profile.append('\0').append(value);
         }
+        // The CLI may create the DB on first use. Resolve existing ancestors so changing a
+        // profile symlink cannot turn a lookup in a different, empty DB into a successful cleanup.
+        String explicit = env.getOrDefault("OPENCODE_DB", "");
+        String data = env.getOrDefault("XDG_DATA_HOME", "");
+        Path base = data.isEmpty() ? Path.of(env.getOrDefault("HOME", System.getProperty("user.home")), ".local/share")
+                : Path.of(data);
+        Path db = explicit.isEmpty() ? base.resolve("opencode/opencode.db") : Path.of(explicit);
+        Path existing = db;
+        while (existing != null && Files.notExists(existing, NOFOLLOW_LINKS)) existing = existing.getParent();
+        if (existing == null) throw new IOException("Cannot resolve OpenCode profile");
+        profile.append('\0').append(existing.toRealPath().resolve(existing.relativize(db)));
         return ContentHashing.sha256Hex(profile.toString());
     }
 

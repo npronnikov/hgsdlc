@@ -1,16 +1,19 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher.StartedAcpProcess;
+import ru.hgd.sdlc.adapters.plugin.shared.OpenCodeRunMarker;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +50,20 @@ class OpenCodeSessionCleanupTest {
     }
 
     @Test
-    void collectsAllPagesBeforeDeletingOnlyExactMatchesThenVerifies() {
+    void profileIdentitySurvivesFirstDatabaseCreationButNotRetargeting(@TempDir Path home) throws Exception {
+        var env = Map.of("HOME", home.toString());
+        var link = Files.createDirectories(home.resolve(".local/share")).resolve("opencode");
+        Files.createSymbolicLink(link, Files.createDirectory(home.resolve("first")));
+        String digest = OpenCodeRunMarker.digest("opencode acp", env);
+        Files.createFile(link.resolve("opencode.db"));
+        assertThat(OpenCodeRunMarker.digest("opencode acp", env)).isEqualTo(digest);
+        Files.delete(link);
+        Files.createSymbolicLink(link, Files.createDirectory(home.resolve("second")));
+        assertThat(OpenCodeRunMarker.digest("opencode acp", env)).isNotEqualTo(digest);
+    }
+
+    @Test
+    void collectsAllPagesBeforeDeletingOnlyExactMatchesThenVerifies() throws Exception {
         var first = page("p2", "one");
         for (var other : List.of(root.resolve("sub"), root.resolveSibling("A-old"), root.resolveSibling("B"))) {
             first.withArray("sessions").addObject().put("sessionId", other.getFileName().toString()).put("cwd", other.toString());
@@ -56,7 +72,7 @@ class OpenCodeSessionCleanupTest {
         when(connection.listSessions(eq(root), isNull(), any())).thenReturn(first, page(null));
         when(connection.listSessions(eq(root), eq("p2"), any())).thenReturn(page("p3"));
         when(connection.listSessions(eq(root), eq("p3"), any())).thenReturn(end);
-        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> cleanup.clean(root, "digest", () -> true));
+        cleanup.clean(root, "digest", () -> true);
         var order = inOrder(connection);
         order.verify(connection).requireOpenCodeSessionCleanup();
         order.verify(connection).listSessions(eq(root), isNull(), any());
