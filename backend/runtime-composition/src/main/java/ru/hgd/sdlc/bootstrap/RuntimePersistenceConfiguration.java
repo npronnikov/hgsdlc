@@ -7,12 +7,44 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import ru.hgd.sdlc.bootstrap.identity.IdentityPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
 
+/** All roles share the managed model. Settings (including MCP) and external gate packages span owners. */
 @Configuration(proxyBeanMethods = false)
-@EntityScan(basePackages = {"ru.hgd.sdlc.domain", "ru.hgd.sdlc.adapters.persistence.auth",
-        "ru.hgd.sdlc.adapters.persistence.team", "ru.hgd.sdlc.adapters.persistence.project",
-        "ru.hgd.sdlc.adapters.persistence.settings", "ru.hgd.sdlc.adapters.persistence.externalgate", "ru.hgd.sdlc.adapters.persistence.catalog",
-        "ru.hgd.sdlc.adapters.persistence.publication", "ru.hgd.sdlc.adapters.persistence.assistant"})
-@EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
+@EntityScan(basePackages = {
+        "ru.hgd.sdlc.domain.auth",
+        "ru.hgd.sdlc.adapters.persistence.auth",
+        "ru.hgd.sdlc.adapters.persistence.team",
+        "ru.hgd.sdlc.domain.project",
+        "ru.hgd.sdlc.adapters.persistence.project",
+        "ru.hgd.sdlc.domain.execution",
+        "ru.hgd.sdlc.domain.idempotency",
+        "ru.hgd.sdlc.domain.externalgate",
+        "ru.hgd.sdlc.adapters.persistence.externalgate",
+        "ru.hgd.sdlc.adapters.persistence.settings",
+        "ru.hgd.sdlc.adapters.persistence.catalog.skill",
+        "ru.hgd.sdlc.adapters.persistence.catalog.subagent",
+        "ru.hgd.sdlc.adapters.persistence.catalog.workflow",
+        "ru.hgd.sdlc.adapters.persistence.publication",
+        "ru.hgd.sdlc.adapters.persistence.assistant",
+        "ru.hgd.sdlc.domain.assistant", // ProposalKindConverter
+        "ru.hgd.sdlc.domain.webhook",
+        "ru.hgd.sdlc.domain.serverstate",
+        "ru.hgd.sdlc.domain.shared.persistence" // StringListJsonConverter
+})
+@EnableJpaRepositories(basePackages = {
+        "ru.hgd.sdlc.adapters.persistence.auth",
+        "ru.hgd.sdlc.adapters.persistence.team",
+        "ru.hgd.sdlc.adapters.persistence.project",
+        "ru.hgd.sdlc.adapters.persistence.execution",
+        "ru.hgd.sdlc.adapters.persistence.idempotency",
+        "ru.hgd.sdlc.adapters.persistence.externalgate",
+        "ru.hgd.sdlc.adapters.persistence.settings",
+        "ru.hgd.sdlc.adapters.persistence.catalog.skill",
+        "ru.hgd.sdlc.adapters.persistence.catalog.subagent",
+        "ru.hgd.sdlc.adapters.persistence.catalog.workflow",
+        "ru.hgd.sdlc.adapters.persistence.publication",
+        "ru.hgd.sdlc.adapters.persistence.assistant",
+        "ru.hgd.sdlc.adapters.persistence.webhook"
+})
 @Import({ConfigurationPersistence.class, OrchestrationPersistenceConfiguration.class, IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, CatalogRuntimePersistenceConfiguration.class, ScmPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
         RunEventPublicationConfiguration.class})
 public class RuntimePersistenceConfiguration {
