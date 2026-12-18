@@ -128,7 +128,7 @@ class GateAskProcessOwnershipTest {
         when(users.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(owner));
         var template = new ByteArrayResource(new byte[0]);
         var gateAsk = new GateAskService(gates, executions, runs, mock(GateChatStore.class), users,
-                processes, adapter, mock(WorkspacePort.class), settings, mapper, workspacePaths, template, template);
+                Optional.empty(), processes, adapter, mock(WorkspacePort.class), settings, mapper, workspacePaths, template, template);
         var steps = mock(LegacyRunStepService.class);
         doAnswer(call -> {
             var reply = new AcpRuntimePort.TurnContinuation(2, System.nanoTime() + Duration.ofSeconds(10).toNanos(),

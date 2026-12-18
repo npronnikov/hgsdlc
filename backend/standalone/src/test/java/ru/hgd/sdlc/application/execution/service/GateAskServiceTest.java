@@ -199,6 +199,28 @@ class GateAskServiceTest {
     }
 
     @Test
+    void gateAskAndCleanupExcludeEachOtherBeforePromptCreation() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var fixture = fixture(gateId, runId, UUID.randomUUID());
+        try (var cleanup = fixture.activities().tryBeginCleanup(runId)) {
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> fixture.service().ask(gateId, "Question", null));
+            Mockito.verifyNoInteractions(fixture.workspacePort(), fixture.acpProcesses());
+        }
+        Mockito.doAnswer(call -> {
+            Assertions.assertNull(fixture.activities().tryBeginCleanupWithProcessRecovery(runId));
+            throw new java.io.IOException("write failed");
+        }).when(fixture.workspacePort()).createDirectories(Mockito.any());
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.service().ask(gateId, "Question", null));
+        Mockito.verify(fixture.workspacePort()).createDirectories(Mockito.any());
+        try (var cleanup = fixture.activities().tryBeginCleanup(runId)) {
+            Assertions.assertNotNull(cleanup);
+        }
+    }
+
+    @Test
     void clearedRunRejectsImplicitGateSessionBeforeWritingPrompt() {
         UUID gateId = UUID.randomUUID();
         var fixture = fixture(gateId, UUID.randomUUID(), UUID.randomUUID());
@@ -602,12 +624,14 @@ class GateAskServiceTest {
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        var activities = new RunActivityRegistry();
         GateAskService service = new GateAskService(
                 gateRepository,
                 nodeExecutionRepository,
                 runRepository,
                 gateChatStore,
                 userRepository,
+                Optional.of(activities),
                 acpProcesses,
                 acpRuntimePort,
                 workspacePort,
@@ -669,6 +693,7 @@ class GateAskServiceTest {
         Mockito.when(gateChatStore.findMessagesByGateId(gateId)).thenReturn(List.of());
         Mockito.when(userRepository.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(owner));
         return new TestFixture(
+                activities,
                 service,
                 gate,
                 run,
@@ -683,6 +708,7 @@ class GateAskServiceTest {
     }
 
     private record TestFixture(
+            RunActivityRegistry activities,
             GateAskService service,
             GateInstanceEntity gate,
             RunEntity run,

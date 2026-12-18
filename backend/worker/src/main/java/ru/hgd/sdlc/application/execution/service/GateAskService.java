@@ -63,6 +63,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.UUID;
@@ -81,6 +82,7 @@ public class GateAskService {
     private final ExecutionRunRepository runRepository;
     private final GateChatStore gateChatStore;
     private final UserRepository userRepository;
+    private final RunActivityRegistry activities;
     private final AcpProcessLifecyclePort acpProcesses;
     private final AcpRuntimePort acpRuntimePort;
     private final WorkspacePort workspacePort;
@@ -123,6 +125,7 @@ public class GateAskService {
             ExecutionRunRepository runRepository,
             GateChatStore gateChatStore,
             UserRepository userRepository,
+            Optional<RunActivityRegistry> activities,
             AcpProcessLifecyclePort acpProcesses,
             AcpRuntimePort acpRuntimePort,
             WorkspacePort workspacePort,
@@ -137,6 +140,7 @@ public class GateAskService {
         this.runRepository = runRepository;
         this.gateChatStore = gateChatStore;
         this.userRepository = userRepository;
+        this.activities = activities.orElse(null);
         this.acpProcesses = acpProcesses;
         this.acpRuntimePort = acpRuntimePort;
         this.workspacePort = workspacePort;
@@ -580,21 +584,27 @@ public class GateAskService {
             throw new UnprocessableEntityException("Ask Agent is unavailable for AI clarification gates");
         }
 
-        RunEntity run = runRepository.findById(gate.getRunId())
-                .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
-        if (ownedGateBinding && TextUtil.trimToNull(selectedSessionId) == null) {
-            return operation.apply(resolveAskSessionContext(gate, run, null, true));
-        }
-        if (run.getClearedAt() != null) {
-            throw new UnprocessableEntityException("Gate ask session is unavailable because the Run workspace was cleared");
-        }
-        if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
-            throw new ConflictException("The run's ACP process is busy");
-        }
-        try {
-            return operation.apply(resolveAskSessionContext(gate, run, selectedSessionId, false));
-        } finally {
-            acpProcesses.releaseGateAskProcess(run.getId());
+        boolean dedicated = ownedGateBinding && TextUtil.trimToNull(selectedSessionId) == null;
+        // Hold the writer from the first Run read through prompt and log writes, including ACP startup.
+        try (var writer = dedicated || activities == null ? null : activities.enterWriter(gate.getRunId())) {
+            RunEntity run = runRepository.findById(gate.getRunId())
+                    .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
+            if (dedicated) {
+                return operation.apply(resolveAskSessionContext(gate, run, null, true));
+            }
+            if (run.getClearedAt() != null) {
+                throw new UnprocessableEntityException("Gate ask session is unavailable because the Run workspace was cleared");
+            }
+            if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
+                throw new ConflictException("The run's ACP process is busy");
+            }
+            try {
+                return operation.apply(resolveAskSessionContext(gate, run, selectedSessionId, false));
+            } finally {
+                acpProcesses.releaseGateAskProcess(run.getId());
+            }
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ConflictException("Run workspace is unavailable");
         }
     }
 
