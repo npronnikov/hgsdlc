@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -30,7 +29,6 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -39,7 +37,6 @@ import java.util.UUID;
 @Service
 public class NodeExecutionTxService {
     private static final Logger log = LoggerFactory.getLogger(NodeExecutionTxService.class);
-    private static final String CAPACITY_REQUEUE_REASON = "capacity_requeue";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -264,156 +261,6 @@ public class NodeExecutionTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public NodeExecutionEntity markNodeExecutionFailed(
-            UUID runId,
-            UUID executionId,
-            String errorCode,
-            String errorMessage,
-            String auditEventType,
-            Map<String, Object> details
-    ) {
-        RunEntity run = lockRun(runId);
-        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        if (run.getStatus() == RunStatus.STOPPING) {
-            return execution;
-        }
-        if (run.getStatus() == RunStatus.CANCELLED || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
-            if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
-                execution.setStatus(NodeExecutionStatus.CANCELLED);
-                execution.setFinishedAt(Instant.now());
-                nodeExecutionRepository.save(execution);
-            }
-            return execution;
-        }
-        execution.setStatus(NodeExecutionStatus.FAILED);
-        execution.setErrorCode(errorCode);
-        execution.setErrorMessage(errorMessage);
-        execution.setFinishedAt(Instant.now());
-        nodeExecutionRepository.save(execution);
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("error_code", errorCode);
-        payload.put("error_message", errorMessage);
-        if (details != null && !details.isEmpty()) {
-            payload.putAll(details);
-        }
-        appendAuditInternal(
-                runId,
-                executionId,
-                null,
-                auditEventType,
-                ActorType.SYSTEM,
-                "runtime",
-                payload
-        );
-        return execution;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public NodeExecutionEntity markNodeExecutionSucceeded(
-            UUID runId,
-            UUID executionId,
-            String nodeId,
-            String stepSummaryJson
-    ) {
-        RunEntity run = lockRun(runId);
-        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        if (run.getStatus() == RunStatus.STOPPING) {
-            return execution;
-        }
-        if (run.getStatus() == RunStatus.CANCELLED || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
-            if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
-                execution.setStatus(NodeExecutionStatus.CANCELLED);
-                execution.setFinishedAt(Instant.now());
-                nodeExecutionRepository.save(execution);
-            }
-            return execution;
-        }
-        execution.setStatus(NodeExecutionStatus.SUCCEEDED);
-        execution.setFinishedAt(Instant.now());
-        execution.setStepSummaryJson(stepSummaryJson);
-        nodeExecutionRepository.save(execution);
-        appendAuditInternal(
-                runId,
-                executionId,
-                null,
-                "node_execution_succeeded",
-                ActorType.SYSTEM,
-                "runtime",
-                Map.of("node_id", nodeId, "node_kind", execution.getNodeKind())
-        );
-        return execution;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public NodeExecutionEntity markNodeExecutionCancelled(UUID runId, UUID executionId, String reason) {
-        RunEntity run = lockRun(runId);
-        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        if (run.getStatus() == RunStatus.STOPPING || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
-            return execution;
-        }
-        String trimmedReason = TextUtil.trimToNull(reason);
-        execution.setStatus(NodeExecutionStatus.CANCELLED);
-        if (CAPACITY_REQUEUE_REASON.equals(TextUtil.normalize(trimmedReason))) {
-            execution.setErrorCode(CAPACITY_REQUEUE_REASON);
-            execution.setErrorMessage(trimmedReason);
-        }
-        execution.setFinishedAt(Instant.now());
-        nodeExecutionRepository.save(execution);
-        appendAuditInternal(
-                runId,
-                executionId,
-                null,
-                "node_execution_cancelled",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf("reason", trimmedReason)
-        );
-        return execution;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public NodeExecutionEntity assignAgentSessionAndModel(
-            UUID runId,
-            UUID nodeExecutionId,
-            AiSessionMode sessionMode,
-            String sessionId,
-            String requestedModel,
-            String effectiveModel,
-            String selectionReason
-    ) {
-        RunEntity run = lockRun(runId);
-        if (run.getStatus().isStoppingOrCancelled()) {
-            throw new AcpRuntimeException("RUN_CANCELLED", "The AI execution is no longer running");
-        }
-        if (sessionMode == AiSessionMode.SHARED_RUN_SESSION
-                && TextUtil.trimToNull(sessionId) != null
-                && TextUtil.trimToNull(run.getRunSessionId()) == null) {
-            run.setRunSessionId(sessionId);
-            runRepository.save(run);
-        }
-        NodeExecutionEntity execution = getNodeExecution(runId, nodeExecutionId);
-        execution.setAgentSessionId(sessionId);
-        execution.setRequestedModel(requestedModel);
-        execution.setEffectiveModel(effectiveModel);
-        nodeExecutionRepository.save(execution);
-        auditSessionSelected(execution, sessionMode, selectionReason);
-        return execution;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean saveClarificationState(UUID runId, UUID executionId, String stateJson, long activeMillis) {
-        RunEntity run = lockRun(runId);
-        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        if (run.getStatus() != RunStatus.RUNNING || execution.getStatus() != NodeExecutionStatus.RUNNING) {
-            return false;
-        }
-        execution.setClarificationStateJson(stateJson);
-        execution.setClarificationActiveMillis(activeMillis);
-        nodeExecutionRepository.save(execution);
-        return true;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean recordOwnedTurnFinished(RunWork work, String clarificationState, long activeMillis,
             String codingAgent, Object auditDetails) {
         if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
@@ -431,24 +278,6 @@ public class NodeExecutionTxService {
         appendAuditInternal(work.runId(), work.attemptId(), null, "agent_invocation_finished", ActorType.AGENT,
                 codingAgent, auditDetails);
         return true;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void rememberAgentSession(UUID runId, UUID executionId, AiSessionMode sessionMode, String sessionId) {
-        RunEntity run = lockRun(runId);
-        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        if (run.getStatus() != RunStatus.RUNNING || execution.getStatus() != NodeExecutionStatus.RUNNING) {
-            throw new AcpRuntimeException("RUN_CANCELLED", "The AI execution is no longer running");
-        }
-        if (sessionMode == AiSessionMode.SHARED_RUN_SESSION
-                && TextUtil.trimToNull(run.getRunSessionId()) == null) {
-            run.setRunSessionId(sessionId);
-            runRepository.save(run);
-        }
-        if (!java.util.Objects.equals(sessionId, execution.getAgentSessionId())) {
-            execution.setAgentSessionId(sessionId);
-            nodeExecutionRepository.save(execution);
-        }
     }
 
     private void auditAttemptStarted(NodeExecutionEntity attempt) {

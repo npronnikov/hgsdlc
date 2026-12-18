@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
@@ -26,7 +25,6 @@ import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.mcp.McpSettingsResolver;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -169,8 +167,6 @@ class RunCreationPreparationServiceTest {
                 registration, WorkerRegistryRepository.State.READY, NOW, 17, false, null)));
         var admission = new OwnedRunAdmission(new WorkerPlacementService(registry, queue), registry, created,
                 () -> requirements);
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("admission", admission);
 
         ClockPort clock = () -> NOW;
         IdentityPort identities = mock(IdentityPort.class);
@@ -180,18 +176,17 @@ class RunCreationPreparationServiceTest {
         var snapshots = new CatalogExecutionSnapshots(mock(SkillVersionQueries.class),
                 mock(SubagentVersionQueries.class), flows, new SkillPackageService(CatalogTextLength.CODE_POINTS),
                 parser, json, mock(JdbcTemplate.class), mock(CatalogOperationLeaseStore.class));
-        var creationTx = new RunCreationTxService(new RunCreationGuard(projectLocks, runs, settings), runs,
+        var creationTx = new RunCreationTxService(new RunCreationGuard(projectLocks, runs, settings),
                 repositories, externalGates, audit, json, clock, snapshots);
         var startup = new RuntimeStartupAdmission();
         startup.applicationReady();
-        preparation = new RunCreationPreparationService(runs, flows, creationTx, audit, parser, clock, identities,
+        preparation = new RunCreationPreparationService(flows, creationTx, parser, clock, identities,
                 json, new FlowSnapshotPathNormalizer(), new CreateRunValidator(), projects,
                 new AiInstructionEnvVarScanner(), authorization, externalGates,
                 new RunRepositorySelectionService(projectRepositories), new MultirepoFlowPathService(),
                 mock(ScmProviderUsageService.class), new McpRunSnapshotService(
                         new McpSettingsResolver(mock(McpServerSettingsRepository.class), objectMapper), objectMapper),
-                modelResolution, new RunUserFilePreparation(), beans.getBeanProvider(LegacyRunPreparation.class),
-                startup, beans.getBeanProvider(OwnedRunAdmission.class));
+                modelResolution, new RunUserFilePreparation(), startup, admission);
     }
 
     @Test
@@ -406,21 +401,19 @@ class RunCreationPreparationServiceTest {
         flow.setChecksum(null);
         var benchmark = new CreateRunCommand(projectId, null, FLOW, "Implement", "benchmark", "isolated_attempt_sessions",
                 "local", null, null, false);
-        try (var prepared = preparation.prepareBenchmarkRun(benchmark, owner)) {
-            var run = prepared.persist();
-            assertEquals(RunStatus.CREATED, run.getStatus());
-            assertThat(run.isDebugMode()).isFalse();
-            assertThat(run.isBenchmarkProtected()).isTrue();
-            verify(created).insertRun(run, owner.workerId());
-        }
+        var prepared = preparation.prepareBenchmarkRun(benchmark, owner);
+        var run = prepared.persist();
+        assertEquals(RunStatus.CREATED, run.getStatus());
+        assertThat(run.isDebugMode()).isFalse();
+        assertThat(run.isBenchmarkProtected()).isTrue();
+        verify(created).insertRun(run, owner.workerId());
         var ordinary = repositoriesCommand(null, List.of("main"), Map.of(), null, Map.of());
         assertThrows(ValidationException.class, () -> create(ordinary, null));
     }
 
     private RunEntity create(CreateRunCommand command, User user) {
-        try (var prepared = preparation.prepareRun(command, user)) {
-            return prepared.persist();
-        }
+        var prepared = preparation.prepareRun(command, user);
+        return prepared.persist();
     }
 
     private void publishedFlow(String metadata, String draftNode) {

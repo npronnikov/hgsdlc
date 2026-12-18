@@ -10,6 +10,9 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import java.time.Instant;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -31,9 +34,12 @@ class DebugContinuationExternalGateCreationTest {
         ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository attempts = mock(ExecutionNodeExecutionRepository.class);
         RunWorkerQueueRepository queue = mock(RunWorkerQueueRepository.class);
-        ExternalGateOpenTxService tx = new ExternalGateOpenTxService(gates, runs, attempts, null, queue,
+        var callbacks = mock(OwnedExternalGateCallbackRepository.class);
+        when(callbacks.databaseNow()).thenReturn(Instant.parse("2026-01-01T00:00:00Z"));
+        ExternalGateOpenTxService tx = new ExternalGateOpenTxService(gates, runs, attempts,
+                mock(ExecutionRunScheduleRepository.class), queue,
                 mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class),
-                mock(ExternalGateProperties.class));
+                mock(ExternalGateProperties.class), callbacks);
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).projectId(UUID.randomUUID())
                 .status(RunStatus.RUNNING).debugContinuationEpoch(2).checkpointMode("PER_ATTEMPT").build();
         NodeExecutionEntity node = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())

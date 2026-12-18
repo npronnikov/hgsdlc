@@ -9,7 +9,6 @@ import java.util.Map;
 /** Тексты запросов ретрай-продолжения: что агенту доработать в той же сессии. */
 final class AiRetryContinuationPrompts {
 
-    static final String SESSION_LOOKUP = "retry_continuation";
 
     private AiRetryContinuationPrompts() {
     }

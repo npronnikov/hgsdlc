@@ -26,12 +26,12 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/assistant")
 public class AssistantStreamController {
-    private final Optional<AssistantConversationAccess> ownership;
+    private final AssistantConversationAccess ownership;
     private final Optional<WorkerAssistantConversationClient> workerClient;
     private final Optional<AssistantTurns> localTurns;
     private final AssistantNdjson ndjson;
 
-    public AssistantStreamController(Optional<AssistantConversationAccess> ownership,
+    public AssistantStreamController(AssistantConversationAccess ownership,
             Optional<WorkerAssistantConversationClient> workerClient, Optional<AssistantTurns> localTurns,
             AssistantNdjson ndjson) {
         this.ownership = ownership;
@@ -47,24 +47,19 @@ public class AssistantStreamController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        if (ownership.isEmpty()) {
-            var stream = local().stream(id, context, idempotencyKey, user);
-            return ndjsonBody(stream::write);
-        }
         try {
             AssistantTurnInput.validateTurnInput(context);
         } catch (ValidationException ex) {
             return ndjsonBody(out -> ndjson.writeError(out, "validation_error", ex.getMessage()));
         }
-        var access = ownership.get();
-        var owner = access.bind(id, user, context);
+        var owner = ownership.bind(id, user, context);
         if (workerClient.isPresent()) {
             return ndjsonBody(workerClient.get().stream(owner, id, context, idempotencyKey));
         }
-        access.requireLocal(id, user, owner.identity(), context);
+        ownership.requireLocal(id, user, owner.identity(), context);
         var stream = local().stream(id, context, idempotencyKey, user);
         return ndjsonBody(out -> {
-            access.requireLocal(id, user, owner.identity(), context);
+            ownership.requireLocal(id, user, owner.identity(), context);
             stream.write(out);
         });
     }

@@ -1,11 +1,9 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.port.in.RunMcpPreflightUseCase;
 import ru.hgd.sdlc.application.execution.result.McpRefIssue;
@@ -22,16 +20,14 @@ import java.util.UUID;
 public class RunMcpPreflightService implements RunMcpPreflightUseCase {
     private final AuthorizationService authorizationService;
     private final FlowVersionQueries workflowRepository;
-    private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
     private final McpRunSnapshotService mcpRunSnapshotService;
 
     public RunMcpPreflightService(AuthorizationService authorizationService,
-            FlowVersionQueries workflowRepository, ObjectProvider<LegacyRunPreparation> legacyPreparation,
+            FlowVersionQueries workflowRepository,
             FlowYamlParser flowYamlParser, McpRunSnapshotService mcpRunSnapshotService) {
         this.authorizationService = authorizationService;
         this.workflowRepository = workflowRepository;
-        this.legacyPreparation = legacyPreparation;
         this.flowYamlParser = flowYamlParser;
         this.mcpRunSnapshotService = mcpRunSnapshotService;
     }
@@ -58,9 +54,7 @@ public class RunMcpPreflightService implements RunMcpPreflightUseCase {
         if (flow.getLifecycleStatus() != null && flow.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + flowCanonicalName);
         }
-        var legacy = legacyPreparation.getIfAvailable();
-        String flowYaml = legacy == null
-                ? StoredCatalogContent.resolveFlowYaml(flow) : legacy.resolveFlowYaml(flow);
+        String flowYaml = StoredCatalogContent.resolveFlowYaml(flow);
         var model = flowYamlParser.parse(flowYaml);
         return mcpRunSnapshotService.checkAvailability(projectId, model);
     }

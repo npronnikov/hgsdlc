@@ -6,14 +6,12 @@ import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -21,14 +19,12 @@ import java.util.stream.Collectors;
 @Service
 public class ExternalGateScheduleBindingService {
     private final FlowVersionQueries workflows;
-    private final Optional<LegacyRunPreparation> contents;
     private final FlowYamlParser parser;
     private final ExternalGateBindingService bindingService;
 
-    public ExternalGateScheduleBindingService(FlowVersionQueries workflows, Optional<LegacyRunPreparation> contents,
+    public ExternalGateScheduleBindingService(FlowVersionQueries workflows,
             FlowYamlParser parser, ExternalGateBindingService bindingService) {
         this.workflows = workflows;
-        this.contents = contents;
         this.parser = parser;
         this.bindingService = bindingService;
     }
@@ -88,7 +84,7 @@ public class ExternalGateScheduleBindingService {
         if (version.getStatus() != FlowStatus.PUBLISHED) {
             throw new BindingException("EXTERNAL_GATE_FLOW_CHANGED", "Flow is not published: " + name);
         }
-        return parser.parse(contents.map(source -> source.resolveFlowYaml(version)).orElseGet(() -> StoredCatalogContent.resolveFlowYaml(version)));
+        return parser.parse(StoredCatalogContent.resolveFlowYaml(version));
     }
 
     private static boolean isGate(NodeModel node) {

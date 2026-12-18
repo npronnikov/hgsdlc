@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.Case;
@@ -42,7 +41,7 @@ import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireRe
 @RequiredArgsConstructor
 public class WorkerBenchmarkEvidenceCollector implements BenchmarkEvidenceCollector {
     private final OwnedBenchmarkEvidenceRepository evidence;
-    private final ObjectProvider<RunActivityRegistry> activities;
+    private final RunActivityRegistry activities;
     private final WorkerRegistrationQueries registry;
     private final BenchmarkSourceWorkspace sourceWorkspace;
     private final BenchmarkSourceRuns runs;
@@ -66,8 +65,8 @@ public class WorkerBenchmarkEvidenceCollector implements BenchmarkEvidenceCollec
             throw new IOException("Invalid candidate Run for evidence collection");
         }
 
-        try (var sourceWriter = activities.getObject().enterWriter(source.id());
-                var candidateWriter = activities.getObject().enterWriter(candidate.id())) {
+        try (var sourceWriter = activities.enterWriter(source.id());
+                var candidateWriter = activities.enterWriter(candidate.id())) {
             var owner = claim.owner();
             Path workspace = registry.findByWorkerId(owner.workerId())
                     .filter(row -> row.state() == State.READY && row.registration().identity().equals(owner))

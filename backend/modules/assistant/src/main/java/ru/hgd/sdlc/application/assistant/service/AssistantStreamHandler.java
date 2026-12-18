@@ -370,7 +370,7 @@ public class AssistantStreamHandler {
             holdback.setLength(0);
             String redacted = SecretRedactor.redact(tail);
             // Strip valid blocks only when the persist path does (errorFlag rows keep them inline): flushed text == stored row.
-            return stripProposals ? proposalService.stripValidBlocks(redacted) : redacted;
+            return stripProposals ? proposalService.renderBlocks(redacted) : redacted;
         }
     }
 

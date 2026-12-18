@@ -44,13 +44,13 @@ public class SettingsController {
     private final SettingsRestMapper mapper;
     private final AuthorizationService authorizationService;
     private final JobRegistry jobRegistry;
-    private final Optional<WorkerLiveObservability> workerLive;
+    private final WorkerLiveObservability workerLive;
     private final Optional<SchedulerDiagnosticsQuery> scheduler;
     private final Optional<SchedulerHistoryQueries> schedulerHistory;
 
     public SettingsController(SettingsQueryUseCase settingsQueryUseCase, SettingsCommandUseCase settingsCommandUseCase,
             SettingsRestMapper mapper, AuthorizationService authorizationService, JobRegistry jobRegistry,
-            Optional<WorkerLiveObservability> workerLive, Optional<SchedulerDiagnosticsQuery> scheduler,
+            WorkerLiveObservability workerLive, Optional<SchedulerDiagnosticsQuery> scheduler,
             Optional<SchedulerHistoryQueries> schedulerHistory) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
@@ -77,9 +77,9 @@ public class SettingsController {
         var local = jobRegistry.schedules();
         var embedded = scheduler.map(SchedulerDiagnosticsQuery::snapshot).orElse(null);
         WorkerObservation<List<SystemJobSchedule>> worker = null;
-        if (workerId != null && workerLive.isPresent()) {
+        if (workerId != null) {
             try {
-                worker = workerLive.get().jobs(workerId, authorization);
+                worker = workerLive.jobs(workerId, authorization);
             } catch (RunWorkerUnavailableException unavailable) {
                 // The shared Scheduler store and local timers are still observable while a worker is offline.
             }

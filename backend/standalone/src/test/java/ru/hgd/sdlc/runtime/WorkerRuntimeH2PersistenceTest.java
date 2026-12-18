@@ -14,6 +14,7 @@ import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunScheduleStateImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
@@ -138,7 +139,7 @@ class WorkerRuntimeH2PersistenceTest {
     @Test
     void onlyTheGatePollQueueSelectsDuePollsForTheCurrentOwner() {
         var registry = currentRegistry();
-        var queue = new RunWorkerQueueRepositoryImpl(NAMED, registry, true);
+        var queue = new RunWorkerQueueRepositoryImpl(NAMED, registry, org.mockito.Mockito.mock(WorkerSettingQueries.class));
         var gateOwner = new Identity("worker-gate", UUID.randomUUID());
         var run = insertPollingGate(gateOwner);
         assertThat(queue.findDueOwned(gateOwner.workerId(), null, 10)).isEmpty();
@@ -197,7 +198,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     private static WorkerRegistryRepositoryImpl currentRegistry() {
         return new WorkerRegistryRepositoryImpl(NAMED,
-                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class),
+                org.mockito.Mockito.mock(WorkerSettingQueries.class),
                 new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
     }
 

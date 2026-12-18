@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -17,7 +16,6 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
-import ru.hgd.sdlc.application.benchmark.BenchmarkLocalEvidenceCleanup;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
@@ -34,7 +32,6 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.verifyNoInteractions;
 
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
@@ -60,7 +57,6 @@ class OwnedCleanupAdmissionPostgresTest {
     @Autowired RunCleanupService cleanup;
     @Autowired RunCleanupTxService cleanupTransactions;
     @Autowired BenchmarkDeletionService deletion;
-    @MockBean BenchmarkLocalEvidenceCleanup localEvidenceCleanup;
     @TempDir Path temp;
     private final UUID projectId = UUID.randomUUID();
 
@@ -174,7 +170,6 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(caseIds(runId)).isEmpty();
         assertThat(pendingFor(firstOwner)).containsExactly(first);
         assertThat(pendingFor(secondOwner)).containsExactly(second);
-        verifyNoInteractions(localEvidenceCleanup);
     }
 
     @Test
@@ -226,7 +221,6 @@ class OwnedCleanupAdmissionPostgresTest {
         var job = new CleanupJob(owner, "BENCHMARK_EVIDENCE", runId + "/" + caseId + "/1", caseRoot.toString());
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             deletion.deleteRun(runId);
-            verifyNoInteractions(localEvidenceCleanup);
             assertThat(pendingFor(owner)).containsExactly(job);
             assertThat(marker).exists();
         });
@@ -243,7 +237,6 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(runExists(workflowRun)).isTrue();
         assertThat(pendingFor(owner)).containsExactly(job);
         assertThat(marker).exists();
-        verifyNoInteractions(localEvidenceCleanup);
     }
 
     @Test
@@ -259,7 +252,6 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_runs WHERE id=?", Integer.class, runId)).isOne();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmarks WHERE id=?", Integer.class, benchmarkId)).isOne();
         assertThat(pendingFor(owner)).isEmpty();
-        verifyNoInteractions(localEvidenceCleanup);
     }
 
     @Test
@@ -284,7 +276,6 @@ class OwnedCleanupAdmissionPostgresTest {
                 first + "/" + firstCase + "/1", firstRoot + "/benchmark-evidence/" + first + "/case-1"));
         assertThat(pendingFor(secondOwner)).containsExactly(new CleanupJob(secondOwner, "BENCHMARK_EVIDENCE",
                 second + "/" + secondCase + "/2", secondRoot + "/benchmark-evidence/" + second + "/case-2"));
-        verifyNoInteractions(localEvidenceCleanup);
     }
 
     @Test
@@ -447,7 +438,7 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, true, "operator")).candidateRunCount()).isOne();
 
         jdbc.update("UPDATE runs SET external_gate_retry_reserved_at=now() WHERE id=?", runId);
-        assertThatThrownBy(() -> cleanupTransactions.purgeRunData(List.of(runId), List.of(), Instant.now(), false, "operator"))
+        assertThatThrownBy(() -> cleanupTransactions.purgeRunData(List.of(runId), Instant.now(), false, "operator"))
                 .isInstanceOf(ConflictException.class);
         assertThat(runExists(runId)).isTrue();
         assertThat(jdbc.queryForObject("SELECT external_gate_retry_reserved_at IS NOT NULL FROM runs WHERE id=?", Boolean.class, runId)).isTrue();

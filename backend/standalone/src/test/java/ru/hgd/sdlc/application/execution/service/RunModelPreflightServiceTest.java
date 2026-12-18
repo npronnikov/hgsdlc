@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
@@ -67,7 +66,6 @@ class RunModelPreflightServiceTest {
     private final RunModelPreflightService service = new RunModelPreflightService(
             authorizationService,
             workflowRepository,
-            new StaticListableBeanFactory().getBeanProvider(LegacyRunPreparation.class),
             flowYamlParser,
             new RunModelResolutionService(
                     new SharedWorkerModelCatalog(new RuntimeModelSelection(() -> "codex", settings,

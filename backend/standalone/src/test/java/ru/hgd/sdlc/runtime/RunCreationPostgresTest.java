@@ -162,16 +162,14 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     }
 
     private RunEntity createWithoutWake(CreateRunCommand command) {
-        try (var prepared = prepare(command)) {
-            return prepared.persist();
-        }
+        var prepared = prepare(command);
+        return prepared.persist();
     }
 
     private RunEntity createBenchmarkWithoutWake(CreateRunCommand command) {
         awaitWorkerSettingsApplied(worker.identity().workerId());
-        try (var prepared = preparation.prepareBenchmarkRun(command, worker.identity())) {
-            return prepared.persist();
-        }
+        var prepared = preparation.prepareBenchmarkRun(command, worker.identity());
+        return prepared.persist();
     }
 
     private RunScheduleEntity trigger(UUID scheduleId) {
@@ -340,9 +338,9 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     void independentCreationsSerializeBranchCheck(String secondBranch, boolean parallel, int expected) throws Exception {
         settingsService.updateAllowParallelRuns(parallel, "test");
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        try (var first = prepare(command(schedule, "main", "run_console", false));
-             var second = prepare(command(schedule, secondBranch, "run_console", false));
-             var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+        var first = prepare(command(schedule, "main", "run_console", false));
+        var second = prepare(command(schedule, secondBranch, "run_console", false));
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             var start = new java.util.concurrent.CountDownLatch(1);
             var a = workers.submit(() -> persistAfter(start, first));
             var b = workers.submit(() -> persistAfter(start, second));
@@ -357,8 +355,8 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
         var prepared = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
-        try (var manual = prepare(command(schedule, "main", "run_console", false));
-             var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+        var manual = prepare(command(schedule, "main", "run_console", false));
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             doAnswer(call -> {
                 Object result = call.callRealMethod();
                 prepared.countDown();
@@ -522,9 +520,9 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Test
     void rollbackReleasesProjectLockWithoutLeavingBlockingRun() throws Exception {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
-        try (var first = prepare(command(schedule, "main", "run_console", false));
-             var second = prepare(command(schedule, "main", "run_console", false));
-             var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+        var first = prepare(command(schedule, "main", "run_console", false));
+        var second = prepare(command(schedule, "main", "run_console", false));
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var locked = new java.util.concurrent.CountDownLatch(1);
             var release = new java.util.concurrent.CountDownLatch(1);
             var rolledBack = worker.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {

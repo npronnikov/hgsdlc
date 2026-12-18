@@ -15,7 +15,7 @@ class DebugContinuationSessionTest {
     @Test
     void pendingContinuationOverridesSharedSessionAndResumePreviousSession() {
         AiNodeExecutionService service = new AiNodeExecutionService(null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null,
                 null, null, List.of());
         RunEntity shared = RunEntity.builder().id(UUID.randomUUID())
                 .aiSessionMode(AiSessionMode.SHARED_RUN_SESSION).runSessionId("old-session")

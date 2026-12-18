@@ -82,7 +82,6 @@ class AssistantStreamHandlerTest {
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         var proposals = new AssistantProposalService(proposalRepository, conversationRepository,
                 new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper);
-        org.springframework.test.util.ReflectionTestUtils.setField(proposals, "chatOnly", true);
         handler = new AssistantStreamHandler(new AssistantNdjson(objectMapper), chatService, proposals);
     }
 

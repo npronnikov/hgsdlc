@@ -22,15 +22,10 @@ public class ServerMetricSamplerService {
         SystemMetricsPort.SystemMetrics metrics = systemMetricsPort.read();
         repository.save(new MetricSample(UUID.randomUUID(), now, metrics.cpuPercent(),
                 metrics.memUsedBytes(), metrics.memTotalBytes()));
-        if (!repository.workerScoped()) {
-            prune(now, retentionDays);
-        }
     }
 
     public void pruneWorkerSamples(int retentionDays) {
-        if (repository.workerScoped()) {
-            prune(clockPort.now(), retentionDays);
-        }
+        prune(clockPort.now(), retentionDays);
     }
 
     private void prune(Instant now, int retentionDays) {

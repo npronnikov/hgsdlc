@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.internal.worker;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
 import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
@@ -33,7 +31,6 @@ import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContra
 import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.WORKER_HEADER;
 
 @Component
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerObservabilityHttpClient implements WorkerObservabilityTransport {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();

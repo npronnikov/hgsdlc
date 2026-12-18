@@ -28,8 +28,6 @@ public interface AssistantAcpPort {
 
     void cancel(String sessionKey);
 
-    void evict(String sessionKey);
-
     // Atomically resolve-or-create; freshlyCreated is the single cold-session signal.
     // Admin-only skill materialization is NOT here: it rides refreshAdminArtifacts under canViewAppLogs.
     TurnContext acquire(String sessionKey);

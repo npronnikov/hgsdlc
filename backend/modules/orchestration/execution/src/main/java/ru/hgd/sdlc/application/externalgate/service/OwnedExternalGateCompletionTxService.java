@@ -1,11 +1,9 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
@@ -15,7 +13,6 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 
 @Service
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedExternalGateCompletionTxService {
     private final ExternalGateExecutionRepository executionRepository;
     private final OwnedExternalGateCallbackRepository ownedCallbacks;

@@ -4,9 +4,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.env.Environment;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerMetricExecutionFacts;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.ExecutionSettingsRevisionQuery;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerMetricOwnership;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerMetricBindings;
@@ -25,12 +23,10 @@ public class WorkerMetricBindingsConfiguration {
     }
 
     @Bean
-    WorkerMetricBindings workerMetricBindings(Environment environment, WorkerMetricExecutionFacts facts,
+    WorkerMetricBindings workerMetricBindings(WorkerMetricExecutionFacts facts,
             ObjectProvider<LocalWorkerMetricOwnership> owners,
             @Value("${hgsdlc.worker.operator-recovery-enabled:false}") boolean recoveryEnabled) {
         return new WorkerMetricBindings() {
-            @Override public boolean workerScoped() { return WorkerExecutionMode.from(environment).schemaV2(); }
-
             @Override public Optional<Owner> localOwner() {
                 return Optional.ofNullable(owners.getIfAvailable()).map(LocalWorkerMetricOwnership::identity)
                         .map(identity -> new Owner(identity.workerId(), identity.incarnationId()));

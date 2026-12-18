@@ -3,11 +3,9 @@ package ru.hgd.sdlc.externalgate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGatePreflightService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -49,7 +47,6 @@ class ExternalGatePreflightAuthorizationTest {
                 .thenReturn(project);
         service = new ExternalGatePreflightService(
                 workflowRepository,
-                new StaticListableBeanFactory().getBeanProvider(LegacyRunPreparation.class),
                 mock(FlowYamlParser.class),
                 mock(ExternalAdapterConfigRepository.class),
                 authorizationService,

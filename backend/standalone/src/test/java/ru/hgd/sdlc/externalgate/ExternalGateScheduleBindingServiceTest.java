@@ -45,7 +45,7 @@ class ExternalGateScheduleBindingServiceTest {
                 mock(RunExternalGateBindingRepository.class),
                 mock(ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository.class),
                 mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class));
-        service = new ExternalGateScheduleBindingService(flows, Optional.empty(), parser, binding);
+        service = new ExternalGateScheduleBindingService(flows, parser, binding);
     }
 
     private ExternalAdapterConfigEntity adapter(String id, UUID owner, ExternalAdapterStatus status) {

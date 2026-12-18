@@ -13,7 +13,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
@@ -232,7 +231,6 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
         var auth = mock(ProjectAccess.class);
         var actor = mock(User.class);
         var remote = mock(BenchmarkJudgeLogReader.class);
-        beans.addBean("localOwner", session);
         beans.addBean("remoteOwner", remote);
         when(session.identity()).thenReturn(owner);
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
@@ -240,8 +238,7 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
         when(registry.findByWorkerId(owner.workerId())).thenReturn(Optional.of(
                 new Entry(registration, State.READY, Instant.now(), 0, false, null)));
         var lookup = new BenchmarkJudgeLogLookup(jdbcTemplate, auth);
-        ReflectionTestUtils.setField(lookup, "ownerSchemaEnabled", true);
-        var local = new BenchmarkJudgeLogFiles(lookup, beans.getBeanProvider(WorkerRegistrationSession.class), registry);
+        var local = new BenchmarkJudgeLogFiles(lookup, session, registry);
         var service = new BenchmarkJudgeLogService(lookup, beans.getBeanProvider(BenchmarkJudgeLogReader.class),
                 beans.getBeanProvider(BenchmarkLocalJudgeLogReader.class));
 

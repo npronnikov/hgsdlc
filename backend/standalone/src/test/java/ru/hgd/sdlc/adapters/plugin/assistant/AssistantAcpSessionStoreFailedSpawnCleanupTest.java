@@ -16,12 +16,15 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.time.Duration;
 
-import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.worker;
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.conversations;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -46,7 +49,8 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
             return null;
         }).when(manager).destroyProcessTree(any());
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class),
+                worker(tempDir), conversations(), new RunActivityRegistry());
         try {
             assertFailedCreation(store, skills, manager);
             AcpShellFixture.assertStopped(tempDir);
@@ -69,7 +73,8 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
                 .thenThrow(new AcpRuntimeException("ACP_PROCESS_START_FAILED", "fixture launch failure"));
         AcpProcessManager manager = mock(AcpProcessManager.class);
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class),
+                worker(tempDir), conversations(), new RunActivityRegistry());
         try {
             assertFailedCreation(store, skills, manager);
             verify(manager, never()).destroyProcessTree(any());
@@ -94,7 +99,8 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
             doThrow(new IllegalStateException("fixture cleanup failure")).when(manager).destroyProcessTree(process);
         }
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
-        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class)), tempDir);
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(launcher, skills, settings, manager, mock(AppLogTailService.class),
+                worker(tempDir), conversations(), new RunActivityRegistry());
         try {
             assertFailedCreation(store, skills, manager);
             var order = inOrder(manager, connection);

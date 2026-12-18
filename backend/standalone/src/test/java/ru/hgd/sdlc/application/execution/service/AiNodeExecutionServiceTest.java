@@ -32,7 +32,6 @@ import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -67,7 +66,6 @@ class AiNodeExecutionServiceTest {
     private RunModelResolutionService runModelResolutionService;
     private RunWorkspacePaths runWorkspacePaths;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
-    private ExecutionRunRepository runRepository;
     private JsonPayloads jsonPayloads;
     private TokenUsageCaptureService tokenUsageCaptureService;
     private CodingAgentPort codingAgentPort;
@@ -90,7 +88,6 @@ class AiNodeExecutionServiceTest {
         runModelResolutionService = Mockito.mock(RunModelResolutionService.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        runRepository = Mockito.mock(ExecutionRunRepository.class);
         jsonPayloads = new JsonPayloads(new ObjectMapper());
         tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
@@ -112,12 +109,10 @@ class AiNodeExecutionServiceTest {
                 nodeExecutionTxService,
                 auditTxService,
                 executionTraceBuilder,
-                acpRuntimePort,
                 settingsService,
                 runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
-                runRepository,
                 jsonPayloads,
                 new ObjectMapper(),
                 tokenUsageCaptureService,
@@ -332,16 +327,15 @@ class AiNodeExecutionServiceTest {
                 nodeExecutionTxService,
                 auditTxService,
                 executionTraceBuilder,
-                acpRuntimePort,
                 settingsService,
                 runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
-                runRepository,
                 jsonPayloads,
                 new ObjectMapper(),
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
+                mcpWorkspaceMaterializer,
                 List.of(codingAgentPort, openCodePort)
         );
         openCodeService.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);

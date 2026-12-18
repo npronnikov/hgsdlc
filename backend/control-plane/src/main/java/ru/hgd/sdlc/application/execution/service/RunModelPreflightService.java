@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
@@ -9,7 +8,6 @@ import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -22,20 +20,17 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 public class RunModelPreflightService implements RunModelPreflightUseCase {
     private final AuthorizationService authorizationService;
     private final FlowVersionQueries workflowRepository;
-    private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
     private final RunModelResolutionService runModelResolutionService;
 
     public RunModelPreflightService(
             AuthorizationService authorizationService,
             FlowVersionQueries workflowRepository,
-            ObjectProvider<LegacyRunPreparation> legacyPreparation,
             FlowYamlParser flowYamlParser,
             RunModelResolutionService runModelResolutionService
     ) {
         this.authorizationService = authorizationService;
         this.workflowRepository = workflowRepository;
-        this.legacyPreparation = legacyPreparation;
         this.flowYamlParser = flowYamlParser;
         this.runModelResolutionService = runModelResolutionService;
     }
@@ -61,8 +56,7 @@ public class RunModelPreflightService implements RunModelPreflightUseCase {
         if (flow.getLifecycleStatus() != null && flow.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        var legacy = legacyPreparation.getIfAvailable();
-        String flowYaml = legacy == null ? StoredCatalogContent.resolveFlowYaml(flow) : legacy.resolveFlowYaml(flow);
+        String flowYaml = StoredCatalogContent.resolveFlowYaml(flow);
         FlowModel model = flowYamlParser.parse(flowYaml);
         model.setCodingAgent(flow.getCodingAgent());
         RunModelResolution resolution = runModelResolutionService.resolve(

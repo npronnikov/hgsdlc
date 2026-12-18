@@ -6,8 +6,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -17,7 +15,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import java.net.URI;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Optional;
 import ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantLogs;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogFiles;
@@ -104,10 +101,7 @@ class BenchmarkAssistantLogsTest {
                 new Registration(identity, URI.create("http://worker.invalid"), workerRoot.toString(), "local", 1),
                 State.READY, Instant.now(), 1, false, null)));
         var lookup = new BenchmarkJudgeLogLookup(jdbc, null);
-        ReflectionTestUtils.setField(lookup, "ownerSchemaEnabled", true);
-        var beans = new StaticListableBeanFactory(Map.of("local", local));
-        return new BenchmarkAssistantLogs(new BenchmarkJudgeLogFiles(lookup,
-                beans.getBeanProvider(WorkerRegistrationSession.class), registry));
+        return new BenchmarkAssistantLogs(new BenchmarkJudgeLogFiles(lookup, local, registry));
     }
 
     @AfterEach

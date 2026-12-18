@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
-import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 
@@ -35,8 +34,7 @@ public class BenchmarkJudgeExecution {
     private final BenchmarkJudgeAcpTurn acp;
     private final BenchmarkJudgeResources resources;
 
-    @Autowired
-    private CatalogExecutionSnapshots catalogSnapshots;
+    private final CatalogExecutionSnapshots catalogSnapshots;
 
     BenchmarkJudgeResult execute(BenchmarkJudgeConfiguration config, String featureRequest, Source candidate, UUID contextId, int attempt,
                    Path judgeRoot, BenchmarkJudgeWorkspace.Inputs inputs, Runnable requireCurrent) {
@@ -49,24 +47,20 @@ public class BenchmarkJudgeExecution {
             Path promptFile = judgeRoot.resolve("attempt-" + attempt + ".prompt.md");
             Path stdoutFile = judgeRoot.resolve("attempt-" + attempt + ".stdout.log");
             Path stderrFile = judgeRoot.resolve("attempt-" + attempt + ".stderr.log");
-            if (requireCurrent != null) {
-                requireCurrent.run();
-                BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
-                if (!hash(config.schema()).equals(config.schemaHash())) {
-                    throw new IOException("Final Judge schema checksum differs from the saved configuration");
-                }
-                for (Path path : List.of(resultFile, promptFile, stdoutFile, stderrFile)) {
-                    if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                        throw new IOException("Judge attempt path already exists: " + path.getFileName());
-                    }
+            requireCurrent.run();
+            BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
+            if (!hash(config.schema()).equals(config.schemaHash())) {
+                throw new IOException("Final Judge schema checksum differs from the saved configuration");
+            }
+            for (Path path : List.of(resultFile, promptFile, stdoutFile, stderrFile)) {
+                if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Judge attempt path already exists: " + path.getFileName());
                 }
             }
             CatalogExecutionSnapshots.Snapshot snapshot = config.catalogSnapshotJson() != null
                     ? json.readValue(config.catalogSnapshotJson(), CatalogExecutionSnapshots.Snapshot.class)
-                    : catalogSnapshots != null && config.benchmarkRunId() != null
-                    ? catalogSnapshots.ensureBenchmarkSnapshot(config.benchmarkRunId()) : null;
-            if (snapshot == null) resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
-            else resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs, snapshot);
+                    : catalogSnapshots.ensureBenchmarkSnapshot(config.benchmarkRunId());
+            resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs, snapshot);
             BenchmarkJudgeSchema.requireValidSchema(config.schema());
             SchemaShape shape = schemaShape(config.schema());
             String prompt = config.instruction() + "\n\n"
@@ -80,22 +74,16 @@ public class BenchmarkJudgeExecution {
                     + "Write the JSON result to " + resultFile.getFileName() + " in this judge directory.\n\n"
                     + "Schema:\n" + config.schema() + "\nSkills: " + config.skillsJson()
                     + "\nSubagents: " + config.subagentsJson();
-            if (requireCurrent == null) {
-                Files.writeString(promptFile, prompt, StandardCharsets.UTF_8);
-            } else {
-                requireCurrent.run();
-                Files.writeString(promptFile, prompt, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
-            }
-            if (requireCurrent != null) requireCurrent.run();
+            requireCurrent.run();
+            Files.writeString(promptFile, prompt, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+            requireCurrent.run();
             var turn = acp.execute(new BenchmarkJudgeAcpTurn.Request(contextId, attempt, codingAgent,
                     config.model(), prompt, judgeRoot, promptFile, stdoutFile, stderrFile,
                     inputs.readOnlyRoots()));
-            if (requireCurrent != null) {
-                requireCurrent.run();
-                BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
-                if (Files.exists(resultFile, LinkOption.NOFOLLOW_LINKS)) {
-                    BenchmarkJudgeWorkspace.requireFile(resultFile);
-                }
+            requireCurrent.run();
+            BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
+            if (Files.exists(resultFile, LinkOption.NOFOLLOW_LINKS)) {
+                BenchmarkJudgeWorkspace.requireFile(resultFile);
             }
             raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turn.text();
             JsonNode result = json.readTree(raw);

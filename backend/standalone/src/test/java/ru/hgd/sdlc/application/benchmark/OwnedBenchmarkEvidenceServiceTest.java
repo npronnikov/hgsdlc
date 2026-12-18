@@ -2,12 +2,14 @@ package ru.hgd.sdlc.application.benchmark;
 
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
@@ -59,7 +61,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -73,7 +74,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
     final UUID candidateId = UUID.randomUUID();
     final UUID projectId = UUID.randomUUID();
     final WorkerRegistryRepository.Identity owner = new WorkerRegistryRepository.Identity("local-owner", UUID.randomUUID());
-    final ObjectMapper json = new ObjectMapper();
+    final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     WorkerRegistryRepository registry;
     RunWorkerQueueRepository queue;
@@ -83,6 +84,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
     DataSourceTransactionManager transactions;
     SettingsService settings;
     final AcpRuntimePort acp = mock(AcpRuntimePort.class);
+    final CatalogExecutionSnapshots catalogSnapshots = mock(CatalogExecutionSnapshots.class);
     final AcpProcessLifecyclePort processes = mock(AcpProcessLifecyclePort.class);
     final RunRepositoryRepository repositories = mock(RunRepositoryRepository.class);
     final BenchmarkLocalSourceReader sourceReader = mock(BenchmarkLocalSourceReader.class);
@@ -133,11 +135,15 @@ public class OwnedBenchmarkEvidenceServiceTest {
                 VALUES (?,?,?,'{}','operator',clock_timestamp(),clock_timestamp())
                 """, definition, projectId, basket);
         String config = "{\"repository_aliases\":[\"app\",\"tests\"]}";
+        String challengerYaml = "id: challenger\n";
+        var challenger = FlowVersion.builder().id(UUID.randomUUID()).canonicalName("challenger@1").codingAgent("qwen")
+                .status(FlowStatus.DRAFT).flowYaml(challengerYaml).checksum(ChecksumUtil.sha256(challengerYaml)).build();
+        String catalogSnapshot = json.writeValueAsString(new CatalogExecutionSnapshots.Snapshot(challenger, Map.of(), Map.of()));
         jdbc.update("""
                 INSERT INTO benchmark_runs(id,benchmark_id,project_id,basket_id,reference_flow,challenger_flow,
-                    comparison_mode,gate_mode,status,config_json,created_by,created_at,started_at)
-                VALUES (?,?,?,?,'reference@1','challenger@1','OTHER_FLOW','MANUAL','RUNNING',?, 'operator',clock_timestamp(),clock_timestamp())
-                """, parentId, definition, projectId, basket, config);
+                    comparison_mode,gate_mode,status,config_json,created_by,created_at,started_at,catalog_snapshot_json)
+                VALUES (?,?,?,?,'reference@1','challenger@1','OTHER_FLOW','MANUAL','RUNNING',?, 'operator',clock_timestamp(),clock_timestamp(),?)
+                """, parentId, definition, projectId, basket, config, catalogSnapshot);
         String schema = BenchmarkJudgeDefaults.CORE_SCHEMA;
         jdbc.update("""
                 INSERT INTO benchmark_judge_configs(id,benchmark_run_id,name,model,instruction,skills_json,subagents_json,
@@ -195,14 +201,11 @@ public class OwnedBenchmarkEvidenceServiceTest {
         registration = mock(WorkerRegistrationSession.class);
         when(registration.identity()).thenReturn(owner);
         when(registration.acceptsWork()).thenReturn(true);
-        var local = new DefaultListableBeanFactory();
-        local.registerSingleton("owner", registration);
-        local.registerSingleton("activities", activities);
-        var activityProvider = local.getBeanProvider(RunActivityRegistry.class);
         var named = new NamedParameterJdbcTemplate(jdbc);
-        registry = new WorkerRegistryRepositoryImpl(named, mock(WorkerSettingQueries.class),
+        var workerSettings = mock(WorkerSettingQueries.class);
+        registry = new WorkerRegistryRepositoryImpl(named, workerSettings,
                 new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
-        queue = new RunWorkerQueueRepositoryImpl(named, registry, true);
+        queue = new RunWorkerQueueRepositoryImpl(named, registry, workerSettings);
         ownership = new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, queue));
         sourceRuns = new BenchmarkSourceRunsService(runs, repositories);
         when(sourceReader.inspect(BenchmarkSourceFixtures.snapshot(source), List.of("app", "tests"), owner)).thenAnswer(call -> {
@@ -221,13 +224,14 @@ public class OwnedBenchmarkEvidenceServiceTest {
         settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 2));
         var paths = new RunWorkspacePaths(settings, null);
-        var workspaceAccess = new BenchmarkSourceWorkspace(ownership, local.getBeanProvider(WorkerRegistrationSession.class), paths, processes);
+        var workspaceAccess = new BenchmarkSourceWorkspace(ownership, registration, paths, processes);
         var evidenceRepository = new OwnedBenchmarkEvidenceRepository(jdbc, transactions, new WorkerOwnerAdmissionService(registry));
-        var collector = new WorkerBenchmarkEvidenceCollector(evidenceRepository, activityProvider, registry, workspaceAccess,
+        var collector = new WorkerBenchmarkEvidenceCollector(evidenceRepository, activities, registry, workspaceAccess,
                 sourceRuns, sourceReader, processes, json);
-        evidence = new OwnedBenchmarkEvidenceService(evidenceRepository, local.getBeanProvider(WorkerRegistrationSession.class), activityProvider,
+        evidence = new OwnedBenchmarkEvidenceService(evidenceRepository, registration, activities,
                 new BenchmarkWorkDispatcher(Runnable::run, settings), collector);
-        var judge = new BenchmarkJudgeExecution(json, new BenchmarkJudgeAcpTurn(acp), mock(BenchmarkJudgeResources.class));
+        var judge = new BenchmarkJudgeExecution(json, new BenchmarkJudgeAcpTurn(acp), mock(BenchmarkJudgeResources.class),
+                catalogSnapshots);
         judgeOperations = new WorkerBenchmarkJudgeOperations(registry, judge, processes, sourceRuns, queue, paths, json);
         when(this.processes.reserveBenchmarkSlot(any())).thenReturn(true);
         when(acp.executeNodeTurn(any())).thenReturn(validResult());
@@ -442,6 +446,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         judgeService().tick();
         assertEquals(List.of("VALID", "VALID"), evaluationStatuses());
         assertEquals(2, prompts.size());
+        verifyNoInteractions(catalogSnapshots);
         assertEquals("reference edit\n", Files.readString(sourceRoot.resolve("app/tracked.txt")));
         assertEquals("candidate untracked\n", Files.readString(candidateRoot.resolve("app/new.txt")));
         verify(runs, never()).save(any());
@@ -706,11 +711,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
         var proxy = new ProxyFactory(repo);
         proxy.addAdvice(advice);
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("owner", session);
-        beans.registerSingleton("writers", writers);
-        return new OwnedBenchmarkJudge(beans.getBeanProvider(WorkerRegistrationSession.class),
-                beans.getBeanProvider(RunActivityRegistry.class), (OwnedBenchmarkJudgeRepository) proxy.getProxy(),
+        return new OwnedBenchmarkJudge(session, writers, (OwnedBenchmarkJudgeRepository) proxy.getProxy(),
                 new BenchmarkWorkDispatcher(executor, settings), processes, judgeOperations);
     }
 
@@ -719,9 +720,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
     }
 
     private void retry() {
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("owner", ownership);
-        var retry = new BenchmarkJudgeRetry(jdbc, beans.getBeanProvider(BenchmarkCaseOwnership.class));
+        var retry = new BenchmarkJudgeRetry(jdbc, ownership);
         new TransactionTemplate(transactions).executeWithoutResult(ignored -> retry.retry(caseId));
     }
 

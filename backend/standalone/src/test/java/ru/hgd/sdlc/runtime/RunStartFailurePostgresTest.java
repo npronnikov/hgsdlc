@@ -353,7 +353,7 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
         var plan = creation.prepareRun(command("run_console"), null);
         var inserted = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        try (var pool = Executors.newFixedThreadPool(2)) {
+        try (var pool = Executors.newSingleThreadExecutor()) {
             var transaction = pool.submit(() -> new TransactionTemplate(transactions).execute(status -> {
                 var run = plan.persist();
                 inserted.countDown();
@@ -367,7 +367,6 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
             }));
             try {
                 assertTrue(inserted.await(5, TimeUnit.SECONDS));
-                pool.submit(plan::close).get(5, TimeUnit.SECONDS);
                 assertTrue(runRepository.findById(plan.runId()).isEmpty());
                 assertFalse(Files.exists(tempDir.resolve("worker-1/runs").resolve(plan.runId().toString())));
             } finally {
@@ -400,7 +399,7 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
                 """, String.class, owner.workerId(), run.getId().toString()));
 
         var changed = create();
-        assertThrows(ConflictException.class, () -> cleanupTx.purgeRunData(List.of(changed.getId()), List.of(), Instant.now()));
+        assertThrows(ConflictException.class, () -> cleanupTx.purgeRunData(List.of(changed.getId()), Instant.now(), false, "system"));
         assertEquals(RunStatus.CREATED, fresh(changed).getStatus());
         assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM workspace_cleanup_jobs WHERE target_key=?",
                 Integer.class, changed.getId().toString()));
@@ -424,7 +423,7 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
                 stops.requestStop(run.getId(), null, locked -> {});
                 assertTrue(stopFinalizer.finishStop(fence(owner, run)));
                 if ("delete".equals(change)) {
-                    cleanupTx.purgeRunData(List.of(run.getId()), List.of(), Instant.now());
+                    cleanupTx.purgeRunData(List.of(run.getId()), Instant.now(), false, "system");
                 }
             }
             case "epoch" -> jdbcTemplate.update("UPDATE runs SET debug_continuation_epoch=3, resource_version=resource_version+1 WHERE id=?", run.getId());
@@ -492,15 +491,13 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private RunEntity create() {
-        try (var prepared = creation.prepareRun(command("run_console"), null)) {
-            return prepared.persist();
-        }
+        var prepared = creation.prepareRun(command("run_console"), null);
+        return prepared.persist();
     }
 
     private RunEntity createBenchmark(Identity worker) {
-        try (var prepared = creation.prepareBenchmarkRun(command("benchmark"), worker)) {
-            return prepared.persist();
-        }
+        var prepared = creation.prepareBenchmarkRun(command("benchmark"), worker);
+        return prepared.persist();
     }
 
     private CreateRunCommand command(String source) {

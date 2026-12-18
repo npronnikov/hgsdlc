@@ -2,11 +2,9 @@ package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -25,7 +23,6 @@ import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkCheckout implements BenchmarkCandidateCheckout {
     private static final String LAUNCH_BASE_REF = "refs/hgsdlc/launch-base";
 

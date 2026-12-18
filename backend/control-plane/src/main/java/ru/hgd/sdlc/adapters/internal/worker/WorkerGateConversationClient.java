@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.internal.worker;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -21,7 +20,6 @@ import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.port.out.GateConversationTimeoutSettings;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -58,8 +56,8 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
 
     @Autowired
     public WorkerGateConversationClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper,
-            GateConversationTimeoutSettings settings, @Value(WorkerExecutionMode.V2_EXPRESSION) boolean ownedGateBinding) {
-        this(queue, routes, mapper, sessionId -> responseHeaderTimeout(settings, ownedGateBinding, sessionId));
+            GateConversationTimeoutSettings settings) {
+        this(queue, routes, mapper, sessionId -> responseHeaderTimeout(settings, sessionId));
     }
 
     WorkerGateConversationClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper,
@@ -70,9 +68,8 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         this.responseHeaderTimeout = responseHeaderTimeout;
     }
 
-    private static Duration responseHeaderTimeout(GateConversationTimeoutSettings settings, boolean ownedGateBinding,
-            String sessionId) {
-        if (ownedGateBinding && TextUtil.trimToNull(sessionId) == null) {
+    static Duration responseHeaderTimeout(GateConversationTimeoutSettings settings, String sessionId) {
+        if (TextUtil.trimToNull(sessionId) == null) {
             var turnTimeout = Duration.ofSeconds(settings.getAssistantTurnTimeoutSeconds());
             // A cold dedicated session can initialize and open a session before selecting a model and prompting.
             var handshake = Duration.ofSeconds(Math.min(turnTimeout.toSeconds(), ACP_INITIALIZE_ALLOWANCE.toSeconds()));

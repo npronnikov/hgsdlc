@@ -1,48 +1,34 @@
 package ru.hgd.sdlc.application.serverstate.service;
 
-import org.springframework.beans.factory.ObjectProvider;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeMonitoringQuery;
 import ru.hgd.sdlc.application.execution.service.WorkspaceCleanupLogViews;
-import ru.hgd.sdlc.application.serverstate.port.in.LegacyRuntimeMonitoring;
 import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupLogView;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 
 public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
-    private final ObjectProvider<WorkerLiveObservability> live;
-    private final ObjectProvider<LegacyRuntimeMonitoring> legacy;
+    private final WorkerLiveObservability live;
     private final WorkspaceCleanupLogViews cleanupLog;
 
-    public RuntimeMonitoringService(ObjectProvider<WorkerLiveObservability> live,
-            ObjectProvider<LegacyRuntimeMonitoring> legacy, WorkspaceCleanupLogViews cleanupLog) {
+    public RuntimeMonitoringService(WorkerLiveObservability live, WorkspaceCleanupLogViews cleanupLog) {
         this.live = live;
-        this.legacy = legacy;
         this.cleanupLog = cleanupLog;
     }
 
     @Override
     public AcpStatus acp(String workerId, String authorization) {
-        var observability = live.getIfAvailable();
-        if (observability == null) {
-            return new AcpStatus(requireLegacy().getAcpProcessesStatus(), null);
-        }
-        var measured = observability.acp(workerId, authorization);
+        var measured = live.acp(workerId, authorization);
         return new AcpStatus(measured.value(), measured);
     }
 
     @Override
     public WorkspaceCleanup workspaceCleanup(String workerId, String authorization) {
         var log = cleanupLog.recent();
-        var observability = live.getIfAvailable();
-        if (observability == null) {
-            return new WorkspaceCleanup(log, requireLegacy().getWorkspaceDiskSpace(), null);
-        }
         if (workerId == null) {
             return new WorkspaceCleanup(log, null, null);
         }
-        var measured = observability.disk(workerId, authorization);
+        var measured = live.disk(workerId, authorization);
         return new WorkspaceCleanup(log, measured.value(), measured);
     }
 
@@ -51,17 +37,6 @@ public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
         if (workerId != null && (workerId.isBlank() || workerId.length() > 160)) {
             throw new ValidationException("worker_id must contain between 1 and 160 characters");
         }
-        if (live.getIfAvailable() != null) {
-            return cleanupLog.recentWithOwners(workerId);
-        }
-        return workerId == null ? cleanupLog.recent() : List.of();
-    }
-
-    private LegacyRuntimeMonitoring requireLegacy() {
-        var monitoring = legacy.getIfAvailable();
-        if (monitoring == null) {
-            throw new RunWorkerUnavailableException("The selected worker is unavailable");
-        }
-        return monitoring;
+        return cleanupLog.recentWithOwners(workerId);
     }
 }

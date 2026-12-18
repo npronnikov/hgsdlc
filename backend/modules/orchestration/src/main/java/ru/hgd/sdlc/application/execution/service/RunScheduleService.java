@@ -61,7 +61,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.function.Consumer;
 
@@ -304,39 +303,32 @@ public class RunScheduleService {
         var request = new OperationGateway.Request<>(key, "run_schedule_trigger:" + actor.getId() + ":" + scheduleId,
                 idempotency.hashPayload(Map.of("scheduleId", scheduleId)), RunScheduleEntity.class);
 
-        var prepared = new AtomicReference<ScheduleLaunch>();
-        try {
-            return operations.commandPrepared(request, () -> authorization.requireScheduleOperate(scheduleId, actor), () -> {
-                if (startupAdmission != null) startupAdmission.requireReady();
-                RunScheduleEntity snapshot = getSchedule(scheduleId);
-                ScheduleLaunch launch = prepareLaunch(snapshot, ownedCalendar.now(),
-                        snapshot.getStatus() != RunScheduleStatus.ACTIVE);
-                prepared.set(launch);
-                return launch;
-            }, launch -> {
-                lockProject(launch.snapshot());
-                var persistRun = launch.lockWorkerCandidates();
-                var current = scheduleRepository.findByIdForUpdate(scheduleId)
-                        .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
-                return new LockedSchedule(current, persistRun);
-            }, (locked, launch) -> {
-                RunScheduleEntity schedule = locked.schedule();
-                if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
-                    throw new ValidationException("Schedule is paused");
-                }
-                if (!sameVersion(launch.snapshot(), schedule)) {
-                    throw new ConflictException("Schedule changed during launch preparation");
-                }
-                if (isRetryableLaunchFailure(launch.failure())) {
-                    throw launch.failure();
-                }
-                launchAndMark(schedule, locked.persistRun(), launch.failure(), true);
-                schedule.setUpdatedAt(ownedCalendar.now());
-                return new OperationGateway.Response<>(200, scheduleRepository.saveAndFlush(schedule));
-            }).body();
-        } finally {
-            if (prepared.get() != null) prepared.get().close();
-        }
+        return operations.commandPrepared(request, () -> authorization.requireScheduleOperate(scheduleId, actor), () -> {
+            if (startupAdmission != null) startupAdmission.requireReady();
+            RunScheduleEntity snapshot = getSchedule(scheduleId);
+            return prepareLaunch(snapshot, ownedCalendar.now(),
+                    snapshot.getStatus() != RunScheduleStatus.ACTIVE);
+        }, launch -> {
+            lockProject(launch.snapshot());
+            var persistRun = launch.lockWorkerCandidates();
+            var current = scheduleRepository.findByIdForUpdate(scheduleId)
+                    .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+            return new LockedSchedule(current, persistRun);
+        }, (locked, launch) -> {
+            RunScheduleEntity schedule = locked.schedule();
+            if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
+                throw new ValidationException("Schedule is paused");
+            }
+            if (!sameVersion(launch.snapshot(), schedule)) {
+                throw new ConflictException("Schedule changed during launch preparation");
+            }
+            if (isRetryableLaunchFailure(launch.failure())) {
+                throw launch.failure();
+            }
+            launchAndMark(schedule, locked.persistRun(), launch.failure(), true);
+            schedule.setUpdatedAt(ownedCalendar.now());
+            return new OperationGateway.Response<>(200, scheduleRepository.saveAndFlush(schedule));
+        }).body();
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -366,9 +358,8 @@ public class RunScheduleService {
         if (fireAt == null) {
             return CalendarOutcome.SKIPPED;
         }
-        try (ScheduleLaunch launch = prepareLaunch(snapshot, fireAt, overlapBlocks(snapshot))) {
-            return commit.apply(() -> finalizeOwnedSchedule(launch, leadership, pending, fireAt, wake));
-        }
+        ScheduleLaunch launch = prepareLaunch(snapshot, fireAt, overlapBlocks(snapshot));
+        return commit.apply(() -> finalizeOwnedSchedule(launch, leadership, pending, fireAt, wake));
     }
 
     private CalendarOutcome finalizeOwnedSchedule(ScheduleLaunch launch, ScheduleLeadership leadership, Instant pending,
@@ -499,14 +490,9 @@ public class RunScheduleService {
     private record LockedSchedule(RunScheduleEntity schedule, Supplier<RunEntity> persistRun) {}
 
     private record ScheduleLaunch(RunScheduleEntity snapshot, PreparedRunCreation creation, RuntimeException failure,
-                                  boolean waitForOverlap) implements AutoCloseable {
+                                  boolean waitForOverlap) {
         Supplier<RunEntity> lockWorkerCandidates() {
             return creation == null ? null : creation.persistenceWithLockedWorkers();
-        }
-
-        @Override
-        public void close() {
-            if (creation != null) creation.close();
         }
     }
 
@@ -583,8 +569,6 @@ public class RunScheduleService {
                 current.setUpdatedAt(now);
                 return scheduleRepository.save(current);
             });
-        } finally {
-            if (prepared != null) { prepared.close(); }
         }
     }
 

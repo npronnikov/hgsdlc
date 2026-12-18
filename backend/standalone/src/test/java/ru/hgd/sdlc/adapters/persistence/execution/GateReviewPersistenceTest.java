@@ -440,7 +440,7 @@ class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
         retained.setGateId(retainedGateId);
         comments.save(retained);
         try {
-            purge.purgeRunData(List.of(runId), List.of(gateId), Instant.now());
+            purge.purgeRunData(List.of(runId), Instant.now(), false, "system");
             assertTrue(gates.findById(gateId).isEmpty());
             assertTrue(runs.findById(runId).isEmpty());
             assertTrue(cycles.findByGateId(gateId).isEmpty());

@@ -1,16 +1,11 @@
 package ru.hgd.sdlc.application.settings;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
-
-import lombok.RequiredArgsConstructor;
-
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -19,7 +14,6 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Component
-@RequiredArgsConstructor
 public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader {
 
     private final SystemSettingStore systemSettingStore;
@@ -28,15 +22,23 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
     private final CatalogDestinationChangeGuard catalogDestinationGuard;
-    @Value(WorkerExecutionMode.MANAGED_EXPRESSION)
-    private boolean ownedWorkerEnabled;
-    @Autowired(required = false)
-    private WorkerModelCatalogStore modelCatalog;
-
-    @Value("${hgsdlc.application.role:standalone}")
-    private String applicationRole;
-
+    private final WorkerModelCatalogStore modelCatalog;
+    private final boolean apiRole;
     private final java.util.concurrent.locks.ReentrantLock runtimeUpdateLock = new java.util.concurrent.locks.ReentrantLock();
+
+    public RuntimeSettingsAssembler(SystemSettingStore systemSettingStore, SettingsNormalizer normalizer,
+            AgentTemplateLoader agentTemplateLoader, ScmProviderConfigService scmProviderConfigService,
+            ApplicationEventPublisher eventPublisher, CatalogDestinationChangeGuard catalogDestinationGuard,
+            WorkerModelCatalogStore modelCatalog, @Value("${hgsdlc.application.role:standalone}") String applicationRole) {
+        this.systemSettingStore = systemSettingStore;
+        this.normalizer = normalizer;
+        this.agentTemplateLoader = agentTemplateLoader;
+        this.scmProviderConfigService = scmProviderConfigService;
+        this.eventPublisher = eventPublisher;
+        this.catalogDestinationGuard = catalogDestinationGuard;
+        this.modelCatalog = modelCatalog;
+        this.apiRole = "api".equalsIgnoreCase(applicationRole.trim());
+    }
 
     /** Like ACP admission, runtime coordination is local to this application instance. */
     private Runnable lockRuntimeUpdate() {
@@ -386,11 +388,11 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
 
             systemSettingStore.advanceExecutionRevision(revision, actorId);
             SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
-            if (eventPublisher != null && !before.workspaceCleanupCron().equals(updated.workspaceCleanupCron())) {
+            if (!before.workspaceCleanupCron().equals(updated.workspaceCleanupCron())) {
                 eventPublisher.publishEvent(new WorkspaceCleanupScheduleChanged());
             }
             boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
-            if (modelCatalogChanged && modelCatalog != null) {
+            if (modelCatalogChanged) {
                 if (before.agentLoginShellEnabled() != updated.agentLoginShellEnabled()) {
                     CodingAgents.SUPPORTED.stream().sorted().forEach(modelCatalog::clearConfiguration);
                 } else {
@@ -400,7 +402,8 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                     }
                 }
             }
-            if (eventPublisher != null && (!ownedWorkerEnabled || "api".equalsIgnoreCase(applicationRole.trim()))) {
+            // Local execution applies committed revisions through WorkerSettingsApplier.
+            if (apiRole) {
                 eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged,
                         new AcpCapacityLimits(updated.acpMaxLiveProcesses(), updated.assistantMaxSessions(), updated.benchmarkMaxSessions())));
             }
@@ -460,7 +463,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
         String resolvedGitCertificateKey = gitCertificateKey == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE_KEY)
                 : gitCertificateKey;
-        if (resolvedCatalogScmProviderId != null && scmProviderConfigService != null) {
+        if (resolvedCatalogScmProviderId != null) {
             if (resolvedCatalogScmProviderId.equals(currentCatalogScmProviderId)) {
                 scmProviderConfigService.validateExists(resolvedCatalogScmProviderId);
             } else {

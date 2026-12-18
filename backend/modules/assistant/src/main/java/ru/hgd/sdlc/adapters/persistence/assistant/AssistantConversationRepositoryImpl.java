@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.assistant;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
@@ -21,8 +20,7 @@ import java.util.UUID;
 public class AssistantConversationRepositoryImpl implements AssistantConversationRepository {
     private final AssistantConversationJpaRepository repository;
     private final AssistantGateLinks gateConversationLinkRepository;
-    @Autowired(required = false)
-    private AssistantConversationCleanup ownedCleanup;
+    private final AssistantConversationCleanup ownedCleanup;
 
     @Override
     public AssistantConversationEntity save(AssistantConversationEntity conversation) {
@@ -42,25 +40,12 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     // LC-1 soft-delete: mark deleted_at; the row and its messages stay for audit.
     @Override
     public void deleteById(UUID id) {
-        if (ownedCleanup != null) {
-            ownedCleanup.delete(List.of(id), Instant.now());
-            return;
-        }
-        repository.findById(id).ifPresent(conversation -> {
-            if (conversation.getDeletedAt() == null) {
-                conversation.setDeletedAt(Instant.now());
-                repository.save(conversation);
-            }
-        });
+        ownedCleanup.delete(List.of(id), Instant.now());
     }
 
     @Override
     public void deleteByIds(Collection<UUID> ids) {
-        if (ownedCleanup != null) {
-            ownedCleanup.delete(ids, Instant.now());
-            return;
-        }
-        AssistantConversationRepository.super.deleteByIds(ids);
+        ownedCleanup.delete(ids, Instant.now());
     }
 
     @Override
@@ -89,16 +74,6 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     @Override
     public void deleteGateLinksByConversationId(UUID conversationId) {
         gateConversationLinkRepository.deleteByConversationId(conversationId);
-    }
-
-    @Override
-    public int softDeleteByDeadAuthSession(Instant now) {
-        return repository.softDeleteByDeadAuthSession(now);
-    }
-
-    @Override
-    public int softDeleteInactiveAssistantBefore(Instant cutoff, Instant now) {
-        return repository.softDeleteInactiveBefore(now, cutoff, ConversationKind.ASSISTANT);
     }
 
     private static int bounded(int limit) {

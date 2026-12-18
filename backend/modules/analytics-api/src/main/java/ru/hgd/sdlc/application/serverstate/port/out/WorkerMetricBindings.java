@@ -9,7 +9,6 @@ import java.util.UUID;
 
 /** Owner registration and settings supplied by orchestration and role composition. */
 public interface WorkerMetricBindings {
-    boolean workerScoped();
     Optional<Owner> localOwner();
     Duration heartbeatTimeout();
     /** Lock and verify the current owner. The transaction holds the registration until sample commit. */

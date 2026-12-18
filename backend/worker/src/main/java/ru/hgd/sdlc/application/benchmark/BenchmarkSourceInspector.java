@@ -5,7 +5,6 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
@@ -23,34 +22,27 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 /** Checks the actual Git objects, runtime artifacts, and project tree on a source workspace. */
 public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
     private final BenchmarkSourceRuns runs;
-    private final RunWorkspacePaths paths;
     private final BenchmarkSourceAccess access;
     private final BenchmarkSourceWorkspace ownedWorkspace;
 
     public BenchmarkSourceInspector(BenchmarkSourceRuns runs,
-            RunWorkspacePaths paths, BenchmarkSourceAccess access, BenchmarkSourceWorkspace ownedWorkspace) {
+            BenchmarkSourceAccess access, BenchmarkSourceWorkspace ownedWorkspace) {
         this.runs = runs;
-        this.paths = paths;
         this.access = access;
         this.ownedWorkspace = ownedWorkspace;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public BenchmarkSourceHealth inspectOwnedSource(UUID runId, Identity owner, long sourceVersion, List<String> aliases, User actor) {
-        if (ownedWorkspace == null) {
-            throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
-        }
         Source run = runs.find(runId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + runId));
         access.requireCurrentProjectAccess(run.projectId(), actor.getId());
@@ -63,13 +55,6 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
         return inspect(run, BenchmarkSourceAccess.normalizeAliases(aliases), owner);
     }
 
-    private BenchmarkSourceWorkspace requireOwnedWorkspace() {
-        if (ownedWorkspace == null) {
-            throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
-        }
-        return ownedWorkspace;
-    }
-
     @Override
     public BenchmarkSourceHealth inspect(Source run, List<String> aliases, Identity owner) {
         Instant checkedAt = Instant.now();
@@ -77,7 +62,7 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
             if (run.status() != RunStatus.COMPLETED || run.clearedAt() != null) {
                 throw new ConflictException("Source Run is not complete or workspace was cleaned");
             }
-            Path root = owner == null ? paths.resolveRunRoot(run.workspaceRoot(), run.id()) : requireOwnedWorkspace().workspace(run, owner);
+            Path root = ownedWorkspace.workspace(run, owner);
             Path runtime = root.resolve(".hgsdlc");
             if (!Files.isDirectory(runtime, LinkOption.NOFOLLOW_LINKS)) {
                 throw new ConflictException("Source Run .hgsdlc directory is missing");
@@ -94,10 +79,8 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
                 if (!repo.startsWith(root)) {
                     throw new ConflictException("Repository path is outside the source Run: " + alias);
                 }
-                if (owner != null) {
-                    ownedWorkspace.requireCanonicalDirectory(repo);
-                    ownedWorkspace.requireCanonicalDirectory(git);
-                }
+                ownedWorkspace.requireCanonicalDirectory(repo);
+                ownedWorkspace.requireCanonicalDirectory(git);
                 if (!Files.isDirectory(git, LinkOption.NOFOLLOW_LINKS)
                         || Files.exists(git.resolve("objects/info/alternates"))) {
                     throw new ConflictException("Missing or non-self-contained local Git checkout: " + alias);
@@ -106,11 +89,11 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
                 if (base == null || !base.matches("[0-9a-fA-F]{40,64}")) {
                     throw new ConflictException("Missing B[" + alias + "] base SHA");
                 }
-                git(run.id(), repo, owner, "cat-file", "-e", base + "^{commit}");
-                String head = git(run.id(), repo, owner, "rev-parse", "HEAD");
-                git(run.id(), repo, owner, "cat-file", "-e", head + "^{commit}");
-                git(run.id(), repo, owner, "fsck", "--full", "--no-reflogs", "--no-dangling");
-                if (!"false".equals(git(run.id(), repo, owner, "rev-parse", "--is-shallow-repository"))) {
+                ownedWorkspace.git(run.id(), repo, "cat-file", "-e", base + "^{commit}");
+                String head = ownedWorkspace.git(run.id(), repo, "rev-parse", "HEAD");
+                ownedWorkspace.git(run.id(), repo, "cat-file", "-e", head + "^{commit}");
+                ownedWorkspace.git(run.id(), repo, "fsck", "--full", "--no-reflogs", "--no-dangling");
+                if (!"false".equals(ownedWorkspace.git(run.id(), repo, "rev-parse", "--is-shallow-repository"))) {
                     throw new ConflictException("Shallow Git checkout is unsupported: " + alias);
                 }
                 repositoryManifest.put(alias, Map.of("base_sha", base, "head_sha", head,
@@ -164,30 +147,6 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
             }
         }
         return hex(tree.digest());
-    }
-
-    private String git(UUID sourceRunId, Path repo, Identity owner, String... arguments) throws IOException {
-        if (owner != null) {
-            return ownedWorkspace.git(sourceRunId, repo, arguments);
-        }
-        List<String> command = new ArrayList<>();
-        command.add("git");
-        command.add("-C");
-        command.add(repo.toString());
-        command.addAll(List.of(arguments));
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        try {
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IOException("Local Git validation timed out: " + repo);
-            }
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (process.exitValue() != 0) throw new IOException("Local Git validation failed: " + output);
-            return output;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Local Git validation interrupted", ex);
-        }
     }
 
     private static MessageDigest digest() {

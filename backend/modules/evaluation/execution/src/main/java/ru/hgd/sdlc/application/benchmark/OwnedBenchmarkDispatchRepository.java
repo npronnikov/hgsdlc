@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.execution.port.in.WorkerOwnerAdmission;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
@@ -25,7 +23,6 @@ import java.util.UUID;
 
 @Repository
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkDispatchRepository {
     private final JdbcTemplate jdbc;
     private final ProjectTransactionQueries projects;

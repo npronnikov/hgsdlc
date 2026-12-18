@@ -11,6 +11,8 @@ import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -72,7 +74,9 @@ class AssistantConversationLocksRetainedLeakReproTest {
                 mock(AssistantPromptBuilder.class),
                 mock(AuthSessionRepository.class),
                 new AssistantChatProperties(),
-                mock(AssistantProposalService.class));
+                mock(AssistantProposalService.class),
+                mock(AssistantConversationOwnerStore.class),
+                mock(AssistantConversationCleanup.class));
     }
 
     private static Object[] lockStripesOf(AssistantChatService target) throws Exception {

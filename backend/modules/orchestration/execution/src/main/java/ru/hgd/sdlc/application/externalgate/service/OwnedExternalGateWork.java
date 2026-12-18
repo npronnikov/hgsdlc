@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
@@ -40,7 +38,6 @@ import java.util.UUID;
 /** Short owner/Run/Gate transactions. Provider calls are made only after these transactions return. */
 @Service
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedExternalGateWork {
     enum Action { APPLY_RESULT, TRIGGER, RECOVER_DISPATCH, POLL, TIMEOUT }
     enum Delivery { ACCEPTED, DEFINITELY_UNSENT, UNKNOWN, REJECTED }

@@ -38,7 +38,7 @@ class ProductOwnerFlowEligibilityTest {
             .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE)
             .codingAgent("codex").flowYaml(FLOW_YAML).checksum(ChecksumUtil.sha256(FLOW_YAML)).build();
     private final ProductOwnerFlowEligibility eligibility = new ProductOwnerFlowEligibility(
-            workflows, Optional.empty(), parser, settings, scanner);
+            workflows, parser, settings, scanner);
 
     @BeforeEach
     void setUp() {

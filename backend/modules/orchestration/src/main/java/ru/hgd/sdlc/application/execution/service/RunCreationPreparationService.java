@@ -1,19 +1,13 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunCreationTxService;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
@@ -21,14 +15,9 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
-import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation.StoredUserFile;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -48,7 +37,6 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
-import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
@@ -56,7 +44,6 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -73,7 +60,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -82,12 +68,8 @@ import java.util.function.Supplier;
 
 @RequiredArgsConstructor
 public class RunCreationPreparationService implements RunCreationPreparation {
-    private static final Logger log = LoggerFactory.getLogger(RunCreationPreparationService.class);
-
-    private final ExecutionRunRepository runRepository;
     private final FlowVersionQueries flowVersionRepository;
     private final RunCreationTxService runCreationTxService;
-    private final AuditTxService auditTxService;
     private final FlowYamlParser flowYamlParser;
     private final ClockPort clockPort;
     private final IdentityPort identityPort;
@@ -104,9 +86,8 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     private final McpRunSnapshotService mcpRunSnapshotService;
     private final RunModelResolutionService runModelResolutionService;
     private final RunUserFilePreparation runUserFilePreparation;
-    private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final RuntimeStartupAdmission startupAdmission;
-    private final ObjectProvider<OwnedRunAdmission> ownedAdmission;
+    private final OwnedRunAdmission ownedAdmission;
 
     /** Prepares files and snapshots without holding the finalization transaction. */
     @Override
@@ -146,16 +127,11 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw new ProjectArchivedException(command.projectId());
         }
-        var admission = ownedAdmission.getIfAvailable();
-        if (benchmarkOwner != null && (admission == null || launchSource != RunLaunchSource.BENCHMARK
+        if (benchmarkOwner != null && (launchSource != RunLaunchSource.BENCHMARK
                 || !command.userFiles().isEmpty())) {
             throw new ValidationException("An owned benchmark candidate requires benchmark launch without user files");
         }
-        var preflight = admission == null ? null : admission.preflight();
-        var legacy = admission == null ? legacyPreparation.getIfAvailable() : null;
-        if (admission == null && legacy == null) {
-            throw new RunWorkerUnavailableException("Run worker admission is unavailable");
-        }
+        var preflight = ownedAdmission.preflight();
         FlowVersion flowVersion = benchmarkSnapshot != null ? benchmarkSnapshot.benchmarkFlow()
                 : flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                         .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
@@ -178,9 +154,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         if (flowVersion.getLifecycleStatus() != null && flowVersion.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        String flowYaml = legacy != null
-                ? legacy.resolveFlowYaml(flowVersion)
-                : StoredCatalogContent.resolveFlowYaml(flowVersion);
+        String flowYaml = StoredCatalogContent.resolveFlowYaml(flowVersion);
         String debugFlowBaselineJson = debugMode
                 ? jsonPayloads.toJson(flowYamlParser.parseNormalizedTree(flowYaml))
                 : null;
@@ -195,7 +169,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         String modelResolutionJson = null;
         var modelCatalogConfirmation = command.modelCatalogConfirmation();
         CatalogModels confirmedCatalog = null;
-        if (modelCatalogConfirmation != null && (admission == null || runModelResolutionService == null)) {
+        if (modelCatalogConfirmation != null && runModelResolutionService == null) {
             throw RunModelException.confirmationStale();
         }
         if (runModelResolutionService != null && (hasAiNodes(flowModel) || modelCatalogConfirmation != null)) {
@@ -216,7 +190,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                 );
             }
             var catalog = modelResolution.catalog();
-            if (catalog != null && preflight != null && (catalog.settingsRevision() != preflight.settingsRevision()
+            if (catalog != null && (catalog.settingsRevision() != preflight.settingsRevision()
                     || !catalog.executionProfileKey().equals(preflight.profileKey()))) {
                 throw RunModelException.confirmationStale();
             }
@@ -270,22 +244,13 @@ public class RunCreationPreparationService implements RunCreationPreparation {
 
         String flowRepositoryAlias = resolveFlowRepositoryAlias(flowModel, selectedAliases, command.flowRepositoryAlias());
         Map<String, String> effectiveBranches = resolveEffectiveBranches(selectedRepositories, command);
-        String legacyMirrorAlias = flowModel.isMultirepositoryEnabled()
+        String mirrorAlias = flowModel.isMultirepositoryEnabled()
                 ? selectedRepositories.getFirst().getAlias()
                 : flowRepositoryAlias;
-        String normalizedBranch = effectiveBranches.get(legacyMirrorAlias);
+        String normalizedBranch = effectiveBranches.get(mirrorAlias);
         if (TextUtil.trimToNull(normalizedBranch) == null) {
             throw new ValidationException("primary repository target branch is required");
         }
-        if (legacy != null && !debugMode && !legacy.allowsParallelRuns()) {
-            Optional<ExecutionRunRepository.BlockingRun> blockingRun = runRepository.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
-                    project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses(launchSource)
-            );
-            if (blockingRun.isPresent()) {
-                throw new RunParallelismConflictException(blockingRunMessage(blockingRun.get()));
-            }
-        }
-
         // REQ-02: адаптеры external_gate валидируются ДО createRun — EXTERNAL_ADAPTER_MISSING
         // роняет запрос запуска до подготовки workspace. В createRun выбор повторяется
         // под блокировкой адаптера в той же транзакции, что и запись Run.
@@ -325,171 +290,106 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                         .map(repository -> Map.of("repo_url", repository.getRepoUrl(), "work_branch", workBranch))
                         .toList());
 
-        var runWorkspaceRoot = legacy == null ? null : legacy.resolveWorkspaceRoot(runId);
-        Supplier<Consumer<RunEntity>> lockWorkerCandidates = null;
-        if (admission != null) {
-            var insert = benchmarkOwner == null
-                    ? admission.prepareInsert(preflight, runUserFilePreparation.prepareUserFiles(command.userFiles()))
-                    : admission.prepareBenchmarkInsert(preflight, benchmarkOwner);
-            lockWorkerCandidates = withCatalogConfirmation(insert, confirmedCatalog);
+        var insert = benchmarkOwner == null
+                ? ownedAdmission.prepareInsert(preflight, runUserFilePreparation.prepareUserFiles(command.userFiles()))
+                : ownedAdmission.prepareBenchmarkInsert(preflight, benchmarkOwner);
+        var lockWorkerCandidates = withCatalogConfirmation(insert, confirmedCatalog);
+        String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
+                command.featureRequest().trim(),
+                aiSessionMode.apiValue(),
+                publishMode.apiValue(),
+                gateMode.name().toLowerCase(Locale.ROOT),
+                debugMode,
+                command.env() == null ? Map.of() : command.env(),
+                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
+                command.repositoryAliases(),
+                flowRepositoryAlias,
+                command.repositoryAliasMapping(),
+                command.repositoryBranchOverrides(),
+                command.runModel(),
+                HumanApprovalContract.VERSION,
+                command.externalGateBindings()
+        ));
+        if (flowModel.isMultirepositoryEnabled()) {
+            flowSnapshotPathNormalizer.normalize(flowModel);
+        } else {
+            flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
         }
-        List<StoredUserFile> storedUserFiles = List.of();
-        McpRunSnapshot mcpSnapshot;
-        Instant createdAt;
-        try {
-            if (legacy != null) {
-                var preparedFiles = runUserFilePreparation.prepareUserFiles(command.userFiles());
-                storedUserFiles = legacy.materializeUserFiles(runWorkspaceRoot, preparedFiles);
-            }
-
-            String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
-                    command.featureRequest().trim(),
-                    aiSessionMode.apiValue(),
-                    publishMode.apiValue(),
-                    gateMode.name().toLowerCase(Locale.ROOT),
-                    debugMode,
-                    command.env() == null ? Map.of() : command.env(),
-                    command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
-                    command.repositoryAliases(),
-                    flowRepositoryAlias,
-                    command.repositoryAliasMapping(),
-                    command.repositoryBranchOverrides(),
-                    command.runModel(),
-                    HumanApprovalContract.VERSION,
-                    command.externalGateBindings()
-            ));
-            List<String> manifestEntries = storedUserFiles.stream()
-                    .flatMap(file -> file.entries().stream())
-                    .toList();
-            if (flowModel.isMultirepositoryEnabled()) {
-                flowSnapshotPathNormalizer.normalize(flowModel);
-            } else {
-                flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
-            }
-            mcpSnapshot = mcpRunSnapshotService == null
-                    ? null
-                    : mcpRunSnapshotService.createSnapshot(
-                            command.projectId(),
-                            flowModel,
-                            flowVersion.getCodingAgent(),
-                            stringifyEnv(command.env())
-                    );
-            applyResolvedMcpRefs(flowModel, mcpSnapshot);
-            if (admission != null && mcpSnapshot != null) {
-                validateAdjacentAiMcpConfiguration(flowModel, mcpSnapshot);
-            }
-            // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
-            // канонический createRun коммитит run + биндинги + снапшот + аудит одной транзакцией.
-            // All-or-nothing: сбой сериализации здесь абортирует создание рана целиком (с
-            // удалением воркспейса в catch) — ран с null-снапшотом больше не создаётся;
-            // это сознательная семантика M1, единая с сбоем сериализации flowSnapshotJson.
-            String mcpSnapshotJson = mcpRunSnapshotService == null || mcpSnapshot == null
-                    ? null
-                    : mcpRunSnapshotService.serialize(mcpSnapshot);
-            createdAt = clockPort.now();
-            String flowSnapshotJson = jsonPayloads.toJson(flowModel);
-            String manifestJson = jsonPayloads.toJson(manifestEntries);
-            java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
-            List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
-                    .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
-                            .id(UUID.randomUUID())
-                            .runId(runId)
-                            .projectRepositoryId(projectRepo.getId())
-                            .alias(projectRepo.getAlias())
-                            .repoUrl(projectRepo.getRepoUrl())
-                            .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
-                            .workBranch(workBranch)
-                            .selectionOrder(selectionOrder.getAndIncrement())
-                            .publishStatus(initialPublishStatus)
-                            .pushStatus(initialPushStatus)
-                            .prStatus(initialPrStatus)
-                            .createdAt(createdAt)
-                            .updatedAt(createdAt)
-                            .build())
-                    .toList();
-            FlowModel preparedFlow = flowModel;
-            String preparedModelResolution = modelResolutionJson;
-            List<StoredUserFile> preparedUserFiles = storedUserFiles;
-            return new PreparedRunCreation(runId, insertOwnedRun -> {
-                RunEntity run = runCreationTxService.createRun(
-                        runId,
-                        project.getId(),
-                        normalizedBranch,
-                        flowVersion.getCanonicalName(),
-                        flowSnapshotJson,
-                        preparedModelResolution,
-                        launchSource,
-                        aiSessionMode,
-                        runSessionId,
-                        publishMode,
-                        workBranch,
-                        initialPublishStatus,
-                        initialPushStatus,
-                        initialPrStatus,
-                        preparedFlow.getStartNodeId(),
-                        command.featureRequest().trim(),
-                        environmentJson,
-                        launchParamsJson,
-                        manifestJson,
-                        runWorkspaceRoot == null ? null : runWorkspaceRoot.toString(),
-                        createdBy,
-                        createdAt,
-                        gateMode,
-                        debugMode,
-                        command.scheduleId(),
-                        command.scheduledFor(),
-                        runRepositories,
-                        mcpSnapshotJson,
-                        preparedFlow,
-                        command.externalGateBindings(),
-                        debugFlowBaselineJson,
-                        insertOwnedRun,
-                        flowVersion,
-                        benchmarkSnapshot
+        McpRunSnapshot mcpSnapshot = mcpRunSnapshotService == null
+                ? null
+                : mcpRunSnapshotService.createSnapshot(
+                        command.projectId(),
+                        flowModel,
+                        flowVersion.getCodingAgent(),
+                        stringifyEnv(command.env())
                 );
-                if (!preparedUserFiles.isEmpty()) {
-                    // Optional audit runs only after the transaction that owns creation commits.
-                    Runnable audit = () -> auditUserFiles(runId, createdBy, preparedUserFiles);
-                    if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                        TransactionSynchronizationManager.registerSynchronization(
-                                new TransactionSynchronization() {
-                                    @Override
-                                    public void afterCommit() { audit.run(); }
-                                });
-                    } else {
-                        audit.run();
-                    }
-                }
-                return run;
-            }, () -> {
-                if (legacy == null) {
-                    return;
-                }
-                // A commit/afterCommit failure may have left a durable Run. Never remove its files.
-                try {
-                    if (runCreationTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
-                        legacy.deleteAfterFailedCreation(runWorkspaceRoot);
-                    }
-                } catch (RuntimeException ex) {
-                    log.warn("Cannot establish creation outcome for run_id={}; keeping workspace", runId, ex);
-                }
-            }, lockWorkerCandidates);
-        } catch (RuntimeException e) {
-            if (legacy != null) {
-                legacy.deleteAfterFailedCreation(runWorkspaceRoot);
-            }
-            throw e;
+        applyResolvedMcpRefs(flowModel, mcpSnapshot);
+        if (mcpSnapshot != null) {
+            validateAdjacentAiMcpConfiguration(flowModel, mcpSnapshot);
         }
-    }
-
-    private void auditUserFiles(UUID runId, String createdBy, List<StoredUserFile> files) {
-        try {
-            auditTxService.appendAudit(runId, null, null, "user_files_attached", ActorType.HUMAN, createdBy,
-                    files.stream().map(file -> jsonPayloads.mapOf("name", file.name(),
-                            "size_bytes", file.sizeBytes(), "sha256", file.sha256())).toList());
-        } catch (RuntimeException ex) {
-            log.warn("user_files_attached audit failed for run_id={}", runId, ex);
-        }
+        // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
+        // канонический createRun коммитит run + биндинги + снапшот + аудит одной транзакцией.
+        // All-or-nothing: сбой сериализации здесь абортирует создание рана целиком;
+        // это сознательная семантика M1, единая с сбоем сериализации flowSnapshotJson.
+        String mcpSnapshotJson = mcpRunSnapshotService == null || mcpSnapshot == null
+                ? null
+                : mcpRunSnapshotService.serialize(mcpSnapshot);
+        Instant createdAt = clockPort.now();
+        String flowSnapshotJson = jsonPayloads.toJson(flowModel);
+        java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
+        List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
+                .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
+                        .id(UUID.randomUUID())
+                        .runId(runId)
+                        .projectRepositoryId(projectRepo.getId())
+                        .alias(projectRepo.getAlias())
+                        .repoUrl(projectRepo.getRepoUrl())
+                        .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
+                        .workBranch(workBranch)
+                        .selectionOrder(selectionOrder.getAndIncrement())
+                        .publishStatus(initialPublishStatus)
+                        .pushStatus(initialPushStatus)
+                        .prStatus(initialPrStatus)
+                        .createdAt(createdAt)
+                        .updatedAt(createdAt)
+                        .build())
+                .toList();
+        FlowModel preparedFlow = flowModel;
+        String preparedModelResolution = modelResolutionJson;
+        return new PreparedRunCreation(runId, insertOwnedRun -> runCreationTxService.createRun(
+                    runId,
+                    project.getId(),
+                    normalizedBranch,
+                    flowVersion.getCanonicalName(),
+                    flowSnapshotJson,
+                    preparedModelResolution,
+                    launchSource,
+                    aiSessionMode,
+                    runSessionId,
+                    publishMode,
+                    workBranch,
+                    initialPublishStatus,
+                    initialPushStatus,
+                    initialPrStatus,
+                    preparedFlow.getStartNodeId(),
+                    command.featureRequest().trim(),
+                    environmentJson,
+                    launchParamsJson,
+                    createdBy,
+                    createdAt,
+                    gateMode,
+                    debugMode,
+                    command.scheduleId(),
+                    command.scheduledFor(),
+                    runRepositories,
+                    mcpSnapshotJson,
+                    preparedFlow,
+                    command.externalGateBindings(),
+                    debugFlowBaselineJson,
+                    insertOwnedRun,
+                    flowVersion,
+                    benchmarkSnapshot
+            ), lockWorkerCandidates);
     }
 
     private boolean hasAiNodes(FlowModel flowModel) {
@@ -626,13 +526,6 @@ public class RunCreationPreparationService implements RunCreationPreparation {
             effectiveBranches.put(repository.getAlias(), overrides.getOrDefault(repository.getAlias(), defaultBranch));
         }
         return effectiveBranches;
-    }
-
-    private String blockingRunMessage(ExecutionRunRepository.BlockingRun run) {
-        return "Cannot start run for target branch '" + run.targetBranch()
-                + "': blocking run " + run.id()
-                + " is in status " + run.status().name().toLowerCase(Locale.ROOT)
-                + ". Retry publish or cancel the blocking run, then start a new run.";
     }
 
     private Set<String> collectProvidedEnvVars(Map<String, Object> env) {

@@ -1,22 +1,15 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,15 +17,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkDeletionService {
     private final JdbcTemplate jdbc;
-    private final Optional<BenchmarkLocalEvidenceCleanup> evidenceCleanup;
-
-    private BenchmarkEvidenceCleanupQueue queue;
-
-    @Autowired
-    void configureQueue(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2,
-            ObjectProvider<BenchmarkEvidenceCleanupQueue> queues) {
-        queue = schemaV2 ? queues.getObject() : null;
-    }
+    private final BenchmarkEvidenceCleanupQueue queue;
 
     @Transactional
     public void deleteRun(UUID runId) {
@@ -60,9 +45,6 @@ public class BenchmarkDeletionService {
     }
 
     private Set<String> lockCleanupOwners(String sql, UUID targetId) {
-        if (queue == null) {
-            return Set.of();
-        }
         Set<String> owners = Set.copyOf(jdbc.queryForList(sql, String.class, targetId));
         if (!queue.lockOwners(owners)) {
             throw new ConflictException("Benchmark case owner registration changed before deletion");
@@ -122,17 +104,7 @@ public class BenchmarkDeletionService {
         if (!List.of("COMPLETED", "FAILED", "CANCELLED", "DRAFT").contains(statuses.getFirst())) {
             throw new ConflictException("Active benchmark run cannot be deleted: " + runId);
         }
-        if (queue == null) {
-            var local = evidenceCleanup.orElseThrow(() -> new IllegalStateException("Legacy evidence cleanup is unavailable"));
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    local.deleteEvidence(runId);
-                }
-            });
-        } else {
-            enqueueCaseEvidence(runId, owners);
-        }
+        enqueueCaseEvidence(runId, owners);
         jdbc.update("""
                 DELETE FROM benchmark_user_decisions WHERE recommendation_id IN (
                     SELECT r.id FROM benchmark_recommendations r

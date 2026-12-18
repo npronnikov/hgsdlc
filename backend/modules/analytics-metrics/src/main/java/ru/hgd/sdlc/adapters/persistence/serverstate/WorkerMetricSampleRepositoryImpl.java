@@ -54,11 +54,6 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricStore {
     }
 
     @Override
-    public boolean workerScoped() {
-        return true;
-    }
-
-    @Override
     public MetricSample save(MetricSample sample) {
         var worker = bindings.localOwner().orElse(null);
         if (worker == null) {

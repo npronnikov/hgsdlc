@@ -2,10 +2,8 @@ package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
@@ -60,16 +58,15 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private final ExternalGateBindingService externalGateBindingService;
     private final ProjectTransactionQueries projects;
 
-    private BenchmarkCaseOwnership ownership;
-
-    @Autowired
-    private CatalogExecutionSnapshots catalogSnapshots;
+    private final BenchmarkCaseOwnership ownership;
+    private final CatalogExecutionSnapshots catalogSnapshots;
 
     public BenchmarkRunService(JdbcTemplate jdbc, BenchmarkBasketService baskets, BenchmarkSourceRuns sourceRuns,
             FlowVersionQueries flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
             BenchmarkJudgeDefaults judgeDefaults, BenchmarkJudgeCatalog judgeCatalog,
             RunModelResolutionService modelResolution, AiInstructionEnvVarScanner envVarScanner,
-            ExternalGateBindingService externalGateBindingService, ProjectTransactionQueries projects) {
+            ExternalGateBindingService externalGateBindingService, ProjectTransactionQueries projects,
+            BenchmarkCaseOwnership ownership, CatalogExecutionSnapshots catalogSnapshots) {
         super(jdbc, json);
         this.jdbc = jdbc;
         this.baskets = baskets;
@@ -84,11 +81,8 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         this.envVarScanner = envVarScanner;
         this.externalGateBindingService = externalGateBindingService;
         this.projects = projects;
-    }
-
-    @Autowired(required = false)
-    void setCaseOwnership(BenchmarkCaseOwnership ownership) {
         this.ownership = ownership;
+        this.catalogSnapshots = catalogSnapshots;
     }
 
     public record DraftRequest(UUID basketId, String challengerFlow, String gateMode,
@@ -126,10 +120,6 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     record PreparedCases(UUID basketId, long basketVersion, Map<UUID, PreparedCase> cases) {}
 
     private record PreparedCase(UUID sourceId, long sourceVersion, Identity owner, String manifest, Instant checkedAt) {}
-
-    boolean usesOwnedCases() {
-        return ownership != null;
-    }
 
     PreparedCases prepareOwnedCases(UUID basketId, long expectedBasketVersion, DraftRequest request,
             String callerCredential) {
@@ -172,24 +162,17 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         }
     }
 
-    @Transactional
-    public RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
-        lockActiveLaunchProject(launchBasket(request).projectId());
-        return launchWithLockedProject(benchmarkId, benchmarkVersion, request, actor, null);
-    }
-
     /** The caller holds the project lock and has locked any prepared source owners in the same transaction. */
     RunView launchWithLockedProject(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor,
             PreparedCases prepared) {
-        if (ownership != null && prepared == null) {
+        if (prepared == null) {
             throw new RunWorkerUnavailableException("Benchmark launch requires source workspace verification");
         }
-        UUID id = createDraft(benchmarkId, benchmarkVersion, request, actor, prepared != null);
+        UUID id = createDraft(benchmarkId, benchmarkVersion, request, actor);
         return start(id, 0, prepared);
     }
 
-    private UUID createDraft(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor,
-            boolean catalogChecked) {
+    private UUID createDraft(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
         var basket = launchBasket(request);
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
         FlowVersion reference = requirePublished(basket.referenceFlow());
@@ -202,10 +185,6 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         if (!Set.of("AUTOMATIC", "MANUAL").contains(gateMode)) throw new ValidationException("Invalid gate mode");
         if (request.judgeModel() == null || request.judgeModel().isBlank()) {
             throw new ValidationException("Final Judge model is required");
-        }
-        if (!catalogChecked) {
-            requireJudgeCatalog(challenger, request);
-            validatedRunModel(challenger, request.runModel());
         }
         Map<String, String> env = validatedEnv(challenger, request.env());
         Map<String, String> externalGateBindings = validatedGateBindings(basket.projectId(), challenger,
@@ -240,9 +219,6 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         }
         FlowVersion challenger = requireFlow(run.challengerFlow());
         validatedEnv(challenger, run.env());
-        if (prepared == null) {
-            validatedRunModel(challenger, run.runModel());
-        }
         validatedGateBindings(run.projectId(), challenger, run.externalGateBindings());
         if (run.basketId() == null) throw new ConflictException("Benchmark basket is unavailable");
         baskets.lockBasket(run.basketId());
@@ -250,37 +226,22 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         if (!basket.projectId().equals(run.projectId()) || basket.cases().isEmpty()) {
             throw new ConflictException("Benchmark basket changed or is empty");
         }
-        if (prepared != null && (!prepared.basketId().equals(basket.id())
+        if (!prepared.basketId().equals(basket.id())
                 || prepared.basketVersion() != basket.resourceVersion()
-                || prepared.cases().size() != basket.cases().size())) {
+                || prepared.cases().size() != basket.cases().size()) {
             throw new ConflictException("Benchmark basket changed before launch");
         }
-        if (prepared != null) {
-            lockPreparedSources(basket, prepared);
-        }
+        lockPreparedSources(basket, prepared);
         List<Map<String, Object>> frozen = new ArrayList<>();
         int ordinal = 0;
         for (var basketCase : basket.cases()) {
-            if (prepared == null) {
-                lockSourceRun(basketCase.sourceRunId());
-            }
             String manifest = sourceManifest(basketCase.id());
-            Instant checkedAt;
-            String workerId = null;
-            if (prepared == null) {
-                var health = baskets.health(basketCase.sourceRunId(), basket.aliases());
-                requireUnchangedManifest(basketCase, manifest, health);
-                checkedAt = health.checkedAt();
-            } else {
-                var checked = prepared.cases().get(basketCase.id());
-                if (!checked.manifest().equals(manifest)) {
-                    throw new ConflictException("Benchmark source manifest changed before launch");
-                }
-                checkedAt = checked.checkedAt();
-                workerId = checked.owner().workerId();
+            var checked = prepared.cases().get(basketCase.id());
+            if (!checked.manifest().equals(manifest)) {
+                throw new ConflictException("Benchmark source manifest changed before launch");
             }
             ordinal++;
-            insertCase(run, ordinal, basketCase, manifest, checkedAt, workerId);
+            insertCase(run, ordinal, basketCase, manifest, checked.checkedAt(), checked.owner().workerId());
             Map<String, Object> caseFingerprint = new LinkedHashMap<>();
             caseFingerprint.put("source_run_uuid", basketCase.sourceRunId());
             caseFingerprint.put("manifest_sha256", hash(manifest));
@@ -290,13 +251,11 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
                 SELECT schema_hash, model, instruction, skills_json, subagents_json FROM benchmark_judge_configs
                 WHERE id=(SELECT judge_config_id FROM benchmark_runs WHERE id=?)
                 """, id);
-        String catalogSnapshot = catalogSnapshots == null ? null : catalogSnapshots.captureBenchmark(challenger,
+        String catalogSnapshot = catalogSnapshots.captureBenchmark(challenger,
                 List.of(readRefs((String) judge.get("skills_json"))), List.of(readRefs((String) judge.get("subagents_json"))));
-        if (catalogSnapshot != null) {
-            jdbc.update("UPDATE benchmark_runs SET catalog_snapshot_json=? WHERE id=?", catalogSnapshot, id);
-        }
+        jdbc.update("UPDATE benchmark_runs SET catalog_snapshot_json=? WHERE id=?", catalogSnapshot, id);
         Map<String, Object> frozenConfig = new LinkedHashMap<>();
-        if (catalogSnapshot != null) frozenConfig.put("catalog_snapshot_sha256", hash(catalogSnapshot));
+        frozenConfig.put("catalog_snapshot_sha256", hash(catalogSnapshot));
         frozenConfig.put("reference_flow", run.referenceFlow());
         frozenConfig.put("challenger_flow", run.challengerFlow());
         if (run.runModel() != null) frozenConfig.put("run_model", run.runModel());
@@ -358,17 +317,6 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private void insertCase(RunView benchmark, int ordinal, BenchmarkBasketService.BasketCase basketCase,
             String manifest, Instant checkedAt, String workerId) {
         UUID id = UUID.randomUUID();
-        if (workerId == null) {
-            jdbc.update("""
-                    INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid,
-                        source_manifest_json, feature_request, status, availability_status, health_checked_at,
-                        resource_version)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 'HEALTHY', ?, 0)
-                    """, id, benchmark.id(), ordinal, basketCase.sourceRunId(), basketCase.sourceRunId(),
-                    manifest, basketCase.featureRequest(), Timestamp.from(checkedAt));
-            return;
-        }
-
         int inserted = jdbc.update("""
                 INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid,
                     source_manifest_json, feature_request, status, availability_status, health_checked_at,

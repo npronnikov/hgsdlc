@@ -1,12 +1,10 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.sql.Types;
 import java.time.Instant;
@@ -17,7 +15,6 @@ import java.util.Map;
 import java.util.UUID;
 
 @Repository
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedRunScheduleStateImpl implements OwnedRunScheduleState {
     private final NamedParameterJdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;

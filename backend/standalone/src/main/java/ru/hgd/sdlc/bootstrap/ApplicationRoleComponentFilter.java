@@ -6,6 +6,9 @@ import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.core.type.filter.TypeFilter;
 import org.springframework.stereotype.Controller;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
+import ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkCheckout;
@@ -15,6 +18,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
@@ -36,6 +40,10 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             SeedUserInitializer.class.getName(),
             CatalogSettingsSeedInitializer.class.getName());
     private static final Set<String> RUNTIME_BACKGROUND_COMPONENTS = Set.of(
+            AssistantAcpAdapter.class.getName(),
+            AssistantAcpSessionStore.class.getName(),
+            GateAskService.class.getName(),
+            GateConversationAcpAdapter.class.getName(),
             "ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler",
             OwnedBenchmarkCheckout.class.getName(),
             OwnedBenchmarkDispatcher.class.getName(),

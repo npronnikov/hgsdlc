@@ -11,7 +11,6 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -43,29 +42,6 @@ public class TokenUsageTxService {
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void persistCapturedUsage(
-            UUID runId,
-            UUID nodeExecutionId,
-            String codingAgent,
-            AgentTokenUsageParseResult result
-    ) {
-        persistTurnUsage(runId, nodeExecutionId, codingAgent, result, 1);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void persistTurnUsage(
-            UUID runId, UUID nodeExecutionId, String codingAgent, AgentTokenUsageParseResult result, int turnNo
-    ) {
-        RunEntity run = getRun(runId);
-        NodeExecutionEntity execution = getNodeExecution(runId, nodeExecutionId);
-        run.setTokenUsageJson(saveUsage(execution, result, turnNo));
-        runRepository.save(run);
-
-        auditTxService.appendAudit(runId, nodeExecutionId, null, usageEventType(result), ActorType.SYSTEM,
-                "runtime", buildAuditPayload(nodeExecutionId, execution.getNodeId(), codingAgent, result, turnNo));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -102,24 +78,6 @@ public class TokenUsageTxService {
 
     private String usageEventType(AgentTokenUsageParseResult result) {
         return result.usage().known() ? "token_usage_captured" : "token_usage_unavailable";
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void persistCaptureFailure(
-            UUID runId,
-            UUID nodeExecutionId,
-            String codingAgent,
-            String message
-    ) {
-        auditTxService.appendAudit(
-                runId,
-                nodeExecutionId,
-                null,
-                "token_usage_capture_failed",
-                ActorType.SYSTEM,
-                "runtime",
-                captureFailurePayload(codingAgent, message)
-        );
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -186,11 +144,6 @@ public class TokenUsageTxService {
                 "source", result.source(),
                 "warnings", result.warnings()
         );
-    }
-
-    private RunEntity getRun(UUID runId) {
-        return runRepository.findById(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 
     private NodeExecutionEntity getNodeExecution(UUID runId, UUID nodeExecutionId) {

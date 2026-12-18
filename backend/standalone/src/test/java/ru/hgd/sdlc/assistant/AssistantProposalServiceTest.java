@@ -64,7 +64,6 @@ class AssistantProposalServiceTest {
         eventBus = new AssistantEventBus();
         service = new AssistantProposalService(proposalRepository, conversationRepository, new LocalAssistantEventPublisher(eventBus), objectMapper);
 
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "chatOnly", true);
         owner = UUID.randomUUID();
         conversationId = UUID.randomUUID();
         events = new CopyOnWriteArrayList<>();
@@ -94,8 +93,8 @@ class AssistantProposalServiceTest {
     @Test
     void chatOnlyRendersSuggestedYamlWithoutPersistingAProposal() {
         String reply = "Suggested flow:\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```";
-        String display = service.extractAndCreate(conversationId, owner, reply);
-        assertEquals(display, service.stripValidBlocks(reply));
+        String display = service.renderBlocks(reply);
+        assertEquals("Suggested flow:\n\n\n```yaml\nnodes:\n  - id: n1\n```\n", display);
         assertTrue(display.contains("```yaml\nnodes:\n  - id: n1"));
         assertFalse(display.contains("assistant-proposal"));
         assertTrue(events.isEmpty());
@@ -107,7 +106,7 @@ class AssistantProposalServiceTest {
         String reply = "Here is my suggestion.\n\n```assistant-proposal\n"
                 + VALID_BLOCK + "\n```\n\nHope this helps.";
 
-        String rendered = service.extractAndCreate(conversationId, owner, reply);
+        String rendered = service.renderBlocks(reply);
 
         assertEquals("Here is my suggestion.\n\n\n```yaml\nnodes:\n  - id: n1\n```\n\n\nHope this helps.", rendered);
         assertFalse(rendered.contains("assistant-proposal"));
@@ -123,7 +122,7 @@ class AssistantProposalServiceTest {
         String reply = "intro\n\n```assistant-proposal\n" + VALID_BLOCK
                 + "\n```\n\nmiddle\n\n```assistant-proposal\n" + second + "\n```\n\noutro";
 
-        String stripped = service.extractAndCreate(conversationId, owner, reply);
+        String stripped = service.renderBlocks(reply);
 
         verify(proposalRepository, times(0)).save(any());
         assertTrue(events.isEmpty());
@@ -141,7 +140,7 @@ class AssistantProposalServiceTest {
                 {"type":"flow_edit","title":"Добавить ноду ревью","payload":{"flowId":"11111111-1111-1111-1111-111111111111","delta":{"startLine":12,"endLine":14,"content":"    on_success: { transition: review }","baseLineCount":87}}}""";
         String reply = "intro\n\n```assistant-proposal\n" + deltaBlock + "\n```\n\noutro";
 
-        String stripped = service.extractAndCreate(conversationId, owner, reply);
+        String stripped = service.renderBlocks(reply);
 
         assertFalse(stripped.contains("assistant-proposal"));
         verify(proposalRepository, times(0)).save(any());
@@ -158,7 +157,7 @@ class AssistantProposalServiceTest {
         String block = "```assistant-proposal\n"
                 + "{\"type\":\"flow_edit\",\"title\":\"Шапка\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":1,\"endLine\":0,\"content\":\"# top\",\"baseLineCount\":7}}}\n```";
 
-        String stripped = service.extractAndCreate(conversationId, owner, "a\n" + block + "\nb");
+        String stripped = service.renderBlocks("a\n" + block + "\nb");
 
         assertFalse(stripped.contains("assistant-proposal"));
         verify(proposalRepository, times(0)).save(any());
@@ -180,7 +179,7 @@ class AssistantProposalServiceTest {
         String fractionalEnd = "```assistant-proposal\n"
                 + "{\"type\":\"flow_edit\",\"title\":\"Дробный endLine\",\"payload\":{\"flowId\":\"x\",\"delta\":{\"startLine\":1,\"endLine\":1.5,\"content\":\"a: 1\",\"baseLineCount\":7}}}\n```";
 
-        String stripped = service.extractAndCreate(conversationId, owner,
+        String stripped = service.renderBlocks(
                 "before\n" + noBaseCount + "\n" + noContent + "\n" + beyondBase + "\n" + endBeforeStart + "\n" + fractionalEnd + "\nafter");
 
         verify(proposalRepository, times(0)).save(any());
@@ -198,7 +197,7 @@ class AssistantProposalServiceTest {
         String missingYaml = "```assistant-proposal\n"
                 + "{\"type\":\"flow_edit\",\"title\":\"No yaml\",\"payload\":{\"flowId\":\"x\"}}\n```";
 
-        String stripped = service.extractAndCreate(conversationId, owner,
+        String stripped = service.renderBlocks(
                 "before\n" + brokenJson + "\n" + missingYaml + "\nafter");
 
         verify(proposalRepository, times(0)).save(any());
@@ -211,9 +210,9 @@ class AssistantProposalServiceTest {
 
     @Test
     void extractNullAndEmptyPassThrough() {
-        assertEquals("", service.extractAndCreate(conversationId, owner, null));
-        assertEquals("", service.extractAndCreate(conversationId, owner, ""));
-        assertEquals("plain", service.extractAndCreate(conversationId, owner, "plain"));
+        assertEquals("", service.renderBlocks(null));
+        assertEquals("", service.renderBlocks(""));
+        assertEquals("plain", service.renderBlocks("plain"));
     }
 
     // F14: a reply without valid blocks must stay byte-identical — no blank-line
@@ -222,7 +221,7 @@ class AssistantProposalServiceTest {
     void extractLeavesBlocklessReplyByteIdentical() {
         String reply = "Intro:\n\n```yaml\na: 1\n\n\nb: 2\n```\n  indented trailing\n\n";
 
-        assertEquals(reply, service.extractAndCreate(conversationId, owner, reply));
+        assertEquals(reply, service.renderBlocks(reply));
         verify(proposalRepository, times(0)).save(any());
         assertTrue(events.isEmpty());
     }
@@ -231,7 +230,7 @@ class AssistantProposalServiceTest {
     void extractKeepsLeadingAndTrailingWhitespaceOfRenderedBlock() {
         String reply = "\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```\n\ntail";
 
-        String stripped = service.extractAndCreate(conversationId, owner, reply);
+        String stripped = service.renderBlocks(reply);
 
         assertEquals("\n\n\n```yaml\nnodes:\n  - id: n1\n```\n\n\ntail", stripped);
     }
@@ -241,7 +240,7 @@ class AssistantProposalServiceTest {
     void stripValidBlocksRendersYamlAndCreatesNothing() {
         String reply = "before\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```\n\nafter";
 
-        String stripped = service.stripValidBlocks(reply);
+        String stripped = service.renderBlocks(reply);
 
         verify(proposalRepository, times(0)).save(any());
         assertTrue(events.isEmpty(), "display-path strip must not publish SSE events");
@@ -252,7 +251,7 @@ class AssistantProposalServiceTest {
     void stripValidBlocksKeepsMalformedBlocksInline() {
         String broken = "```assistant-proposal\n{not json at all\n```";
 
-        assertEquals("x\n" + broken + "\ny", service.stripValidBlocks("x\n" + broken + "\ny"));
+        assertEquals("x\n" + broken + "\ny", service.renderBlocks("x\n" + broken + "\ny"));
     }
 
     @Test

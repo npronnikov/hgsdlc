@@ -38,8 +38,8 @@ public class BenchmarkBasketService {
     private final JdbcTemplate jdbc;
     private final BenchmarkSourceRuns runs;
     private final ObjectMapper json;
+    private final BenchmarkCaseOwnership ownership;
 
-    private BenchmarkCaseOwnership ownership;
     private BenchmarkSourceReader sourceReader;
     private BenchmarkLocalSourceReader localSourceReader;
     private BenchmarkSourceAccess sourceAccess;
@@ -48,11 +48,6 @@ public class BenchmarkBasketService {
     @Autowired
     void configureCaseWrites(PlatformTransactionManager transactions) {
         caseWrites = new TransactionTemplate(transactions);
-    }
-
-    @Autowired(required = false)
-    void setCaseOwnership(BenchmarkCaseOwnership ownership) {
-        this.ownership = ownership;
     }
 
     @Autowired(required = false)
@@ -121,43 +116,31 @@ public class BenchmarkBasketService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Basket addCase(UUID basketId, UUID sourceRunId, User actor, String callerCredential) {
-        PreparedSource prepared = null;
-        if (ownership != null) {
-            var basket = get(basketId);
-            requireUnassigned(basketId);
-            var run = runs.find(sourceRunId)
-                    .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
-            requireEligible(run, basket);
-            var owner = ownership.sourceOwner(sourceRunId);
-            var health = requireHealthy(checkSource(run, basket.aliases(), owner, callerCredential));
-            prepared = new PreparedSource(basket.resourceVersion(), run.resourceVersion(), owner, health);
-        }
-        var checked = prepared;
-        return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, actor, checked));
+        var basket = get(basketId);
+        requireUnassigned(basketId);
+        var run = runs.find(sourceRunId)
+                .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
+        requireEligible(run, basket);
+        var owner = ownership.sourceOwner(sourceRunId);
+        var health = requireHealthy(checkSource(run, basket.aliases(), owner, callerCredential));
+        var prepared = new PreparedSource(basket.resourceVersion(), run.resourceVersion(), owner, health);
+        return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, actor, prepared));
     }
 
     private Basket addCaseLocked(UUID basketId, UUID sourceRunId, User actor, PreparedSource prepared) {
-        if (prepared != null) {
-            ownership.lockOwners(Set.of(prepared.owner()));
-        }
+        ownership.lockOwners(Set.of(prepared.owner()));
         lockBasket(basketId);
         requireUnassigned(basketId);
         Basket basket = get(basketId);
         Source run = runs.findForUpdate(sourceRunId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
         requireEligible(run, basket);
-        BenchmarkSourceHealth health;
-        if (prepared == null) {
-            health = requireHealthy(inspect(run, basket.aliases(), null));
-        } else {
-            requireCurrentProjectAccess(basket.projectId(), actor.getId());
-            ownership.requireRunOwner(sourceRunId, prepared.owner());
-            if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.resourceVersion()) {
-                throw new ConflictException("Benchmark basket or source changed before adding the case");
-            }
-            health = prepared.health();
+        requireCurrentProjectAccess(basket.projectId(), actor.getId());
+        ownership.requireRunOwner(sourceRunId, prepared.owner());
+        if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.resourceVersion()) {
+            throw new ConflictException("Benchmark basket or source changed before adding the case");
         }
-        String manifest = encode(health.manifest());
+        String manifest = encode(prepared.health().manifest());
         Instant now = Instant.now();
         jdbc.update("INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json, feature_request, checked_at, health_status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 UUID.randomUUID(), basketId, run.id(), run.id(), sha256(run.flowSnapshotJson().getBytes(StandardCharsets.UTF_8)),
@@ -201,8 +184,7 @@ public class BenchmarkBasketService {
         Source run = runs.find(sourceRunId).orElse(null);
         if (run == null) return new BenchmarkSourceHealth(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
         List<String> normalized = normalizeAliases(aliases);
-        return ownership == null ? inspect(run, normalized, null)
-                : checkSource(run, normalized, ownership.sourceOwner(sourceRunId), callerCredential);
+        return checkSource(run, normalized, ownership.sourceOwner(sourceRunId), callerCredential);
     }
 
     BenchmarkSourceHealth checkSource(Source run, List<String> aliases, Identity owner, String callerCredential) {

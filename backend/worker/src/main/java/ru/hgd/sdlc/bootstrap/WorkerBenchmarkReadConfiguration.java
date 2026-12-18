@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -29,20 +28,20 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 public class WorkerBenchmarkReadConfiguration {
     @Bean
     BenchmarkJudgeLogFiles benchmarkJudgeLogFiles(BenchmarkJudgeLogLookup lookup,
-            ObjectProvider<WorkerRegistrationSession> registration, WorkerRegistryRepository registry) {
+            WorkerRegistrationSession registration, WorkerRegistryRepository registry) {
         return new BenchmarkJudgeLogFiles(lookup, registration, registry);
     }
 
     @Bean
     BenchmarkSourceInspector benchmarkSourceInspector(BenchmarkSourceRuns runs,
-            RunWorkspacePaths paths, BenchmarkSourceAccess access, ObjectProvider<BenchmarkSourceWorkspace> workspaces) {
-        return new BenchmarkSourceInspector(runs, paths, access, workspaces.getIfAvailable());
+            BenchmarkSourceAccess access, BenchmarkSourceWorkspace workspaces) {
+        return new BenchmarkSourceInspector(runs, access, workspaces);
     }
 
     @Bean
     @Conditional(WorkerExecutionMode.V2Schema.class)
     BenchmarkSourceWorkspace benchmarkSourceWorkspace(BenchmarkCaseOwnership ownership,
-            ObjectProvider<WorkerRegistrationSession> registration, RunWorkspacePaths paths,
+            WorkerRegistrationSession registration, RunWorkspacePaths paths,
             ProcessExecutionPort processes) {
         return new BenchmarkSourceWorkspace(ownership, registration, paths, processes);
     }

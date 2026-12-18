@@ -6,13 +6,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.mcp.McpSettingsResolver;
 import ru.hgd.sdlc.application.execution.result.McpRefIssue;
@@ -49,7 +47,7 @@ class RunMcpPreflightServiceTest {
     private final McpRunSnapshotService snapshots = Mockito.spy(new McpRunSnapshotService(
             new McpSettingsResolver(settings, objectMapper), objectMapper));
     private final RunMcpPreflightService service = new RunMcpPreflightService(
-            authorization, flows, new StaticListableBeanFactory().getBeanProvider(LegacyRunPreparation.class),
+            authorization, flows,
             parser, snapshots);
     private final User user = User.builder().id(UUID.randomUUID()).username("tester").build();
 

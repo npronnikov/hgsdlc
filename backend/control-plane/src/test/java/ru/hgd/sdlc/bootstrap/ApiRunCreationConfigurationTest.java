@@ -24,9 +24,6 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateResponse
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
-import ru.hgd.sdlc.application.execution.port.in.RunCreator;
-import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
-import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
@@ -60,8 +57,6 @@ class ApiRunCreationConfigurationTest {
         var actor = User.builder().username("operator").build();
         var authorization = mock(AuthorizationService.class);
         var creation = mock(RunCreationUseCase.class);
-        var legacy = mock(RunCreator.class);
-        var wake = mock(RunWakeUseCase.class);
         var receipts = mock(IdempotencyRepository.class);
         var mapper = new ObjectMapper();
         when(creation.<RunCreateResponse>createWithViewReceipt(any(), eq(projectId), same(actor), any(), any(), any()))
@@ -90,9 +85,6 @@ class ApiRunCreationConfigurationTest {
             context.registerBean(ObjectMapper.class, () -> mapper);
             context.registerBean(AuthorizationService.class, () -> authorization);
             context.registerBean(RunCreationUseCase.class, () -> creation);
-            context.registerBean(RunCreator.class, () -> legacy);
-            context.registerBean(RunWakeUseCase.class, () -> wake);
-            context.registerBean(OwnedRunAdmission.class, () -> mock(OwnedRunAdmission.class));
             context.registerBean(IdempotencyService.class, () -> new IdempotencyService(receipts, mapper));
             new AnnotatedBeanDefinitionReader(context).register(MvcConfiguration.class,
                     ApiRunCreationConfiguration.class, ApiResponseBodyAdvice.class, GlobalExceptionHandler.class);
@@ -110,7 +102,7 @@ class ApiRunCreationConfigurationTest {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.run_id").value(runId.toString()));
             verify(authorization).requireLaunchFromRunConsole(projectId, actor);
-            verifyNoInteractions(legacy, wake, receipts);
+            verifyNoInteractions(receipts);
         } finally {
             SecurityContextHolder.clearContext();
         }

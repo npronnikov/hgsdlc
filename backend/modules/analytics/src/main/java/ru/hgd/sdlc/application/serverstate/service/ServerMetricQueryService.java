@@ -37,10 +37,6 @@ public class ServerMetricQueryService {
         return revision.find();
     }
 
-    public boolean workerScoped() {
-        return repository.workerScoped();
-    }
-
     public List<Worker> findWorkers() {
         return repository.findWorkers();
     }

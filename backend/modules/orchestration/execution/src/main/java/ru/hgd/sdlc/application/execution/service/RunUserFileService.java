@@ -16,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BiConsumer;
 
 import static ru.hgd.sdlc.application.execution.support.RunUserFileManifest.USER_CTX_PREFIX;
 
@@ -43,16 +42,7 @@ public class RunUserFileService {
         this.runWorkspacePaths = runWorkspacePaths;
     }
 
-    public List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files) {
-        return materializeUserFiles(runWorkspaceRoot, files, workspaceFs::writeFile);
-    }
-
     public List<StoredUserFile> materializeRunInputs(Path runWorkspaceRoot, List<PreparedUserFile> files) {
-        return materializeUserFiles(runWorkspaceRoot, files, workspaceFs::writeAtomicFile);
-    }
-
-    private List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files,
-            BiConsumer<Path, byte[]> write) {
         if (files.isEmpty()) {
             return List.of();
         }
@@ -61,7 +51,7 @@ public class RunUserFileService {
         for (var file : files) {
             List<String> manifestEntries = new ArrayList<>(file.entries().size());
             for (var entry : file.entries()) {
-                write.accept(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
+                workspaceFs.writeAtomicFile(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
                 manifestEntries.add(USER_CTX_PREFIX + entry.storedName());
             }
             byte[] originalBytes = file.originalBytes();

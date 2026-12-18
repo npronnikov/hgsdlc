@@ -65,13 +65,6 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private final RunWorkerQueueRepository workerQueue;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<GateInstanceEntity> open(UUID runId, UUID executionId, int turnNo, String assignee,
-                                             JsonNode form, JsonNode summary) {
-        RunEntity run = lockRun(runId);
-        return openQuestion(run, executionId, turnNo, assignee, form, summary);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<GateInstanceEntity> openOwned(RunWork work, int turnNo, JsonNode summary) {
         if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
             return Optional.empty();
@@ -200,16 +193,6 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         return new Decision(gateId, decisionId, run.getStatus());
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<Continuation> claim(UUID runId, UUID gateId, long epoch) {
-        RunEntity run = lockRun(runId);
-        if (run.getStatus() != RunStatus.QUEUED || !gateId.equals(run.getQueuedGateId())
-                || run.getDebugContinuationEpoch() != epoch || run.getClearedAt() != null) {
-            return Optional.empty();
-        }
-        return claimAnswer(run, getGate(gateId), null);
-    }
-
     @Transactional(readOnly = true)
     public Optional<OwnedReply> readOwnedReply(RunWork work, UUID gateId) {
         var owner = new Identity(work.workerId(), work.incarnationId());
@@ -254,7 +237,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
 
     private Optional<Continuation> claimAnswer(RunEntity run, GateInstanceEntity gate, OwnedReply expected) {
         var current = readAnswer(run, gate)
-                .filter(answer -> expected == null || expected.equals(answer.ownedReply()));
+                .filter(answer -> expected.equals(answer.ownedReply()));
         if (current.isEmpty()) {
             return Optional.empty();
         }

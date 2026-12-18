@@ -308,6 +308,6 @@ class OwnedCatalogMaterializationTest {
                 RunEntity.builder().id(UUID.randomUUID()).build(),
                 FlowModel.builder().codingAgent("codex").nodes(List.of(node)).build(),
                 node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build(),
-                List.of(), root, root, root.resolve("attempt"), List.of(), null, false, true);
+                List.of(), root, root, root.resolve("attempt"), List.of(), null, false);
     }
 }

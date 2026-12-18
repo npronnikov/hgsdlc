@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,10 +65,8 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
     private final SessionIdentityQueries authSessionRepository;
     private final AssistantChatProperties chatProperties;
     private final AssistantProposalService assistantProposalService;
-    @Autowired(required = false)
-    private AssistantConversationOwnerStore conversationOwners;
-    @Autowired(required = false)
-    private AssistantConversationCleanup ownedCleanup;
+    private final AssistantConversationOwnerStore conversationOwners;
+    private final AssistantConversationCleanup ownedCleanup;
 
     // Striped per-owner lock: serialize count-check-save so the cap survives same-owner TOCTOU (#11, single-instance).
     // Fixed preallocated stripe array instead of a per-key map — the old ConcurrentMap<UUID,Object> grew by one
@@ -82,13 +79,16 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
     public AssistantChatService(AssistantConversationRepository conversationRepository,
             AssistantChatMessageRepository chatMessageRepository, @Nullable AssistantPromptConstruction assistantPromptBuilder,
             SessionIdentityQueries authSessionRepository, AssistantChatProperties chatProperties,
-            AssistantProposalService assistantProposalService) {
+            AssistantProposalService assistantProposalService, AssistantConversationOwnerStore conversationOwners,
+            AssistantConversationCleanup ownedCleanup) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.assistantPromptBuilder = assistantPromptBuilder;
         this.authSessionRepository = authSessionRepository;
         this.chatProperties = chatProperties;
         this.assistantProposalService = assistantProposalService;
+        this.conversationOwners = conversationOwners;
+        this.ownedCleanup = ownedCleanup;
     }
 
     private static Object[] preallocateLockStripes() {
@@ -180,7 +180,7 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
     public void deleteConversation(UUID conversationId, UUID ownerUserId) {
         requireOwnedConversation(conversationId, ownerUserId);
         // #6: drop the gate link too — a link to a soft-deleted conversation must not resurrect the chat;
-        // the next gate-ask recreates a fresh one (resolveOrCreateConversation self-heal).
+        // the next gate-ask recreates a fresh one (binding self-heal).
         conversationRepository.deleteById(conversationId);
         conversationRepository.deleteGateLinksByConversationId(conversationId);
     }
@@ -191,16 +191,9 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         Instant now = Instant.now();
         Instant cutoff = chatProperties.getRetentionDays() > 0
                 ? now.minus(Duration.ofDays(chatProperties.getRetentionDays())) : null;
-        int bySession;
-        int byRetention;
-        if (ownedCleanup != null) {
-            var removed = ownedCleanup.expire(now, cutoff);
-            bySession = removed.bySession();
-            byRetention = removed.byRetention();
-        } else {
-            bySession = conversationRepository.softDeleteByDeadAuthSession(now);
-            byRetention = cutoff == null ? 0 : conversationRepository.softDeleteInactiveAssistantBefore(cutoff, now);
-        }
+        var removed = ownedCleanup.expire(now, cutoff);
+        int bySession = removed.bySession();
+        int byRetention = removed.byRetention();
         if (bySession > 0 || byRetention > 0) {
             log.info("assistant_chat_sweep bySession={} byRetention={}", bySession, byRetention);
         }
@@ -253,23 +246,6 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
             return Optional.empty();
         }
         return chatMessageRepository.findAgentReplyByConversationIdAndIdempotencyKey(conversationId, idempotencyKey);
-    }
-
-    // Persist USER msg before the turn (crash-safe). On key conflict: replay cached success reply, else return empty to re-run (error/abandoned), else throw if in-flight.
-    @Transactional
-    @Override
-    public Optional<String> persistUserMessage(UUID conversationId, String message, String idempotencyKey) {
-        var userMessage = userMessage(conversationId, message, idempotencyKey);
-        try {
-            chatMessageRepository.saveAndFlush(userMessage);
-        } catch (ConflictException ex) {
-            if (userMessage.getIdempotencyKey() == null) {
-                throw ex;
-            }
-            return resolveKeyedTurn(conversationId, userMessage.getIdempotencyKey());
-        }
-        touchConversationUpdatedAt(conversationId);
-        return Optional.empty();
     }
 
     /** Serialize acceptance with soft deletion and other turns on the committed binding. */
@@ -331,8 +307,8 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         String turnId = resolveTurnId(conversationId, idempotencyKey);
         String content = SecretRedactor.redact(agentContent == null ? "" : agentContent);
         if (!errorFlag) {
-            // FEAT-1: lift assistant-proposal blocks out of the persisted text into PENDING rows + SSE.
-            content = stripAndCreateProposals(conversationId, content);
+            // Render proposal fences in the same ordinary Markdown used by the stream.
+            content = renderProposals(conversationId, content);
         }
         chatMessageRepository.save(AssistantChatMessageEntity.builder()
                 .id(UUID.randomUUID())
@@ -348,14 +324,14 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         return content;
     }
 
-    private String stripAndCreateProposals(UUID conversationId, String content) {
+    private String renderProposals(UUID conversationId, String content) {
         UUID ownerUserId = conversationRepository.findById(conversationId)
                 .map(AssistantConversationEntity::getOwnerUserId)
                 .orElse(null);
         if (ownerUserId == null) {
             return content;
         }
-        return assistantProposalService.extractAndCreate(conversationId, ownerUserId, content);
+        return assistantProposalService.renderBlocks(content);
     }
 
     private String resolveTurnId(UUID conversationId, String idempotencyKey) {
@@ -390,11 +366,8 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
                 .buildWithCounts(historyForPrompt, context, user, dedup);
         log.debug("assistant_prompt_build conv={} inlined={} deduped={}",
                 conversationId, built.inlinedBlocks(), built.dedupedBlocks());
-        if (conversationOwners != null) {
-            return built.prompt() + "\n\nReply in ordinary chat Markdown. Include requested YAML directly in a fenced "
-                    + "yaml block. Do not emit assistant-proposal blocks in this conversation.";
-        }
-        return built.prompt();
+        return built.prompt() + "\n\nReply in ordinary chat Markdown. Include requested YAML directly in a fenced "
+                + "yaml block. Do not emit assistant-proposal blocks in this conversation.";
     }
 
     private void maybeSetTitleFromFirstMessage(

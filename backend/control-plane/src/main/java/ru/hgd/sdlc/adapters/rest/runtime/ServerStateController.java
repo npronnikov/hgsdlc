@@ -28,11 +28,11 @@ import java.util.UUID;
 public class ServerStateController {
     private final AuthorizationService authorizationService;
     private final ServerMetricQueryService serverMetricQueryService;
-    private final Optional<WorkerLiveObservability> workerLive;
+    private final WorkerLiveObservability workerLive;
     private final Optional<SchedulerDiagnosticsQuery> scheduler;
 
     public ServerStateController(AuthorizationService authorizationService,
-            ServerMetricQueryService serverMetricQueryService, Optional<WorkerLiveObservability> workerLive,
+            ServerMetricQueryService serverMetricQueryService, WorkerLiveObservability workerLive,
             Optional<SchedulerDiagnosticsQuery> scheduler) {
         this.authorizationService = authorizationService;
         this.serverMetricQueryService = serverMetricQueryService;
@@ -45,10 +45,9 @@ public class ServerStateController {
         authorizationService.requireSettingsView(user);
         boolean platformOperator = authorizationService.isPlatformOperator(user);
         Map<String, WorkerLoad> loads = platformOperator
-                ? workerLive.map(WorkerLiveObservability::loads).orElseGet(Map::of) : Map.of();
-        boolean workerScoped = serverMetricQueryService.workerScoped();
-        return new ServerStateWorkersResponse(workerScoped, scheduler.isPresent(),
-                workerScoped ? serverMetricQueryService.findExecutionSettingsRevision().orElse(null) : null,
+                ? workerLive.loads() : Map.of();
+        return new ServerStateWorkersResponse(true, scheduler.isPresent(),
+                serverMetricQueryService.findExecutionSettingsRevision().orElse(null),
                 serverMetricQueryService.findWorkers().stream()
                         .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId()), platformOperator))
                         .toList());

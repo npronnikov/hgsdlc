@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.serverstate.service;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -27,11 +26,6 @@ class ServerMetricSamplerServiceTest {
 
     private ServerMetricSamplerService service() {
         return new ServerMetricSamplerService(systemMetricsPort, repository, clockPort);
-    }
-
-    @BeforeEach
-    void workerScopedStore() {
-        when(repository.workerScoped()).thenReturn(true);
     }
 
     @Test

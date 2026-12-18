@@ -1,8 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Conditional;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -14,7 +12,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission.PlacementRequirements;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -27,7 +24,6 @@ import java.util.function.Supplier;
 
 /** Owner admission for Assistant: lock Worker before Run and leave conversation locking to Assistant. */
 @Component
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class AssistantExecutionOwnerAccess {
     private final AuthorizationService authorization;
     private final ExecutionRunRepository runs;
@@ -40,7 +36,7 @@ public class AssistantExecutionOwnerAccess {
 
     public AssistantExecutionOwnerAccess(AuthorizationService authorization, ExecutionRunRepository runs,
             RunWorkerQueueRepository queue, WorkerRegistryRepository registry, WorkerPlacementService placement,
-            @Nullable PlacementRequirements requirements, WorkerSettingQueries settings,
+            PlacementRequirements requirements, WorkerSettingQueries settings,
             ObjectProvider<? extends LocalWorkerRegistration> local) {
         this.authorization = authorization;
         this.runs = runs;
@@ -59,7 +55,6 @@ public class AssistantExecutionOwnerAccess {
     }
 
     public Identity selectUnboundOwner() {
-        if (requirements == null) throw unavailable();
         var profile = requirements.current();
         return placement.select(profile.profileKey(), profile.settingsRevision(), profile.heartbeatTimeout())
                 .orElseThrow(this::unavailable);

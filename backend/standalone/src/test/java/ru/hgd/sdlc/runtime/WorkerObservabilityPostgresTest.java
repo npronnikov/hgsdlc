@@ -548,7 +548,6 @@ class WorkerObservabilityPostgresTest {
 
     private static WorkerMetricSampleRepositoryImpl workerRepository(Identity worker) {
         return new WorkerMetricSampleRepositoryImpl(jdbc, new WorkerMetricBindings() {
-            @Override public boolean workerScoped() { return true; }
             @Override public Optional<Owner> localOwner() {
                 return Optional.ofNullable(worker).map(identity -> new Owner(identity.workerId(), identity.incarnationId()));
             }

@@ -9,10 +9,13 @@ import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+
 import java.nio.file.Path;
 import java.util.UUID;
 
-import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.worker;
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.conversations;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
@@ -111,16 +114,16 @@ class AssistantAcpSessionStoreAppLogsTest {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
-        return owned(new AssistantAcpSessionStore(
+        return new AssistantAcpSessionStore(
                 mock(AcpProcessLauncher.class),
                 skills,
                 settings,
                 mock(AcpProcessManager.class),
-                appLogs) {
+                appLogs, worker(workspace), conversations(), new RunActivityRegistry()) {
             @Override
             RawSession createSession(String key) throws Exception {
                 return new RawSession(connection, "session-id", null, workspace, mock(Process.class));
             }
-        }, workspace);
+        };
     }
 }

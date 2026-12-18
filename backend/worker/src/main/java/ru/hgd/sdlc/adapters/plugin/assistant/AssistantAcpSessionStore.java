@@ -6,14 +6,10 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationLookup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
@@ -52,8 +48,6 @@ import java.util.concurrent.atomic.AtomicLong;
 @RequiredArgsConstructor
 public class AssistantAcpSessionStore {
 
-    static final String ASSISTANT_WORKSPACE_PREFIX = "hgsdlc-assistant-";
-
     private static final long HANDSHAKE_TIMEOUT_SECONDS = 240;
     private static final Duration SET_MODEL_TIMEOUT = Duration.ofSeconds(60);
 
@@ -73,14 +67,9 @@ public class AssistantAcpSessionStore {
     private final AcpProcessManager processManager;
     private final AppLogTailService appLogTailService;
 
-    @Autowired
-    private ObjectProvider<WorkerRegistrationSession> worker;
-    @Autowired
-    private AssistantConversationLookup conversations;
-    @Autowired
-    private ObjectProvider<RunActivityRegistry> activities;
-    @Value(WorkerExecutionMode.V2_EXPRESSION)
-    private boolean ownedWorkspace;
+    private final WorkerRegistrationSession worker;
+    private final AssistantConversationLookup conversations;
+    private final RunActivityRegistry activities;
 
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
@@ -104,9 +93,7 @@ public class AssistantAcpSessionStore {
         try {
             task = processLauncher.beginTask();
         } catch (RuntimeException | Error failure) {
-            if (writer != null) {
-                writer.close();
-            }
+            writer.close();
             activeTurns.remove(sessionKey);
             throw failure;
         }
@@ -307,13 +294,9 @@ public class AssistantAcpSessionStore {
     }
 
     private RunActivityRegistry.Permit enterWorkspaceWriter(String sessionKey, boolean exclusive) {
-        if (!ownedWorkspace) {
-            return null;
-        }
         UUID conversationId = UUID.fromString(sessionKey);
-        var registry = activities.getObject();
         UUID activityId = conversationActivityId(conversationId);
-        var writer = exclusive ? registry.enterWhenIdle(activityId) : registry.enterWriter(activityId);
+        var writer = exclusive ? activities.enterWhenIdle(activityId) : activities.enterWriter(activityId);
         try {
             if (conversations.findById(conversationId).isEmpty()) {
                 throw new NotFoundException("Assistant conversation no longer exists");
@@ -325,22 +308,9 @@ public class AssistantAcpSessionStore {
         }
     }
 
-    public void evict(String sessionKey) {
-        if (ownedWorkspace) {
-            synchronized (this) {
-                evictSession(sessionKey);
-            }
-        } else {
-            evictSession(sessionKey);
-        }
-    }
-
-    private void evictSession(String sessionKey) {
-        Session removed;
-        synchronized (this) {
-            removed = sessions.remove(sessionKey);
-            dedupStates.remove(sessionKey);
-        }
+    public synchronized void evict(String sessionKey) {
+        Session removed = sessions.remove(sessionKey);
+        dedupStates.remove(sessionKey);
         if (removed != null) {
             closeQuiet(removed);
         }
@@ -458,7 +428,7 @@ public class AssistantAcpSessionStore {
             // a second full turn budget would push spawn+prompt past the async request-timeout.
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
-            UUID contextId = ownedWorkspace ? conversationActivityId(UUID.fromString(key)) : UUID.randomUUID();
+            UUID contextId = conversationActivityId(UUID.fromString(key));
             started = processLauncher.start(
                     agent, workspace, contextId, List.of(), Map.of(), handshakeTimeout);
             process = started.process();
@@ -492,14 +462,10 @@ public class AssistantAcpSessionStore {
     }
 
     private Path createWorkspace(String key) throws IOException {
-        if (!ownedWorkspace) {
-            return Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
-        }
-        var registration = worker.getIfAvailable();
-        if (registration == null || !registration.acceptsWork()) {
+        if (!worker.acceptsWork()) {
             throw new IOException("An active worker workspace is required for the assistant");
         }
-        Path root = Path.of(registration.workspaceRoot()).toRealPath();
+        Path root = Path.of(worker.workspaceRoot()).toRealPath();
         Path conversations = checkedDirectory(root.resolve("assistant"));
         Path conversation = checkedDirectory(conversations.resolve(UUID.fromString(key).toString()));
         return Files.createTempDirectory(conversation, "session-");
@@ -597,22 +563,6 @@ public class AssistantAcpSessionStore {
             counter.set(next);
             return next == 0 ? null : counter;
         });
-    }
-
-    public void cleanupOrphanWorkspaces() {
-        Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
-        if (!Files.isDirectory(tmp)) {
-            return;
-        }
-        try (var dirs = Files.newDirectoryStream(tmp, ASSISTANT_WORKSPACE_PREFIX + "*")) {
-            for (Path dir : dirs) {
-                if (Files.isDirectory(dir)) {
-                    deleteQuiet(dir);
-                }
-            }
-        } catch (IOException ex) {
-            log.debug("assistant orphan workspace cleanup failed: {}", ex.getMessage());
-        }
     }
 
     // Turn-aware LRU: evicts idle sessions older than turnTimeout and dead connections; never mid-turn (a later turn cold-starts and re-feeds history).

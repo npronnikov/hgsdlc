@@ -83,7 +83,7 @@ class BenchmarkJudgeResourcesTest {
         var frozen = snapshots.read(snapshots.captureBenchmark(flow, skillRefs, subagentRefs));
         reset(skills, subagents, flows);
 
-        var resources = new BenchmarkJudgeResources(skills, catalog, new CatalogContentResolver(packages, json));
+        var resources = new BenchmarkJudgeResources(new CatalogContentResolver(packages, json));
         resources.materialize(root, "qwen", skillRefs, subagentRefs, frozen);
 
         assertEquals("# Review", Files.readString(root.resolve(".qwen/skills/review@1/SKILL.md")));
@@ -110,7 +110,7 @@ class BenchmarkJudgeResourcesTest {
                 Map.of("review@1", new CatalogExecutionSnapshots.SkillPackage(skill, files)),
                 Map.of("security@1", subagent));
         var resolver = new CatalogContentResolver(packages, new JsonPayloads(new ObjectMapper().findAndRegisterModules()));
-        var resources = new BenchmarkJudgeResources(skills, new BenchmarkJudgeCatalog(skills, subagents), resolver);
+        var resources = new BenchmarkJudgeResources(resolver);
 
         resources.materialize(root, "qwen", List.of("review@1"), List.of("security@1"), snapshot);
 

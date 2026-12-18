@@ -2,7 +2,6 @@ package ru.hgd.sdlc.externalgate;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -30,8 +29,7 @@ class ExternalGateSettingsSnapshotTest {
         when(executions.save(any())).thenAnswer(call -> call.getArgument(0));
         var tx = new ExternalGateOpenTxService(executions, runs, attempts,
                 mock(ExecutionRunScheduleRepository.class), queue, mock(AuditTxService.class),
-                mock(AfterCommitHookDispatcher.class), new ExternalGateProperties());
-        ReflectionTestUtils.setField(tx, "ownedCallbacks", callbacks);
+                mock(AfterCommitHookDispatcher.class), new ExternalGateProperties(), callbacks);
         UUID projectId = UUID.randomUUID();
         var run = RunEntity.builder().id(UUID.randomUUID()).projectId(projectId).status(RunStatus.RUNNING).build();
         var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).nodeId("gate")

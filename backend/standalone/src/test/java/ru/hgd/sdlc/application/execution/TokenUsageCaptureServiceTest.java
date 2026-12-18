@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseRequest;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParser;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 
 import java.nio.charset.StandardCharsets;
@@ -29,7 +28,7 @@ class TokenUsageCaptureServiceTest {
     Path tempDir;
 
     @Test
-    void captureAfterAiInvocationPrefersAcpNormalizedTokenUsage() throws Exception {
+    void captureOwnedAiTurnPrefersAcpNormalizedTokenUsage() throws Exception {
         Path stdout = tempDir.resolve("stdout.ndjson");
         Path stderr = tempDir.resolve("stderr.ndjson");
         Files.writeString(stdout, """
@@ -56,22 +55,23 @@ class TokenUsageCaptureServiceTest {
                 new ObjectMapper()
         );
 
-        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        UUID runId = UUID.randomUUID();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
-                .runId(run.getId())
+                .runId(runId)
                 .nodeId("ai_1")
                 .agentSessionId("session-1")
                 .build();
 
-        service.captureAfterAiInvocation(run, execution, "qwen", stdout, stderr, 0);
+        var work = new RunWork(runId, "worker-1", UUID.randomUUID(), 1, execution.getNodeId(), execution.getId());
+        service.captureOwnedAiTurn(work, execution, "qwen", stdout, stderr, 0, 1, 0, 0);
 
         ArgumentCaptor<AgentTokenUsageParseResult> resultCaptor = ArgumentCaptor.forClass(AgentTokenUsageParseResult.class);
-        verify(txService).persistCapturedUsage(
-                eq(run.getId()),
-                eq(execution.getId()),
+        verify(txService).persistOwnedTurnUsage(
+                eq(work),
                 eq("qwen"),
-                resultCaptor.capture()
+                resultCaptor.capture(),
+                eq(1)
         );
 
         AgentTokenUsageParseResult result = resultCaptor.getValue();
@@ -83,7 +83,7 @@ class TokenUsageCaptureServiceTest {
     }
 
     @Test
-    void captureAfterAiInvocationFallsBackToAgentSpecificParserWhenAcpUsageMissing() throws Exception {
+    void captureOwnedAiTurnFallsBackToAgentSpecificParserWhenAcpUsageMissing() throws Exception {
         Path stdout = tempDir.resolve("legacy-stdout.ndjson");
         Path stderr = tempDir.resolve("legacy-stderr.ndjson");
         Files.writeString(stdout, """
@@ -113,22 +113,23 @@ class TokenUsageCaptureServiceTest {
                 new ObjectMapper()
         );
 
-        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        UUID runId = UUID.randomUUID();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
-                .runId(run.getId())
+                .runId(runId)
                 .nodeId("ai_1")
                 .agentSessionId("session-1")
                 .build();
 
-        service.captureAfterAiInvocation(run, execution, "codex", stdout, stderr, 0);
+        var work = new RunWork(runId, "worker-1", UUID.randomUUID(), 1, execution.getNodeId(), execution.getId());
+        service.captureOwnedAiTurn(work, execution, "codex", stdout, stderr, 0, 1, 0, 0);
 
         ArgumentCaptor<AgentTokenUsageParseResult> resultCaptor = ArgumentCaptor.forClass(AgentTokenUsageParseResult.class);
-        verify(txService).persistCapturedUsage(
-                eq(run.getId()),
-                eq(execution.getId()),
+        verify(txService).persistOwnedTurnUsage(
+                eq(work),
                 eq("codex"),
-                resultCaptor.capture()
+                resultCaptor.capture(),
+                eq(1)
         );
 
         AgentTokenUsageParseResult result = resultCaptor.getValue();

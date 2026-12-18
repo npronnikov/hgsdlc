@@ -16,6 +16,8 @@ import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -27,7 +29,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.owned;
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.worker;
+import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.conversations;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -84,17 +87,17 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         when(processManager.liveCount()).thenReturn(0);
-        return owned(new AssistantAcpSessionStore(
+        return new AssistantAcpSessionStore(
                 launcher,
                 mock(PageSkillResolver.class),
                 settings,
                 processManager,
-                mock(AppLogTailService.class)) {
+                mock(AppLogTailService.class), worker(tempDir), conversations(), new RunActivityRegistry()) {
             @Override
             RawSession createSession(String key) throws Exception {
                 return spawn.create(key);
             }
-        }, tempDir);
+        };
     }
 
     private AssistantAcpSessionStore.RawSession raw(AcpClientSideConnection connection) throws Exception {
@@ -389,17 +392,17 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAssistantMaxSessions()).thenReturn(2);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
         when(settings.getAcpMaxLiveProcesses()).thenReturn(4);
-        AssistantAcpSessionStore store = owned(new AssistantAcpSessionStore(
+        AssistantAcpSessionStore store = new AssistantAcpSessionStore(
                 mock(AcpProcessLauncher.class),
                 mock(PageSkillResolver.class),
                 settings,
                 pm,
-                mock(AppLogTailService.class)) {
+                mock(AppLogTailService.class), worker(tempDir), conversations(), new RunActivityRegistry()) {
             @Override
             RawSession createSession(String key) throws Exception {
                 return raw(connection(true, false));
             }
-        }, tempDir);
+        };
 
         AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire(A));
         assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "shared acp_max_live_processes gate refuses spawn");

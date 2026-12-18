@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -12,11 +10,9 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
@@ -25,7 +21,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Repository("runWorkerQueueRepositoryImpl")
@@ -36,8 +31,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     private static final String READY = """
             cleared_at IS NULL
-            AND ((status = 'CREATED' AND
-                    (NOT :benchmarkOwnerPreparation OR launch_source IS DISTINCT FROM 'BENCHMARK'))
+            AND ((status = 'CREATED' AND launch_source IS DISTINCT FROM 'BENCHMARK')
                 OR status = 'QUEUED'
                 OR (status = 'WAITING_PUBLISH' AND publish_status = 'PENDING'))
             """;
@@ -77,33 +71,18 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 AND g.next_poll_at <= clock_timestamp() AND g.deadline_at > clock_timestamp()
             """);
 
+    private static final String DISPATCH_READY = "(" + READY + ") OR (" + EXTERNAL_GATE_READY + ")";
+
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkerRegistryRepository registry;
-    private final boolean schemaV2Enabled;
+    private final WorkerSettingQueries settings;
     private final String readyOrDraining;
-    private final Supplier<Duration> heartbeatTimeout;
-
-    public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry) {
-        this(jdbc, registry, false);
-    }
 
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
-            boolean schemaV2Enabled) {
-        this(jdbc, registry, schemaV2Enabled, () -> WorkerScheduleTimers.DEFAULT_HEARTBEAT_STALE_AFTER);
-    }
-
-    @Autowired
-    public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
-            @Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2Enabled, WorkerSettingQueries settings) {
-        this(jdbc, registry, schemaV2Enabled, () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findById));
-    }
-
-    private RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
-            boolean schemaV2Enabled, Supplier<Duration> heartbeatTimeout) {
+            WorkerSettingQueries settings) {
         this.jdbc = jdbc;
         this.registry = registry;
-        this.schemaV2Enabled = schemaV2Enabled;
-        this.heartbeatTimeout = heartbeatTimeout;
+        this.settings = settings;
         var dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
         readyOrDraining = "(w.state = 'DRAINING' OR (w.state = 'READY' AND w.last_heartbeat_at > "
                 + WorkerRegistryRepositoryImpl.heartbeatCutoff(dialect, "clock_timestamp()") + "))";
@@ -136,10 +115,10 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                     AND %s
                     AND (NOT :dispatchOnly OR r.status = 'STOPPING'
                         OR (w.operator_shutdown_requested_at IS NULL AND (%s)))
-                """.formatted(CURRENT_ATTEMPT, readyOrDraining, dispatchReady()),
+                """.formatted(CURRENT_ATTEMPT, readyOrDraining, DISPATCH_READY),
                 Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId(),
-                        "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", schemaV2Enabled,
-                        "timeoutMillis", heartbeatTimeout.get().toMillis()),
+                        "dispatchOnly", dispatchOnly,
+                        "timeoutMillis", WorkerScheduleTimers.heartbeatStaleAfter(settings::findById).toMillis()),
                 (row, index) -> new OwnedRun(
                         new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
@@ -249,15 +228,15 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public List<RunWork> findOwnedDueExternalGatePolls(Identity owner, UUID afterRunId, int limit) {
-        return schemaV2Enabled ? findOwnedAvailableRuns(owner, afterRunId, limit,
-                "w.operator_shutdown_requested_at IS NULL AND " + EXTERNAL_GATE_POLL_READY) : List.of();
+        return findOwnedAvailableRuns(owner, afterRunId, limit,
+                "w.operator_shutdown_requested_at IS NULL AND " + EXTERNAL_GATE_POLL_READY);
     }
 
     private List<RunWork> findOwnedAvailableRuns(Identity owner, UUID afterRunId, int limit, String candidates) {
         var parameters = new MapSqlParameterSource("workerId", owner.workerId())
                 .addValue("incarnationId", owner.incarnationId())
                 .addValue("afterRunId", afterRunId, java.sql.Types.OTHER)
-                .addValue("timeoutMillis", heartbeatTimeout.get().toMillis())
+                .addValue("timeoutMillis", WorkerScheduleTimers.heartbeatStaleAfter(settings::findById).toMillis())
                 .addValue("limit", limit);
         return jdbc.query("""
                 SELECT r.id, r.resource_version, r.current_node_id, %s AS attempt_id
@@ -278,8 +257,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
         if (limit < 1) {
             throw new IllegalArgumentException("Run queue page size must be positive");
         }
-        var parameters = new MapSqlParameterSource("workerId", workerId).addValue("limit", limit)
-                .addValue("benchmarkOwnerPreparation", schemaV2Enabled);
+        var parameters = new MapSqlParameterSource("workerId", workerId).addValue("limit", limit);
         String cursorFilter = "";
         if (after != null) {
             cursorFilter = "WHERE (priority, created_at, id) > (:afterPriority, :afterCreatedAt, :afterId)";
@@ -301,13 +279,9 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 %s
                 ORDER BY priority, created_at, id
                 LIMIT :limit
-                """.formatted(dispatchReady(), cursorFilter), parameters, (row, index) -> new DueRun(
+                """.formatted(DISPATCH_READY, cursorFilter), parameters, (row, index) -> new DueRun(
                 row.getObject("id", UUID.class), row.getObject("created_at", OffsetDateTime.class).toInstant(),
                 row.getInt("priority")));
-    }
-
-    private String dispatchReady() {
-        return schemaV2Enabled ? "(" + READY + ") OR (" + EXTERNAL_GATE_READY + ")" : READY;
     }
 
     @Override
@@ -320,7 +294,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs
                 WHERE worker_id IN (:workerIds) AND %s
                 GROUP BY worker_id
-                """.formatted(READY), Map.of("workerIds", workerIds, "benchmarkOwnerPreparation", schemaV2Enabled),
+                """.formatted(READY), Map.of("workerIds", workerIds),
                 (row, index) -> Map.entry(row.getString("worker_id"), row.getLong("ready_count")))
                 .stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }

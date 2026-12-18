@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.benchmark;
 
-import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup.Location;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
@@ -22,13 +21,13 @@ import java.util.UUID;
 public class BenchmarkJudgeLogFiles implements BenchmarkLocalJudgeLogReader, BenchmarkJudgeLogUseCase {
     private static final int CHUNK_SIZE = 128 * 1024;
     private final BenchmarkJudgeLogLookup lookup;
-    private final ObjectProvider<WorkerRegistrationSession> localWorkers;
+    private final WorkerRegistrationSession localWorker;
     private final WorkerRegistrationQueries registry;
 
-    public BenchmarkJudgeLogFiles(BenchmarkJudgeLogLookup lookup, ObjectProvider<WorkerRegistrationSession> localWorkers,
+    public BenchmarkJudgeLogFiles(BenchmarkJudgeLogLookup lookup, WorkerRegistrationSession localWorker,
             WorkerRegistrationQueries registry) {
         this.lookup = lookup;
-        this.localWorkers = localWorkers;
+        this.localWorker = localWorker;
         this.registry = registry;
     }
 
@@ -39,20 +38,12 @@ public class BenchmarkJudgeLogFiles implements BenchmarkLocalJudgeLogReader, Ben
 
     @Override
     public BenchmarkJudgeLogChunk readLocal(UUID runId, Location location, String source, long offset) {
-        if (!lookup.ownerSchemaEnabled()) {
-            return readFile(Path.of(location.root()).toAbsolutePath().normalize(), location, source, offset);
-        }
-        var local = localWorkers.getIfAvailable();
-        if (local == null) {
-            throw unavailable();
-        }
-        return readOwned(runId, location, local.identity(), source, offset);
+        return readOwned(runId, location, localWorker.identity(), source, offset);
     }
 
     public BenchmarkJudgeLogChunk readOwned(UUID runId, Location location, Identity identity, String source, long offset) {
-        var local = localWorkers.getIfAvailable();
-        if (local == null || !identity.equals(local.identity()) || !identity.workerId().equals(location.workerId())
-                || !local.canAccessOwnedWorkspace()) {
+        if (!identity.equals(localWorker.identity()) || !identity.workerId().equals(location.workerId())
+                || !localWorker.canAccessOwnedWorkspace()) {
             throw unavailable();
         }
         var worker = registry.findByWorkerId(location.workerId())
@@ -63,7 +54,7 @@ public class BenchmarkJudgeLogFiles implements BenchmarkLocalJudgeLogReader, Ben
             Path root = BenchmarkJudgeWorkspace.caseRoot(worker.registration().workspaceRoot(), runId,
                     location.ordinal(), location.root());
             BenchmarkJudgeWorkspace.requireDirectory(root.resolve("judge"));
-            if (!local.canAccessOwnedWorkspace()) {
+            if (!localWorker.canAccessOwnedWorkspace()) {
                 throw unavailable();
             }
             return readFile(root, location, source, offset);

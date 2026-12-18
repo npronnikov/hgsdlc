@@ -29,8 +29,8 @@ class ServerMetricQueryServiceTest {
         Instant from = Instant.parse("2026-08-20T12:00:00Z");
         Instant to = from.plusSeconds(60);
 
-        assertThrows(ValidationException.class, () -> service.findSamples(null, null, to));
-        assertThrows(ValidationException.class, () -> service.findSamples(null, from, null));
+        assertThrows(ValidationException.class, () -> service.findSamples("worker-a", null, to));
+        assertThrows(ValidationException.class, () -> service.findSamples("worker-a", from, null));
         verify(repository, never()).findHistory(any(), any(), any(), anyInt());
     }
 
@@ -38,8 +38,8 @@ class ServerMetricQueryServiceTest {
     void findSamplesRejectsEmptyAndInvertedRanges() {
         Instant from = Instant.parse("2026-08-20T12:00:00Z");
 
-        assertThrows(ValidationException.class, () -> service.findSamples(null, from, from));
-        assertThrows(ValidationException.class, () -> service.findSamples(null, from.plusSeconds(60), from));
+        assertThrows(ValidationException.class, () -> service.findSamples("worker-a", from, from));
+        assertThrows(ValidationException.class, () -> service.findSamples("worker-a", from.plusSeconds(60), from));
     }
 
     @Test
@@ -47,17 +47,17 @@ class ServerMetricQueryServiceTest {
         Instant from = Instant.parse("2026-08-01T00:00:00Z");
         Instant to = from.plus(Duration.ofDays(7)).plusSeconds(1);
 
-        assertThrows(ValidationException.class, () -> service.findSamples(null, from, to));
+        assertThrows(ValidationException.class, () -> service.findSamples("worker-a", from, to));
     }
 
     @Test
     void findSamplesDelegatesExactlySevenDayWindowCappedToMaxSamples() {
         Instant from = Instant.parse("2026-08-01T00:00:00Z");
         Instant to = from.plus(Duration.ofDays(7));
-        var expected = new ServerMetricHistory(null, List.of(), null);
+        var expected = new ServerMetricHistory("worker-a", List.of(), null);
         when(repository.findHistory(
-                null, from, to, ServerMetricQueryService.MAX_SAMPLES)).thenReturn(expected);
+                "worker-a", from, to, ServerMetricQueryService.MAX_SAMPLES)).thenReturn(expected);
 
-        assertSame(expected, service.findSamples(null, from, to));
+        assertSame(expected, service.findSamples("worker-a", from, to));
     }
 }

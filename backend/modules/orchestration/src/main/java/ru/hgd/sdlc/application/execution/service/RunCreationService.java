@@ -31,6 +31,6 @@ public class RunCreationService implements RunCreationUseCase {
                     RunEntity run = prepared.persist();
                     return new OperationGateway.Acceptance<>(run.getId(),
                             new OperationGateway.Response<>(201, response.apply(run)));
-                }, PreparedRunCreation::close).body();
+                }).body();
     }
 }

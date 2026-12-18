@@ -47,8 +47,8 @@ public class GateChatStoreImpl implements GateChatStore, GateChatBacklinkReader 
     private final WorkerRegistryRepository registry;
     private final JdbcTemplate jdbc;
 
-    @Override
-    public UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId, String flowSnapshotJson, String nodeId) {
+    // Caller holds the owner/Run/Gate locks. It also repairs links to soft-deleted conversations.
+    private UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId, String flowSnapshotJson, String nodeId) {
         Optional<GateConversationLink> existingLinkToGate = linkRepository.findByGateId(gateId);
         if (existingLinkToGate.isPresent()) {
             UUID conversationId = existingLinkToGate.get().getConversationId();

@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -8,7 +7,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.nio.file.Path;
 import java.sql.ResultSet;
@@ -20,7 +18,6 @@ import java.util.Optional;
 import java.util.Set;
 
 @Repository
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
     private final NamedParameterJdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;

@@ -1,8 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.assistant;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
@@ -10,6 +8,8 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepositor
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationLookup;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -27,6 +27,10 @@ import static org.mockito.Mockito.when;
 class AssistantAcpSessionStoreTest {
 
     private static AssistantAcpSessionStore newStore() {
+        return newStore(new RunActivityRegistry(), mock(AssistantConversationLookup.class));
+    }
+
+    private static AssistantAcpSessionStore newStore(RunActivityRegistry activities, AssistantConversationLookup conversations) {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
         when(settings.getAssistantCharsPerToken()).thenReturn(3);
@@ -37,21 +41,16 @@ class AssistantAcpSessionStoreTest {
                 mock(PageSkillResolver.class),
                 settings,
                 mock(AcpProcessManager.class),
-                mock(AppLogTailService.class));
+                mock(AppLogTailService.class), mock(WorkerRegistrationSession.class), conversations, activities);
     }
 
     @Test
     void rechecksConversationAfterTakingWriterPermitAndReleasesItForDeletedConversation() {
-        var store = newStore();
         var conversation = UUID.randomUUID();
         var activity = AssistantAcpSessionStore.conversationActivityId(conversation);
         var activities = new RunActivityRegistry();
-        var factory = new DefaultListableBeanFactory();
-        factory.registerSingleton("activities", activities);
         var conversations = mock(AssistantConversationRepository.class);
-        ReflectionTestUtils.setField(store, "ownedWorkspace", true);
-        ReflectionTestUtils.setField(store, "activities", factory.getBeanProvider(RunActivityRegistry.class));
-        ReflectionTestUtils.setField(store, "conversations", conversations);
+        var store = newStore(activities, conversations);
         when(conversations.findById(conversation)).thenAnswer(call -> {
             assertNull(activities.tryBeginCleanup(activity));
             return Optional.empty();

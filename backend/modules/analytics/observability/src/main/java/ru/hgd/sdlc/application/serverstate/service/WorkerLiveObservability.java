@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.serverstate.service;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.WorkerQueuedRunCounts;
@@ -9,7 +8,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
@@ -27,7 +25,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerLiveObservability {
     private final ServerMetricStore samples;
     private final WorkerRouteDirectory routes;

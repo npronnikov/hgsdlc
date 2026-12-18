@@ -13,12 +13,14 @@ import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore.MetricSample;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
@@ -37,7 +39,9 @@ class WorkerMetricSampleRepositoryImplTest {
     @Test
     void savePersistsNewSampleForCurrentIncarnation() {
         var sample = repository.save(new MetricSample(UUID.randomUUID(), Instant.EPOCH, 42.5, 7000, 16000));
-        assertThat(repository.workerScoped()).isTrue();
+        assertThatThrownBy(() -> repository.findHistory(null,
+                sample.capturedAt().minusSeconds(1), sample.capturedAt().plusSeconds(1), 10))
+                .isInstanceOf(ValidationException.class).hasMessage("worker_id must contain between 1 and 160 characters");
         assertThat(jdbc.queryForObject("SELECT worker_id FROM worker_metric_samples WHERE id=?", String.class,
                 sample.id())).isEqualTo(worker.identity().workerId());
         assertThat(jdbc.queryForObject("SELECT incarnation_id FROM worker_metric_samples WHERE id=?", UUID.class,

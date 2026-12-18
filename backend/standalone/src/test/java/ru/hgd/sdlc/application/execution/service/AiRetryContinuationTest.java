@@ -28,7 +28,6 @@ import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -93,7 +92,6 @@ class AiRetryContinuationTest {
         RunModelResolutionService runModelResolutionService = Mockito.mock(RunModelResolutionService.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         TokenUsageCaptureService tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         RunWorkspaceBootstrap runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         McpWorkspaceMaterializer mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
@@ -112,12 +110,10 @@ class AiRetryContinuationTest {
                 nodeExecutionTxService,
                 auditTxService,
                 new ExecutionTraceBuilder(),
-                acpRuntimePort,
                 settingsService,
                 runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
-                runRepository,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
                 tokenUsageCaptureService,
@@ -200,7 +196,7 @@ class AiRetryContinuationTest {
         Mockito.when(acpRuntimePort.prompt(Mockito.any())).thenAnswer(call -> call.<AcpPreparedTurn>getArgument(0).prompt());
         Mockito.when(nodeExecutionSupportService.extractStepSummaryFromStdout("done")).thenReturn(SUMMARY_ON_SUCCESS);
         Mockito.when(nodeExecutionSupportService.extractStepSummaryFromStdout(SUMMARY_ON_BLOCKED)).thenReturn(SUMMARY_ON_BLOCKED);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.empty());
+
         Mockito.when(nodeExecutionSupportService.resolveStepSummaryPath(run, execution))
                 .thenReturn(workingRoot.resolve("step-summary.json"));
     }

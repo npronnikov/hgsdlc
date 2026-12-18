@@ -1,12 +1,10 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
-import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
-import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -38,7 +36,6 @@ public class ExternalGatePreflightService {
     }
 
     private final FlowVersionQueries flowVersionRepository;
-    private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
     private final ExternalAdapterRuntimeQueries adapterConfigRepository;
     private final AuthorizationService authorizationService;
@@ -46,14 +43,12 @@ public class ExternalGatePreflightService {
 
     public ExternalGatePreflightService(
             FlowVersionQueries flowVersionRepository,
-            ObjectProvider<LegacyRunPreparation> legacyPreparation,
             FlowYamlParser flowYamlParser,
             ExternalAdapterRuntimeQueries adapterConfigRepository,
             AuthorizationService authorizationService,
             ExternalGateRequestParameterService requestParameters
     ) {
         this.flowVersionRepository = flowVersionRepository;
-        this.legacyPreparation = legacyPreparation;
         this.flowYamlParser = flowYamlParser;
         this.adapterConfigRepository = adapterConfigRepository;
         this.authorizationService = authorizationService;
@@ -94,9 +89,7 @@ public class ExternalGatePreflightService {
             throw new ru.hgd.sdlc.domain.shared.ValidationException(
                     "Flow is not active: " + flowCanonicalName);
         }
-        var legacy = legacyPreparation.getIfAvailable();
-        String flowYaml = legacy == null
-                ? StoredCatalogContent.resolveFlowYaml(flowVersion) : legacy.resolveFlowYaml(flowVersion);
+        String flowYaml = StoredCatalogContent.resolveFlowYaml(flowVersion);
         FlowModel flowModel = flowYamlParser.parse(flowYaml);
         List<NodePreflight> result = new ArrayList<>();
         if (flowModel == null || flowModel.getNodes() == null) {

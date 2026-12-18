@@ -24,7 +24,6 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunStopReason;
@@ -537,8 +536,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
         return resetPublishForRetry(work.runId(), actorId);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity resetPublishForRetry(UUID runId, String actorId) {
+    private RunEntity resetPublishForRetry(UUID runId, String actorId) {
         RunEntity run = lockRun(runId);
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
             return run;

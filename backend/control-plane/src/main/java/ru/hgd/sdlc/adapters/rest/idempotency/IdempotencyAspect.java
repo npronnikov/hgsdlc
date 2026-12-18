@@ -4,11 +4,9 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
-import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
@@ -21,11 +19,9 @@ public class IdempotencyAspect {
     private static final String DELEGATED_RECEIPT = IdempotencyAspect.class.getName() + ".delegatedReceipt";
 
     private final IdempotencyService idempotencyService;
-    private final ObjectProvider<OwnedRunAdmission> ownedRuns;
 
-    public IdempotencyAspect(IdempotencyService idempotencyService, ObjectProvider<OwnedRunAdmission> ownedRuns) {
+    public IdempotencyAspect(IdempotencyService idempotencyService) {
         this.idempotencyService = idempotencyService;
-        this.ownedRuns = ownedRuns;
     }
 
     @Around("@annotation(idempotent)")
@@ -44,7 +40,7 @@ public class IdempotencyAspect {
         Map<String, Object> payload = buildPayload(attributes, joinPoint.getArgs());
         String requestHash = idempotencyService.hashPayload(payload);
 
-        if (idempotent.runCreation() && ownedRuns.getIfAvailable() != null) {
+        if (idempotent.runCreation()) {
             attributes.getRequest().setAttribute(DELEGATED_RECEIPT,
                     new DelegatedReceipt(idempotencyKey, scope, requestHash));
             try {
@@ -71,7 +67,7 @@ public class IdempotencyAspect {
                 && attributes.getRequest().getAttribute(DELEGATED_RECEIPT) instanceof DelegatedReceipt receipt) {
             return new OperationGateway.Request<>(receipt.key(), receipt.scope(), receipt.hash(), responseType);
         }
-        return null;
+        throw new IllegalStateException("Run creation requires an idempotency receipt");
     }
 
     private record DelegatedReceipt(String key, String scope, String hash) {}

@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.benchmark;
 
-import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -21,21 +20,20 @@ import java.util.UUID;
 /** Resolves Benchmark workspaces and runs local Git on the assigned worker. */
 public class BenchmarkSourceWorkspace {
     private final BenchmarkCaseOwnership ownership;
-    private final ObjectProvider<WorkerRegistrationSession> localWorkers;
+    private final WorkerRegistrationSession localWorker;
     private final RunWorkspacePaths paths;
     private final ProcessExecutionPort processes;
 
-    public BenchmarkSourceWorkspace(BenchmarkCaseOwnership ownership, ObjectProvider<WorkerRegistrationSession> localWorkers,
+    public BenchmarkSourceWorkspace(BenchmarkCaseOwnership ownership, WorkerRegistrationSession localWorker,
             RunWorkspacePaths paths, ProcessExecutionPort processes) {
         this.ownership = ownership;
-        this.localWorkers = localWorkers;
+        this.localWorker = localWorker;
         this.paths = paths;
         this.processes = processes;
     }
 
     Path workspace(Source source, Identity identity) throws IOException {
-        var local = localWorkers.getIfAvailable();
-        if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {
+        if (!localWorker.acceptsWork() || !identity.equals(localWorker.identity())) {
             throw unavailable();
         }
         ownership.requireRunOwner(source.id(), identity);

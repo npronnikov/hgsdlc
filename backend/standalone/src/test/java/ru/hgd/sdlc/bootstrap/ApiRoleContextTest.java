@@ -92,6 +92,10 @@ class ApiRoleContextTest {
         assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
         assertThat(context.getBeansOfType(OwnedRunStartupRecovery.class)).isEmpty();
         assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).isEmpty();
+        assertThat(context.getBeansOfType(ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter.class)).isEmpty();
+        assertThat(context.getBeansOfType(ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore.class)).isEmpty();
+        assertThat(context.getBeansOfType(ru.hgd.sdlc.application.execution.service.GateAskService.class)).isEmpty();
+        assertThat(context.getBeansOfType(ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter.class)).isEmpty();
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).isEmpty();
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class)).isEmpty();

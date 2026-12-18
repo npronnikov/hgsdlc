@@ -104,7 +104,7 @@ class GateAskServiceTest {
         var activities = new RunActivityRegistry();
         var dispatcher = Mockito.mock(OwnedRunDispatcher.class);
         var beans = new StaticListableBeanFactory(Map.of("activities", activities, "dispatcher", dispatcher));
-        fixture.service().configureRunWorkspaceAdmission(beans.getBeanProvider(RunActivityRegistry.class),
+        fixture.service().configureRunWorkspaceAdmission(activities,
                 beans.getBeanProvider(OwnedRunDispatcher.class));
 
         Mockito.doAnswer(invocation -> {
@@ -140,7 +140,7 @@ class GateAskServiceTest {
         var activities = new RunActivityRegistry();
         var dispatcher = Mockito.mock(OwnedRunDispatcher.class);
         var beans = new StaticListableBeanFactory(Map.of("activities", activities, "dispatcher", dispatcher));
-        fixture.service().configureRunWorkspaceAdmission(beans.getBeanProvider(RunActivityRegistry.class),
+        fixture.service().configureRunWorkspaceAdmission(activities,
                 beans.getBeanProvider(OwnedRunDispatcher.class));
         Mockito.when(fixture.acpRuntimePort().executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
             Assertions.assertThrows(RunActivityRegistry.RunStoppingException.class,
@@ -177,8 +177,7 @@ class GateAskServiceTest {
         Mockito.when(local.acceptsWork()).thenReturn(true);
         var authorization = Mockito.mock(AuthorizationService.class);
         var reviews = Mockito.mock(ExecutionGateReviewUseCase.class);
-        var workers = new StaticListableBeanFactory(Map.of("local", local));
-        fixture.service().configureOwnedGateBinding(true, workers.getBeanProvider(WorkerRegistrationSession.class),
+        fixture.service().configureGateBinding(local,
                 authorization, reviews);
 
         var actor = Mockito.mock(User.class);
@@ -210,9 +209,8 @@ class GateAskServiceTest {
         var identity = new Identity("owned-worker", UUID.randomUUID());
         Mockito.when(local.identity()).thenReturn(identity);
         Mockito.when(local.acceptsWork()).thenReturn(true);
-        var workers = new StaticListableBeanFactory(Map.of("local", local));
         var dedicated = Mockito.mock(GateConversationAcp.class);
-        fixture.service().configureOwnedGateBinding(true, workers.getBeanProvider(WorkerRegistrationSession.class),
+        fixture.service().configureGateBinding(local,
                 Mockito.mock(AuthorizationService.class), Mockito.mock(ExecutionGateReviewUseCase.class));
         fixture.service().setGateConversationAcp(dedicated);
         var actor = Mockito.mock(User.class);
@@ -695,10 +693,9 @@ class GateAskServiceTest {
         Mockito.when(local.acceptsWork()).thenReturn(true);
         var authorization = Mockito.mock(AuthorizationService.class);
         var reviews = Mockito.mock(ExecutionGateReviewUseCase.class);
-        var workers = new StaticListableBeanFactory(Map.of("local", local));
-        service.configureOwnedGateBinding(true, workers.getBeanProvider(WorkerRegistrationSession.class), authorization, reviews);
+        service.configureGateBinding(local, authorization, reviews);
         var activities = new StaticListableBeanFactory(Map.of("activities", new RunActivityRegistry()));
-        service.configureRunWorkspaceAdmission(activities.getBeanProvider(RunActivityRegistry.class),
+        service.configureRunWorkspaceAdmission(activities.getBean(RunActivityRegistry.class),
                 activities.getBeanProvider(OwnedRunDispatcher.class));
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(nodeExecutionRepository.findById(gateExecutionId)).thenReturn(Optional.of(gateExecution));

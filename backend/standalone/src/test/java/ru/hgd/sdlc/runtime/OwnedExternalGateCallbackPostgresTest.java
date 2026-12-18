@@ -64,7 +64,6 @@ import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackTokenService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
-import ru.hgd.sdlc.application.externalgate.port.out.LegacyExternalGateCallbackResolution;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
@@ -221,7 +220,7 @@ class OwnedExternalGateCallbackPostgresTest {
         assertThat(response.getBody().at("/data/result").asText()).isEqualTo("accepted");
 
         verify(wake).wakeAfterCommit(runId);
-        assertThat(context.getBeansOfType(LegacyExternalGateCallbackResolution.class)).isEmpty();
+        assertThat(context.containsBean("externalGateResolutionService")).isFalse();
         assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
                 .isEqualTo("WAITING_EXTERNAL_GATE");
         assertThat(jdbc.queryForObject("""
@@ -390,7 +389,7 @@ class OwnedExternalGateCallbackPostgresTest {
                 .header("Authorization", callbackToken).header("X-HGSDLC-Event-Id", "second")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"success\"}"))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.result").value("duplicate"));
-        assertThat(context.getBeansOfType(LegacyExternalGateCallbackResolution.class)).isEmpty();
+        assertThat(context.containsBean("externalGateResolutionService")).isFalse();
 
         assertThat(jdbc.queryForObject("""
                 SELECT cast(g.callback_result_json AS jsonb)->>'error_code'

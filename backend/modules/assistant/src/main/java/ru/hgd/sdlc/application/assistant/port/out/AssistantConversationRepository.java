@@ -18,9 +18,7 @@ public interface AssistantConversationRepository extends AssistantConversationLo
     /** Soft-delete: sets deleted_at and keeps the row with its messages for audit (LC-1). No-op if already deleted. */
     void deleteById(UUID id);
 
-    default void deleteByIds(Collection<UUID> ids) {
-        ids.forEach(this::deleteById);
-    }
+    void deleteByIds(Collection<UUID> ids);
 
     /** First page of an owner's conversations of the given kind, newest-first (backward cursor pagination); non-null contextKey narrows to that page context. */
     List<AssistantConversationEntity> findFirstPageByOwnerUserId(UUID ownerUserId, ConversationKind kind, String contextKey, int limit);
@@ -38,9 +36,4 @@ public interface AssistantConversationRepository extends AssistantConversationLo
     /** Drop gate_conversation_link rows pointing at this conversation (#6: avoid orphaned links FK-violating the next gate-ask). */
     void deleteGateLinksByConversationId(UUID conversationId);
 
-    /** LC-2: soft-delete conversations whose recorded auth session is gone or expired; returns rows marked. */
-    int softDeleteByDeadAuthSession(Instant now);
-
-    /** LC-2: soft-delete ASSISTANT conversations inactive since before the cutoff; returns rows marked. */
-    int softDeleteInactiveAssistantBefore(Instant cutoff, Instant now);
 }

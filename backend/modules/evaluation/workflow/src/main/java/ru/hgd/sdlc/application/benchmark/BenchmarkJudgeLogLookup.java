@@ -1,10 +1,8 @@
 package ru.hgd.sdlc.application.benchmark;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Qualifier;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -17,19 +15,12 @@ public class BenchmarkJudgeLogLookup {
     private final JdbcTemplate jdbc;
     private final ProjectAccess authorization;
 
-    @Value(WorkerExecutionMode.V2_EXPRESSION)
-    private boolean ownerSchemaEnabled;
-
     public BenchmarkJudgeLogLookup(JdbcTemplate jdbc, @Qualifier("projectAuthorization") ProjectAccess authorization) {
         this.jdbc = jdbc;
         this.authorization = authorization;
     }
 
     public record Location(String root, int attempt, String status, String workerId, int ordinal, UUID projectId) {}
-
-    public boolean ownerSchemaEnabled() {
-        return ownerSchemaEnabled;
-    }
 
     public void requireBenchmarkView(UUID runId, User actor) {
         var projects = jdbc.query("SELECT project_id FROM benchmark_runs WHERE id=?",
@@ -48,18 +39,16 @@ public class BenchmarkJudgeLogLookup {
 
     public Location locate(UUID runId, UUID caseId, UUID evaluationId, String source, long offset) {
         validate(source, offset);
-        String ownedFields = ownerSchemaEnabled ? ", run_case.worker_id, run_case.ordinal, benchmark.project_id" : "";
-        String ownedJoin = ownerSchemaEnabled ? "JOIN benchmark_runs benchmark ON benchmark.id=run_case.benchmark_run_id" : "";
         List<Location> locations = jdbc.query("""
-                SELECT evidence.root_path, evaluation.attempt_no, evaluation.status%s
+                SELECT evidence.root_path, evaluation.attempt_no, evaluation.status,
+                       run_case.worker_id, run_case.ordinal, benchmark.project_id
                 FROM benchmark_evaluations evaluation
                 JOIN benchmark_run_cases run_case ON run_case.id=evaluation.run_case_id
                 JOIN benchmark_case_evidence evidence ON evidence.run_case_id=run_case.id
-                %s
+                JOIN benchmark_runs benchmark ON benchmark.id=run_case.benchmark_run_id
                 WHERE run_case.benchmark_run_id=? AND run_case.id=? AND evaluation.id=?
-                """.formatted(ownedFields, ownedJoin), (rs, row) -> new Location(rs.getString(1), rs.getInt(2), rs.getString(3),
-                ownerSchemaEnabled ? rs.getString(4) : null, ownerSchemaEnabled ? rs.getInt(5) : 0,
-                ownerSchemaEnabled ? rs.getObject(6, UUID.class) : null), runId, caseId, evaluationId);
+                """, (rs, row) -> new Location(rs.getString(1), rs.getInt(2), rs.getString(3),
+                rs.getString(4), rs.getInt(5), rs.getObject(6, UUID.class)), runId, caseId, evaluationId);
         if (locations.isEmpty()) throw new NotFoundException("Judge evaluation not found: " + evaluationId);
         return locations.getFirst();
     }

@@ -9,6 +9,9 @@ import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationLookup;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import java.lang.reflect.Field;
 import java.util.Map;
 
@@ -56,7 +59,10 @@ class AssistantDedupOffsetsRetainedLeakReproTest {
                 mock(SkillMaterializerPort.class),
                 settings,
                 mock(AcpProcessManager.class),
-                mock(AppLogTailService.class));
+                mock(AppLogTailService.class),
+                mock(WorkerRegistrationSession.class),
+                mock(AssistantConversationLookup.class),
+                new RunActivityRegistry());
     }
 
     // dedupStates (private) -> SessionDedupState (package-private) -> offsets (package-private)

@@ -23,8 +23,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -40,10 +38,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
+import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
+import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
+import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
@@ -62,6 +64,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunCheckoutPlan;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -70,6 +73,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionResult;
@@ -87,6 +91,7 @@ import ru.hgd.sdlc.domain.project.ProjectArchivedException;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -137,8 +142,13 @@ class WorkerBenchmarkPostgresTest {
     private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     private final ProcessExecutionPort processes = mock(ProcessExecutionPort.class);
     private final WorkerRegistrationSession worker = mock(WorkerRegistrationSession.class);
-    private final FlowVersion referenceFlow = FlowVersion.builder().flowId("reference").status(FlowStatus.PUBLISHED)
-            .flowYaml("yaml").codingAgent("qwen").build();
+    private final FlowVersion referenceFlow = FlowVersion.builder().id(UUID.randomUUID()).flowId("reference")
+            .canonicalName("reference@1").status(FlowStatus.PUBLISHED).flowYaml("yaml")
+            .checksum(ChecksumUtil.sha256("yaml")).codingAgent("qwen").build();
+    private final FlowVersion challengerFlow = FlowVersion.builder().id(UUID.randomUUID()).flowId("challenger")
+            .canonicalName("challenger@1").status(FlowStatus.DRAFT).flowYaml("yaml")
+            .checksum(ChecksumUtil.sha256("yaml")).codingAgent("qwen").build();
+    private CatalogExecutionSnapshots catalogSnapshots;
     private final List<AcpModelInfo> availableModels = new java.util.ArrayList<>(List.of(
             new AcpModelInfo("model", "Model", ""), new AcpModelInfo("candidate-a", "Candidate A", ""),
             new AcpModelInfo("candidate-b", "Candidate B", "")));
@@ -275,7 +285,6 @@ class WorkerBenchmarkPostgresTest {
     void splitLaunchKeepsEachCaseOnItsOwnWorker() {
         var second = addSecondSource();
         var service = service();
-        service.setCaseOwnership(ownership());
 
         var created = launch(service);
 
@@ -299,7 +308,7 @@ class WorkerBenchmarkPostgresTest {
         var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, projects,
                 new WorkerOwnerAdmissionService(currentRegistry()), mock(OwnedRunWorkspaceTxService.class));
         var preparation = mock(RunCreationPreparationService.class);
-        when(preparation.prepareBenchmarkRun(any(), any())).thenReturn(candidateCreation(UUID.randomUUID()));
+        when(preparation.prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class))).thenReturn(candidateCreation(UUID.randomUUID()));
         var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
 
         dispatcher.tick();
@@ -313,7 +322,7 @@ class WorkerBenchmarkPostgresTest {
                 .containsEntry("error_message", "The worker database role lacks permission to prepare this benchmark candidate")
                 .containsEntry("candidate_run_id", null);
         assertThat(cases.getLast()).containsEntry("status", "PENDING").containsEntry("error_code", null);
-        verify(preparation).prepareBenchmarkRun(any(), any());
+        verify(preparation).prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class));
     }
 
     @ParameterizedTest
@@ -356,7 +365,7 @@ class WorkerBenchmarkPostgresTest {
             setProjectStatus(ProjectStatus.ARCHIVED);
         } else {
             var candidate = UUID.randomUUID();
-            when(preparation.prepareBenchmarkRun(any(), any())).thenAnswer(call -> {
+            when(preparation.prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class))).thenAnswer(call -> {
                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                 setProjectStatus(ProjectStatus.ARCHIVED);
                 return candidateCreation(candidate);
@@ -456,7 +465,7 @@ class WorkerBenchmarkPostgresTest {
                 setProjectStatus(ProjectStatus.ACTIVE);
                 throw archived;
             }
-        }).when(preparation).prepareBenchmarkRun(any(), any());
+        }).when(preparation).prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class));
         var dispatcher = dispatcher(dispatch, preparation, mock(OwnedBenchmarkCheckout.class));
 
         dispatcher.tick();
@@ -465,7 +474,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(item.candidateRunId()).isNull();
 
         var candidate = UUID.randomUUID();
-        doReturn(candidateCreation(candidate)).when(preparation).prepareBenchmarkRun(any(), any());
+        doReturn(candidateCreation(candidate)).when(preparation).prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class));
         dispatcher.tick();
         assertThat(jdbc.queryForMap("SELECT status,candidate_run_id,error_code FROM benchmark_run_cases WHERE id=?",
                 item.id())).containsEntry("status", "PREPARING").containsEntry("candidate_run_id", candidate)
@@ -569,8 +578,7 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void apiWithoutAnOwnerTransportCannotProbeTheLocalWorkspace() {
         var service = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)),
-                new ObjectMapper());
-        service.setCaseOwnership(ownership());
+                new ObjectMapper(), ownership());
 
         assertThatThrownBy(() -> service.health(source, List.of("api")))
                 .isInstanceOf(RunWorkerUnavailableException.class);
@@ -595,12 +603,9 @@ class WorkerBenchmarkPostgresTest {
             var value = arguments.contains("--is-shallow-repository") ? "false" : sha;
             return new ProcessExecutionResult(0, value, "", null, null);
         });
-        var service = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, repositories), new ObjectMapper());
         var ownership = ownership();
-        service.setCaseOwnership(ownership);
-        var beans = new StaticListableBeanFactory(Map.of("worker", worker));
-        var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
-                beans.getBeanProvider(WorkerRegistrationSession.class), paths(), processes);
+        var service = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, repositories), new ObjectMapper(), ownership);
+        var workspaceAccess = new BenchmarkSourceWorkspace(ownership, worker, paths(), processes);
         var authorization = mock(ru.hgd.sdlc.application.project.port.in.ProjectAccess.class);
         var users = mock(UserRepository.class);
         var actor = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.FLOW_CONFIGURATOR).enabled(true).build();
@@ -609,7 +614,7 @@ class WorkerBenchmarkPostgresTest {
         run.setLaunchSource(RunLaunchSource.RUN_CONSOLE);
         when(runs.findById(source)).thenReturn(Optional.of(run));
         when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
-        var inspector = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, repositories), paths(),
+        var inspector = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, repositories),
                 new BenchmarkSourceAccess(authorization, users), workspaceAccess);
         service.setLocalSourceReader(inspector);
 
@@ -727,13 +732,10 @@ class WorkerBenchmarkPostgresTest {
         });
         var settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("worker", worker);
-        beans.registerSingleton("activities", new RunActivityRegistry());
-        var dispatcher = new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
-                beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
-                dispatch, new BenchmarkWorkDispatcher(Runnable::run, settings), new BenchmarkSourceRunsService(runs, null), null, checkout, null,
-                new ObjectMapper());
+        var dispatcher = new OwnedBenchmarkDispatcher(worker, mock(OwnedRunDispatcher.class), new RunActivityRegistry(),
+                dispatch, new BenchmarkWorkDispatcher(Runnable::run, settings), new BenchmarkSourceRunsService(runs, null),
+                mock(RunCreationPreparationService.class), checkout, mock(BenchmarkCandidateWorkspace.class),
+                new ObjectMapper().findAndRegisterModules(), catalogSnapshots);
         var work = new RunWork(candidate, workerId, incarnation, 0, "done", null);
         when(state.failOwnedWorkspacePreparation(eq(work), eq("BENCHMARK_PREPARATION_FAILED"), any())).thenAnswer(call ->
                 jdbc.update("UPDATE runs SET status='FAILED' WHERE id=? AND status='CREATED'", candidate) == 1);
@@ -947,7 +949,7 @@ class WorkerBenchmarkPostgresTest {
         var preparation = mock(RunCreationPreparationService.class);
         var checkout = mock(OwnedBenchmarkCheckout.class);
         UUID candidate = UUID.randomUUID();
-        when(preparation.prepareBenchmarkRun(any(), any())).thenAnswer(call -> {
+        when(preparation.prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class))).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             stops.cancel(caseId, null);
             return candidateCreation(candidate);
@@ -967,7 +969,7 @@ class WorkerBenchmarkPostgresTest {
         UUID caseId = parent.cases().getFirst().id();
         UUID candidate = UUID.randomUUID();
         var preparation = mock(RunCreationPreparationService.class);
-        when(preparation.prepareBenchmarkRun(any(), any())).thenReturn(candidateCreation(candidate));
+        when(preparation.prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class))).thenReturn(candidateCreation(candidate));
         when(runs.findById(candidate)).thenReturn(Optional.of(RunEntity.builder().id(candidate).projectId(project)
                 .status(RunStatus.CREATED).currentNodeId("done").build()));
         var cancellation = mock(ExecutionCancelUseCase.class);
@@ -1088,14 +1090,15 @@ class WorkerBenchmarkPostgresTest {
                 "SELECT config_json FROM benchmark_runs WHERE id=?", String.class, parent.id()));
         if (model == null) {
             config.remove("run_model");
-            jdbc.update("UPDATE benchmark_runs SET config_json=? WHERE id=?", config.toString(), parent.id());
+            jdbc.update("UPDATE benchmark_runs SET config_json=?, catalog_snapshot_json=NULL WHERE id=?", config.toString(), parent.id());
         } else {
             assertThat(config.path("run_model").asText()).isEqualTo(model);
         }
         UUID candidate = UUID.randomUUID();
         var owner = new Identity(workerId, incarnation);
         var preparation = mock(RunCreationPreparationService.class);
-        when(preparation.prepareBenchmarkRun(any(), eq(owner))).thenReturn(candidateCreation(candidate, "challenger@1"));
+        when(preparation.prepareBenchmarkRun(any(), eq(owner), any(CatalogExecutionSnapshots.Snapshot.class)))
+                .thenReturn(candidateCreation(candidate, "challenger@1"));
         when(runs.findById(candidate)).thenReturn(Optional.of(RunEntity.builder().id(candidate).projectId(project)
                 .status(RunStatus.CREATED).currentNodeId("done").build()));
         var checkout = mock(OwnedBenchmarkCheckout.class);
@@ -1113,7 +1116,10 @@ class WorkerBenchmarkPostgresTest {
         dispatcher.tick();
         dispatcher.tick();
         var command = org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.application.execution.command.CreateRunCommand.class);
-        verify(preparation).prepareBenchmarkRun(command.capture(), eq(owner));
+        var capturedSnapshot = org.mockito.ArgumentCaptor.forClass(CatalogExecutionSnapshots.Snapshot.class);
+        verify(preparation).prepareBenchmarkRun(command.capture(), eq(owner), capturedSnapshot.capture());
+        assertThat(capturedSnapshot.getValue().benchmarkFlow().getCanonicalName()).isEqualTo("challenger@1");
+        assertThat(jdbc.queryForObject("SELECT catalog_snapshot_json FROM benchmark_runs WHERE id=?", String.class, parent.id())).isNotBlank();
         assertThat(command.getValue().runModel()).isEqualTo(model);
         assertThat(command.getValue().flowCanonicalName()).isEqualTo("challenger@1");
         assertThat(caseStatus(parent.cases().getFirst().id())).isEqualTo("RUNNING");
@@ -1182,9 +1188,8 @@ class WorkerBenchmarkPostgresTest {
         assertThat(policy.isClarificationAllowed(run, gate, BenchGatePolicyService.benchmarkSystemUser())).isFalse();
         assertThat(gateOwnership.pending(workerId)).isEmpty();
         var approvals = mock(OwnedBenchmarkGateApproval.class);
-        var beans = new StaticListableBeanFactory(Map.of("owner", worker));
         // Manual cases are not handed to automatic approval or assistance by the current owner scan.
-        new OwnedBenchmarkGateDispatch(beans.getBeanProvider(WorkerRegistrationSession.class), gateOwnership, approvals).tick();
+        new OwnedBenchmarkGateDispatch(worker, gateOwnership, approvals).tick();
         verifyNoInteractions(approvals);
         assertThat(caseStatus(claim.caseId())).isEqualTo("RUNNING");
 
@@ -1346,9 +1351,7 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private BenchmarkJudgeRetry retryService(JdbcTemplate connection) {
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("owner", ownership());
-        return new BenchmarkJudgeRetry(connection, beans.getBeanProvider(BenchmarkCaseOwnership.class));
+        return new BenchmarkJudgeRetry(connection, ownership());
     }
 
     private void retry(RetryFixture item) {
@@ -1429,8 +1432,7 @@ class WorkerBenchmarkPostgresTest {
 
     @Test
     void editingCopiesCasesWithoutChangingTheSavedBenchmarkBasket() {
-        var baskets = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, null), new ObjectMapper());
-        baskets.setCaseOwnership(ownership());
+        var baskets = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, null), new ObjectMapper(), ownership());
         var copy = transaction.execute(ignored -> baskets.copy(basketId, "actor"));
         assertThat(copy.id()).isNotEqualTo(basketId);
         assertThat(copy.cases().getFirst().sourceRunId()).isEqualTo(source);
@@ -1555,21 +1557,17 @@ class WorkerBenchmarkPostgresTest {
         ReflectionTestUtils.setField(preparation, "startupAdmission", startupAdmission);
         ReflectionTestUtils.setField(preparation, "createRunValidator", new CreateRunValidator());
         ReflectionTestUtils.setField(preparation, "projectRepository", projectRepository());
-        when(preparation.prepareBenchmarkRun(any(), any())).thenCallRealMethod();
+        when(preparation.prepareBenchmarkRun(any(), any(), any(CatalogExecutionSnapshots.Snapshot.class))).thenCallRealMethod();
     }
 
     private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
             RunCreationPreparationService preparation, OwnedBenchmarkCheckout checkout) {
-        return dispatcher(dispatch, preparation, checkout, null, null);
+        return dispatcher(dispatch, preparation, checkout, mock(BenchmarkCandidateWorkspace.class), mock(OwnedRunDispatcher.class));
     }
 
     private OwnedBenchmarkDispatcher dispatcher(OwnedBenchmarkDispatchRepository dispatch,
             RunCreationPreparationService preparation, OwnedBenchmarkCheckout checkout,
             BenchmarkCandidateWorkspace workspace, OwnedRunDispatcher ownerDispatcher) {
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("worker", worker);
-        beans.registerSingleton("activities", new RunActivityRegistry());
-        if (ownerDispatcher != null) beans.registerSingleton("ownerDispatcher", ownerDispatcher);
         var settings = mock(SettingsService.class);
         when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         var transactions = new TransactionInterceptor();
@@ -1577,10 +1575,10 @@ class WorkerBenchmarkPostgresTest {
         transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
         var proxy = new ProxyFactory(dispatch);
         proxy.addAdvice(transactions);
-        return new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
-                beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
+        return new OwnedBenchmarkDispatcher(worker, ownerDispatcher, new RunActivityRegistry(),
                 (OwnedBenchmarkDispatchRepository) proxy.getProxy(), new BenchmarkWorkDispatcher(Runnable::run, settings),
-                new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)), preparation, checkout, workspace, new ObjectMapper());
+                new BenchmarkSourceRunsService(runs, mock(RunRepositoryRepository.class)), preparation, checkout, workspace,
+                new ObjectMapper().findAndRegisterModules(), catalogSnapshots);
     }
 
     private PreparedRunCreation candidateCreation(UUID candidate) {
@@ -1596,7 +1594,7 @@ class WorkerBenchmarkPostgresTest {
                         'REQUIRE_ALL_GATES','BENCHMARK',?)
                     """, candidate, project, canonicalFlow, "bench-" + candidate, workerId);
             return RunEntity.builder().id(candidate).build();
-        }, () -> {}, () -> null);
+        }, () -> run -> {});
     }
 
     private void expire(OwnedBenchmarkDispatchRepository.Claim claim) {
@@ -1744,7 +1742,7 @@ class WorkerBenchmarkPostgresTest {
     private BenchmarkCaseOwnership ownership() {
         var named = new NamedParameterJdbcTemplate(jdbc);
         var registry = currentRegistry();
-        return new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, new RunWorkerQueueRepositoryImpl(named, registry, true)));
+        return new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, new RunWorkerQueueRepositoryImpl(named, registry, mock(WorkerSettingQueries.class))));
     }
 
     private BenchmarkRunService service() {
@@ -1761,8 +1759,7 @@ class WorkerBenchmarkPostgresTest {
         var gates = mock(ExternalGateBindingService.class);
         var flow = FlowModel.builder().nodes(List.of()).build();
         when(flows.findFirstByCanonicalName("reference@1")).thenReturn(Optional.of(referenceFlow));
-        when(flows.findFirstByCanonicalName("challenger@1")).thenReturn(Optional.of(FlowVersion.builder()
-                .flowId("challenger").status(FlowStatus.DRAFT).flowYaml("yaml").codingAgent("qwen").build()));
+        when(flows.findFirstByCanonicalName("challenger@1")).thenReturn(Optional.of(challengerFlow));
         when(parser.parse("yaml")).thenReturn(flow);
         when(paths.extractProjectPathAliases(flow)).thenReturn(Set.of());
         when(env.collectRequiredEnvVars(flow)).thenReturn(Set.of());
@@ -1772,11 +1769,19 @@ class WorkerBenchmarkPostgresTest {
             }
             return List.copyOf(availableModels);
         });
-        var service = new BenchmarkRunService(jdbc, baskets, new BenchmarkSourceRunsService(runs, null), flows, parser, paths, json,
+        var snapshots = new CatalogExecutionSnapshots(mock(SkillVersionQueries.class), mock(SubagentVersionQueries.class), flows,
+                new SkillPackageService(CatalogTextLength.CODE_POINTS), parser,
+                new JsonPayloads(new ObjectMapper().findAndRegisterModules()), jdbc, mock(CatalogOperationLeaseStore.class));
+        var advice = new TransactionInterceptor();
+        advice.setTransactionManager(transaction.getTransactionManager());
+        advice.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        var proxy = new ProxyFactory(snapshots);
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvice(advice);
+        catalogSnapshots = (CatalogExecutionSnapshots) proxy.getProxy();
+        return new BenchmarkRunService(jdbc, baskets, new BenchmarkSourceRunsService(runs, null), flows, parser, paths, json,
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeCatalog.class), models, env, gates,
-                projectRepository());
-        service.setCaseOwnership(ownership());
-        return service;
+                projectRepository(), ownership(), catalogSnapshots);
     }
 
     private BenchmarkRunService.DraftRequest config() {

@@ -8,7 +8,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
@@ -80,19 +79,17 @@ class AssistantChatServiceTest {
         authSessionRepository = mock(AuthSessionRepository.class);
         chatProperties = new AssistantChatProperties();
         assistantProposalService = mock(AssistantProposalService.class);
-        // FEAT-1: unstubbed pass-through so saveAgentReply tests keep their content verbatim.
-        when(assistantProposalService.extractAndCreate(any(), any(), any()))
-                .thenAnswer(inv -> inv.getArgument(2));
-        service = new AssistantChatService(
-                conversationRepository, chatMessageRepository, promptBuilder, authSessionRepository, chatProperties,
-                assistantProposalService);
+        // Pass through the rendered text for persistence-focused tests.
+        when(assistantProposalService.renderBlocks(any()))
+                .thenAnswer(inv -> inv.getArgument(0));
         owners = mock(AssistantConversationOwnerStore.class);
         when(owners.lock(any(), eq(turnActor)))
                 .thenReturn(Optional.of(new AssistantConversationOwnerStore.Binding("assistant-worker", null)));
         cleanup = mock(AssistantConversationCleanup.class);
         when(cleanup.expire(any(), any())).thenReturn(new AssistantConversationCleanup.Expired(0, 0));
-        ReflectionTestUtils.setField(service, "conversationOwners", owners);
-        ReflectionTestUtils.setField(service, "ownedCleanup", cleanup);
+        service = new AssistantChatService(
+                conversationRepository, chatMessageRepository, promptBuilder, authSessionRepository, chatProperties,
+                assistantProposalService, owners, cleanup);
     }
 
     @Test
@@ -107,7 +104,9 @@ class AssistantChatServiceTest {
         when(promptBuilder.buildWithCounts(any(), any(), any(), any()))
                 .thenReturn(new AssistantPromptBuilder.BuildResult("composed", 0, 0));
 
-        service.buildPromptWithHistory(convId, user, context("hello?"), true, null);
+        String prompt = service.buildPromptWithHistory(convId, user, context("hello?"), true, null);
+        assertEquals("composed\n\nReply in ordinary chat Markdown. Include requested YAML directly in a fenced "
+                + "yaml block. Do not emit assistant-proposal blocks in this conversation.", prompt);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<AssistantChatMessageEntity>> cap = ArgumentCaptor.forClass(List.class);
@@ -604,10 +603,10 @@ class AssistantChatServiceTest {
         when(chatMessageRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         service.saveAgentReply(convId, "stripped text", false, null);
-        verify(assistantProposalService, times(1)).extractAndCreate(convId, owner, "stripped text");
+        verify(assistantProposalService, times(1)).renderBlocks("stripped text");
 
         service.saveAgentReply(convId, "error note", true, null);
-        verify(assistantProposalService, times(1)).extractAndCreate(any(), any(), any());
+        verify(assistantProposalService, times(1)).renderBlocks(any());
     }
 
     @Test

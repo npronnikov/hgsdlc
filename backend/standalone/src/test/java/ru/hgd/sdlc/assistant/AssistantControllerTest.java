@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
@@ -30,6 +29,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
 
+import ru.hgd.sdlc.application.assistant.port.in.AssistantModelCatalogQuery;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -80,6 +80,7 @@ class AssistantControllerTest {
     private AssistantStreamHandler streamHandler;
     private AssistantController controller;
     private AssistantConversationAccess access;
+    private AssistantModelCatalogQuery modelCatalog;
     private AssistantConversationAccess.OwnerAddress owner;
     private AssistantStreamController streamController;
 
@@ -97,20 +98,18 @@ class AssistantControllerTest {
         var ndjson = new AssistantNdjson(objectMapper);
         var proposals = new AssistantProposalService(proposalRepository, conversationRepository,
                 new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper);
-        org.springframework.test.util.ReflectionTestUtils.setField(proposals, "chatOnly", true);
         streamHandler = new AssistantStreamHandler(ndjson, chatService, proposals);
         var turns = new AssistantTurnExecution(adapter, chatService, streamHandler,
                 mock(ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization.class),
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
-        ReflectionTestUtils.setField(turns, "owned", true);
         owner = new AssistantConversationAccess.OwnerAddress(
                 new AssistantConversationAccess.OwnerIdentity("assistant-worker", UUID.randomUUID()), null);
         access = mock(AssistantConversationAccess.class);
         when(access.bind(any(), any(), any())).thenReturn(owner);
         when(access.ownerForModels(any(), any())).thenReturn(Optional.of(owner));
-        controller = new AssistantController(adapter, chatService, Optional.of(turns));
-        ReflectionTestUtils.setField(controller, "ownership", access);
-        streamController = new AssistantStreamController(Optional.of(access), Optional.empty(), Optional.of(turns), ndjson);
+        modelCatalog = mock(AssistantModelCatalogQuery.class);
+        controller = new AssistantController(adapter, chatService, Optional.of(turns), access, Optional.empty(), modelCatalog);
+        streamController = new AssistantStreamController(access, Optional.empty(), Optional.of(turns), ndjson);
 
         userId = UUID.randomUUID();
         user = User.builder().id(userId).build();
@@ -438,7 +437,7 @@ class AssistantControllerTest {
     /** Chat-open catalog endpoint: maps the shared catalog without touching any conversation. */
     @Test
     void chatModelCatalogMapsSharedCatalog() {
-        when(adapter.chatModelCatalog()).thenReturn(new AssistantChatModels(
+        when(modelCatalog.models()).thenReturn(new AssistantChatModels(
                 List.of(new AssistantChatModels.Model("qwen-max", "Qwen Max", "flagship")),
                 "qwen-max"));
 
@@ -452,7 +451,7 @@ class AssistantControllerTest {
     /** Catalog unavailable (agent offline): the selector gets an empty list, not an error page. */
     @Test
     void chatModelCatalogEmptyWhenAdapterDegraded() {
-        when(adapter.chatModelCatalog()).thenReturn(AssistantChatModels.empty());
+        when(modelCatalog.models()).thenReturn(AssistantChatModels.empty());
 
         AssistantController.ChatModelsResponse response = controller.chatModelCatalog();
 

@@ -25,11 +25,9 @@ public class BenchmarkJudgeLogService implements BenchmarkJudgeLogUseCase {
     public BenchmarkJudgeLogChunk read(UUID runId, UUID caseId, UUID evaluationId, String source, long offset,
             String callerCredential) {
         var location = lookup.locate(runId, caseId, evaluationId, source, offset);
-        if (lookup.ownerSchemaEnabled()) {
-            var remote = remoteReaders.getIfAvailable();
-            if (remote != null) {
-                return remote.readLog(location.workerId(), runId, caseId, evaluationId, source, offset, callerCredential);
-            }
+        var remote = remoteReaders.getIfAvailable();
+        if (remote != null) {
+            return remote.readLog(location.workerId(), runId, caseId, evaluationId, source, offset, callerCredential);
         }
         var local = localReaders.getIfAvailable();
         if (local == null) {

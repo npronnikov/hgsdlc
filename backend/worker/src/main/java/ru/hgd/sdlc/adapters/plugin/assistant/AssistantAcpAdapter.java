@@ -47,11 +47,6 @@ public class AssistantAcpAdapter implements AssistantAcpPort {
     }
 
     @Override
-    public void evict(String sessionKey) {
-        sessionStore.evict(sessionKey);
-    }
-
-    @Override
     public TurnContext acquire(String sessionKey) {
         return sessionStore.acquire(sessionKey);
     }

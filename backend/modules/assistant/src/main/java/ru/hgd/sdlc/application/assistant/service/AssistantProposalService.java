@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
@@ -18,7 +16,6 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.assistant.ProposalKind;
 import ru.hgd.sdlc.domain.assistant.ProposalStatus;
@@ -33,9 +30,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-// FEAT-1: the agent embeds proposals as ```assistant-proposal fenced JSON blocks in its reply;
-// this service lifts them into PENDING rows + SSE events and owns the accept/decline lifecycle.
-@Slf4j
+// Renders proposal fences for chat and preserves the decision lifecycle of persisted proposals.
 @Service
 @RequiredArgsConstructor
 public class AssistantProposalService implements AssistantProposalText, AssistantProposalEvents, AssistantProposals {
@@ -44,61 +39,32 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
     private static final Pattern PROPOSAL_BLOCK = Pattern.compile(
             Pattern.quote(AssistantProposalText.PROPOSAL_FENCE_OPEN) + "[ \\t]*\\r?\\n(.*?)\\r?\\n```", Pattern.DOTALL);
 
-    private static final int TITLE_MAX_LENGTH = 200;
-
     private final AssistantProposalRepository proposalRepository;
     private final AssistantConversationRepository conversationRepository;
     private final AssistantEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
 
-    @Value(WorkerExecutionMode.V2_EXPRESSION)
-    private boolean chatOnly;
-
-    /**
-     * Strips valid proposal blocks from the reply text, persists each as PENDING and fans out an
-     * SSE event. Malformed blocks stay inline (never silently swallow reply content). Joins the
-     * caller's transaction so the reply and its proposals commit atomically.
-     */
-    public String extractAndCreate(UUID conversationId, UUID ownerUserId, String reply) {
-        return strip(conversationId, ownerUserId, reply, !chatOnly);
-    }
-
-    /** Strips VALID proposal blocks from a display text without persisting anything (stream flush, F12). */
+    /** Renders valid proposal fences as ordinary Markdown; malformed fences remain intact. */
     @Override
-    public String stripValidBlocks(String text) {
-        return strip(null, null, text, false);
-    }
-
-    private String strip(UUID conversationId, UUID ownerUserId, String reply, boolean persist) {
+    public String renderBlocks(String reply) {
         if (reply == null || reply.isEmpty()) {
             return reply == null ? "" : reply;
         }
         Matcher matcher = PROPOSAL_BLOCK.matcher(reply);
         StringBuilder kept = new StringBuilder();
-        boolean removed = false;
         while (matcher.find()) {
             Parsed block = parse(matcher.group(1));
             if (block == null) {
                 matcher.appendReplacement(kept, Matcher.quoteReplacement(matcher.group()));
                 continue;
             }
-            if (chatOnly) {
-                String markdown = block.yaml() == null
-                        ? "\n```json\n" + block.payloadJson() + "\n```\n"
-                        : "\n```yaml\n" + block.yaml() + "\n```\n";
-                matcher.appendReplacement(kept, Matcher.quoteReplacement(markdown));
-                continue;
-            }
-            if (persist) {
-                createProposal(conversationId, ownerUserId, block);
-            }
-            matcher.appendReplacement(kept, "");
-            removed = true;
+            String markdown = block.yaml() == null
+                    ? "\n```json\n" + block.payloadJson() + "\n```\n"
+                    : "\n```yaml\n" + block.yaml() + "\n```\n";
+            matcher.appendReplacement(kept, Matcher.quoteReplacement(markdown));
         }
         matcher.appendTail(kept);
-        // Collapse ONLY the blank-line gaps left by removed blocks; a reply without valid
-        // blocks stays byte-identical (F14: no global collapse, no trim).
-        return removed ? kept.toString().replaceAll("\n{3,}", "\n\n") : kept.toString();
+        return kept.toString();
     }
 
     @Transactional(readOnly = true)
@@ -138,22 +104,6 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
         return saved;
     }
 
-    private void createProposal(UUID conversationId, UUID ownerUserId, Parsed block) {
-        AssistantProposalEntity saved = proposalRepository.save(AssistantProposalEntity.builder()
-                .id(UUID.randomUUID())
-                .conversationId(conversationId)
-                .ownerUserId(ownerUserId)
-                .type(block.type())
-                .title(block.title())
-                .description(block.description())
-                .payloadJson(block.payloadJson())
-                .status(ProposalStatus.PENDING)
-                .createdAt(Instant.now())
-                .build());
-        eventPublisher.publish(new AssistantChangedEvent(AssistantChangedEvent.SCHEMA_VERSION, ownerUserId,
-                saved.getId(), AssistantEventType.PROPOSAL), proposalEventJson(saved));
-    }
-
     /** Rehydrates a split-transport signal from committed records, with the original owner scope. */
     @Transactional(readOnly = true)
     public Optional<AssistantWireEvent> eventFor(AssistantChangedEvent change) {
@@ -182,7 +132,6 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
         // persisted as an unsupported proposal.
         ProposalKind type = ProposalKind.fromWireName(textOrNull(root.get("type")));
         String title = textOrNull(root.get("title"));
-        String description = textOrNull(root.get("description"));
         JsonNode payload = root.get("payload");
         if (type == null || title == null || payload == null || !payload.isObject()) {
             return null;
@@ -195,9 +144,6 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
             return null;
         }
         return new Parsed(
-                type,
-                TextUtil.truncate(title, TITLE_MAX_LENGTH),
-                description,
                 payload.toString(),
                 textOrNull(payload.get("yaml")));
     }
@@ -276,5 +222,5 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
         return node != null && node.isIntegralNumber() && node.asInt() >= 1 ? node.asInt() : 0;
     }
 
-    private record Parsed(ProposalKind type, String title, String description, String payloadJson, String yaml) {}
+    private record Parsed(String payloadJson, String yaml) {}
 }

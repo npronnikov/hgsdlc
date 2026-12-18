@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +16,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -59,13 +57,10 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunLaunchParamsService runLaunchParamsService;
 
-    @Value(WorkerExecutionMode.V2_EXPRESSION)
-    private boolean workerSchemaV2;
-
     @Override
     @Transactional(readOnly = true)
     public Optional<String> findRunWorkerId(UUID runId) {
-        return workerSchemaV2 ? workerQueue.findOwner(runId) : Optional.empty();
+        return workerQueue.findOwner(runId);
     }
 
     @Override

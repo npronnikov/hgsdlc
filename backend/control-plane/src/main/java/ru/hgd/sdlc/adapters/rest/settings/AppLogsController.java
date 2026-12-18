@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,10 +20,10 @@ import ru.hgd.sdlc.domain.auth.User;
 public class AppLogsController {
     private final AuthorizationService authorizationService;
     private final AppLogEventStream logs;
-    private final ObjectProvider<WorkerLiveObservability> live;
+    private final WorkerLiveObservability live;
 
     public AppLogsController(AuthorizationService authorizationService, AppLogEventStream logs,
-            ObjectProvider<WorkerLiveObservability> live) {
+            WorkerLiveObservability live) {
         this.authorizationService = authorizationService;
         this.logs = logs;
         this.live = live;
@@ -35,15 +34,11 @@ public class AppLogsController {
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user) {
         authorizationService.requireLogsView(user);
-        var observability = live.getIfAvailable();
-        if (observability == null) {
-            return logs.open(null, () -> true);
-        }
-        var local = observability.localLogWorker(workerId);
+        var local = live.localLogWorker(workerId);
         if (local.isPresent()) {
             var identity = local.orElseThrow();
-            return logs.open(identity, () -> observability.isCurrent(identity));
+            return logs.open(identity, () -> live.isCurrent(identity));
         }
-        return WorkerAppLogRelay.open(observability.remoteLogs(workerId, authorization));
+        return WorkerAppLogRelay.open(live.remoteLogs(workerId, authorization));
     }
 }

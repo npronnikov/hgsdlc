@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization;
 import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -36,8 +34,6 @@ public class AssistantTurnExecution implements AssistantTurns {
     private final AssistantStreamHandler streamHandler;
     private final AssistantTurnAuthorization authorizationService;
     private final AssistantTurnArtifacts benchmarkArtifacts;
-    @Value(WorkerExecutionMode.V2_EXPRESSION)
-    private boolean owned;
     private final Set<UUID> activeConversations = ConcurrentHashMap.newKeySet();
 
     @Override
@@ -63,7 +59,7 @@ public class AssistantTurnExecution implements AssistantTurns {
         AssistantScreen screen = screenOf(context);
         boolean accepted = false;
         try {
-            Optional<String> raced = persistUserMessage(id, user, message, idemKey);
+            Optional<String> raced = chatService.persistOwnedUserMessage(id, user.getId(), message, idemKey);
             if (raced.isPresent()) {
                 return new Reply(raced.get(), Instant.now().toString());
             }
@@ -125,7 +121,7 @@ public class AssistantTurnExecution implements AssistantTurns {
                 return;
             }
             try {
-                Optional<String> raced = persistUserMessage(id, user, message, idemKey);
+                Optional<String> raced = chatService.persistOwnedUserMessage(id, user.getId(), message, idemKey);
                 if (raced.isPresent()) {
                     streamHandler.emitCachedReply(out, raced.get());
                     return;
@@ -179,16 +175,11 @@ public class AssistantTurnExecution implements AssistantTurns {
         };
     }
 
-    private Optional<String> persistUserMessage(UUID id, User user, String message, String key) {
-        return owned ? chatService.persistOwnedUserMessage(id, user.getId(), message, key)
-                : chatService.persistUserMessage(id, message, key);
-    }
-
     private boolean tryAcquire(UUID id, User user) {
         if (!assistantAcpPort.tryAcquireUserTurn(user.getId().toString())) {
             return false;
         }
-        if (!owned || activeConversations.add(id)) {
+        if (activeConversations.add(id)) {
             return true;
         }
         assistantAcpPort.releaseUserTurn(user.getId().toString());
@@ -196,9 +187,7 @@ public class AssistantTurnExecution implements AssistantTurns {
     }
 
     private void release(UUID id, User user) {
-        if (owned) {
-            activeConversations.remove(id);
-        }
+        activeConversations.remove(id);
         assistantAcpPort.releaseUserTurn(user.getId().toString());
     }
 

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkCaseOwnership;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 
 import java.time.Instant;
@@ -16,7 +17,8 @@ import static org.mockito.Mockito.mock;
 class BenchmarkBasketHealthTest {
     @Test
     void comparesManifestContentsAcrossDifferentJsonKeyOrders() {
-        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null, new ObjectMapper());
+        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null, new ObjectMapper(),
+                mock(BenchmarkCaseOwnership.class));
         var health = new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null,
                 Map.of("repositories", Map.of("api", Map.of("base_sha", "base", "head_sha", "head")),
                         "source_run_uuid", "source"));

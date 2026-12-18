@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -109,14 +108,12 @@ class OwnedBenchmarkCheckoutTest {
         var local = mock(WorkerRegistrationSession.class);
         when(local.acceptsWork()).thenReturn(true);
         when(local.identity()).thenReturn(owner);
-        var beans = new StaticListableBeanFactory(Map.of("owner", local));
         var runs = mock(ExecutionRunRepository.class);
         when(runs.findById(sourceId)).thenReturn(Optional.of(source));
         var processes = new DefaultProcessExecutionAdapter(new WorkerRunProcessStateService(runs));
         var paths = new RunWorkspacePaths(null, null);
         var ownership = new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, queue));
-        var workspaceAccess = new BenchmarkSourceWorkspace(ownership,
-                beans.getBeanProvider(WorkerRegistrationSession.class), paths, request -> {
+        var workspaceAccess = new BenchmarkSourceWorkspace(ownership, local, paths, request -> {
                     var result = processes.execute(request);
                     if (request.command().contains("fetch") && expireAfterFetch.get()) {
                         assertThat(request.runId()).isEqualTo(candidateId);
@@ -124,9 +121,9 @@ class OwnedBenchmarkCheckoutTest {
                     }
                     return result;
                 });
-        baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), new BenchmarkSourceRunsService(runs, runRepositories), json);
-        baskets.setCaseOwnership(ownership);
-        var sourceReader = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, runRepositories), paths, null, workspaceAccess);
+        baskets = new BenchmarkBasketService(mock(JdbcTemplate.class), new BenchmarkSourceRunsService(runs, runRepositories), json, ownership);
+        var sourceReader = new BenchmarkSourceInspector(new BenchmarkSourceRunsService(runs, runRepositories),
+                mock(BenchmarkSourceAccess.class), workspaceAccess);
         baskets.setLocalSourceReader(sourceReader);
         var health = baskets.health(sourceId, ALIASES);
         assertThat(health.status()).as(health.reason()).isEqualTo("HEALTHY");

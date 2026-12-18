@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.settings;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -23,12 +25,17 @@ class AcpCapacitySettingsTest {
             data.put(setting.getSettingKey(), setting);
             return setting;
         });
+        service = service("standalone", event -> {}, mock(WorkerModelCatalogStore.class));
+    }
+
+    private SettingsService service(String role, ApplicationEventPublisher events, WorkerModelCatalogStore catalog) {
         var normalizer = new SettingsNormalizer();
         var templates = new AgentTemplateLoader();
         var store = new SystemSettingStore(repository, normalizer, templates,
                 new AgentWorkspaceSettings(repository, normalizer, templates), new SettingsWriteOperations(repository, repository, event -> {}));
         var catalogGuard = new CatalogDestinationChangeGuard(mock(CatalogPublicationStateStore.class));
-        service = new SettingsService(store, new RuntimeSettingsAssembler(store, normalizer, templates, null, null, catalogGuard),
+        return new SettingsService(store, new RuntimeSettingsAssembler(store, normalizer, templates,
+                mock(ScmProviderConfigService.class), events, catalogGuard, catalog, role),
                 mock(PublishModeAvailabilityService.class));
     }
 
@@ -51,6 +58,23 @@ class AcpCapacitySettingsTest {
         assertEquals(new AcpCapacityLimits(20, 2, 6), service.getAcpCapacityLimits());
         service.updateRuntimeSettings(limits(1, 0, 0));
         assertEquals(new AcpCapacityLimits(1, 0, 0), service.getAcpCapacityLimits());
+    }
+
+    @Test
+    void publishesRuntimeSettingsImmediatelyOnlyOnTheApiRole() {
+        var catalog = mock(WorkerModelCatalogStore.class);
+        var apiEvents = mock(ApplicationEventPublisher.class);
+        var api = service("api", apiEvents, catalog);
+        api.updateRuntimeSettings(limits(6, 2, 1));
+        verify(apiEvents).publishEvent(new RuntimeSettingsUpdatedEvent(false, new AcpCapacityLimits(6, 2, 1)));
+        assertEquals(new AcpCapacityLimits(6, 2, 1), api.getAcpCapacityLimits());
+
+        var localEvents = mock(ApplicationEventPublisher.class);
+        var local = service("standalone", localEvents, catalog);
+        local.updateRuntimeSettings(limits(8, 2, 1));
+        verify(localEvents, never()).publishEvent(any(RuntimeSettingsUpdatedEvent.class));
+        assertEquals(new AcpCapacityLimits(8, 2, 1), local.getAcpCapacityLimits());
+        verifyNoInteractions(catalog);
     }
 
     @Test

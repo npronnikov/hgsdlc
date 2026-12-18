@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParser;
 import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -45,38 +44,6 @@ public class TokenUsageCaptureService {
         this.fallbackParser = resolvedFallback;
         this.tokenUsageTxService = tokenUsageTxService;
         this.objectMapper = objectMapper;
-    }
-
-    public void captureAfterAiInvocation(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            String codingAgent,
-            Path stdoutPath,
-            Path stderrPath,
-            Integer exitCode
-    ) {
-        captureAfterAiTurn(run, execution, codingAgent, stdoutPath, stderrPath, exitCode, 1, 0, 0);
-    }
-
-    public void captureAfterAiTurn(
-            RunEntity run, NodeExecutionEntity execution, String codingAgent,
-            Path stdoutPath, Path stderrPath, Integer exitCode, int turnNo, long stdoutOffset, long stderrOffset
-    ) {
-        String normalizedAgent = TextUtil.normalize(codingAgent);
-        try {
-            AgentTokenUsageParseResult result = parseUsage(execution, normalizedAgent, stdoutPath, stderrPath,
-                    exitCode, stdoutOffset, stderrOffset);
-            if (turnNo == 1) {
-                tokenUsageTxService.persistCapturedUsage(run.getId(), execution.getId(), normalizedAgent, result);
-            } else {
-                tokenUsageTxService.persistTurnUsage(run.getId(), execution.getId(), normalizedAgent, result, turnNo);
-            }
-        } catch (Exception ex) {
-            try {
-                tokenUsageTxService.persistCaptureFailure(run.getId(), execution.getId(), normalizedAgent, ex.getMessage());
-            } catch (Exception ignored) {
-            }
-        }
     }
 
     public void captureOwnedAiTurn(

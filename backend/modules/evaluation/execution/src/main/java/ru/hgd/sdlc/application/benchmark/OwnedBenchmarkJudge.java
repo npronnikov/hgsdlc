@@ -3,8 +3,6 @@ package ru.hgd.sdlc.application.benchmark;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Attempt;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeOperations.Verified;
@@ -14,7 +12,6 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -23,19 +20,18 @@ import java.io.IOException;
 
 @Component
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkJudge {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkJudge.class);
-    private final ObjectProvider<WorkerRegistrationSession> registration;
-    private final ObjectProvider<RunActivityRegistry> activities;
+    private final WorkerRegistrationSession registration;
+    private final RunActivityRegistry activities;
     private final OwnedBenchmarkJudgeRepository claims;
     private final BenchmarkWorkDispatcher work;
     private final AcpProcessLifecyclePort acp;
     private final BenchmarkJudgeOperations operations;
 
     public void tick() {
-        var local = registration.getIfAvailable();
-        if (local == null || !local.acceptsWork()) {
+        var local = registration;
+        if (!local.acceptsWork()) {
             return;
         }
         var pending = claims.pending(local.identity().workerId());
@@ -50,7 +46,7 @@ public class OwnedBenchmarkJudge {
         if (!local.acceptsWork() || !acp.reserveBenchmarkSlot(item.caseId())) {
             return;
         }
-        try (var writer = activities.getObject().enterWriter(item.caseId())) {
+        try (var writer = activities.enterWriter(item.caseId())) {
             evaluateClaim(local, item);
         } catch (RunWorkerUnavailableException | RunActivityRegistry.RunStoppingException paused) {
             log.debug("Benchmark Judge deferred for case {}", item.caseId());

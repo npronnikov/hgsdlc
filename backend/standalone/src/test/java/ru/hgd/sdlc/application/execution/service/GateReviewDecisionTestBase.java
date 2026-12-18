@@ -97,11 +97,10 @@ abstract class GateReviewDecisionTestBase extends RuntimeIntegrationTestBase {
                     type: terminal
                     execution_context: []
                 """, "work");
-        try (var prepared = creation.prepareRun(new CreateRunCommand(project.getId(), "main", flow.getCanonicalName(),
+        var prepared = creation.prepareRun(new CreateRunCommand(project.getId(), "main", flow.getCanonicalName(),
                 "review", "run_console", "isolated_attempt_sessions", "local", "require_all_gates", null,
-                Map.of(), List.of(), false, null, null, List.of("main"), Map.of(), "main", Map.of()), null)) {
-            run = prepared.persist();
-        }
+                Map.of(), List.of(), false, null, null, List.of("main"), Map.of(), "main", Map.of()), null);
+        run = prepared.persist();
         wakeOwnedRun(run.getId());
         run = waitForRunStatus(run.getId(), Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         gate = waitForGateStatus(run.getId(), Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);

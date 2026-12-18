@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -9,29 +8,22 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.function.Supplier;
 
 @RequiredArgsConstructor
 public class BenchmarkJudgeRetry {
     private final JdbcTemplate jdbc;
-    private final ObjectProvider<BenchmarkCaseOwnership> ownership;
+    private final BenchmarkCaseOwnership ownership;
 
     @Transactional
     public void retry(UUID caseId) {
-        retry(jdbc, ownership::getObject, caseId);
-    }
-
-    static void retry(JdbcTemplate jdbc, Supplier<BenchmarkCaseOwnership> readyCaseOwnership, UUID caseId) {
         List<UUID> benchmarkIds = jdbc.query("SELECT benchmark_run_id FROM benchmark_run_cases WHERE id=?",
                 (rs, row) -> rs.getObject(1, UUID.class), caseId);
         if (benchmarkIds.isEmpty()) throw new NotFoundException("Benchmark case not found: " + caseId);
         UUID benchmarkId = benchmarkIds.getFirst();
-        if (readyCaseOwnership != null) {
-            String workerId = jdbc.queryForList("SELECT worker_id FROM benchmark_run_cases WHERE id=? AND worker_id IS NOT NULL",
-                    String.class, caseId).stream().findFirst()
-                    .orElseThrow(() -> new NotFoundException("Benchmark case not found: " + caseId));
-            readyCaseOwnership.get().lockReadyWorker(workerId);
-        }
+        String workerId = jdbc.queryForList("SELECT worker_id FROM benchmark_run_cases WHERE id=? AND worker_id IS NOT NULL",
+                String.class, caseId).stream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Benchmark case not found: " + caseId));
+        ownership.lockReadyWorker(workerId);
         if (jdbc.queryForList("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, benchmarkId).isEmpty()) {
             throw new NotFoundException("Benchmark case not found: " + caseId);
         }

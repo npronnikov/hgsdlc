@@ -1,13 +1,10 @@
 package ru.hgd.sdlc.adapters.persistence.assistant;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
-import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.time.Instant;
 import java.util.List;
@@ -22,19 +19,6 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
     @Override
     public AssistantChatMessageEntity save(AssistantChatMessageEntity message) {
         return repository.save(AssistantChatMessagePersistenceEntity.fromDomain(message)).toDomain();
-    }
-
-    @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public AssistantChatMessageEntity saveAndFlush(AssistantChatMessageEntity message) {
-        try {
-            return repository.saveAndFlush(AssistantChatMessagePersistenceEntity.fromDomain(message)).toDomain();
-        } catch (DataIntegrityViolationException ex) {
-            // Port boundary: translate the unique-constraint violation into a ConflictException.
-            ConflictException conflict = new ConflictException("Idempotency key already reserved");
-            conflict.initCause(ex);
-            throw conflict;
-        }
     }
 
     @Override

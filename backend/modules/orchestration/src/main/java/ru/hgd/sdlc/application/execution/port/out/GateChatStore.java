@@ -14,10 +14,6 @@ import java.util.UUID;
 // Execution-owned port; implemented by the assistant persistence adapter (inverts execution -> assistant coupling).
 public interface GateChatStore extends GateChatHistory {
 
-    // Owner is the run creator; gate-RBAC governs access, ownership is nominal.
-    // The conversation title is fixed at creation from the flow snapshot node title (fallback nodeId).
-    UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId, String flowSnapshotJson, String nodeId);
-
     /** Bind under the current worker, Run and Gate locks after rechecking the caller's access. */
     UUID resolveOwnedConversation(Identity owner, RunEntity run, GateInstanceEntity gate, UUID ownerUserId,
             Runnable requireAccess);

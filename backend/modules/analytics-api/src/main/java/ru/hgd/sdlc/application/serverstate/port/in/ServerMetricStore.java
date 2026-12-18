@@ -19,23 +19,11 @@ public interface ServerMetricStore {
     int deleteExpired(Instant now, int retentionDays, int limit);
 
     /** Called only in the Control Plane scheduler's fenced retention transaction. */
-    default int deleteExpiredForScheduler(Instant now, int retentionDays, int limit) {
-        return deleteExpired(now, retentionDays, limit);
-    }
+    int deleteExpiredForScheduler(Instant now, int retentionDays, int limit);
 
-    default boolean workerScoped() {
-        return false;
-    }
+    List<Worker> findWorkers();
 
-    default List<Worker> findWorkers() {
-        return List.of();
-    }
+    Optional<Worker> findWorker(String workerId);
 
-    default Optional<Worker> findWorker(String workerId) {
-        return Optional.empty();
-    }
-
-    default List<WorkerLoad> findWorkerLoads() {
-        return List.of();
-    }
+    List<WorkerLoad> findWorkerLoads();
 }

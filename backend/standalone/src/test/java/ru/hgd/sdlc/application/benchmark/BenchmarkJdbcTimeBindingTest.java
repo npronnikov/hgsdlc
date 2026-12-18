@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class BenchmarkJdbcTimeBindingTest {
     @Test
@@ -20,7 +21,7 @@ class BenchmarkJdbcTimeBindingTest {
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
         ObjectMapper json = new ObjectMapper();
 
-        new BenchmarkBasketService(jdbc, null, json)
+        new BenchmarkBasketService(jdbc, null, json, mock(BenchmarkCaseOwnership.class))
                 .create(UUID.randomUUID(), "reference@1", List.of("api"), "operator");
         assertFalse(jdbc.calls.stream().flatMap(call -> List.of(call.args()).stream())
                 .anyMatch(Instant.class::isInstance));

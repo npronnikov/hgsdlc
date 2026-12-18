@@ -205,8 +205,8 @@ class GateAskProcessOwnershipTest {
         }, fence -> fail("unexpected stop"), activities, null, () -> null, scanner::add, () -> 1);
         var beans = new StaticListableBeanFactory(Map.of("registration", registration, "activities", activities,
                 "dispatcher", dispatcher));
-        gateAsk.configureOwnedGateBinding(true, beans.getBeanProvider(WorkerRegistrationSession.class), authorization, reviews);
-        gateAsk.configureRunWorkspaceAdmission(beans.getBeanProvider(RunActivityRegistry.class),
+        gateAsk.configureGateBinding(registration, authorization, reviews);
+        gateAsk.configureRunWorkspaceAdmission(activities,
                 beans.getBeanProvider(OwnedRunDispatcher.class));
     }
 

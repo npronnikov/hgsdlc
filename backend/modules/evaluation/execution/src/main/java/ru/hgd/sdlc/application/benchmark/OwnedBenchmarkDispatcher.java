@@ -6,9 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.Claim;
@@ -18,7 +15,6 @@ import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
@@ -26,7 +22,6 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.BenchmarkCandidateWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -43,14 +38,13 @@ import java.util.stream.Collectors;
 
 @Component
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkDispatcher {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkDispatcher.class);
     private static final String INVALID_CONFIGURATION = "Stored benchmark configuration is invalid";
 
-    private final ObjectProvider<WorkerRegistrationSession> registration;
-    private final ObjectProvider<OwnedRunDispatcher> dispatcher;
-    private final ObjectProvider<RunActivityRegistry> activities;
+    private final WorkerRegistrationSession registration;
+    private final OwnedRunDispatcher dispatcher;
+    private final RunActivityRegistry activities;
     private final OwnedBenchmarkDispatchRepository dispatch;
     private final BenchmarkWorkDispatcher workDispatcher;
     private final BenchmarkSourceRuns runs;
@@ -59,15 +53,14 @@ public class OwnedBenchmarkDispatcher {
     private final BenchmarkCandidateWorkspace workspace;
     private final ObjectMapper json;
 
-    @Autowired
-    private CatalogExecutionSnapshots catalogSnapshots;
+    private final CatalogExecutionSnapshots catalogSnapshots;
 
     private record FrozenConfig(List<String> aliases, Map<String, Object> env,
                                 Map<String, String> gateBindings, String runModel) {}
 
     public void tick() {
-        var local = registration.getIfAvailable();
-        if (local == null || !local.acceptsWork()) {
+        var local = registration;
+        if (!local.acceptsWork()) {
             return;
         }
         var owner = local.identity();
@@ -125,15 +118,13 @@ public class OwnedBenchmarkDispatcher {
         }
         CatalogExecutionSnapshots.Snapshot snapshot = item.candidateRunId() != null ? null
                 : item.catalogSnapshotJson() != null ? json.readValue(item.catalogSnapshotJson(), CatalogExecutionSnapshots.Snapshot.class)
-                : catalogSnapshots != null ? catalogSnapshots.ensureBenchmarkSnapshot(item.benchmarkRunId()) : null;
-        try (var creation = item.candidateRunId() == null
-                ? snapshot == null ? runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner)
-                        : runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner, snapshot)
-                : null) {
-            var claim = dispatch.claim(item, owner, creation);
-            if (claim.isPresent()) {
-                prepareClaim(local, claim.orElseThrow(), source, item.manifestJson(), config);
-            }
+                : catalogSnapshots.ensureBenchmarkSnapshot(item.benchmarkRunId());
+        var creation = item.candidateRunId() == null
+                ? runCreationPreparation.prepareBenchmarkRun(command(item, source, config), owner, snapshot)
+                : null;
+        var claim = dispatch.claim(item, owner, creation);
+        if (claim.isPresent()) {
+            prepareClaim(local, claim.orElseThrow(), source, item.manifestJson(), config);
         }
     }
 
@@ -178,7 +169,7 @@ public class OwnedBenchmarkDispatcher {
         };
 
         boolean ready;
-        try (var writer = activities.getObject().enterWriter(candidate.id())) {
+        try (var writer = activities.enterWriter(candidate.id())) {
             requireClaim.run();
             if (config == null) {
                 dispatch.failPreparation(claim, work, INVALID_CONFIGURATION);
@@ -198,7 +189,7 @@ public class OwnedBenchmarkDispatcher {
             ready = dispatch.ready(claim, work, manifest);
         }
         if (ready) {
-            dispatcher.ifAvailable(ownerDispatcher -> ownerDispatcher.wake(owner, candidate.id()));
+            dispatcher.wake(owner, candidate.id());
         }
     }
 

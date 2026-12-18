@@ -71,9 +71,10 @@ class OwnedRunQueuePostgresTest {
         WorkerSchemaTestDatabase.migrate(source);
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
-        registry = new WorkerRegistryRepositoryImpl(named, org.mockito.Mockito.mock(WorkerSettingQueries.class),
+        var settings = org.mockito.Mockito.mock(WorkerSettingQueries.class);
+        registry = new WorkerRegistryRepositoryImpl(named, settings,
                 new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
-        queue = new RunWorkerQueueRepositoryImpl(named, registry, true);
+        queue = new RunWorkerQueueRepositoryImpl(named, registry, settings);
         placement = new WorkerPlacementService(registry, queue);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
     }

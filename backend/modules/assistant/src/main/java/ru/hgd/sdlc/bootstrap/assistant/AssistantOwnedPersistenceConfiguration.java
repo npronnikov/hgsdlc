@@ -11,6 +11,7 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationCleanupImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationOwnerStoreImpl;
@@ -31,9 +32,9 @@ public class AssistantOwnedPersistenceConfiguration {
     @Bean
     public AssistantConversationRepository assistantConversationRepository(
             AssistantConversationJpaRepository assistantConversationRepository,
-            AssistantGateLinks gateConversationLinkRepository
+            AssistantGateLinks gateConversationLinkRepository, AssistantConversationCleanup cleanup
     ) {
-        return new AssistantConversationRepositoryImpl(assistantConversationRepository, gateConversationLinkRepository);
+        return new AssistantConversationRepositoryImpl(assistantConversationRepository, gateConversationLinkRepository, cleanup);
     }
 
     @Bean

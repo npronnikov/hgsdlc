@@ -113,17 +113,15 @@ public class BenchmarkDefinitionService {
             throw new ConflictException("Benchmark configuration changed before launch");
         }
         runs.requireActiveLaunchProject(snapshot.projectId());
-        var prepared = runs.usesOwnedCases() ? runs.prepareOwnedCases(snapshot.basketId(), expectedBasketVersion,
-                decode(snapshot.configJson()), callerCredential) : null;
+        var prepared = runs.prepareOwnedCases(snapshot.basketId(), expectedBasketVersion,
+                decode(snapshot.configJson()), callerCredential);
         return launches.execute(status -> launchLocked(snapshot, expectedBasketVersion, actor, actorId, prepared));
     }
 
     private BenchmarkRunService.RunView launchLocked(Row snapshot, long expectedBasketVersion,
             String actor, UUID actorId, BenchmarkRunService.PreparedCases prepared) {
         runs.lockActiveLaunchProject(snapshot.projectId());
-        if (prepared != null) {
-            runs.lockPreparedOwners(prepared);
-        }
+        runs.lockPreparedOwners(prepared);
         Row current = row(snapshot.id(), true);
         if (current.resourceVersion() != snapshot.resourceVersion()) {
             throw new ConflictException("Benchmark configuration changed before launch");
@@ -133,7 +131,7 @@ public class BenchmarkDefinitionService {
         if (basket.resourceVersion() != expectedBasketVersion) {
             throw new ConflictException("Benchmark basket changed before launch");
         }
-        if (prepared != null && actorId != null) {
+        if (actorId != null) {
             baskets.requireCurrentProjectAccess(basket.projectId(), actorId);
         }
         return runs.launchWithLockedProject(current.id(), current.resourceVersion(), decode(current.configJson()),

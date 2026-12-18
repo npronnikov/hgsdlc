@@ -3,15 +3,12 @@ package ru.hgd.sdlc.application.benchmark;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.Case;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceRepository.Claim;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 
@@ -22,20 +19,19 @@ import java.util.UUID;
 /** Claims and coordinates evidence collection for the registered Worker. */
 @Service
 @RequiredArgsConstructor
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkEvidenceService {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkEvidenceService.class);
 
     private final OwnedBenchmarkEvidenceRepository evidence;
-    private final ObjectProvider<WorkerRegistrationSession> registration;
-    private final ObjectProvider<RunActivityRegistry> activities;
+    private final WorkerRegistrationSession registration;
+    private final RunActivityRegistry activities;
     private final BenchmarkWorkDispatcher dispatcher;
     private final BenchmarkEvidenceCollector collector;
 
 
     public void collectPending() {
-        var local = registration.getIfAvailable();
-        if (local == null || !local.acceptsWork()) {
+        var local = registration;
+        if (!local.acceptsWork()) {
             return;
         }
         var pending = evidence.pending(local.identity().workerId());
@@ -48,7 +44,7 @@ public class OwnedBenchmarkEvidenceService {
 
     private void collectIfReady(WorkerRegistrationSession local, Case item) {
         if (!local.acceptsWork()) return;
-        try (var writer = activities.getObject().enterWriter(item.id())) {
+        try (var writer = activities.enterWriter(item.id())) {
             Claim claim = new Claim(item, local.identity(), UUID.randomUUID());
             if (!evidence.claim(claim)) return;
             try {

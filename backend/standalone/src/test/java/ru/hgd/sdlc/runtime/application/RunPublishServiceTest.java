@@ -10,7 +10,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -32,6 +31,9 @@ import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -69,19 +71,15 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        RunBranchSyncService sync = Mockito.mock(RunBranchSyncService.class);
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
-            List<String> command = request.command();
-            if (command.contains("merge-base")) {
-                return exitOne("target moved");
-            }
             return gitResult(request.command());
         });
 
@@ -91,20 +89,28 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
-                runWorkspacePaths
+                runWorkspacePaths,
+                defaultTemplateService(), defaultStepContextResolver(), sync,
+                defaultRepositoryWorkspaceService(runWorkspacePaths)
         );
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException("push", "TARGET_NOT_ANCESTOR",
+                "The publish commit does not fast-forward the remote ref"))
+                .when(sync).pushCommitWithLease(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"),
+                        Mockito.eq("main"), Mockito.anyString(), Mockito.anyString(), Mockito.eq(true));
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
                 Mockito.eq("push"),
-                Mockito.eq("TARGET_BRANCH_MOVED"),
-                Mockito.contains("Target branch moved")
+                Mockito.eq("TARGET_NOT_ANCESTOR"),
+                Mockito.contains("remote ref still points")
         );
+        Mockito.verify(publishPipelineTxService).finishOwnedPush(Mockito.any(), Mockito.eq("main"),
+                Mockito.any(), Mockito.eq(RunPublishStatus.FAILED));
+        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCompleted(runId);
     }
 
     // PR sber/hgsdlc#33: живой ACP-процесс рана, ушедшего в PUBLISH_FAILED, оставался в
@@ -121,6 +127,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        RunBranchSyncService sync = Mockito.mock(RunBranchSyncService.class);
         ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setUsername("bot");
@@ -133,10 +140,6 @@ class RunPublishServiceTest {
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
-            List<String> command = request.command();
-            if (command.contains("merge-base")) {
-                return exitOne("target moved");
-            }
             return gitResult(request.command());
         });
 
@@ -146,34 +149,37 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitProperties(30),
-                Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
                 workspacePaths(run),
                 defaultTemplateService(),
                 defaultStepContextResolver(),
-                Mockito.mock(RunBranchSyncService.class),
+                sync,
                 defaultRepositoryWorkspaceService(workspacePaths(run)),
                 Mockito.mock(RunRepositoryRepository.class),
                 providerService,
                 acpProcessLifecyclePort
         );
 
-        service.publishRun(runId);
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException("push", "TARGET_NOT_ANCESTOR",
+                "The publish commit does not fast-forward the remote ref"))
+                .when(sync).pushCommitWithLease(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"),
+                        Mockito.eq("main"), Mockito.anyString(), Mockito.anyString(), Mockito.eq(true));
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
                 Mockito.eq("push"),
-                Mockito.eq("TARGET_BRANCH_MOVED"),
-                Mockito.contains("Target branch moved")
+                Mockito.eq("TARGET_NOT_ANCESTOR"),
+                Mockito.contains("remote ref still points")
         );
         Mockito.verify(acpProcessLifecyclePort).stop(runId, "publish failed");
         org.mockito.InOrder inOrder = Mockito.inOrder(publishPipelineTxService, acpProcessLifecyclePort);
         inOrder.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
                 Mockito.eq("push"),
-                Mockito.eq("TARGET_BRANCH_MOVED"),
-                Mockito.contains("Target branch moved")
+                Mockito.eq("TARGET_NOT_ANCESTOR"),
+                Mockito.contains("remote ref still points")
         );
         inOrder.verify(acpProcessLifecyclePort).stop(runId, "publish failed");
     }
@@ -202,7 +208,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitProperties(30),
-                Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
                 workspacePaths(run),
@@ -215,7 +220,7 @@ class RunPublishServiceTest {
                 acpProcessLifecyclePort
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
@@ -228,7 +233,7 @@ class RunPublishServiceTest {
     }
 
     @Test
-    void directPushMapsNonFastForwardToTargetPushRejected() throws Exception {
+    void directPushReportsUnconfirmedPushWhenRemoteRemainsAtReservedValue() throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
         UUID projectId = run.getProjectId();
@@ -238,19 +243,15 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        var sync = Mockito.mock(RunBranchSyncService.class);
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
-            List<String> command = request.command();
-            if (command.stream().anyMatch(part -> part.contains("HEAD:main"))) {
-                return exitOne("non-fast-forward");
-            }
             return gitResult(request.command());
         });
 
@@ -260,24 +261,32 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
-                runWorkspacePaths
+                runWorkspacePaths,
+                defaultTemplateService(), defaultStepContextResolver(), sync,
+                defaultRepositoryWorkspaceService(runWorkspacePaths)
         );
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException("push", "PUBLISH_PUSH_UNCONFIRMED",
+                "The remote did not confirm the conditional push"))
+                .when(sync).pushCommitWithLease(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"),
+                        Mockito.eq("main"), Mockito.anyString(), Mockito.anyString(), Mockito.eq(true));
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
                 Mockito.eq("push"),
-                Mockito.eq("TARGET_PUSH_REJECTED"),
-                Mockito.contains("Push rejected")
+                Mockito.eq("PUBLISH_PUSH_UNCONFIRMED"),
+                Mockito.contains("remote ref still points")
         );
+        Mockito.verify(publishPipelineTxService).finishOwnedPush(Mockito.any(), Mockito.eq("main"),
+                Mockito.any(), Mockito.eq(RunPublishStatus.FAILED));
+        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCompleted(runId);
     }
 
     @Test
-    void prPushMapsNonFastForwardToWorkBranchRejected() throws Exception {
+    void prPushRejectsRemoteRefChangedAfterReservation() throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = baseRun(runId, RunPublishMode.PR);
         UUID projectId = run.getProjectId();
@@ -291,9 +300,6 @@ class RunPublishServiceTest {
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
-        Mockito.doThrow(new RunBranchSyncService.BranchSyncException(
-                "push_work_branch", "GIT_COMMAND_FAILED", "! [rejected] (non-fast-forward)"))
-                .when(runBranchSyncService).pushWorkBranch(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"));
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
@@ -306,7 +312,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                Runnable::run,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -316,18 +321,27 @@ class RunPublishServiceTest {
                 defaultRepositoryWorkspaceService(runWorkspacePaths)
         );
 
-        service.publishRun(runId);
+        Mockito.doReturn(Optional.empty(), Optional.of("b".repeat(40))).when(runBranchSyncService)
+                .readRemoteHead(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"), Mockito.eq(run.getWorkBranch()));
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException("push", "PUBLISH_PUSH_UNCONFIRMED",
+                "The remote did not confirm the conditional push"))
+                .when(runBranchSyncService).pushCommitWithLease(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"),
+                        Mockito.eq(run.getWorkBranch()), Mockito.anyString(), Mockito.isNull(), Mockito.eq(false));
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
                 Mockito.eq("push"),
-                Mockito.eq("WORK_BRANCH_REJECTED"),
-                Mockito.contains("work branch diverged")
+                Mockito.eq("PUBLISH_REMOTE_CHANGED"),
+                Mockito.contains("remote ref differs from the reserved expectation")
         );
+        Mockito.verify(publishPipelineTxService).finishOwnedPush(Mockito.any(), Mockito.eq("main"),
+                Mockito.any(), Mockito.eq(RunPublishStatus.FAILED));
+        Mockito.verifyNoInteractions(scmPrService);
     }
 
     @Test
-    void prPushKeepsGitCommandFailedForOtherErrors() throws Exception {
+    void prPushReportsUnconfirmedPushWithoutCreatingPullRequest() throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = baseRun(runId, RunPublishMode.PR);
         UUID projectId = run.getProjectId();
@@ -341,9 +355,6 @@ class RunPublishServiceTest {
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
-        Mockito.doThrow(new RunBranchSyncService.BranchSyncException(
-                "push_work_branch", "GIT_COMMAND_FAILED", "fatal: Authentication failed"))
-                .when(runBranchSyncService).pushWorkBranch(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"));
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
@@ -356,7 +367,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                Runnable::run,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -366,14 +376,21 @@ class RunPublishServiceTest {
                 defaultRepositoryWorkspaceService(runWorkspacePaths)
         );
 
-        service.publishRun(runId);
+        Mockito.doThrow(new RunBranchSyncService.BranchSyncException("push", "PUBLISH_PUSH_UNCONFIRMED",
+                "The remote did not confirm the conditional push"))
+                .when(runBranchSyncService).pushCommitWithLease(Mockito.eq(run), Mockito.any(), Mockito.eq("origin"),
+                        Mockito.eq(run.getWorkBranch()), Mockito.anyString(), Mockito.isNull(), Mockito.eq(false));
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
                 Mockito.eq("push"),
-                Mockito.eq("GIT_COMMAND_FAILED"),
-                Mockito.contains("Authentication failed")
+                Mockito.eq("PUBLISH_PUSH_UNCONFIRMED"),
+                Mockito.contains("remote ref still points")
         );
+        Mockito.verify(publishPipelineTxService).finishOwnedPush(Mockito.any(), Mockito.eq("main"),
+                Mockito.any(), Mockito.eq(RunPublishStatus.FAILED));
+        Mockito.verifyNoInteractions(scmPrService);
     }
 
     @Test
@@ -387,7 +404,6 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -403,13 +419,12 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishPushSucceeded(runId);
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
@@ -423,49 +438,34 @@ class RunPublishServiceTest {
         UUID providerId = UUID.randomUUID();
         Project project = baseProject(projectId);
         project.setScmProviderId(providerId);
-
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
-        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        GitOperationProperties gitOperationProperties = gitProperties(30);
+        ProjectRepository projects = Mockito.mock(ProjectRepository.class);
+        Mockito.when(projects.findById(projectId)).thenReturn(Optional.of(project));
         ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setId(providerId);
         provider.setUsername("provider-user");
         provider.setApiToken("provider-token");
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation ->
-                gitResult(invocation.<ProcessExecutionPort.ProcessExecutionRequest>getArgument(0).command()));
-
-        RunPublishService service = newService(
-                runRepository,
-                projectRepository,
-                publishPipelineTxService,
-                processExecutionPort,
-                gitOperationProperties,
-                Runnable::run,
-                Mockito.mock(ScmProviderRegistry.class),
-                Mockito.mock(ScmPrService.class),
-                workspacePaths(run),
-                defaultTemplateService(),
-                defaultStepContextResolver(),
-                Mockito.mock(RunBranchSyncService.class),
-                defaultRepositoryWorkspaceService(workspacePaths(run)),
-                Mockito.mock(RunRepositoryRepository.class),
-                providerService
-        );
-
-        service.publishRun(runId);
+        var paths = workspacePaths(run);
+        var repository = defaultRepositoryWorkspaceService(paths).repositoriesForRun(run).getFirst();
+        var commands = Mockito.mock(ru.hgd.sdlc.application.execution.support.RunGitCommandRunner.class);
+        Mockito.when(commands.runGitCommand(Mockito.eq(runId), Mockito.anyList(), Mockito.eq(repository.root()),
+                Mockito.any(Path.class), Mockito.any(Path.class)))
+                .thenReturn(new ru.hgd.sdlc.application.execution.result.CommandResult(0, "", "", "stdout", "stderr"));
+        var sync = new RunBranchSyncService(commands, paths,
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings.class), projects,
+                providerService, new ru.hgd.sdlc.application.settings.ScmGitAuthService());
+        String expectedRemote = "a".repeat(40);
+        String commit = "b".repeat(40);
+        sync.pushCommitWithLease(run, repository, "origin", repository.targetBranch(), commit, expectedRemote, true);
 
         String expectedCredentials = Base64.getEncoder().encodeToString(
-                "provider-user:provider-token".getBytes(StandardCharsets.UTF_8)
-        );
-        Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(Mockito.argThat(request ->
-                request.command().contains("http.extraHeader=Authorization: Basic " + expectedCredentials)
-        ));
+                "provider-user:provider-token".getBytes(StandardCharsets.UTF_8));
+        Mockito.verify(commands).runGitCommand(Mockito.eq(runId), Mockito.argThat(command ->
+                        command.contains("http.extraHeader=Authorization: Basic " + expectedCredentials)
+                        && command.contains("--force-with-lease=refs/heads/main:" + expectedRemote)
+                        && command.contains(commit + ":refs/heads/main")),
+                Mockito.eq(repository.root()), Mockito.any(Path.class), Mockito.any(Path.class));
     }
 
     @Test
@@ -485,7 +485,6 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -533,7 +532,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -544,14 +542,14 @@ class RunPublishServiceTest {
                 runRepositoryRepository
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(runBranchSyncService).ensureOnWorkBranch(run, back);
         Mockito.verify(runBranchSyncService).ensureOnWorkBranch(run, front);
         Mockito.verify(runBranchSyncService).configureLocalGitIdentity(run, back);
         Mockito.verify(runBranchSyncService).configureLocalGitIdentity(run, front);
-        Mockito.verify(runBranchSyncService).pushWorkBranch(run, back, "origin");
-        Mockito.verify(runBranchSyncService).pushWorkBranch(run, front, "origin");
+        Mockito.verify(runBranchSyncService).pushCommitWithLease(run, back, "origin", back.workBranch(), "abc123", null, false);
+        Mockito.verify(runBranchSyncService).pushCommitWithLease(run, front, "origin", front.workBranch(), "abc123", null, false);
         Mockito.verify(runRepositoryRepository).updatePublishState(
                 runId,
                 "back",
@@ -592,7 +590,6 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -627,7 +624,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -638,7 +634,7 @@ class RunPublishServiceTest {
                 runRepositoryRepository
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(runRepositoryRepository).updatePublishState(
                 runId,
@@ -674,7 +670,7 @@ class RunPublishServiceTest {
             Assertions.assertTrue(captor.getAllValues().stream()
                     .noneMatch(request -> request.command().contains("push")));
             Mockito.verify(runBranchSyncService, Mockito.never())
-                    .pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
+                    .pushCommitWithLease(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
             Mockito.verifyNoInteractions(scmPrService);
         }
     }
@@ -722,10 +718,10 @@ class RunPublishServiceTest {
         RunWorkspacePaths paths = workspacePaths(run);
         Path messagesRoot = paths.resolveRunScopeRoot(paths.resolveRunWorkspaceRoot(run)).resolve(".runtime/publish");
         RunPublishService service = newService(runs, projects, pipeline, process, gitProperties(30),
-                Runnable::run, providers, pullRequests, paths, templateService,
+                providers, pullRequests, paths, templateService,
                 defaultStepContextResolver(), Mockito.mock(RunBranchSyncService.class), workspaces, repositoryStates);
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
         Mockito.verify(templateService, Mockito.times(1)).resolveEffectiveTemplates(run.getProjectId());
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> gitCommands =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
@@ -744,12 +740,26 @@ class RunPublishServiceTest {
         Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
         Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-front.txt")));
 
-        service.publishRun(runId);
+        // The previous publication reached its PR phase; both PRs were then closed without merge.
+        for (String alias : List.of("back", "front")) {
+            var stored = RunRepositoryEntity.builder().runId(runId).alias(alias)
+                    .publishStatus(RunPublishStatus.SUCCEEDED).pushStatus(RunPublishStatus.SUCCEEDED)
+                    .prStatus(RunPublishStatus.FAILED).publishCommitSha("abc123")
+                    .prUrl("https://example.com/pr/1").prNumber(1).build();
+            Mockito.when(repositoryStates.findByRunIdAndAlias(runId, alias)).thenReturn(Optional.of(stored));
+        }
+        var coordinates = new PrCoordinates("owner", "repo", 1);
+        Mockito.when(pullRequests.parsePrUrl("https://example.com/pr/1")).thenReturn(coordinates);
+        Mockito.when(pullRequests.fetchPrState(Mockito.eq(coordinates), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(new PrState(false, true, null));
+        service.publishOwned(RunPublishOwnerFixture.work(run));
         Mockito.verify(templateService, Mockito.times(2)).resolveEffectiveTemplates(run.getProjectId());
         Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.eq("second title"), Mockito.eq("second body"));
-        Assertions.assertEquals("second commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
+        Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
+        Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-front.txt")));
+        Mockito.verify(pipeline, Mockito.times(2)).markPublishCommitSucceeded(runId, "abc123");
     }
 
     @Test
@@ -791,7 +801,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
                 runWorkspacePaths,
@@ -801,7 +810,7 @@ class RunPublishServiceTest {
                 repositoryWorkspaceService
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
@@ -823,7 +832,6 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -868,7 +876,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -876,7 +883,7 @@ class RunPublishServiceTest {
                 stepContextResolver
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
@@ -941,13 +948,12 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                Runnable::run,
                 Mockito.mock(ScmProviderRegistry.class),
                 Mockito.mock(ScmPrService.class),
                 runWorkspacePaths
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
@@ -982,7 +988,6 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
@@ -1010,7 +1015,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1018,7 +1022,7 @@ class RunPublishServiceTest {
                 stepContextResolver
         );
 
-        service.publishRun(runId);
+        service.publishOwned(RunPublishOwnerFixture.work(run));
 
         Mockito.verify(publishPipelineTxService).markPublishFailed(
                 Mockito.eq(runId),
@@ -1035,7 +1039,6 @@ class RunPublishServiceTest {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths
@@ -1046,7 +1049,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1061,7 +1063,6 @@ class RunPublishServiceTest {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
@@ -1074,7 +1075,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1092,7 +1092,6 @@ class RunPublishServiceTest {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
@@ -1107,7 +1106,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1125,7 +1123,6 @@ class RunPublishServiceTest {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
@@ -1146,7 +1143,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1165,7 +1161,6 @@ class RunPublishServiceTest {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
@@ -1182,7 +1177,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1202,7 +1196,6 @@ class RunPublishServiceTest {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
@@ -1220,7 +1213,6 @@ class RunPublishServiceTest {
                 publishPipelineTxService,
                 processExecutionPort,
                 gitOperationProperties,
-                taskExecutor,
                 scmProviderRegistry,
                 scmPrService,
                 runWorkspacePaths,
@@ -1236,7 +1228,8 @@ class RunPublishServiceTest {
                 new InstructionTemplateRenderer(),
                 acpProcessLifecyclePort,
                 providerService,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(),
+                new RunPublishOwnerFixture(runRepository, publishPipelineTxService, runRepositoryRepository, runBranchSyncService).queue
         );
     }
 
@@ -1313,6 +1306,8 @@ class RunPublishServiceTest {
                 .id(runId)
                 .projectId(UUID.randomUUID())
                 .status(RunStatus.WAITING_PUBLISH)
+                .publishStatus(RunPublishStatus.PENDING)
+                .currentNodeId("complete")
                 .publishMode(publishMode)
                 .targetBranch("main")
                 .workBranch("codex/test")

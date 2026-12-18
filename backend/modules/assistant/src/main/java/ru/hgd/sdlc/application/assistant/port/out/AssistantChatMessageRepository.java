@@ -10,9 +10,6 @@ import java.util.UUID;
 public interface AssistantChatMessageRepository {
     AssistantChatMessageEntity save(AssistantChatMessageEntity message);
 
-    // Force-flush so a (conversation_id, idempotency_key) UNIQUE violation surfaces synchronously and is translated to ConflictException here.
-    AssistantChatMessageEntity saveAndFlush(AssistantChatMessageEntity message);
-
     List<AssistantChatMessageEntity> findByConversationIdOrderByCreatedAtAsc(UUID conversationId);
 
     List<AssistantChatMessageEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId);

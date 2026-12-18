@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +42,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
@@ -54,14 +52,12 @@ import java.util.function.Consumer;
 @Service
 public class RunPublishService {
     private static final Logger log = LoggerFactory.getLogger(RunPublishService.class);
-    private static final String DEFAULT_PUSH_USER = "x-access-token";
 
     private final ExecutionRunRepository runRepository;
     private final ProjectQueries projectRepository;
     private final PublishPipelineTxService publishPipelineTxService;
     private final ProcessExecutionPort processExecutionPort;
     private final GitOperationProperties gitOperationProperties;
-    private final TaskExecutor taskExecutor;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -76,14 +72,8 @@ public class RunPublishService {
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderConfigReader scmProviderConfigReader;
     private final RunWorkflowLockService runWorkflowLockService;
-    private RunWorkerQueueRepository workerQueue;
-    private ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs;
+    private final RunWorkerQueueRepository workerQueue;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setEpochCoordination(ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs) {
-        this.workerEpochs = workerEpochs;
-    }
 
     public RunPublishService(
             ExecutionRunRepository runRepository,
@@ -91,7 +81,6 @@ public class RunPublishService {
             PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             GitOperationProperties gitOperationProperties,
-            TaskExecutor taskExecutor,
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
@@ -105,14 +94,14 @@ public class RunPublishService {
             InstructionTemplateRenderer templateRenderer,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
             ScmProviderConfigReader scmProviderConfigReader,
-            RunWorkflowLockService runWorkflowLockService
+            RunWorkflowLockService runWorkflowLockService,
+            RunWorkerQueueRepository workerQueue
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
         this.publishPipelineTxService = publishPipelineTxService;
         this.processExecutionPort = processExecutionPort;
         this.gitOperationProperties = gitOperationProperties;
-        this.taskExecutor = taskExecutor;
         this.scmProviderRegistry = scmProviderRegistry;
         this.scmPrService = scmPrService;
         this.runWorkspacePaths = runWorkspacePaths;
@@ -127,35 +116,7 @@ public class RunPublishService {
         this.acpProcessLifecyclePort = acpProcessLifecyclePort;
         this.scmProviderConfigReader = scmProviderConfigReader;
         this.runWorkflowLockService = runWorkflowLockService;
-    }
-
-    public void dispatchPublish(UUID runId) {
-        if (workerEpochs == null) {
-            taskExecutor.execute(() -> publishRun(runId));
-            return;
-        }
-        runWorkflowLockService.withLock(runId, () -> {
-            long epoch = workerEpochs.currentEpoch(runId);
-            workerEpochs.register(runId);
-            try {
-                taskExecutor.execute(() -> {
-                    try {
-                        if (workerEpochs.isCurrent(runId, epoch)) publishRun(runId);
-                    } finally {
-                        workerEpochs.complete(runId);
-                    }
-                });
-            } catch (RuntimeException ex) {
-                workerEpochs.complete(runId);
-                throw ex;
-            }
-        });
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public RunEntity retryPublish(UUID runId, String actorId) {
-        // per-run лок сериализует retry-publish с зачисткой воркспейса
-        return runWorkflowLockService.withLock(runId, () -> retryPublishLocked(runId, actorId));
+        this.workerQueue = workerQueue;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -163,45 +124,9 @@ public class RunPublishService {
         return runWorkflowLockService.withLock(work.runId(), () -> publishPipelineTxService.resetOwnedPublishForRetry(work, actorId));
     }
 
-    private RunEntity retryPublishLocked(UUID runId, String actorId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.COMPLETED) {
-            return run;
-        }
-        if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
-            throw new ConflictException("Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs");
-        }
-        if (run.getClearedAt() != null) {
-            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
-        }
-        publishPipelineTxService.resetPublishForRetry(runId, actorId);
-        dispatchPublish(runId);
-        return getRun(runId);
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public RunEntity markInterruptedPublishFailed(UUID runId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() != RunStatus.WAITING_PUBLISH) {
-            return run;
-        }
-        publishPipelineTxService.markPublishFailed(
-                runId,
-                "publish",
-                "PUBLISH_INTERRUPTED",
-                "Publish interrupted by backend restart reconciliation; retry publish manually"
-        );
-        return getRun(runId);
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public void publishRun(UUID runId) {
-        publish(new PublishExecution(runId, null));
-    }
-
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void publishOwned(RunWork work) {
-        publish(new PublishExecution(work.runId(), work));
+        publish(new PublishExecution(work));
     }
 
     private void publish(PublishExecution execution) {
@@ -244,9 +169,6 @@ public class RunPublishService {
             }
             publishRunAfterWorkspaceCheck(execution, run, repositories);
         } catch (PublishException ex) {
-            if (!execution.owned()) {
-                markRepositoryPublishFailed(runId, ex.step());
-            }
             markPublishFailedAndStop(execution, ex.step(), ex.errorCode(), ex.getMessage());
         } catch (Exception ex) {
             markPublishFailedAndStop(execution, "publish", "PUBLISH_FAILED", ex.getMessage());
@@ -257,17 +179,10 @@ public class RunPublishService {
     private RunEntity beginPublishLocked(PublishExecution execution) {
         UUID runId = execution.runId;
         RunEntity run = getRun(runId);
-        if (execution.owned() && (run.getStatus() != RunStatus.WAITING_PUBLISH
-                || run.getPublishStatus() != RunPublishStatus.PENDING)) {
+        if (run.getStatus() != RunStatus.WAITING_PUBLISH || run.getPublishStatus() != RunPublishStatus.PENDING) {
             return null;
         }
         if (run.isBenchmarkProtected() && run.getLaunchSource() != ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK) {
-            return null;
-        }
-        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.FAILED) {
-            return null;
-        }
-        if (run.getStatus() != RunStatus.WAITING_PUBLISH && run.getStatus() != RunStatus.PUBLISH_FAILED) {
             return null;
         }
         if (run.getClearedAt() != null) {
@@ -303,8 +218,13 @@ public class RunPublishService {
             boolean publishChanges;
             try {
                 execution.requireCurrent();
-                boolean reserved = execution.owned() && runRepositoryRepository.findPushIntent(runId, repository.alias()).isPresent();
-                publishChanges = reserved || ((previous == null || !previous.coversHead()) && hasPublishChanges(run, repository, sha));
+                var intent = runRepositoryRepository.findPushIntent(runId, repository.alias());
+                if (previous != null && previous.coversHead() && intent.filter(
+                        receipt -> receipt.status() == RunPublishStatus.SUCCEEDED).isPresent()) {
+                    // The pinned commit is already merged. Keep its durable push and PR receipt.
+                    continue;
+                }
+                publishChanges = intent.isPresent() || ((previous == null || !previous.coversHead()) && hasPublishChanges(run, repository, sha));
             } catch (PublishException ex) {
                 var existing = runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias());
                 execution.record(tx -> runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.FAILED,
@@ -333,14 +253,8 @@ public class RunPublishService {
         if (!changed.isEmpty()) {
             run = getRun(runId);
             boolean direct = run.getPublishMode() == RunPublishMode.DIRECT_PUSH;
-            if (execution.owned()) {
-                for (RunRepositoryWorkspace repository : changed) {
-                    reconcileOwnedPush(execution.fence, run, repository, publishCommitShas.get(repository.alias()));
-                }
-            } else if (direct) {
-                pushTargetBranchDirect(run, changed);
-            } else {
-                pushWorkBranch(run, changed);
+            for (RunRepositoryWorkspace repository : changed) {
+                reconcileOwnedPush(execution.fence, run, repository, publishCommitShas.get(repository.alias()));
             }
             var prStatus = direct ? RunPublishStatus.SKIPPED : RunPublishStatus.PENDING;
             markRepositoryPushSucceeded(execution, changed, publishCommitShas, prStatus, null);
@@ -357,13 +271,11 @@ public class RunPublishService {
                     pr = previous != null && previous.reusable()
                             ? previous.pr() : createOrFindPullRequest(run, repository, templates);
                 } catch (PublishException failure) {
-                    if (execution.owned()) {
-                        try {
-                            markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas,
-                                    RunPublishStatus.FAILED, null);
-                        } catch (ConflictException moved) {
-                            failure.addSuppressed(moved);
-                        }
+                    try {
+                        markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas,
+                                RunPublishStatus.FAILED, null);
+                    } catch (ConflictException moved) {
+                        failure.addSuppressed(moved);
                     }
                     throw failure;
                 }
@@ -404,7 +316,6 @@ public class RunPublishService {
         try {
             execution.record(tx -> tx.markPublishFailed(execution.runId, step, errorCode, errorMessage));
         } catch (ConflictException revoked) {
-            if (!execution.owned()) throw revoked;
             return;
         }
         stopProcessQuietly(execution.runId, "publish failed");
@@ -459,7 +370,7 @@ public class RunPublishService {
             RunRepositoryEntity stored = runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias())
                     .orElse(null);
             String storedSha = stored == null ? null : TextUtil.trimToNull(stored.getPublishCommitSha());
-            var intent = execution.owned() && run.getPublishMode() != RunPublishMode.LOCAL
+            var intent = run.getPublishMode() != RunPublishMode.LOCAL
                     ? runRepositoryRepository.findPushIntent(run.getId(), repository.alias()) : Optional.<PushIntent>empty();
             boolean retry = intent.isPresent() || (storedSha != null && stored.getPublishStatus() == RunPublishStatus.SUCCEEDED);
             execution.requireCurrent();
@@ -467,8 +378,7 @@ public class RunPublishService {
             if (intent.isPresent()) {
                 sha = intent.get().commitSha();
             } else {
-                sha = retry ? (execution.owned() ? storedSha : readRetryHead(run, repository))
-                        : createFinalCommit(run, repository, templates);
+                sha = retry ? storedSha : createFinalCommit(run, repository, templates);
             }
             commitShas.put(repository.alias(), sha);
             String url = stored == null ? null : TextUtil.trimToNull(stored.getPrUrl());
@@ -590,20 +500,6 @@ public class RunPublishService {
         return rawSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    private String readRetryHead(RunEntity run, RunRepositoryWorkspace repository) {
-        CommandResult head = runGit(
-                run,
-                repository.root(),
-                "final_retry_rev_parse",
-                List.of("git", "-C", repository.root().toString(), "rev-parse", "HEAD")
-        );
-        String headSha = TextUtil.trimToNull(head.stdout());
-        if (head.exitCode() != 0 || headSha == null) {
-            throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Cannot resolve HEAD for " + repository.alias());
-        }
-        return normalizeSha(headSha);
-    }
-
     private String writePublishCommitMessage(
             RunEntity run, RunRepositoryWorkspace repository, ProjectPublicationTemplatesResult templates
     ) {
@@ -628,11 +524,6 @@ public class RunPublishService {
             return "repository";
         }
         return normalized.replaceAll("[^A-Za-z0-9._-]", "_");
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
-        this.workerQueue = workerQueue;
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -722,32 +613,6 @@ public class RunPublishService {
         }
     }
 
-    private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
-        try {
-            for (RunRepositoryWorkspace repository : repositories) {
-                markRepositoryPushAttempt(run.getId(), repository);
-                runBranchSyncService.pushWorkBranch(run, repository, "origin");
-                markRepositoryPushProgress(run.getId(), repository);
-            }
-        } catch (RunBranchSyncService.BranchSyncException ex) {
-            throw mapWorkBranchPushError(ex);
-        }
-    }
-
-    private PublishException mapWorkBranchPushError(RunBranchSyncService.BranchSyncException ex) {
-        String message = ex.getMessage() == null ? "" : ex.getMessage();
-        String normalized = message.toLowerCase(Locale.ROOT);
-        if ("GIT_COMMAND_FAILED".equals(ex.errorCode())
-                && (normalized.contains("non-fast-forward") || normalized.contains("fetch first"))) {
-            return new PublishException(
-                    "push",
-                    "WORK_BRANCH_REJECTED",
-                    "Push rejected: work branch diverged on remote"
-            );
-        }
-        return new PublishException("push", ex.errorCode(), ex.getMessage());
-    }
-
     private void markRepositoryPushSucceeded(
             PublishExecution execution,
             List<RunRepositoryWorkspace> repositories,
@@ -775,189 +640,11 @@ public class RunPublishService {
             try {
                 execution.record(saveReceipt);
             } catch (ConflictException moved) {
-                if (execution.owned() && pr != null) {
+                if (pr != null) {
                     publishPipelineTxService.recordPrDuringOperatorStop(execution.fence, repository.alias(),
                             commitSha, pr.url(), pr.number());
                 }
                 throw moved;
-            }
-        }
-    }
-
-    /**
-     * Прогресс push-стадии по репозиторию сразу после его успешного пуша: эвристика
-     * {@link #markRepositoryPublishFailed} «упавшее — первое, у которого push не SUCCEEDED»
-     * работает только если достигнутый прогресс фиксируется инкрементально (как в commit-стадии).
-     */
-    private void markRepositoryPushProgress(UUID runId, RunRepositoryWorkspace repository) {
-        Optional<RunRepositoryEntity> existing = Optional
-                .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
-                .flatMap((value) -> value);
-        runRepositoryRepository.updatePublishState(
-                runId,
-                repository.alias(),
-                RunPublishStatus.SUCCEEDED,
-                RunPublishStatus.SUCCEEDED,
-                existing.map(RunRepositoryEntity::getPrStatus).orElse(RunPublishStatus.PENDING),
-                existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null),
-                existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
-                existing.map(RunRepositoryEntity::getPrNumber).orElse(null)
-        );
-    }
-
-    /**
-     * Маркер «push выполняется» перед пушем репозитория: push-стадия перезапускается целиком,
-     * и без attempt-маркера SUCCEEDED прошлой попытки маскирует новое место сбоя от эвристики
-     * {@link #markRepositoryPublishFailed} (упавшее — первое, у кого статус шага не SUCCEEDED).
-     */
-    private void markRepositoryPushAttempt(UUID runId, RunRepositoryWorkspace repository) {
-        Optional<RunRepositoryEntity> existing = Optional
-                .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
-                .flatMap((value) -> value);
-        runRepositoryRepository.updatePublishState(
-                runId,
-                repository.alias(),
-                existing.map(RunRepositoryEntity::getPublishStatus).orElse(RunPublishStatus.PENDING),
-                RunPublishStatus.RUNNING,
-                existing.map(RunRepositoryEntity::getPrStatus).orElse(RunPublishStatus.PENDING),
-                existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null),
-                existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
-                existing.map(RunRepositoryEntity::getPrNumber).orElse(null)
-        );
-    }
-
-    /**
-     * Гранулярная фиксация сбоя по репозиториям: стадии гоняются по репо по порядку, поэтому
-     * упавшее — первое, у которого статус шага сбоя не SUCCEEDED; оно получает FAILED по своему
-     * шагу (и SKIPPED по более поздним), всё правее — SKIPPED по недостигнутым стадиям,
-     * всё левее сохраняет достигнутый прогресс для идемпотентного retry.
-     */
-    private void markRepositoryPublishFailed(UUID runId, String step) {
-        RunEntity run = getRun(runId);
-        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
-        boolean failureReached = false;
-        for (RunRepositoryWorkspace repository : repositories) {
-            Optional<RunRepositoryEntity> existing = Optional
-                    .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
-                    .flatMap((value) -> value);
-            RunPublishStatus publishStatus = existing
-                    .map(RunRepositoryEntity::getPublishStatus)
-                    .orElse(RunPublishStatus.PENDING);
-            RunPublishStatus pushStatus = existing
-                    .map(RunRepositoryEntity::getPushStatus)
-                    .orElse(RunPublishStatus.PENDING);
-            RunPublishStatus prStatus = existing
-                    .map(RunRepositoryEntity::getPrStatus)
-                    .orElse(RunPublishStatus.PENDING);
-            if (pushStatus == RunPublishStatus.SKIPPED && publishStatus == RunPublishStatus.SUCCEEDED) {
-                continue;
-            }
-            if (failureReached) {
-                if ("commit".equals(step)) {
-                    publishStatus = RunPublishStatus.SKIPPED;
-                    pushStatus = RunPublishStatus.SKIPPED;
-                    prStatus = RunPublishStatus.SKIPPED;
-                } else if ("push".equals(step)) {
-                    pushStatus = RunPublishStatus.SKIPPED;
-                    prStatus = RunPublishStatus.SKIPPED;
-                } else if ("create_pr".equals(step)) {
-                    prStatus = RunPublishStatus.SKIPPED;
-                }
-            } else if ("commit".equals(step)) {
-                if (publishStatus != RunPublishStatus.SUCCEEDED) {
-                    publishStatus = RunPublishStatus.FAILED;
-                    pushStatus = RunPublishStatus.SKIPPED;
-                    prStatus = RunPublishStatus.SKIPPED;
-                    failureReached = true;
-                }
-            } else if ("push".equals(step)) {
-                if (pushStatus != RunPublishStatus.SUCCEEDED) {
-                    pushStatus = RunPublishStatus.FAILED;
-                    prStatus = RunPublishStatus.SKIPPED;
-                    failureReached = true;
-                }
-            } else if ("create_pr".equals(step)) {
-                if (prStatus != RunPublishStatus.SUCCEEDED) {
-                    prStatus = RunPublishStatus.FAILED;
-                    failureReached = true;
-                }
-            }
-            runRepositoryRepository.updatePublishState(
-                    runId,
-                    repository.alias(),
-                    publishStatus,
-                    pushStatus,
-                    prStatus,
-                    existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null),
-                    existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
-                    existing.map(RunRepositoryEntity::getPrNumber).orElse(null)
-            );
-        }
-    }
-
-    private void pushTargetBranchDirect(RunEntity run, List<RunRepositoryWorkspace> repositories) {
-        publishPipelineTxService.appendPublishAuditEvent(
-                run.getId(),
-                "publish_target_sync_started",
-                Map.of("target_branch", run.getTargetBranch())
-        );
-        fetchTargetBranch(run, repositories);
-        publishPipelineTxService.appendPublishAuditEvent(
-                run.getId(),
-                "publish_target_sync_finished",
-                Map.of("target_branch", run.getTargetBranch())
-        );
-        ensureHeadContainsTarget(run, repositories);
-        publishPipelineTxService.appendPublishAuditEvent(
-                run.getId(),
-                "publish_target_ff_check_passed",
-                Map.of("target_branch", run.getTargetBranch())
-        );
-        publishPipelineTxService.appendPublishAuditEvent(
-                run.getId(),
-                "publish_target_push_started",
-                Map.of("target_branch", run.getTargetBranch())
-        );
-        for (RunRepositoryWorkspace repository : repositories) {
-            markRepositoryPushAttempt(run.getId(), repository);
-            runGitOrThrowWithMapper(
-                    run,
-                    repository.root(),
-                    "push_target_branch",
-                    buildPushCommand(run, repository, List.of("push", "origin", "HEAD:" + repository.targetBranch())),
-                    "push",
-                    this::mapDirectPushError
-            );
-            markRepositoryPushProgress(run.getId(), repository);
-        }
-        publishPipelineTxService.appendPublishAuditEvent(
-                run.getId(),
-                "publish_target_push_finished",
-                Map.of("target_branch", run.getTargetBranch())
-        );
-    }
-
-    private void fetchTargetBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
-        try {
-            for (RunRepositoryWorkspace repository : repositories) {
-                runBranchSyncService.fetchBranch(run, repository, "origin", repository.targetBranch());
-            }
-        } catch (RunBranchSyncService.BranchSyncException ex) {
-            throw new PublishException("push", "TARGET_SYNC_FAILED", "Failed to fetch target branch");
-        }
-    }
-
-    private void ensureHeadContainsTarget(RunEntity run, List<RunRepositoryWorkspace> repositories) {
-        for (RunRepositoryWorkspace repository : repositories) {
-            Path root = repository.root();
-            CommandResult result = runGit(
-                    run,
-                    root,
-                    "ff_check_target_branch",
-                    List.of("git", "-C", root.toString(), "merge-base", "--is-ancestor", "origin/" + repository.targetBranch(), "HEAD")
-            );
-            if (result.exitCode() != 0) {
-                throw new PublishException("push", "TARGET_BRANCH_MOVED", "Target branch moved and is not ancestor of HEAD");
             }
         }
     }
@@ -1046,21 +733,6 @@ public class RunPublishService {
         return scmProviderConfigReader.getRequired(project.getScmProviderId());
     }
 
-    private CommandResult runGitOrThrow(RunEntity run, String opName, List<String> command, String step) {
-        CommandResult result = runGit(run, opName, command);
-        if (result.exitCode() == 0) {
-            return result;
-        }
-        throw new PublishException(
-                step,
-                "PUBLISH_STEP_FAILED",
-                step + " failed with exit code " + result.exitCode()
-                        + "; stdout_log=" + result.stdoutPath()
-                        + "; stderr_log=" + result.stderrPath()
-                        + "; stderr=" + TextUtil.truncate(result.stderr(), 2000)
-        );
-    }
-
     private CommandResult runGitOrThrow(RunEntity run, Path root, String opName, List<String> command, String step) {
         CommandResult result = runGit(run, root, opName, command);
         if (result.exitCode() == 0) {
@@ -1074,76 +746,6 @@ public class RunPublishService {
                         + "; stderr_log=" + result.stderrPath()
                         + "; stderr=" + TextUtil.truncate(result.stderr(), 2000)
         );
-    }
-
-    private CommandResult runGitOrThrowWithMapper(
-            RunEntity run,
-            String opName,
-            List<String> command,
-            String step,
-            java.util.function.Function<CommandResult, PublishException> errorMapper
-    ) {
-        CommandResult result = runGit(run, opName, command);
-        if (result.exitCode() == 0) {
-            return result;
-        }
-        throw errorMapper.apply(result);
-    }
-
-    private CommandResult runGitOrThrowWithMapper(
-            RunEntity run,
-            Path root,
-            String opName,
-            List<String> command,
-            String step,
-            java.util.function.Function<CommandResult, PublishException> errorMapper
-    ) {
-        CommandResult result = runGit(run, root, opName, command);
-        if (result.exitCode() == 0) {
-            return result;
-        }
-        throw errorMapper.apply(result);
-    }
-
-    private PublishException mapDirectPushError(CommandResult result) {
-        String stderr = TextUtil.trimToNull(result.stderr());
-        String normalized = stderr == null ? "" : stderr.toLowerCase(Locale.ROOT);
-        if (normalized.contains("non-fast-forward") || normalized.contains("fetch first")) {
-            return new PublishException("push", "TARGET_PUSH_REJECTED", "Push rejected: target branch changed");
-        }
-        if (normalized.contains("authentication") || normalized.contains("permission denied") || normalized.contains("403")) {
-            return new PublishException("push", "TARGET_PUSH_AUTH_FAILED", "Push authentication failed");
-        }
-        return new PublishException("push", "TARGET_PUSH_REJECTED", "Push rejected by remote policy");
-    }
-
-    private List<String> buildPushCommand(RunEntity run, List<String> pushArgs) {
-        return buildPushCommand(run, runRepositoryWorkspaceService.repositoriesForRun(run).getFirst(), pushArgs);
-    }
-
-    private List<String> buildPushCommand(RunEntity run, RunRepositoryWorkspace repository, List<String> pushArgs) {
-        String repoUrl = TextUtil.trimToNull(repository.repoUrl());
-        if (repoUrl == null) {
-            throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Repository repo_url is empty");
-        }
-        Path root = repository.root();
-        List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
-        ScmProviderConfig provider = resolveRunScmProvider(run);
-        String token = TextUtil.trimToNull(provider.getApiToken());
-        if (isHttpRepoUrl(repoUrl) && token != null) {
-            String username = TextUtil.trimToNull(provider.getUsername());
-            if (username == null) {
-                username = DEFAULT_PUSH_USER;
-            }
-            command.add("-c");
-            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, token));
-        }
-        command.addAll(pushArgs);
-        return command;
-    }
-
-    private CommandResult runGit(RunEntity run, String opName, List<String> command) {
-        return runGit(run, resolveProjectRoot(run), opName, command);
     }
 
     private CommandResult runGit(RunEntity run, Path root, String opName, List<String> command) {
@@ -1169,25 +771,6 @@ public class RunPublishService {
         }
     }
 
-    private boolean isHttpRepoUrl(String repoUrl) {
-        String trimmedRepo = TextUtil.trimToNull(repoUrl);
-        if (trimmedRepo == null) {
-            return false;
-        }
-        try {
-            URI uri = URI.create(trimmedRepo);
-            String scheme = uri.getScheme();
-            return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
-    }
-
-    private String encodeBasicAuth(String username, String token) {
-        String value = username + ":" + token;
-        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
     private RunEntity getRun(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
@@ -1196,11 +779,6 @@ public class RunPublishService {
     private Project resolveProject(UUID projectId) {
         return projectRepository.findById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
-    }
-
-    private Path resolveProjectRoot(RunEntity run) {
-        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
-        return projectRoot == null ? runWorkspacePaths.resolveRunWorkspaceRoot(run) : projectRoot;
     }
 
     private List<String> gitAddAllCommand(RunEntity run, Path root) {
@@ -1335,29 +913,19 @@ public class RunPublishService {
         private final UUID runId;
         private RunWork fence;
 
-        private PublishExecution(UUID runId, RunWork fence) {
-            this.runId = runId;
+        private PublishExecution(RunWork fence) {
+            this.runId = fence.runId();
             this.fence = fence;
         }
 
-        private boolean owned() {
-            return fence != null;
-        }
-
         private void record(Consumer<PublishPipelineTxService> update) {
-            if (!owned()) {
-                update.accept(publishPipelineTxService);
-                return;
-            }
             var current = publishPipelineTxService.applyOwnedPublishStep(fence, update);
             fence = new RunWork(runId, fence.workerId(), fence.incarnationId(), current.getResourceVersion(),
                     fence.nodeId(), fence.attemptId());
         }
 
         private void requireCurrent() {
-            if (owned()) {
-                requireCurrentPush(fence);
-            }
+            requireCurrentPush(fence);
         }
     }
 

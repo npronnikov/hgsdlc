@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
@@ -19,14 +18,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class BenchmarkJudgeResources {
-    private final SkillVersionQueries skills;
-    private final BenchmarkJudgeCatalog catalog;
     private final CatalogContentResolver content;
-
-    public void materialize(Path judgeRoot, String codingAgent, List<String> skillRefs,
-                            List<String> subagentRefs) throws IOException {
-        materialize(judgeRoot, codingAgent, skillRefs, subagentRefs, null);
-    }
 
     public void materialize(Path judgeRoot, String codingAgent, List<String> skillRefs,
                             List<String> subagentRefs, CatalogExecutionSnapshots.Snapshot snapshot) throws IOException {
@@ -37,13 +29,13 @@ public class BenchmarkJudgeResources {
         Path skillsRoot = agentRoot.resolve("skills");
         Path subagentsRoot = agentRoot.resolve(SubagentFileTarget.directoryFor(codingAgent));
         for (String ref : skillRefs) {
-            SkillVersion selected = snapshot == null ? catalog.skill(codingAgent, ref) : snapshot.skill(ref).version();
+            SkillVersion selected = snapshot.skill(ref).version();
             if (!selected.getCodingAgent().name().equalsIgnoreCase(codingAgent)) {
                 throw new ValidationException("Final Judge Skill provider mismatch: " + ref);
             }
             Path skillRoot = inside(skillsRoot, selected.getCanonicalName());
             Files.createDirectories(skillRoot);
-            var files = snapshot == null ? skills.findBySkillVersionIdOrderByPathAsc(selected.getId()) : snapshot.skill(ref).files();
+            var files = snapshot.skill(ref).files();
             content.verifyRuntimeSkillPackage(selected, files);
             for (var file : files) {
                 Path target = inside(skillRoot, file.getPath());
@@ -55,7 +47,7 @@ public class BenchmarkJudgeResources {
             }
         }
         for (String ref : subagentRefs) {
-            SubagentVersion selected = snapshot == null ? catalog.subagent(codingAgent, ref) : snapshot.subagent(ref);
+            SubagentVersion selected = snapshot.subagent(ref);
             if (!selected.getCodingAgent().name().equalsIgnoreCase(codingAgent)) {
                 throw new ValidationException("Final Judge Subagent provider mismatch: " + ref);
             }

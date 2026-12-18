@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.assistant;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.lang.Nullable;
 import org.springframework.security.core.Authentication;
@@ -38,19 +37,19 @@ public class AssistantController {
     private final AssistantAcpPort assistantAcpPort;
     private final AssistantChats chatService;
     private final Optional<AssistantTurns> localTurns;
-    @Autowired(required = false)
-    private AssistantConversationAccess ownership;
-    @Autowired(required = false)
-    private WorkerAssistantConversationClient workerClient;
-
-    @Autowired(required = false)
-    private AssistantModelCatalogQuery workerCatalog;
+    private final AssistantConversationAccess ownership;
+    private final Optional<WorkerAssistantConversationClient> workerClient;
+    private final AssistantModelCatalogQuery workerCatalog;
 
     public AssistantController(@Nullable AssistantAcpPort assistantAcpPort, AssistantChats chatService,
-            Optional<AssistantTurns> localTurns) {
+            Optional<AssistantTurns> localTurns, AssistantConversationAccess ownership,
+            Optional<WorkerAssistantConversationClient> workerClient, AssistantModelCatalogQuery workerCatalog) {
         this.assistantAcpPort = assistantAcpPort;
         this.chatService = chatService;
         this.localTurns = localTurns;
+        this.ownership = ownership;
+        this.workerClient = workerClient;
+        this.workerCatalog = workerCatalog;
     }
 
     // -------------------- conversation CRUD --------------------
@@ -116,9 +115,6 @@ public class AssistantController {
     public ResponseEntity<Void> deleteConversation(@PathVariable UUID id, Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         chatService.deleteConversation(id, user.getId());
-        if (ownership == null && assistantAcpPort != null) {
-            assistantAcpPort.evict(id.toString());
-        }
         return ResponseEntity.noContent().build();
     }
 
@@ -149,17 +145,13 @@ public class AssistantController {
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         AssistantTurns.Reply result;
-        if (ownership == null) {
-            result = localTurns().chat(id, context, idempotencyKey, user);
+        AssistantTurnInput.validateTurnInput(context);
+        var owner = ownership.bind(id, user, context);
+        if (workerClient.isPresent()) {
+            result = workerClient.get().chat(owner, id, context, idempotencyKey);
         } else {
-            AssistantTurnInput.validateTurnInput(context);
-            var owner = ownership.bind(id, user, context);
-            if (workerClient != null) {
-                result = workerClient.chat(owner, id, context, idempotencyKey);
-            } else {
-                ownership.requireLocal(id, user, owner.identity(), context);
-                result = localTurns().chat(id, context, idempotencyKey, user);
-            }
+            ownership.requireLocal(id, user, owner.identity(), context);
+            result = localTurns().chat(id, context, idempotencyKey, user);
         }
         return new ChatResponse(result.reply(), result.createdAt());
     }
@@ -173,16 +165,12 @@ public class AssistantController {
             @PathVariable UUID id,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        if (ownership == null) {
-            chatService.requireAssistantKind(id, user.getId());
-            return toChatModelsResponse(assistantAcpPort.chatModels(id.toString()));
-        }
         var owner = ownership.ownerForModels(id, user);
         if (owner.isEmpty()) {
             return toChatModelsResponse(AssistantChatModels.empty());
         }
-        if (workerClient != null) {
-            return toChatModelsResponse(workerClient.models(owner.get(), id));
+        if (workerClient.isPresent()) {
+            return toChatModelsResponse(workerClient.get().models(owner.get(), id));
         }
         ownership.requireLocal(id, user, owner.get().identity(), null);
         return toChatModelsResponse(assistantAcpPort.chatModels(id.toString()));
@@ -192,7 +180,7 @@ public class AssistantController {
     // chat open — before a conversation is selected or its agent session has spawned.
     @GetMapping("/chat/models")
     public ChatModelsResponse chatModelCatalog() {
-        return toChatModelsResponse(assistantAcpPort != null ? assistantAcpPort.chatModelCatalog() : workerCatalog.models());
+        return toChatModelsResponse(workerCatalog.models());
     }
 
     // -------------------- helpers --------------------

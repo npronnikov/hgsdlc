@@ -117,7 +117,6 @@ class BenchmarkOwnerReadModuleTest {
         Files.writeString(Files.createDirectories(caseRoot.resolve("judge")).resolve("attempt-1.stderr.log"),
                 "local owner log");
         var lookup = mock(BenchmarkJudgeLogLookup.class);
-        when(lookup.ownerSchemaEnabled()).thenReturn(true);
         when(lookup.locate(runId, caseId, evaluationId, "stderr", 0)).thenReturn(
                 new BenchmarkJudgeLogLookup.Location(caseRoot.toString(), 1, "VALID", owner.workerId(), 1, UUID.randomUUID()));
 

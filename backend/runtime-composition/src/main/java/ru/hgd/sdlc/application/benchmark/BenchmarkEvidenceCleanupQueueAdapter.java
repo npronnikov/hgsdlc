@@ -1,13 +1,10 @@
 package ru.hgd.sdlc.application.benchmark;
 
-import org.springframework.context.annotation.Conditional;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.nio.file.Path;
 import java.util.Set;
 
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class BenchmarkEvidenceCleanupQueueAdapter implements BenchmarkEvidenceCleanupQueue {
     private final WorkspaceCleanupQueue queue;
 

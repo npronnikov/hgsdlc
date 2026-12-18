@@ -13,8 +13,6 @@ public interface AssistantTurnHistory {
 
     Optional<String> findIdempotentReply(UUID conversationId, String idempotencyKey);
 
-    Optional<String> persistUserMessage(UUID conversationId, String message, String idempotencyKey);
-
     Optional<String> persistOwnedUserMessage(UUID conversationId, UUID actor, String message, String idempotencyKey);
 
     String saveAgentReply(UUID conversationId, String agentContent, String idempotencyKey);

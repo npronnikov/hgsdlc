@@ -623,14 +623,13 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         var command = creationMapper.toCreateRunCommand(request, project.getId(), RunLaunchSource.RUN_CONSOLE);
         var admin = userRepository.findByUsername("admin").orElseThrow();
 
-        try (var prepared = runPreparation.prepareRun(command, admin)) {
-            expireSnapshot();
-            assertThat(store.readOrRequest(selection).snapshot()).isEmpty();
-            publishCatalog(selection, worker);
-            assertThatThrownBy(prepared::persist).isInstanceOfSatisfying(RunModelException.class,
-                    failure -> assertThat(failure.getErrorCode()).isEqualTo("RUN_MODEL_CONFIRMATION_STALE"));
-            assertThat(runRepository.findById(prepared.runId())).isEmpty();
-        }
+        var prepared = runPreparation.prepareRun(command, admin);
+        expireSnapshot();
+        assertThat(store.readOrRequest(selection).snapshot()).isEmpty();
+        publishCatalog(selection, worker);
+        assertThatThrownBy(prepared::persist).isInstanceOfSatisfying(RunModelException.class,
+                failure -> assertThat(failure.getErrorCode()).isEqualTo("RUN_MODEL_CONFIRMATION_STALE"));
+        assertThat(runRepository.findById(prepared.runId())).isEmpty();
         verifyNoInteractions(launcher);
     }
 

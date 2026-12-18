@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -150,7 +151,8 @@ class ApiAuthContextTest {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @Import({RuntimeCompositionConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
-            ApiRunWorkspaceConfiguration.class, ApiExternalGateCallbackConfiguration.class})
+            ApiRunWorkspaceConfiguration.class, ApiExternalGateCallbackConfiguration.class,
+            RunWorkerApplicationService.class})
     static class TestApplication {
     }
 }

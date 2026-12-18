@@ -5,7 +5,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.RunCreationGuard;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -32,7 +31,6 @@ import java.util.function.Consumer;
 @RequiredArgsConstructor
 public class RunCreationTxService {
     private final RunCreationGuard creationGuard;
-    private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepositoryRepository;
     private final ExternalGateBindingService externalGateBindingService;
     private final AuditTxService auditTxService;
@@ -61,8 +59,6 @@ public class RunCreationTxService {
             String featureRequest,
             String environmentJson,
             String launchParamsJson,
-            String contextFileManifestJson,
-            String workspaceRoot,
             String createdBy,
             Instant createdAt,
             RunGateMode gateMode,
@@ -101,8 +97,7 @@ public class RunCreationTxService {
                 .featureRequest(featureRequest)
                 .environmentJson(environmentJson)
                 .launchParamsJson(launchParamsJson)
-                .contextFileManifestJson(contextFileManifestJson)
-                .workspaceRoot(workspaceRoot)
+                .contextFileManifestJson("[]")
                 .scheduleId(scheduleId)
                 .scheduledFor(scheduledFor)
                 .mcpSnapshotJson(mcpSnapshotJson)
@@ -111,11 +106,7 @@ public class RunCreationTxService {
                 .gateMode(gateMode)
                 .debugMode(debugMode)
                 .build();
-        if (insertOwnedRun == null) {
-            runRepository.save(entity);
-        } else {
-            insertOwnedRun.accept(entity);
-        }
+        insertOwnedRun.accept(entity);
         if (repositories != null && !repositories.isEmpty()) {
             runRepositoryRepository.saveAll(repositories);
         }
@@ -141,10 +132,5 @@ public class RunCreationTxService {
                 clockPort.now()
         );
         return entity;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean isRunAbsentAfterCreation(UUID projectId, UUID runId) {
-        return creationGuard.isRunAbsentAfterCreation(projectId, runId);
     }
 }

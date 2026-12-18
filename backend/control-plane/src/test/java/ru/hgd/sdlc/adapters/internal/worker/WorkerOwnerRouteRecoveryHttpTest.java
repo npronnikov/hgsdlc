@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.settings.port.out.GateConversationTimeoutSettings;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.io.IOException;
@@ -56,6 +57,18 @@ class WorkerOwnerRouteRecoveryHttpTest {
             {"status":"error","error":{"code":"not_found","message":"Missing from the owned Run"}}
             """;
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void gateResponseTimeoutUsesDedicatedOrExplicitSessionBudget() {
+        var settings = mock(GateConversationTimeoutSettings.class);
+        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
+        when(settings.getAiTimeoutSeconds()).thenReturn(600);
+        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, null)).isEqualTo(Duration.ofSeconds(630));
+        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, "  ")).isEqualTo(Duration.ofSeconds(630));
+        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, "session")).isEqualTo(Duration.ofSeconds(2070));
+        when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(600);
+        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, null)).isEqualTo(Duration.ofSeconds(1170));
+    }
 
     @Test
     void retiredAddressRefreshesEachReplicaAndDoesNotReplayItsPost() throws Exception {

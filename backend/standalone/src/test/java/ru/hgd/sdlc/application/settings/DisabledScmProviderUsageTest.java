@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.BitbucketScmApiClient;
 import ru.hgd.sdlc.application.publication.ScmApiClientRouter;
@@ -160,7 +161,8 @@ class DisabledScmProviderUsageTest {
 
     private void updateLocalIdentity(UUID catalogProviderId) {
         RuntimeSettingsAssembler assembler = new RuntimeSettingsAssembler(
-                settings, new SettingsNormalizer(), new AgentTemplateLoader(), service, null, catalogGuard);
+                settings, new SettingsNormalizer(), new AgentTemplateLoader(), service, event -> {}, catalogGuard,
+                mock(WorkerModelCatalogStore.class), "standalone");
         assembler.updateCatalogSettings(null, null, null, null, null, null, null, null, null,
                 catalogProviderId, "New Name", "new@example.com", "admin");
     }
