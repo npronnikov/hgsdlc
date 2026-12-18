@@ -18,7 +18,7 @@ class ExternalGateCallbackModuleOwnershipTest {
     }
 
     @Test
-    void coreOwnsAdmissionAndDurableCallbackStorage() {
+    void orchestrationOwnsAdmissionAndDurableCallbackStorage() {
         assertInModule(ExternalGateCallbackEntity.class, ExternalGateCallbackService.class,
                 ExternalGateExchangeJournal.class, ExternalGateExchangeRepositoryImpl.class,
                 OwnedExternalGateCallbackRepositoryImpl.class);

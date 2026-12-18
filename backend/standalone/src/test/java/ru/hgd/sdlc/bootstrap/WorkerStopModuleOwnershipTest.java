@@ -5,20 +5,23 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.WorkerDrainController;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
+import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.WorkerOperatorDrainUseCase;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class WorkerStopModuleOwnershipTest {
     @Test
-    void coreOwnsDurableStopAndWorkerControlCommands() {
+    void orchestrationOwnsDurableStopAndWorkerControlCommands() {
         assertInModule(RunWork.class, OwnedRunStopService.class, WorkerOperatorDrainUseCase.class,
-                WorkerOperatorDrain.class, OwnedBenchmarkShutdownRepository.class);
+                WorkerOperatorDrain.class);
+        assertInModule(BenchmarkBasketService.class, OwnedBenchmarkShutdownRepository.class);
     }
 
     @Test
@@ -27,9 +30,12 @@ class WorkerStopModuleOwnershipTest {
     }
 
     @Test
-    void workerOwnsStopExecutionAndLocalDrain() {
-        assertInModule(WorkerRunProcesses.class, OwnedRunStopHandler.class, WorkerShutdownWork.class,
-                OwnedRunStopFinalizer.class, WorkerRuntimeLifecycle.class, WorkerDrainConfiguration.class);
+    void orchestrationExecutionOwnsStopTransitionsAndWorkerOwnsPhysicalDrain() {
+        assertInModule(RunStepService.class, OwnedRunStopHandler.class, OwnedRunStopFinalizer.class);
+        assertInModule(WorkerRunProcesses.class, WorkerShutdownWork.class,
+                WorkerRuntimeLifecycle.class, WorkerDrainConfiguration.class);
+        assertThat(RunStepService.class.getProtectionDomain().getCodeSource().getLocation())
+                .isNotEqualTo(WorkerRunProcesses.class.getProtectionDomain().getCodeSource().getLocation());
     }
 
     private static void assertInModule(Class<?> anchor, Class<?>... components) {

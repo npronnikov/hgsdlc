@@ -28,6 +28,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
@@ -145,7 +146,9 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
         try (var worker = startWorker(acp)) {
             original = worker.identity();
             var workerModule = WorkerRunWorkspaceReadController.class.getProtectionDomain().getCodeSource();
-            assertThat(AssistantTurnExecution.class.getProtectionDomain().getCodeSource()).isEqualTo(workerModule);
+            assertThat(AssistantTurnExecution.class.getProtectionDomain().getCodeSource())
+                    .isEqualTo(AssistantChatService.class.getProtectionDomain().getCodeSource())
+                    .isNotEqualTo(workerModule);
             var mappings = worker.context().getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
             assertThat(mappings.getHandlerMethods().entrySet())
                     .filteredOn(mapping -> mapping.getKey().getPatternValues()
