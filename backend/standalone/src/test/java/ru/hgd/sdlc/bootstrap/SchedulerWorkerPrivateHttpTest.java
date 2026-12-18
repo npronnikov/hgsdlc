@@ -224,7 +224,7 @@ class SchedulerWorkerPrivateHttpTest {
         var queue = mock(RunWorkerQueueRepository.class);
         when(queue.findOwner(run)).thenReturn(Optional.of(identity.workerId()));
         when(dispatcher.wake(identity, run)).thenReturn(true);
-        var transport = new LocalSchedulerWorkerDelivery(receiver, transactions);
+        var transport = new LocalSchedulerWorkerDelivery(() -> receiver, transactions);
         var wake = new JournaledScheduledRunWake(queue, transport, transport, journal, transactions);
 
         new TransactionTemplate(transactions).executeWithoutResult(status -> {

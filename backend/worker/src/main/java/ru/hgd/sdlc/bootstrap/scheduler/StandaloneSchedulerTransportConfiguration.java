@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap.scheduler;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,9 +16,9 @@ import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 @ConditionalOnExpression("'${hgsdlc.application.role:standalone}' == 'standalone' && ${hgsdlc.scheduler.enabled:false}")
 public class StandaloneSchedulerTransportConfiguration {
     @Bean
-    LocalSchedulerWorkerDelivery schedulerWorkerDelivery(WorkerSchedulerReceiver receiver,
+    LocalSchedulerWorkerDelivery schedulerWorkerDelivery(ObjectProvider<WorkerSchedulerReceiver> receiver,
             PlatformTransactionManager transactions) {
-        return new LocalSchedulerWorkerDelivery(receiver, transactions);
+        return new LocalSchedulerWorkerDelivery(receiver::getObject, transactions);
     }
 
     @Bean

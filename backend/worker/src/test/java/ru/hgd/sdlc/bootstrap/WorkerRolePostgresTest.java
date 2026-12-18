@@ -11,6 +11,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -18,12 +21,16 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
+import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
+import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
@@ -39,6 +46,14 @@ import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
+import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
+import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
@@ -80,12 +95,15 @@ class WorkerRolePostgresTest {
     Path root;
 
     @Test
-    void productionRoleRegistersReadyAndElectsOneScheduleLeaderOnPostgres() throws Exception {
+    void productionRoleRegistersReadyAndLeavesGlobalSchedulingToControlPlane() throws Exception {
         UUID volume = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
         int port;
-        try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+        int schedulerPort;
+        try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress());
+             var privateSocket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
             port = socket.getLocalPort();
+            schedulerPort = privateSocket.getLocalPort();
         }
         URI endpoint = URI.create("http://127.0.0.1:" + port);
         var application = SpringApplication.from(WorkerApplication::main).with(ProcessFixture.class).run(
@@ -94,6 +112,7 @@ class WorkerRolePostgresTest {
                 "--server.address=127.0.0.1",
                 "--app.version=99.1.0",
                 "--server.port=" + port,
+                "--hgsdlc.scheduler.internal-port=" + schedulerPort,
                 "--spring.datasource.url=" + DATABASE.getJdbcUrl(),
                 "--spring.datasource.username=" + DATABASE.getUsername(),
                 "--spring.datasource.password=" + DATABASE.getPassword(),
@@ -114,25 +133,13 @@ class WorkerRolePostgresTest {
             assertThat(owner.state()).isEqualTo(State.READY);
             assertThat(owner.registration().identity()).isEqualTo(session.identity());
             assertThat(owner.settingsAppliedRevision()).isNotNull();
-            assertThat(context.getBean(RunScheduleDispatchJob.class)).isNotNull();
+            assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
+            assertThat(context.getBeansOfType(WorkerScheduleLeadership.class)).isEmpty();
+            assertThat(context.getBean(WorkerSchedulerReceiver.class)).isNotNull();
+            assertThat(context.getBean(SchedulerInvocationExecutor.class)).isNotNull();
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
-                            "assistant-chat-expiry", "benchmark-dispatch", "benchmark-evidence", "benchmark-judge",
-                            "pr-queue", "run-schedule-dispatch", "server-metric-sample", "worker-heartbeat",
-                            "worker-metric-prune",
-                            "worker-run-queue", "worker-external-gate-poll", "workspace-cleanup-queue");
-            assertThat(context.getBean(JobRegistry.class).registrations())
-                    .filteredOn(registration -> registration.job().name().equals("benchmark-dispatch"))
-                    .singleElement().satisfies(registration ->
-                            assertThat(registration.effectiveSchedule().get()).isEqualTo("PT1M / initial delay PT15S"));
-            assertThat(context.getBean(JobRegistry.class).registrations())
-                    .filteredOn(registration -> registration.job().name().equals("run-schedule-dispatch"))
-                    .singleElement().satisfies(registration ->
-                            assertThat(registration.effectiveSchedule().get()).isEqualTo("PT30S / initial delay PT10S"));
-            assertThat(context.getBean(JobRegistry.class).registrations())
-                    .filteredOn(registration -> registration.job().name().equals("worker-metric-prune"))
-                    .singleElement().satisfies(registration ->
-                            assertThat(registration.effectiveSchedule().get()).startsWith("0 0 4 * * *"));
+                            "server-metric-sample", "worker-heartbeat", "worker-run-queue", "workspace-cleanup-queue");
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();
@@ -141,7 +148,9 @@ class WorkerRolePostgresTest {
                     "SELECT count(*) FROM worker_metric_samples WHERE incarnation_id = ?", Long.class,
                     session.identity().incarnationId())).isPositive();
             context.getBean(OwnedBenchmarkGateDispatch.class).tick();
-            assertThat(context.getBean(WorkerScheduleLeadership.class).isCurrentLeader()).isTrue();
+            assertThat(context.getBean(JdbcTemplate.class).queryForObject(
+                    "SELECT schedule_leader FROM run_workers WHERE worker_id = ?", Boolean.class,
+                    session.identity().workerId())).isFalse();
 
             try (var http = HttpClient.newHttpClient()) {
                 var response = http.send(HttpRequest.newBuilder(endpoint.resolve("/actuator/health/readiness"))
@@ -272,9 +281,31 @@ class WorkerRolePostgresTest {
                  "verdict":"PASS","summary":"Improved","findings":[]}
                 """);
 
-        var timer = context.getBean(WorkerBenchmarkReportTimer.class);
-        timer.publish();
-        timer.publish();
+        assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).isEmpty();
+        assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                .noneMatch(handler -> handler.job() == SchedulerJobName.BENCHMARK_REPORT);
+        // The Control Plane publishes against the same business DB through a fenced global invocation.
+        var controlDataSource = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        var controlTransactions = new DataSourceTransactionManager(controlDataSource);
+        var controlJdbc = new JdbcTemplate(controlDataSource);
+        var controlJournal = new JdbcSchedulerInvocationJournal(controlJdbc, controlTransactions,
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(controlDataSource)));
+        var json = new ObjectMapper();
+        var publication = new BenchmarkReportPublication(controlJdbc, json, new BenchmarkRunQueries(controlJdbc, json),
+                controlTransactions, new BenchmarkJudgeDefaults(json));
+        var reportHandler = new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.BENCHMARK_REPORT; }
+            @Override public SchedulerJobResult execute(Context invocation) { return publication.publishScheduled(invocation); }
+        };
+        try (var controlExecutor = new SchedulerInvocationExecutor(controlJournal, List.of(reportHandler),
+                Duration.ofSeconds(30), Duration.ofSeconds(5))) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var task = SchedulerTaskData.create(SchedulerJobName.BENCHMARK_REPORT, null, Instant.now());
+                controlJournal.createOrRead(task);
+                assertThat(controlExecutor.execute(task.invocationId(), SchedulerTarget.global()).state())
+                        .isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            }
+        }
 
         var reports = context.getBean(BenchmarkReportQueries.class);
         var comparable = reports.get(comparableRun);
