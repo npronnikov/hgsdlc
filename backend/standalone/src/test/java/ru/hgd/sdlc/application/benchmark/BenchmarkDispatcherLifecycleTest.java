@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
+import ru.hgd.sdlc.application.execution.support.BenchmarkGateContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -340,29 +341,29 @@ class BenchmarkDispatcherLifecycleTest {
         var second = gate(GateKind.AI_CLARIFICATION, GateStatus.AWAITING_INPUT);
         jdbc.update("INSERT INTO gate_instances(id) VALUES(?)", first.getId());
         when(gates.findByRunIdOrderByOpenedAtDesc(candidateId)).thenReturn(List.of(first));
-        assertFalse(policy.isClarificationAllowed(candidate, first.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), first.getId(), human));
 
         dispatcher.tick();
         assertEquals("ASSISTANCE_REQUIRED", status());
-        assertTrue(policy.isClarificationAllowed(candidate, first.getId(), human));
-        assertFalse(policy.isClarificationAllowed(candidate, first.getId(), BenchGatePolicyService.benchmarkSystemUser()));
+        assertTrue(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), first.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), first.getId(), BenchGatePolicyService.benchmarkSystemUser()));
 
         first.setClosedAt(Instant.now());
         jdbc.update("UPDATE gate_instances SET closed_at=now() WHERE id=?", first.getId());
         jdbc.update("INSERT INTO gate_instances(id) VALUES(?)", second.getId());
         when(gates.findByRunIdOrderByOpenedAtDesc(candidateId)).thenReturn(List.of(second, first));
-        assertFalse(policy.isClarificationAllowed(candidate, second.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), second.getId(), human));
         dispatcher.tick();
         assertEquals("ASSISTANCE_REQUIRED", status());
-        assertFalse(policy.isClarificationAllowed(candidate, first.getId(), human));
-        assertTrue(policy.isClarificationAllowed(candidate, second.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), first.getId(), human));
+        assertTrue(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), second.getId(), human));
 
         second.setClosedAt(Instant.now());
         jdbc.update("UPDATE gate_instances SET closed_at=now() WHERE id=?", second.getId());
         candidate.setStatus(RunStatus.QUEUED);
         dispatcher.tick();
         assertEquals("RUNNING", status());
-        assertFalse(policy.isClarificationAllowed(candidate, second.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), second.getId(), human));
 
         candidate.setStatus(RunStatus.COMPLETED);
         dispatcher.tick();
@@ -377,8 +378,8 @@ class BenchmarkDispatcherLifecycleTest {
         var policy = new BenchGatePolicyService(jdbc);
         var human = User.builder().id(UUID.randomUUID()).username("operator").enabled(true).build();
         var clarification = gate(GateKind.AI_CLARIFICATION, GateStatus.AWAITING_INPUT);
-        assertTrue(policy.isClarificationAllowed(candidate, clarification.getId(), human));
-        assertFalse(policy.isClarificationAllowed(candidate, clarification.getId(), BenchGatePolicyService.benchmarkSystemUser()));
+        assertTrue(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), clarification.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), clarification.getId(), BenchGatePolicyService.benchmarkSystemUser()));
         dispatcher.tick();
         assertEquals("RUNNING", status());
         verifyNoInteractions(approvals, gates);
@@ -390,7 +391,7 @@ class BenchmarkDispatcherLifecycleTest {
         dispatcher.cancelCase(caseId, human);
         dispatcher.tick();
         assertEquals("CANCELLED", status());
-        assertFalse(policy.isClarificationAllowed(candidate, clarification.getId(), human));
+        assertFalse(policy.isClarificationAllowed(BenchmarkGateContext.fromRun(candidate), clarification.getId(), human));
         verify(cancellation).cancelRun(candidateId, human);
     }
 

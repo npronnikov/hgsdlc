@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.execution.support;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
-import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkGatePolicy;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
@@ -23,12 +23,12 @@ import java.util.UUID;
 
 public class GateAssigneePolicy {
     private final AuthorizeUseCase authorization;
-    private final BenchGatePolicyService benchmarkPolicy;
+    private final BenchmarkGatePolicy benchmarkPolicy;
     private final ProjectQueries projects;
     private final TeamIdentityQueries teams;
     private final ObjectMapper objectMapper;
 
-    public GateAssigneePolicy(AuthorizeUseCase authorization, BenchGatePolicyService benchmarkPolicy,
+    public GateAssigneePolicy(AuthorizeUseCase authorization, BenchmarkGatePolicy benchmarkPolicy,
             ProjectQueries projects, TeamIdentityQueries teams, ObjectMapper objectMapper) {
         this.authorization = authorization;
         this.benchmarkPolicy = benchmarkPolicy;
@@ -56,7 +56,7 @@ public class GateAssigneePolicy {
     }
 
     private void requireAssignee(RunEntity run, TeamRole assignee, User actor) {
-        benchmarkPolicy.enforceHumanDecisionAllowed(run, actor);
+        benchmarkPolicy.enforceHumanDecisionAllowed(BenchmarkGateContext.fromRun(run), actor);
         requireActiveProjectTeam(run);
         if (!authorization.isPlatformOperator(actor)
                 && RoleAssignments.approvalAssigneeRoles(assignee).stream().noneMatch(actor::hasTeamRole)) {

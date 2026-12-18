@@ -147,7 +147,8 @@ projects_name = f"projects-{version}.jar"
 integrations_name = f"integrations-{version}.jar"
 catalog_name = f"catalog-{version}.jar"
 authoring_name = f"catalog-authoring-{version}.jar"
-shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name}
+evaluation_name = f"evaluation-{version}.jar"
+shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name}
 require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
@@ -160,6 +161,7 @@ projects_classes = standalone_libraries[projects_name]
 integrations_classes = standalone_libraries[integrations_name]
 catalog_classes = standalone_libraries[catalog_name]
 authoring_classes = standalone_libraries[authoring_name]
+require(PACKAGE + "application/benchmark/BenchmarkReportPublication.class" in standalone_libraries[evaluation_name], "evaluation: report publication")
 require(PACKAGE + "domain/catalog/workflow/FlowVersion.class" in catalog_classes, "catalog: FlowVersion")
 require(PACKAGE + "domain/settings/ScmProviderConfig.class" in integrations_classes, "integrations: provider config")
 require(PACKAGE + "domain/project/Project.class" in projects_classes, "projects: Project")

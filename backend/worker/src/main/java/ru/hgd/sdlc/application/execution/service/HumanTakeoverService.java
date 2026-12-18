@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.support.BenchmarkGateContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,7 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkGatePolicy;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -76,7 +77,7 @@ public class HumanTakeoverService {
     private final IdentityPort identityPort;
     private final ClockPort clockPort;
     private final RunWorkflowLockService runWorkflowLockService;
-    private final BenchGatePolicyService benchGatePolicyService;
+    private final BenchmarkGatePolicy benchGatePolicyService;
     private final GateReviewPolicyService gateReviewPolicyService;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final InstructionTemplateRenderer templateRenderer;
@@ -99,7 +100,7 @@ public class HumanTakeoverService {
             IdentityPort identityPort,
             ClockPort clockPort,
             RunWorkflowLockService runWorkflowLockService,
-            BenchGatePolicyService benchGatePolicyService,
+            BenchmarkGatePolicy benchGatePolicyService,
             GateReviewPolicyService gateReviewPolicyService,
             HumanApprovalContract approvalContract,
             ProjectPublicationTemplateService projectPublicationTemplateService,
@@ -455,7 +456,7 @@ public class HumanTakeoverService {
         GateInstanceEntity gate = getGate(gateId);
         RunEntity run = getRun(gate.getRunId());
         // takeover — тоже ручное решение по гейту: политика эксперимента обязательна и здесь
-        benchGatePolicyService.enforceHumanDecisionAllowed(run, user);
+        benchGatePolicyService.enforceHumanDecisionAllowed(BenchmarkGateContext.fromRun(run), user);
         if (start) {
             gateDecisionPolicyService.validateStartTakeoverGateState(gate, expectedGateVersion);
         } else {

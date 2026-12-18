@@ -73,7 +73,11 @@ public class ApiSchedulerDomainConfiguration {
     ScheduledJobHandler scheduledBenchmarkReport(JdbcTemplate jdbc, ObjectMapper json, BenchmarkRunQueries runs,
             PlatformTransactionManager transactions, BenchmarkJudgeDefaults defaults) {
         var publication = new BenchmarkReportPublication(jdbc, json, runs, transactions, defaults);
-        return new Handler(SchedulerJobName.BENCHMARK_REPORT, publication::publishScheduled);
+        return new Handler(SchedulerJobName.BENCHMARK_REPORT, invocation -> {
+            var summary = publication.publishFenced(operation -> invocation.transaction(operation::getAsBoolean));
+            return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(summary.processed(), summary.created(),
+                    summary.skipped(), summary.failed()));
+        });
     }
 
     @Bean

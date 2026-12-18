@@ -4,8 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.util.UUID;
@@ -26,7 +24,7 @@ class BenchGatePolicyServiceTest {
         jdbc.update("INSERT INTO benchmark_run_cases(benchmark_run_id, candidate_run_id, status) VALUES(?,?,?)",
                 benchmarkId, candidateId, "ASSISTANCE_REQUIRED");
         BenchGatePolicyService policy = new BenchGatePolicyService(jdbc);
-        RunEntity candidate = RunEntity.builder().id(candidateId).launchSource(RunLaunchSource.BENCHMARK).build();
+        var candidate = new BenchmarkGatePolicy.Candidate(candidateId, true);
         User human = User.builder().id(UUID.randomUUID()).username("operator").enabled(true).build();
 
         assertDoesNotThrow(() -> policy.enforceHumanInputAllowed(candidate, human));

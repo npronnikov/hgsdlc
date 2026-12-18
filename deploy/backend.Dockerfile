@@ -10,6 +10,7 @@ COPY backend/gradle ./gradle
 COPY backend/shared-kernel/build.gradle.kts ./shared-kernel/
 COPY backend/modules/identity/build.gradle.kts ./modules/identity/
 COPY backend/modules/projects/build.gradle.kts ./modules/projects/
+COPY backend/modules/evaluation/build.gradle.kts ./modules/evaluation/
 COPY backend/modules/integrations/build.gradle.kts ./modules/integrations/
 COPY backend/modules/catalog/build.gradle.kts ./modules/catalog/
 COPY backend/modules/catalog/authoring/build.gradle.kts ./modules/catalog/authoring/
@@ -29,6 +30,7 @@ COPY backend/app-resources ./app-resources
 COPY backend/shared-kernel/src ./shared-kernel/src
 COPY backend/modules/identity/src ./modules/identity/src
 COPY backend/modules/projects/src ./modules/projects/src
+COPY backend/modules/evaluation/src ./modules/evaluation/src
 COPY backend/modules/integrations/src ./modules/integrations/src
 COPY backend/modules/catalog/src ./modules/catalog/src
 COPY backend/modules/catalog/authoring/src ./modules/catalog/authoring/src

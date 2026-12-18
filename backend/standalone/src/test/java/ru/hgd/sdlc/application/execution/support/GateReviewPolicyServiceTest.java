@@ -76,7 +76,7 @@ class GateReviewPolicyServiceTest {
         verify(decisions).requireCurrentInput(run, gate, node);
         verify(decisions).enforceGateRole(node, actor);
         verify(decisions).validateSubmitInputGateState(gate, gate.getResourceVersion());
-        verify(benchmark).enforceHumanInputAllowed(run, actor);
+        verify(benchmark).enforceHumanInputAllowed(BenchmarkGateContext.fromRun(run), actor);
         verifyNoInteractions(contract);
     }
 

@@ -295,7 +295,11 @@ class WorkerRolePostgresTest {
                 controlTransactions, new BenchmarkJudgeDefaults(json));
         var reportHandler = new ScheduledJobHandler() {
             @Override public SchedulerJobName job() { return SchedulerJobName.BENCHMARK_REPORT; }
-            @Override public SchedulerJobResult execute(Context invocation) { return publication.publishScheduled(invocation); }
+            @Override public SchedulerJobResult execute(Context invocation) {
+                var summary = publication.publishFenced(operation -> invocation.transaction(operation::getAsBoolean));
+                return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(summary.processed(), summary.created(),
+                        summary.skipped(), summary.failed()));
+            }
         };
         try (var controlExecutor = new SchedulerInvocationExecutor(controlJournal, List.of(reportHandler),
                 Duration.ofSeconds(30), Duration.ofSeconds(5))) {

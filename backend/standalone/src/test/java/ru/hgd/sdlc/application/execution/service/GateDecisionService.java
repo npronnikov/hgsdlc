@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.support.BenchmarkGateContext;
 import org.springframework.context.annotation.Conditional;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import org.springframework.stereotype.Service;
@@ -215,7 +216,7 @@ public class GateDecisionService {
     public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user) {
         gateDecisionPolicyService.validateApproveCommand(command);
         UUID runId = getGateEntity(gateId).getRunId();
-        if (benchGatePolicyService.isSystemDecision(getRunEntity(runId), user)) {
+        if (benchGatePolicyService.isSystemDecision(BenchmarkGateContext.fromRun(getRunEntity(runId)), user)) {
             UUID key = UUID.nameUUIDFromBytes(("benchmark-approve:" + gateId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return runWorkflowLockService.withLock(runId, () -> {
                 var current = getGateEntity(gateId);
@@ -399,7 +400,7 @@ public class GateDecisionService {
 
     private void requireFinalizationAccess(UUID runId, User user) {
         var run = getRunEntity(runId);
-        if (!benchGatePolicyService.isSystemDecision(run, user)) gateReviewPolicyService.requireMutationAccess(runId, user);
+        if (!benchGatePolicyService.isSystemDecision(BenchmarkGateContext.fromRun(run), user)) gateReviewPolicyService.requireMutationAccess(runId, user);
         if (user == null || user.getId() == null || user.getUsername() == null || user.getUsername().isBlank()) {
             throw new ValidationException("Explicit actor identity is required");
         }
@@ -518,7 +519,7 @@ public class GateDecisionService {
     }
 
     private GateDecisionExecution directExecution(RunEntity run, User user) {
-        if (benchGatePolicyService.isSystemDecision(run, user)) {
+        if (benchGatePolicyService.isSystemDecision(BenchmarkGateContext.fromRun(run), user)) {
             return new GateDecisionExecution(ActorType.SYSTEM, BenchGatePolicyService.SYSTEM_USERNAME,
                     null, null, null, null);
         }
@@ -541,15 +542,15 @@ public class GateDecisionService {
         RunEntity run = getRunEntity(gate.getRunId());
         // гейты BENCHMARK-рана: авто-аппрув диспетчера (суррогатный benchmark-system) либо человек при gates=MANUAL
         if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
-            benchGatePolicyService.enforceHumanInputAllowed(run, user);
+            benchGatePolicyService.enforceHumanInputAllowed(BenchmarkGateContext.fromRun(run), user);
         } else {
-            benchGatePolicyService.enforceHumanDecisionAllowed(run, user);
+            benchGatePolicyService.enforceHumanDecisionAllowed(BenchmarkGateContext.fromRun(run), user);
         }
         stateValidator.accept(gate);
         FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
         NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
         if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
-            if (benchGatePolicyService.isSystemDecision(run, user)) {
+            if (benchGatePolicyService.isSystemDecision(BenchmarkGateContext.fromRun(run), user)) {
                 approvalContract.requireRun(run);
                 approvalContract.requireGate(gate);
                 HumanApprovalContract.requireApprovalContext(gate, run);

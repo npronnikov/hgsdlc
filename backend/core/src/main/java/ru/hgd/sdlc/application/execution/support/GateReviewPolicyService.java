@@ -27,14 +27,14 @@ public class GateReviewPolicyService {
     private final GateAssigneePolicy assignees;
     private final ExecutionRunRepository runs;
     private final ExecutionNodeExecutionRepository executions;
-    private final ru.hgd.sdlc.application.benchmark.BenchGatePolicyService benchmarkPolicy;
+    private final ru.hgd.sdlc.application.benchmark.BenchmarkGatePolicy benchmarkPolicy;
 
     public GateReviewPolicyService(
             AuthorizeUseCase authorization,
             GateAssigneePolicy assignees,
             ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository executions,
-            ru.hgd.sdlc.application.benchmark.BenchGatePolicyService benchmarkPolicy,
+            ru.hgd.sdlc.application.benchmark.BenchmarkGatePolicy benchmarkPolicy,
             GateDecisionPolicyService decisions,
             HumanApprovalContract approvalContract
     ) {
@@ -81,7 +81,7 @@ public class GateReviewPolicyService {
         authorization.requireGateRespond(gate.getId(), actor);
         decisions.requireCurrentInput(run, gate, node);
         decisions.enforceGateRole(node, actor);
-        benchmarkPolicy.enforceHumanInputAllowed(run, actor);
+        benchmarkPolicy.enforceHumanInputAllowed(BenchmarkGateContext.fromRun(run), actor);
     }
 
     private boolean allowed(Runnable guard) {
@@ -131,7 +131,7 @@ public class GateReviewPolicyService {
 
     /** Fresh/pending writes enforce benchmark mode after completed-receipt replay is considered. */
     public void requireHumanWriteAccess(RunEntity run, User actor) {
-        benchmarkPolicy.enforceHumanDecisionAllowed(run, actor);
+        benchmarkPolicy.enforceHumanDecisionAllowed(BenchmarkGateContext.fromRun(run), actor);
     }
 
     public void requireAssigneeAction(GateInstanceEntity gate, RunEntity run, User actor) {

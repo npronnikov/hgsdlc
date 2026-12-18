@@ -3,8 +3,6 @@ package ru.hgd.sdlc.application.benchmark;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.domain.auth.SystemActorIdentity;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.util.List;
@@ -17,7 +15,7 @@ import java.util.UUID;
  * в users; логин/создание такого имени запрещены в AuthService/UserManagementService).
  */
 @Service("benchGatePolicyService")
-public class BenchGatePolicyService {
+public class BenchGatePolicyService implements BenchmarkGatePolicy {
 
     public static final String SYSTEM_USERNAME = SystemActorIdentity.BENCHMARK_USERNAME;
     public static final UUID SYSTEM_USER_ID = SystemActorIdentity.BENCHMARK_USER_ID;
@@ -33,8 +31,8 @@ public class BenchGatePolicyService {
         return SystemActorIdentity.benchmarkUser();
     }
 
-    public boolean isSystemDecision(RunEntity run, User actor) {
-        return run != null && run.getLaunchSource() == RunLaunchSource.BENCHMARK
+    public boolean isSystemDecision(Candidate run, User actor) {
+        return run != null && run.benchmark()
                 && actor != null && actor.isEnabled() && isSystemIdentity(actor.getId(), actor.getUsername());
     }
 
@@ -54,8 +52,8 @@ public class BenchGatePolicyService {
         return statuses.contains("ASSISTANCE_REQUIRED");
     }
 
-    public boolean isClarificationAllowed(RunEntity run, UUID gateId, User actor) {
-        if (run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
+    public boolean isClarificationAllowed(Candidate run, UUID gateId, User actor) {
+        if (!run.benchmark()) {
             return true;
         }
         if (actor == null || isSystemDecision(run, actor)) {
@@ -67,15 +65,15 @@ public class BenchGatePolicyService {
                 WHERE bc.candidate_run_id = ? AND br.status = 'RUNNING'
                   AND (br.gate_mode = 'MANUAL' AND bc.status = 'RUNNING'
                     OR bc.status = 'ASSISTANCE_REQUIRED' AND bc.assistance_gate_id = ?)
-                """, (rs, row) -> rs.getObject(1, UUID.class), run.getId(), gateId).isEmpty();
+                """, (rs, row) -> rs.getObject(1, UUID.class), run.runId(), gateId).isEmpty();
     }
 
     /**
      * Approval and takeover in a benchmark candidate require MANUAL gates.
      * Assisted input has a separate, narrower rule below.
      */
-    public void enforceHumanDecisionAllowed(RunEntity run, User actor) {
-        if (run == null || run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
+    public void enforceHumanDecisionAllowed(Candidate run, User actor) {
+        if (run == null || !run.benchmark()) {
             return;
         }
         // доверяем суррогатному актору диспетчера (фиксированный id), а не имени:
@@ -83,17 +81,17 @@ public class BenchGatePolicyService {
         if (isSystemDecision(run, actor)) {
             return;
         }
-        if (actor != null && isManualAllowed(run.getId())) {
+        if (actor != null && isManualAllowed(run.runId())) {
             return;
         }
         throw new ForbiddenException("bench gate decisions are resolved by the experiment gates policy");
     }
 
     /** An automatic candidate accepts a human response only at a stalled human_input gate. */
-    public void enforceHumanInputAllowed(RunEntity run, User actor) {
-        if (run == null || run.getLaunchSource() != RunLaunchSource.BENCHMARK
+    public void enforceHumanInputAllowed(Candidate run, User actor) {
+        if (run == null || !run.benchmark()
                 || isSystemDecision(run, actor) || actor != null
-                && (isManualAllowed(run.getId()) || isAssistanceRequired(run.getId()))) {
+                && (isManualAllowed(run.runId()) || isAssistanceRequired(run.runId()))) {
             return;
         }
         throw new ForbiddenException("bench human input requires assistance or manual gates");

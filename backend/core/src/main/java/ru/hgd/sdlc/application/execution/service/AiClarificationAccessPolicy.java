@@ -1,10 +1,11 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.support.BenchmarkGateContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkGatePolicy;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
@@ -31,7 +32,7 @@ public class AiClarificationAccessPolicy {
     private static final List<GateStatus> AWAITING_INPUT = List.of(GateStatus.AWAITING_INPUT);
 
     private final AuthorizationService authorization;
-    private final BenchGatePolicyService benchmark;
+    private final BenchmarkGatePolicy benchmark;
     private final ExecutionGateInstanceRepository gates;
     private final ExecutionNodeExecutionRepository executions;
     private final ObjectMapper mapper;
@@ -47,7 +48,7 @@ public class AiClarificationAccessPolicy {
     boolean canAnswer(RunEntity run, GateInstanceEntity gate, User user) {
         NodeExecutionEntity execution = executionFor(gate);
         if (!isCurrentQuestion(run, gate) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
-                || !benchmark.isClarificationAllowed(run, gate.getId(), user)) {
+                || !benchmark.isClarificationAllowed(BenchmarkGateContext.fromRun(run), gate.getId(), user)) {
             return false;
         }
         var node = RunFlowSnapshot.requireNode(RunFlowSnapshot.parse(mapper, run), gate.getNodeId());

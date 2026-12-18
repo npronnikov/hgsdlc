@@ -11,10 +11,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import ru.hgd.sdlc.application.execution.port.out.ScheduleLeadership;
-import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
-import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
-import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -25,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 public class BenchmarkReportPublication extends BenchmarkReportQueries {
     private static final Logger log = LoggerFactory.getLogger(BenchmarkReportPublication.class);
@@ -49,11 +46,11 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         compareCompletedRuns(null);
     }
 
-    public void compareCompletedAsLeader(ScheduleLeadership leadership) {
+    public void compareCompletedAsLeader(BenchmarkReportLease leadership) {
         compareCompletedRuns(Objects.requireNonNull(leadership));
     }
 
-    private void compareCompletedRuns(ScheduleLeadership leadership) {
+    private void compareCompletedRuns(BenchmarkReportLease leadership) {
         List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED'",
                 (rs, row) -> rs.getObject(1, UUID.class));
         for (UUID id : completed) {
@@ -69,7 +66,20 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         }
     }
 
-    public SchedulerJobResult publishScheduled(ScheduledJobHandler.Context invocation) {
+    @FunctionalInterface
+    public interface PublicationFence {
+        boolean commit(BooleanSupplier operation);
+    }
+
+    public record PublicationSummary(long processed, long created, long skipped, long failed) {}
+
+    private static final class ReportFailure extends RuntimeException {
+        private ReportFailure(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
+    public PublicationSummary publishFenced(PublicationFence fence) {
         List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED' ORDER BY id",
                 (rs, row) -> rs.getObject(1, UUID.class));
         long created = 0;
@@ -77,22 +87,26 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         long failed = 0;
         for (UUID id : completed) {
             try {
-                if (invocation.transaction(() -> compareIfChanged(id, null))) {
+                if (fence.commit(() -> {
+                    try {
+                        return compareIfChanged(id, null);
+                    } catch (RuntimeException problem) {
+                        throw new ReportFailure(problem);
+                    }
+                })) {
                     created++;
                 } else {
                     skipped++;
                 }
-            } catch (SchedulerLeaseLostException lost) {
-                throw lost;
-            } catch (RuntimeException problem) {
+            } catch (ReportFailure problem) {
                 failed++;
-                log.error("benchmark_comparison_failed run_id={}", id, problem);
+                log.error("benchmark_comparison_failed run_id={}", id, problem.getCause());
             }
         }
-        return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(completed.size(), created, skipped, failed));
+        return new PublicationSummary(completed.size(), created, skipped, failed);
     }
 
-    void compareIfLeader(UUID runId, ScheduleLeadership leadership) {
+    void compareIfLeader(UUID runId, BenchmarkReportLease leadership) {
         var transaction = new TransactionTemplate(transactionManager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         transaction.executeWithoutResult(ignored -> {
@@ -107,7 +121,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         compareIfChanged(runId, null);
     }
 
-    private boolean compareIfChanged(UUID runId, ScheduleLeadership leadership) {
+    private boolean compareIfChanged(UUID runId, BenchmarkReportLease leadership) {
         // Serialize version allocation with other publishers and benchmark run status changes.
         List<String> statuses = jdbc.query("SELECT status FROM benchmark_runs WHERE id=? FOR UPDATE",
                 (rs, row) -> rs.getString(1), runId);
