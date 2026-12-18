@@ -55,8 +55,18 @@ public class GateAssigneePolicy {
         requireAssignee(run, node.getAssignee() == null ? null : HumanApprovalContract.assignee(node), actor);
     }
 
+    public void requireAssigneeAccess(GateInstanceEntity gate, User actor) {
+        RunEntity run = requireReadAccess(gate.getRunId(), actor);
+        var node = assigneeNode(gate, run);
+        requireAssigneeRole(run, node.getAssignee() == null ? null : HumanApprovalContract.assignee(node), actor);
+    }
+
     private void requireAssignee(RunEntity run, TeamRole assignee, User actor) {
         benchmarkPolicy.enforceHumanDecisionAllowed(BenchmarkGateContext.fromRun(run), actor);
+        requireAssigneeRole(run, assignee, actor);
+    }
+
+    private void requireAssigneeRole(RunEntity run, TeamRole assignee, User actor) {
         requireActiveProjectTeam(run);
         if (!authorization.isPlatformOperator(actor)
                 && RoleAssignments.approvalAssigneeRoles(assignee).stream().noneMatch(actor::hasTeamRole)) {

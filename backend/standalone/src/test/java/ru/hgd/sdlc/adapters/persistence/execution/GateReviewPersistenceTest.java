@@ -4,42 +4,60 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
+import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
-import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.runtime.support.RunTestProjects;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
-class GateReviewPersistenceTest {
+@DirtiesContext
+class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewCycleRepository cycles;
     @Autowired GateReviewSlotRepository slots;
     @Autowired GateReviewCommentRepository comments;
@@ -49,9 +67,15 @@ class GateReviewPersistenceTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired EntityManager entityManager;
     @Autowired RunCleanupTxService purge;
-    @Autowired RunWorkspaceCleanupService workspaceCleanup;
+    @Autowired WorkerRegistrationSession worker;
+    @Autowired WorkerRegistryRepository registry;
+    @Autowired RunActivityRegistry activities;
+    @Autowired WorkspaceRetentionSettings retentionSettings;
+    @Autowired DiskSpacePort disks;
+    @Autowired ClockPort clock;
+    @Autowired RunWorkspaceCleanupLogRepository cleanupLogs;
+    @Autowired RunChangeRecorder changes;
     @Autowired SystemSettingStore settings;
-    @TempDir Path tempDir;
 
     private TransactionTemplate tx;
     private UUID runId;
@@ -63,6 +87,7 @@ class GateReviewPersistenceTest {
         tx = new TransactionTemplate(transactionManager);
         runId = UUID.randomUUID();
         gateId = UUID.randomUUID();
+        persistOwnedRunFixture(run(runId));
         gates.save(GateInstanceEntity.builder().id(gateId).runId(runId)
                 .nodeExecutionId(UUID.randomUUID()).nodeId("approval").gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.REVIEW_IN_PROGRESS).assigneeRole("DEV").openedAt(time).build());
@@ -72,6 +97,7 @@ class GateReviewPersistenceTest {
     void cleanUp() {
         gates.deleteByRunIdIn(List.of(runId));
         runs.deleteByIdIn(List.of(runId));
+        jdbc.update("delete from workspace_cleanup_jobs where target_kind='RUN' and target_key=?", runId.toString());
     }
 
     @Test
@@ -386,7 +412,6 @@ class GateReviewPersistenceTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void actualRunPurgeDeletesReviewDependentsAndRetainsOtherGate(boolean artifact) {
-        runs.save(run());
         GateReviewCycleEntity cycle = cycles.save(cycle());
         slots.save(slot(cycle.getId(), TeamRole.QA));
         GateReviewCommentEntity comment = comment(UUID.randomUUID(), UUID.randomUUID(), time);
@@ -407,6 +432,7 @@ class GateReviewPersistenceTest {
         comments.save(comment(UUID.randomUUID(), UUID.randomUUID(), time));
         UUID retainedRunId = UUID.randomUUID();
         UUID retainedGateId = UUID.randomUUID();
+        persistOwnedRunFixture(run(retainedRunId));
         gates.save(GateInstanceEntity.builder().id(retainedGateId).runId(retainedRunId)
                 .nodeExecutionId(UUID.randomUUID()).nodeId("retained").gateKind(GateKind.HUMAN_APPROVAL)
                 .status(GateStatus.APPROVED).openedAt(time).build());
@@ -424,6 +450,7 @@ class GateReviewPersistenceTest {
             assertEquals(1, comments.findByGateIdOrderByCreatedAtAscIdAsc(retainedGateId).size());
         } finally {
             gates.deleteByRunIdIn(List.of(retainedRunId));
+            runs.deleteByIdIn(List.of(retainedRunId));
         }
     }
 
@@ -431,21 +458,37 @@ class GateReviewPersistenceTest {
     void actualWorkspaceCleanupRetainsReviewHistory() throws Exception {
         int retention = settings.getWorkspaceRetentionDaysTerminal();
         int minDisk = settings.getDiskMinFreeGb();
-        Path root = tempDir.resolve(runId.toString());
+        RunEntity run = runs.findById(runId).orElseThrow();
+        Path root = Path.of(run.getWorkspaceRoot());
         Files.createDirectories(root.resolve("main"));
-        Files.writeString(root.resolve("main/code.java"), "old workspace");
-        RunEntity run = run();
-        run.setCreatedAt(Instant.now().minus(10000, ChronoUnit.DAYS));
-        run.setFinishedAt(run.getCreatedAt());
-        run.setWorkspaceRoot(root.toString());
+        Path code = Files.writeString(root.resolve("main/code.java"), "old workspace");
+        run.setFinishedAt(Instant.now().minus(10000, ChronoUnit.DAYS));
         runs.save(run);
+        // The native directory and writer-fence adapter has its own Linux coverage. Keep the
+        // current retention service, owner registration, claim transaction and persistence here.
+        var workspaceArea = mock(OwnedWorkspaceRetentionArea.class);
+        var directory = mock(OwnedWorkspaceRetentionArea.RunDirectory.class);
+        when(workspaceArea.root()).thenReturn(Path.of(worker.workspaceRoot()));
+        when(workspaceArea.mounted()).thenReturn(true);
+        when(workspaceArea.noNativeWriters(runId)).thenReturn(true);
+        when(workspaceArea.openRun(runId)).thenReturn(Optional.of(directory));
+        when(directory.hasContentsToDelete()).thenReturn(true);
+        when(directory.deleteContents(any())).thenAnswer(call -> {
+            assertTrue(call.<BooleanSupplier>getArgument(0).getAsBoolean());
+            long bytes = Files.size(code);
+            FileSystemUtils.deleteRecursively(root.resolve("main"));
+            return bytes;
+        });
+        var workspaceCleanup = new OwnedRunWorkspaceRetention(worker, registry, activities,
+                new OwnedWorkspaceRetentionStoreImpl(jdbc, changes), workspaceArea, retentionSettings,
+                disks, clock, cleanupLogs, transactionManager);
         GateReviewCycleEntity cycle = cycles.save(cycle());
         slots.save(slot(cycle.getId(), TeamRole.QA));
         comments.save(comment(UUID.randomUUID(), UUID.randomUUID(), time));
         try {
             settings.updateWorkspaceRetentionDaysTerminal(1, "test");
             settings.updateDiskMinFreeGb(0, "test");
-            workspaceCleanup.cleanupWorkspaces(new CleanupWorkspacesCommand("test"));
+            assertEquals(1, workspaceCleanup.cleanup("test", false).deletedRunCount());
             assertFalse(Files.exists(root.resolve("main")));
             assertNotNull(runs.findById(runId).orElseThrow().getClearedAt());
             assertTrue(gates.findById(gateId).isPresent());
@@ -480,9 +523,9 @@ class GateReviewPersistenceTest {
         }
     }
 
-    private RunEntity run() {
-        return RunEntity.builder().id(runId).projectId(UUID.randomUUID()).targetBranch("main")
-                .flowCanonicalName("test/review").flowSnapshotJson("{}").status(RunStatus.COMPLETED)
+    private RunEntity run(UUID id) {
+        return RunEntity.builder().id(id).projectId(RunTestProjects.activeProject(projectRepository)).targetBranch("main")
+                .flowCanonicalName("test/review").flowSnapshotJson("{}").checkpointMode("PER_ATTEMPT").status(RunStatus.COMPLETED)
                 .currentNodeId("approval").featureRequest("persistence test").createdBy("test").createdAt(time).build();
     }
 

@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
@@ -22,9 +23,11 @@ import java.util.Set;
 @Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
     private final NamedParameterJdbcTemplate jdbc;
+    private final RuntimePersistenceDialect dialect;
 
     WorkspaceCleanupQueueImpl(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
     }
 
     @Override
@@ -37,8 +40,8 @@ public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
         var actual = jdbc.queryForList("""
                 SELECT worker_id FROM run_workers
                 WHERE worker_id IN (:workers)
-                ORDER BY worker_id FOR SHARE
-                """, Map.of("workers", expected), String.class);
+                ORDER BY worker_id %s
+                """.formatted(dialect.shareLock()), Map.of("workers", expected), String.class);
         return expected.equals(Set.copyOf(actual));
     }
 
@@ -48,11 +51,13 @@ public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
         if (!path.isAbsolute() || !path.equals(path.normalize())) {
             throw new IllegalArgumentException("Cleanup requires an absolute normalized path");
         }
+        String conflict = dialect == RuntimePersistenceDialect.H2
+                ? "ON CONFLICT DO NOTHING" : "ON CONFLICT (worker_id, target_kind, target_key) DO NOTHING";
         jdbc.update("""
                 INSERT INTO workspace_cleanup_jobs (worker_id, target_kind, target_key, path)
                 VALUES (:worker, :kind, :key, :path)
-                ON CONFLICT (worker_id, target_kind, target_key) DO NOTHING
-                """, parameters(new Job(workerId, kind, targetKey, path)));
+                %s
+                """.formatted(conflict), parameters(new Job(workerId, kind, targetKey, path)));
     }
 
     @Override

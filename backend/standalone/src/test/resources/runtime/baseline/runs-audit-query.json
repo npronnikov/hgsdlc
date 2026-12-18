@@ -87,20 +87,6 @@
       "actor_type" : "system",
       "event_id" : "<uuid>",
       "event_time" : "<instant>",
-      "event_type" : "run_resumed",
-      "gate_id" : null,
-      "node_execution_id" : null,
-      "payload" : {
-        "queued_at" : "<instant>",
-        "queued_reason" : "executor_capacity"
-      },
-      "run_id" : "<uuid>",
-      "sequence_no" : "<seq>"
-    }, {
-      "actor_id" : "runtime",
-      "actor_type" : "system",
-      "event_id" : "<uuid>",
-      "event_time" : "<instant>",
       "event_type" : "transition_applied",
       "gate_id" : "<uuid>",
       "node_execution_id" : null,
@@ -172,6 +158,19 @@
       "run_id" : "<uuid>",
       "sequence_no" : "<seq>"
     }, {
+      "actor_id" : "<uuid>",
+      "actor_type" : "human",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "gate_approval_accepted",
+      "gate_id" : "<uuid>",
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "command_id" : "<uuid>"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
       "event_id" : "<uuid>",
@@ -239,9 +238,9 @@
       "payload" : {
         "exit_code" : 0,
         "stderr" : "",
-        "stderr_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
+        "stderr_path" : "<path>/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
         "stdout" : "",
-        "stdout_path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
+        "stdout_path" : "<path>/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
       },
       "run_id" : "<uuid>",
       "sequence_no" : "<seq>"
@@ -257,7 +256,7 @@
         "artifact_key" : "README",
         "artifact_version_id" : "<uuid>",
         "kind" : "mutation",
-        "path" : "<path>/workspace/runs/<uuid>/main/README.md",
+        "path" : "<path>/runs/<uuid>/main/README.md",
         "scope" : "project",
         "version_no" : 1
       },
@@ -275,7 +274,7 @@
         "artifact_key" : "summary",
         "artifact_version_id" : "<uuid>",
         "kind" : "produced",
-        "path" : "<path>/workspace/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
+        "path" : "<path>/runs/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
         "scope" : "run",
         "version_no" : 1
       },

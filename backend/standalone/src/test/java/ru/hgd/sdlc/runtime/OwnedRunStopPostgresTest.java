@@ -514,6 +514,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         UUID publishing = UUID.randomUUID();
         UUID pendingPublish = UUID.randomUUID();
         UUID queued = UUID.randomUUID();
+        UUID acpQueued = UUID.randomUUID();
         UUID waiting = UUID.randomUUID();
         UUID unrelated = UUID.randomUUID();
         insertRun(old, running, runningAttempt, RunStatus.RUNNING, "RUNNING");
@@ -522,6 +523,9 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("UPDATE runs SET publish_status = 'RUNNING' WHERE id = ?", publishing);
         insertRun(old, pendingPublish, UUID.randomUUID(), RunStatus.WAITING_PUBLISH, "SUCCEEDED");
         insertRun(old, queued, UUID.randomUUID(), RunStatus.QUEUED, "SUCCEEDED");
+        jdbcTemplate.update("UPDATE runs SET queued_reason='executor_capacity' WHERE id=?", queued);
+        insertRun(old, acpQueued, UUID.randomUUID(), RunStatus.QUEUED, "SUCCEEDED");
+        jdbcTemplate.update("UPDATE runs SET queued_reason='acp_capacity' WHERE id=?", acpQueued);
         insertRun(old, waiting, UUID.randomUUID(), RunStatus.WAITING_GATE, "WAITING_GATE");
         insertRun(other, unrelated, UUID.randomUUID(), RunStatus.RUNNING, "RUNNING");
         jdbcTemplate.update("UPDATE runs SET acp_process_status = 'ACTIVE', acp_process_pid = 321 WHERE id = ?", running);
@@ -543,25 +547,59 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
                 registry.findByWorkerId(old.workerId()).orElseThrow().state());
         assertTrue(session.publishReady(7, worker -> {
             assertEquals(WorkerRegistryRepository.State.STARTING, registry.findByWorkerId(worker.workerId()).orElseThrow().state());
-            return startupRecovery.reconcileBeforeReady(worker);
+            var stale = queue.findInterruptedRuns(worker, null, 100).stream()
+                    .filter(run -> run.fence().runId().equals(running)).findFirst().orElseThrow().fence();
+            assertTrue(startupRecovery.reconcileBeforeReady(worker));
+            var recovery = fixtureContext.getBean(ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState.class);
+            assertFalse(recovery.reconcileInterruptedOwnedExecution(stale, RunStatus.RUNNING));
+            assertTrue(startupRecovery.reconcileBeforeReady(worker));
+            return true;
         }));
 
         assertEquals(RunStatus.CRASHED, runRepository.findStatusById(running).orElseThrow());
         assertEquals("CRASHED", jdbcTemplate.queryForObject(
                 "SELECT status FROM node_executions WHERE id = ?", String.class, runningAttempt));
-        assertNull(runRepository.findById(running).orElseThrow().getAcpProcessPid());
+        var crashed = runRepository.findById(running).orElseThrow();
+        assertNull(crashed.getAcpProcessPid());
+        assertEquals(AcpProcessStatus.SUSPENDED, crashed.getAcpProcessStatus());
+        assertEquals("RUNTIME_CRASHED", crashed.getErrorCode());
+        assertTrue(crashed.getErrorMessage().contains("backend restart"));
+        assertNotNull(crashed.getFinishedAt());
+        assertNotNull(jdbcTemplate.queryForObject("SELECT finished_at FROM node_executions WHERE id=?",
+                java.time.OffsetDateTime.class, runningAttempt));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='run_crashed'
+                """, Integer.class, running));
+        assertEquals("worker_restart_reconciliation", jdbcTemplate.queryForObject("""
+                SELECT CAST(payload_json AS jsonb) ->> 'reason' FROM audit_events
+                WHERE run_id = ? AND event_type = 'run_crashed'
+                """, String.class, running));
         assertEquals(RunStatus.CANCELLED, runRepository.findStatusById(stopping).orElseThrow());
         assertEquals("CANCELLED", jdbcTemplate.queryForObject(
                 "SELECT status FROM node_executions WHERE id = ?", String.class, stoppingAttempt));
         assertEquals(RunStatus.PUBLISH_FAILED, runRepository.findStatusById(publishing).orElseThrow());
         assertEquals("PUBLISH_INTERRUPTED", runRepository.findById(publishing).orElseThrow().getErrorCode());
+        assertTrue(runRepository.findById(publishing).orElseThrow().getErrorMessage().contains("worker restart reconciliation"));
 
         var pending = runRepository.findById(pendingPublish).orElseThrow();
         assertEquals(RunStatus.WAITING_PUBLISH, pending.getStatus());
         assertEquals(RunPublishStatus.PENDING, pending.getPublishStatus());
         assertNull(pending.getErrorCode());
         assertTrue(queue.findDispatchable(replacement, pendingPublish).isPresent());
-        assertEquals(RunStatus.QUEUED, runRepository.findStatusById(queued).orElseThrow());
+        var preserved = runRepository.findById(queued).orElseThrow();
+        assertEquals(RunStatus.QUEUED, preserved.getStatus());
+        assertEquals("executor_capacity", preserved.getQueuedReason());
+        assertTrue(queue.findDispatchable(replacement, queued).isPresent());
+        assertEquals(0, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='run_crashed'
+                """, Integer.class, queued));
+        var preservedAcp = runRepository.findById(acpQueued).orElseThrow();
+        assertEquals(RunStatus.QUEUED, preservedAcp.getStatus());
+        assertEquals("acp_capacity", preservedAcp.getQueuedReason());
+        assertTrue(queue.findDispatchable(replacement, acpQueued).isPresent());
+        assertEquals(0, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id IN (?, ?, ?) AND event_type='run_crashed'
+                """, Integer.class, acpQueued, waiting, publishing));
         assertEquals(RunStatus.WAITING_GATE, runRepository.findStatusById(waiting).orElseThrow());
         assertEquals(RunStatus.RUNNING, runRepository.findStatusById(unrelated).orElseThrow());
     }

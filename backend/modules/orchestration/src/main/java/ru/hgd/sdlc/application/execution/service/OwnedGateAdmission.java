@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -27,7 +28,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository.AcceptedFile;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
-import ru.hgd.sdlc.application.execution.result.GateReviewVoteReceipt;
+import ru.hgd.sdlc.application.execution.result.GateReviewStateResult;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
@@ -160,11 +161,11 @@ public class OwnedGateAdmission implements GateCommandUseCase {
                 locked -> new OperationGateway.Response<>(200, save.apply(locked))).body();
     }
 
-    OperationGateway.Response<GateReviewVoteReceipt> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,
-            User voter, Runnable requireAccess, Function<LockedGate, OperationGateway.Response<GateReviewVoteReceipt>> vote) {
+    OperationGateway.Response<ReviewVoteSnapshot> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,
+            User voter, Runnable requireAccess, Function<LockedGate, OperationGateway.Response<ReviewVoteSnapshot>> vote) {
         String scope = "owned_gate_vote:" + gateId + ":" + voter.getId();
         var request = gateRequest(command.clientRequestId().toString(), scope, gateId, "vote", command,
-                GateReviewVoteReceipt.class);
+                ReviewVoteSnapshot.class);
         return gateway.command(request, requireAccess, () -> lockGate(gateId), locked -> {
             var result = vote.apply(locked);
             if (result.body().accepted() != null) {
@@ -200,7 +201,10 @@ public class OwnedGateAdmission implements GateCommandUseCase {
         var gate = locked.gate();
         boolean input = gate.getGateKind() == GateKind.HUMAN_INPUT;
         if (input) requireInputAction(locked, user);
-        else reviewPolicy.requireAssigneeAction(gate, run, user);
+        else {
+            reviewPolicy.requireHumanWriteAccess(run, user);
+            reviewPolicy.requireAssigneeAction(gate, run, user);
+        }
         gatePolicy.validateReworkGateState(gate, request.expectedGateVersion());
         var attempt = lockGateAttempt(locked);
         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
@@ -254,13 +258,14 @@ public class OwnedGateAdmission implements GateCommandUseCase {
         var gate = gates.findById(gateId).filter(row -> row.getGateKind() == GateKind.HUMAN_APPROVAL)
                 .orElseThrow(() -> new NotFoundException("Approval Gate not found"));
         reviewPolicy.requireMutationAccess(gate.getRunId(), user);
-        reviewPolicy.requireAssignee(gate, user);
+        reviewPolicy.requireAssigneeAccess(gate, user);
     }
 
     private OperationGateway.Acceptance<AcceptedGateReply> acceptApprovalLocked(LockedGate locked,
             ApproveGateCommand command, User user, ActorType actorType) {
         var run = locked.run();
         var gate = locked.gate();
+        reviewPolicy.requireHumanWriteAccess(run, user);
         reviewPolicy.requireAssigneeAction(gate, run, user);
         gatePolicy.validateApproveGateState(gate, command.expectedGateVersion());
         return queueApproval(locked, command, user, actorType, lockGateAttempt(locked), null);
@@ -291,7 +296,7 @@ public class OwnedGateAdmission implements GateCommandUseCase {
         var approval = new OwnedGateApprovalCommand(1, commandId, review == null ? "APPROVE" : "REVIEW_OUTCOME", "ACCEPTED",
                 run.getId(), gate.getId(), attempt.getId(), run.getResourceVersion(), gate.getResourceVersion(),
                 attempt.getResourceVersion(), user.getId(), user.getUsername(), acceptedAt, target, command,
-                commitIdentity.resolve(run.getProjectId(), approver), heads, trees,
+                commitIdentity.resolve(run.getProjectId(), actorType == ActorType.SYSTEM ? null : approver), heads, trees,
                 review == null ? null : review.verdict(), review == null ? null : review.execution());
         if (!inputs.markPendingGate(run.getId(), gate.getId())) {
             throw new ConflictException("A Gate command is already pending for the Run");
@@ -479,6 +484,12 @@ public class OwnedGateAdmission implements GateCommandUseCase {
         } catch (IllegalArgumentException ignored) {
         }
         throw new ValidationException("Idempotency-Key must be a UUID");
+    }
+
+    record ReviewVoteSnapshot(ReviewState review, AcceptedGateReply accepted) {
+        // Earlier V2 receipts stored the same state together with presentation labels.
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record ReviewState(GateReviewStateResult state) {}
     }
 
     record LockedGate(RunEntity run, GateInstanceEntity gate) {}

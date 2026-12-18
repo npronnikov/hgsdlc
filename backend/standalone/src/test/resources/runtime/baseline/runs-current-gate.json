@@ -30,6 +30,12 @@
       "review_base_head_shas" : {
         "main" : "<hex>"
       },
+      "review_head_shas" : {
+        "main" : "<hex>"
+      },
+      "review_tree_shas" : {
+        "main" : "<hex>"
+      },
       "reviewers" : [ ],
       "rework_discard_available" : true,
       "rework_keep_changes" : true,

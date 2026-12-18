@@ -12,6 +12,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.application.execution.command.*;
@@ -26,6 +29,7 @@ import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.time.Instant;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -40,7 +44,9 @@ import static org.mockito.Mockito.reset;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewService service;
@@ -51,6 +57,7 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewCommentRepository comments;
     @Autowired ExecutionNodeExecutionRepository executions;
     @SpyBean GateReviewPolicyService policy;
+    @SpyBean ObjectMapper receiptMapper;
     @Autowired GateDecisionPolicyService decisions;
     @Autowired RunWorkflowLockService workflowLocks;
     @Autowired PlatformTransactionManager transactionManager;
@@ -75,7 +82,7 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
         teamId = createTeam("start-review").getId();
         var project = createProject("file:///unused", teamId);
         assignee = actor(TeamRole.DEV);
-        run = runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
+        run = persistOwnedRunFixture(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
                 .targetBranch("main").flowCanonicalName("start-review@1.0").flowSnapshotJson(FLOW)
                 .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS).launchParamsJson(MARKER).status(RunStatus.WAITING_GATE)
                 .currentNodeId("approval").featureRequest("review").workspaceRoot(tempDir.toString())
@@ -131,7 +138,7 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void reworkStoresExactPoliciesAndOuterVersionWithoutGitRevisitOrDispatch(boolean keep) throws Exception {
-        var repositoryRoot = java.nio.file.Files.createDirectories(tempDir.resolve("main"));
+        var repositoryRoot = java.nio.file.Files.createDirectories(Path.of(run.getWorkspaceRoot()).resolve("main"));
         git(repositoryRoot, "init", "-b", "main");
         git(repositoryRoot, "config", "user.name", "Start Review Test");
         git(repositoryRoot, "config", "user.email", "start-review@example.com");
@@ -181,7 +188,7 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void actualCatalogRepublishAndGatePayloadCannotReplaceFrozenLaunchReviewers() {
+    void currentPublishedCatalogAndGatePayloadCannotReplaceFrozenLaunchReviewers() {
         var live = createPublishedFlow("start-review", """
                 id: start-review
                 version: '1.0'
@@ -190,10 +197,9 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
                   - id: approval
                     node_kind: human_approval
                     assignee: DEV
-                    reviewers: [QA, SA]
+                    reviewers: [TEAM_MEMBER]
                 """, "approval");
-        live.setFlowYaml(live.getFlowYaml().replace("[QA, SA]", "[TEAM_MEMBER]"));
-        flowVersionRepository.save(live);
+        assertTrue(live.getFlowYaml().contains("[TEAM_MEMBER]"));
         gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"reviewers\":[\"TEAM_MEMBER\"]}");
         gate = gateInstanceRepository.save(gate);
         var result = service.startReview(gate.getId(), approve(UUID.randomUUID()), assignee);
@@ -322,25 +328,14 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void responseSerializationFailureRollsBackGateCycleAllSlotsAndReceipt() {
-        var mapper = new ObjectMapper() {
-            @Override public String writeValueAsString(Object value) throws JsonProcessingException {
-                if (value instanceof GateReviewStateResult) throw new JsonProcessingException("response failure") {};
-                return super.writeValueAsString(value);
-            }
-        };
-        mapper.findAndRegisterModules();
-        var boundary = new GateReviewRequestReceiptService(receipts, mapper, transactionManager);
-        var json = new ru.hgd.sdlc.application.execution.support.JsonPayloads(objectMapper);
-        var failing = new GateReviewService(gateInstanceRepository, cycles, slots, comments,
-                policy, decisions, boundary, workflowLocks, objectMapper,
-                java.util.Optional.of(org.mockito.Mockito.mock(GateReviewFinalizationService.class)),
-                new GateReviewStateResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(
-                        org.mockito.Mockito.mock(ru.hgd.sdlc.application.auth.port.out.UserRepository.class))),
-                new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(json),
-                new ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot(json),
-                org.mockito.Mockito.mock(GateReworkInstructionService.class));
-        assertThrows(ValidationException.class, () -> failing.startReview(gate.getId(), approve(UUID.randomUUID()), assignee));
+    void responseSerializationFailureRollsBackGateCycleAllSlotsAndReceipt() throws Exception {
+        org.mockito.Mockito.doThrow(new JsonProcessingException("response failure") {})
+                .when(receiptMapper).writeValueAsString(org.mockito.ArgumentMatchers.isA(GateReviewStateResult.class));
+        try {
+            assertThrows(ValidationException.class, () -> service.startReview(gate.getId(), approve(UUID.randomUUID()), assignee));
+        } finally {
+            reset(receiptMapper);
+        }
         assertEquals(gate.getResourceVersion(), gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion());
         assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
         assertEmptyStart();
@@ -523,6 +518,6 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
         assertEquals(run.getResourceVersion(), saved.getResourceVersion());
         assertEquals(NodeExecutionStatus.WAITING_GATE, executions.findById(execution.getId()).orElseThrow().getStatus());
         assertEquals(1, jdbcTemplate.queryForObject("select count(*) from node_executions", Integer.class));
-        assertFalse(java.nio.file.Files.exists(tempDir.resolve(".git")));
+        assertFalse(java.nio.file.Files.exists(Path.of(run.getWorkspaceRoot()).resolve(".git")));
     }
 }

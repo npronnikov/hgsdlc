@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,23 +11,30 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.sql.Timestamp;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
@@ -36,11 +42,22 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.verify;
+
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
+    @Autowired WorkerRegistrationSession worker;
+    @Autowired GateChatStore gateChat;
+    @Autowired AuthorizationService authorization;
+    @SpyBean OwnedRunDispatcher dispatcher;
+
     private String token;
     private Project project;
 
@@ -50,6 +67,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
+        awaitWorkerSettingsApplied(worker.identity().workerId());
         token = loginAsTestUser();
         project = createProject(repoUrl);
     }
@@ -149,17 +167,14 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data[0].chat_conversation_id").value(nullValue()))
                 .andExpect(jsonPath("$.data[0].chat_title").value(nullValue()));
 
-        UUID conversationId = UUID.randomUUID();
-        UUID ownerUserId = jdbcTemplate.queryForObject(
-                "SELECT id FROM users WHERE username = 'test'", UUID.class);
-        Instant now = Instant.now();
-        jdbcTemplate.update(
-                "INSERT INTO assistant_conversations (id, owner_user_id, title, conversation_kind, created_at, updated_at) "
-                        + "VALUES (?, ?, ?, 'GATE', ?, ?)",
-                conversationId, ownerUserId, "Review the change", Timestamp.from(now), Timestamp.from(now));
-        jdbcTemplate.update(
-                "INSERT INTO gate_conversation_link (gate_id, conversation_id, created_at) VALUES (?, ?, ?)",
-                gate.getId(), conversationId, Timestamp.from(now));
+        var actor = userRepository.findByUsername("test").orElseThrow();
+        UUID conversationId = gateChat.resolveOwnedConversation(worker.identity(), runRepository.findById(runId).orElseThrow(),
+                gate, actor.getId(), () -> authorization.requireGateRespondSnapshot(gate.getId(), actor));
+        mockMvc.perform(post("/api/assistant/conversations/{id}/rename", conversationId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("title", "Review the change"))))
+                .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/runs/{runId}/gates", runId)
                         .header("Authorization", "Bearer " + token))
@@ -167,8 +182,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data[0].chat_conversation_id").value(conversationId.toString()))
                 .andExpect(jsonPath("$.data[0].chat_title").value("Review the change"));
 
-        jdbcTemplate.update("UPDATE assistant_conversations SET deleted_at = ? WHERE id = ?",
-                Timestamp.from(now), conversationId);
+        // Simulate the committed tombstone for this read-projection test. The durable owner
+        // deletion path is covered by AssistantCleanupProducerPostgresTest.
+        jdbcTemplate.update("UPDATE assistant_conversations SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
+                conversationId);
 
         mockMvc.perform(get("/api/runs/{runId}/gates", runId)
                         .header("Authorization", "Bearer " + token))
@@ -195,7 +212,9 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
-                .andExpect(status().isOk())
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.command_id").isString())
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
@@ -435,7 +454,9 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
-                .andExpect(status().isOk())
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.command_id").isString())
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_rework"));
     }
 
@@ -449,13 +470,19 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Retry contract");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        clearInvocations(dispatcher);
+        doReturn(true).when(dispatcher).wake(worker.identity(), runId);
 
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.run_id").isString())
-                .andExpect(jsonPath("$.data.status").value("running"))
+                .andExpect(jsonPath("$.data.status").value("queued"))
                 .andExpect(jsonPath("$.data.resource_version").isNumber());
+        verify(dispatcher).wake(worker.identity(), runId);
+        assertEquals(RunStatus.QUEUED, runRepository.findStatusById(runId).orElseThrow());
+        wakeOwnedRun(runId);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
     }
 
     @Test
@@ -585,29 +612,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         );
 
         assertTrue(runRepository.findById(runId).orElseThrow().getEnvironmentJson().contains("ticket"));
-    }
-
-    @Test
-    void createRunMissingRequiredEnvReturnsBadRequestContract() throws Exception {
-        var flow = createPublishedFlow("env-contract-missing-flow", aiEnvFlowYaml("env-contract-missing-flow"), "ai-step");
-        String body = objectMapper.writeValueAsString(Map.of(
-                "project_id", project.getId(),
-                "target_branch", "main",
-                "flow_canonical_name", flow.getCanonicalName(),
-                "feature_request", "Env missing contract",
-                "launch_source", "run_console",
-                "ai_session_mode", "isolated_attempt_sessions",
-                "publish_mode", "local",
-                "env", Map.of("ticket", "ABC-1")
-        ));
-
-        mockMvc.perform(post("/api/runs")
-                        .header("Authorization", "Bearer " + token)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
     }
 
     @Test

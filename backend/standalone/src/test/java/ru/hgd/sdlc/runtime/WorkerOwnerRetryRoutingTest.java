@@ -7,7 +7,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
@@ -16,16 +15,13 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
-import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
-import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
-import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -77,33 +73,16 @@ class WorkerOwnerRetryRoutingTest {
         server.start();
         var authorization = mock(AuthorizationService.class);
         var actor = mock(User.class);
-        var local = mock(RunLifecycleService.class);
-        var commands = new RuntimeCommandService(local, null, null, null, null, null, null, authorization, null);
         var queue = mock(RunWorkerQueueRepository.class);
         var registry = mock(WorkerRegistryRepository.class);
         when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
         when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
-        ReflectionTestUtils.invokeMethod(commands, "setOwnerLifecycle", new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
-        doCallRealMethod().when(authorization).requireRunOperateSnapshot(any(), any());
-        when(authorization.requireRunOperate(runId, actor)).thenAnswer(invocation -> stored.get());
+        var commands = new RoutedRunContinuation(authorization, new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
+        when(authorization.requireRunOperateSnapshot(runId, actor)).thenAnswer(invocation -> RuntimeViewMapper.run(stored.get()));
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {
-            RunContinuationUseCase continuationCommands = new RunContinuationUseCase() {
-                @Override public RunView resumeRun(UUID runId, User user, String credential) {
-                    return RuntimeViewMapper.run(commands.resumeRun(runId, user, credential));
-                }
-                @Override public RunView retryRunAndDispatch(UUID runId, User user, String credential) {
-                    return RuntimeViewMapper.run(commands.retryRunAndDispatch(runId, user, credential));
-                }
-                @Override public RunView recoverCrashedRun(UUID runId, User user, String credential) {
-                    return RuntimeViewMapper.run(commands.recoverCrashedRun(runId, user, credential));
-                }
-                @Override public RunView retryPublish(UUID runId, User user, String credential) {
-                    return RuntimeViewMapper.run(commands.retryPublish(runId, user, credential));
-                }
-            };
-            var continuation = new RunContinuationController(continuationCommands, mock(ExecutionRunReadUseCase.class),
+            var continuation = new RunContinuationController(commands, mock(ExecutionRunReadUseCase.class),
                     mapper, authorization, mock(RunFailureSnapshotAvailability.class));
             var mvc = MockMvcBuilders.standaloneSetup(continuation)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -117,7 +96,6 @@ class WorkerOwnerRetryRoutingTest {
                         .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
             }
             assertEquals(1, calls.get());
-            verifyNoInteractions(local);
         } finally {
             SecurityContextHolder.clearContext();
             server.stop(0);

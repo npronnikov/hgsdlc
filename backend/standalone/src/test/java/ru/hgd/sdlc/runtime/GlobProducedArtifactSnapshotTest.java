@@ -11,8 +11,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -22,8 +25,10 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
 
     @Autowired
@@ -47,6 +52,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-new-file", newFileFlowYaml("glob-new-file"), "create-feature");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Add calculator feature");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -63,6 +69,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-stale-fail", staleOnlyFlowYaml("glob-stale-fail"), "setup-stale");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Add calculator feature");
+        wakeOwnedRun(runId);
         var failed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
@@ -74,6 +81,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-changed-file", changedFileFlowYaml("glob-changed-file"), "setup-stale");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Update calculator feature");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -90,6 +98,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-multi-new", multipleNewFlowYaml("glob-multi-new"), "create-features");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Add multiple features");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -112,6 +121,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-stale-ok", staleNotRequiredFlowYaml("glob-stale-ok"), "setup-stale");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Optional artifact scenario");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -128,6 +138,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-too-many", tooManyMatchesFlowYaml("glob-too-many"), "create-many");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Overflow glob test");
+        wakeOwnedRun(runId);
         var failed = waitForRunStatus(runId, java.time.Duration.ofSeconds(30), RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
@@ -168,6 +179,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 """.formatted(path, path), "write-spec");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Write the spec");
+        wakeOwnedRun(runId);
         var run = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, run.getStatus(), run.getErrorMessage());

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -21,14 +22,19 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -42,8 +48,10 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -74,7 +82,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
             "require_po_gates_only, PRODUCT_OWNER, QA, false",
             "require_po_gates_only, TEAM_MEMBER, QA, true",
             "skip_all_gates, PRODUCT_OWNER, QA, true",
-            "require_all_gates, DEV, QA, false"
+            "require_all_gates, DEV, QA, false",
+            "require_all_gates, PRODUCT_OWNER, QA, false",
+            "require_all_gates, TEAM_MEMBER, QA, false",
+            "skip_all_gates, TEAM_MEMBER, QA, true"
     })
     void approvalModesUseEffectiveAssigneeWithoutReviewCycle(String mode, String assignee, String reviewer,
                                                             boolean skipped) throws Exception {
@@ -103,22 +114,92 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     type: terminal
                     execution_context: []
                 """.formatted(assignee, reviewer), "review");
+        UUID runId = launchWithGateMode(flow.getCanonicalName(), mode);
+        assertHumanGateMode(runId, "review", GateKind.HUMAN_APPROVAL, assignee, skipped, "auto_on_approve");
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertEquals("role_review_v1", parseJson(run.getLaunchParamsJson()).path("human_approval_contract").asText());
+        if (!skipped) {
+            var gate = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).getFirst();
+            JsonNode payload = parseJson(gate.getPayloadJson());
+            Assertions.assertEquals("role_review_v1", payload.path("human_approval_contract").asText());
+            Assertions.assertEquals(reviewer, payload.path("reviewers").get(0).asText());
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "require_all_gates, PRODUCT_OWNER, false",
+            "require_all_gates, TEAM_MEMBER, false",
+            "skip_all_gates, PRODUCT_OWNER, true",
+            "skip_all_gates, TEAM_MEMBER, true",
+            "require_po_gates_only, PRODUCT_OWNER, false",
+            "require_po_gates_only, TEAM_MEMBER, true"
+    })
+    void inputModesUseAllowedRoleAndAutomaticSubmit(String mode, String role, boolean skipped) throws Exception {
+        String flowId = "mode-input";
+        var flow = createPublishedFlow(flowId, humanInputFlowYaml(flowId).replace("FLOW_CONFIGURATOR", role),
+                "draft-questions");
+        UUID runId = launchWithGateMode(flow.getCanonicalName(), mode);
+        assertHumanGateMode(runId, "answer-questions", GateKind.HUMAN_INPUT, role, skipped, "auto_on_submit");
+    }
+
+    private UUID launchWithGateMode(String flowCanonicalName, String mode) throws Exception {
         var result = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + token)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "project_id", project.getId(), "flow_canonical_name", flow.getCanonicalName(),
+                                "project_id", project.getId(), "flow_canonical_name", flowCanonicalName,
                                 "feature_request", "mode", "launch_source", "run_console",
                                 "publish_mode", "local", "ai_session_mode", "isolated_attempt_sessions", "gate_mode", mode))))
                 .andExpect(status().isCreated()).andReturn();
         UUID runId = UUID.fromString(parseJson(readBody(result)).path("data").path("run_id").asText());
-        waitForRunStatus(runId, Duration.ofSeconds(10), skipped ? RunStatus.COMPLETED : RunStatus.WAITING_GATE);
+        wakeOwnedRun(runId);
+        return runId;
+    }
+
+    private void assertHumanGateMode(UUID runId, String nodeId, GateKind kind, String assignee,
+                                     boolean skipped, String automaticRoute) throws Exception {
+        var run = waitForRunStatus(runId, Duration.ofSeconds(10), skipped ? RunStatus.COMPLETED : RunStatus.WAITING_GATE);
+        var attempt = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId).stream()
+                .filter(row -> nodeId.equals(row.getNodeId())).findFirst().orElseThrow();
+        String kindName = kind.name().toLowerCase(java.util.Locale.ROOT);
+        Assertions.assertEquals(kindName, attempt.getNodeKind());
+        Assertions.assertEquals(skipped ? NodeExecutionStatus.SUCCEEDED : NodeExecutionStatus.WAITING_GATE, attempt.getStatus());
         var gates = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId);
         Assertions.assertEquals(skipped ? 0 : 1, gates.size());
-        if (!skipped) {
-            Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gates.getFirst().getStatus());
-            Assertions.assertEquals(assignee, gates.getFirst().getAssigneeRole());
+        Assertions.assertEquals(skipped ? 1 : 0, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND node_execution_id=? AND event_type='gate_auto_skipped'
+                """, Integer.class, runId, attempt.getId()));
+        if (skipped) {
+            var skipEvent = jdbcTemplate.queryForMap("""
+                    SELECT gate_id, actor_type, actor_id, payload_json FROM audit_events
+                    WHERE run_id=? AND node_execution_id=? AND event_type='gate_auto_skipped'
+                    """, runId, attempt.getId());
+            Assertions.assertNull(skipEvent.get("gate_id"));
+            Assertions.assertEquals("SYSTEM", skipEvent.get("actor_type"));
+            Assertions.assertEquals("runtime", skipEvent.get("actor_id"));
+            Assertions.assertEquals(kindName, parseJson(skipEvent.get("payload_json").toString()).path("gate_kind").asText());
+            String transition = jdbcTemplate.queryForObject("""
+                    SELECT payload_json FROM audit_events WHERE run_id=? AND node_execution_id=? AND event_type='transition_applied'
+                    """, String.class, runId, attempt.getId());
+            Assertions.assertEquals(automaticRoute, parseJson(transition).path("transition").asText());
+            Assertions.assertEquals("complete", parseJson(transition).path("target_node_id").asText());
+        } else {
+            var gate = gates.getFirst();
+            Assertions.assertEquals(nodeId, run.getCurrentNodeId());
+            Assertions.assertEquals(attempt.getId(), gate.getNodeExecutionId());
+            Assertions.assertEquals(kind, gate.getGateKind());
+            Assertions.assertEquals(kind == GateKind.HUMAN_INPUT ? GateStatus.AWAITING_INPUT : GateStatus.AWAITING_ASSIGNEE_DECISION,
+                    gate.getStatus());
+            Assertions.assertEquals(assignee, gate.getAssigneeRole());
+            Assertions.assertEquals(1, jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM audit_events WHERE run_id=? AND node_execution_id=? AND gate_id=?
+                        AND event_type='gate_opened' AND actor_type='SYSTEM' AND actor_id='runtime'
+                    """, Integer.class, runId, attempt.getId(), gate.getId()));
+            Assertions.assertEquals(0, jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM audit_events WHERE run_id=? AND node_execution_id=? AND event_type='transition_applied'
+                    """, Integer.class, runId, attempt.getId()));
         }
         Assertions.assertEquals(0, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM gate_review_cycles c JOIN gate_instances g ON g.id=c.gate_id WHERE g.run_id=?",
@@ -373,21 +454,18 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         String path = ".hgsdlc/nodes/answer-questions/attempt-1/questions.md";
         String content = Files.readString(Path.of(run.getWorkspaceRoot()).resolve(path));
 
-        // An unchanged required artifact fails validation but must remain readable for correction.
-        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "expected_gate_version", gate.getResourceVersion(),
-                                "comment", "First submission",
-                                "artifacts", List.of(Map.of(
-                                        "artifact_key", "questions",
-                                        "path", "questions.md",
-                                        "scope", "run",
-                                        "content_base64", encodeBase64(content)
-                                ))
-                        ))))
-                .andExpect(status().isUnprocessableEntity());
+        // A valid request with unchanged artifact bytes is accepted, then rejected by owner-side validation.
+        String invalidBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "First submission",
+                "artifacts", List.of(Map.of(
+                        "artifact_key", "questions",
+                        "path", "questions.md",
+                        "scope", "run",
+                        "content_base64", encodeBase64(content)))));
+        UUID invalidCommand = acceptGateCommand(runId, gate.getId(), "submit-input", invalidBody, "on_submit");
+        awaitGateCommand(gate.getId(), invalidCommand, "invalid");
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
 
         GateInstanceEntity failedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         Assertions.assertEquals(GateStatus.FAILED_VALIDATION, failedGate.getStatus());
@@ -395,8 +473,11 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(originalPayload.path("human_input_artifacts"), failedPayload.path("human_input_artifacts"));
         Assertions.assertEquals(originalPayload.path("run_scope_changes"), failedPayload.path("run_scope_changes"));
         Assertions.assertEquals(originalPayload.path("user_instructions"), failedPayload.path("user_instructions"));
-        Assertions.assertEquals("First submission", failedPayload.path("comment").asText());
-        Assertions.assertFalse(failedPayload.path("validation_errors").isEmpty());
+        var rejected = failedPayload.path("worker_commands").get(0);
+        Assertions.assertEquals(invalidCommand.toString(), rejected.path("command_id").asText());
+        Assertions.assertEquals("INVALID", rejected.path("status").asText());
+        Assertions.assertEquals("First submission", rejected.path("comment").asText());
+        Assertions.assertFalse(rejected.path("errors").isEmpty());
         mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
                         .header("Authorization", "Bearer " + token)
                         .param("path", path))
@@ -404,20 +485,16 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.modified_content").value(content));
 
         String corrected = content + "\nClarifications supplied.\n";
-        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "expected_gate_version", failedGate.getResourceVersion(),
-                                "comment", "Corrected submission",
-                                "artifacts", List.of(Map.of(
-                                        "artifact_key", "questions",
-                                        "path", "questions.md",
-                                        "scope", "run",
-                                        "content_base64", encodeBase64(corrected)
-                                ))
-                        ))))
-                .andExpect(status().isOk());
+        String correctedBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", failedGate.getResourceVersion(),
+                "comment", "Corrected submission",
+                "artifacts", List.of(Map.of(
+                        "artifact_key", "questions",
+                        "path", "questions.md",
+                        "scope", "run",
+                        "content_base64", encodeBase64(corrected)))));
+        UUID correctedCommand = acceptGateCommand(runId, gate.getId(), "submit-input", correctedBody, "on_submit");
+        awaitGateCommand(gate.getId(), correctedCommand, "applied");
         Assertions.assertEquals(RunStatus.COMPLETED,
                 waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED).getStatus());
         Assertions.assertEquals(corrected, Files.readString(Path.of(run.getWorkspaceRoot()).resolve(path)));
@@ -448,11 +525,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 ))
         ));
 
-        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(submitBody))
-                .andExpect(status().isOk());
+        UUID command = acceptGateCommand(runId, gate.getId(), "submit-input", submitBody, "on_submit");
+        awaitGateCommand(gate.getId(), command, "applied");
 
         RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -492,12 +566,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 "session_policy", "new_session",
                 "reviewed_artifact_version_ids", List.of()
         ));
-        mockMvc.perform(post("/api/gates/{gateId}/request-rework", firstGate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(reworkBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.transition").value("on_rework"));
+        UUID rework = acceptGateCommand(runId, firstGate.getId(), "request-rework", reworkBody, "on_rework");
+        awaitGateCommand(firstGate.getId(), rework, "applied");
 
         GateInstanceEntity secondGate = waitForDifferentGate(runId, firstGate.getId(), Duration.ofSeconds(10));
         Assertions.assertEquals(GateStatus.AWAITING_INPUT, secondGate.getStatus());
@@ -513,12 +583,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 ))
         ));
 
-        mockMvc.perform(post("/api/gates/{gateId}/submit-input", secondGate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(submitBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.transition").value("on_submit"));
+        UUID submitted = acceptGateCommand(runId, secondGate.getId(), "submit-input", submitBody, "on_submit");
+        awaitGateCommand(secondGate.getId(), submitted, "applied");
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
 
@@ -574,12 +640,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 "session_policy", "new_session",
                 "reviewed_artifact_version_ids", List.of()
         ));
-        mockMvc.perform(post("/api/gates/{gateId}/request-rework", firstGate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(reworkBody))
-                .andExpect(status().isOk());
+        UUID rework = acceptGateCommand(runId, firstGate.getId(), "request-rework", reworkBody, "on_rework");
+        awaitGateCommand(firstGate.getId(), rework, "applied");
 
         GateInstanceEntity secondGate = waitForDifferentGate(runId, firstGate.getId(), Duration.ofSeconds(10));
         Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, secondGate.getStatus());
@@ -589,12 +651,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 "comment", "Approved",
                 "reviewed_artifact_version_ids", List.of()
         ));
-        mockMvc.perform(post("/api/gates/{gateId}/approve", secondGate.getId())
-                        .header("Authorization", "Bearer " + token)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(approveBody))
-                .andExpect(status().isOk());
+        UUID approval = acceptGateCommand(runId, secondGate.getId(), "approve", approveBody, "on_approve");
+        awaitGateCommand(secondGate.getId(), approval, "applied");
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
 
@@ -779,17 +837,17 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     @Test
     void prRunFailsAtCreatePrWithDiagnostics() throws Exception {
         var flow = createPublishedFlow("terminal-pr-create-fail-flow",
-                publicationGateFlowYaml("terminal-pr-create-fail-flow"), "review");
+                publicationFlowWithReviewedChange("terminal-pr-create-fail-flow", "create-pr-change.txt"), "prepare");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish via PR");
         RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
 
-        Files.writeString(Path.of(waiting.getWorkspaceRoot()).resolve("main/create-pr-change.txt"),
-                "publish this change\n");
+        Assertions.assertEquals("publish this change\n",
+                Files.readString(Path.of(waiting.getWorkspaceRoot()).resolve("main/create-pr-change.txt")));
 
         stubRejectedPullRequest();
 
-        approvePublicationGate(runId, token);
+        approveOwnedPublicationGate(runId);
 
         RunEntity prFailed = waitForPublishErrorStep(runId, "create_pr", Duration.ofSeconds(15));
         Assertions.assertEquals(RunStatus.PUBLISH_FAILED, prFailed.getStatus());
@@ -809,43 +867,35 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertNull(runRepositoryValue(runId, "main", "pr_url"));
     }
 
-    /**
-     * Повтор публикации после сбоя push, когда голова рабочей ветки сдвинулась между попытками.
-     * Стадия commit уже SUCCEEDED и не переигрывается, но push отправляет текущий HEAD — значит
-     * сохранённый publish SHA обязан совпасть с ним, иначе UI и вебхуки показывают коммит,
-     * которого в отправленной ветке нет.
-     */
     @Test
-    void retryAfterPushFailureStoresActualWorkBranchHead() throws Exception {
+    void retryAfterPushFailurePublishesTheReservedCommitInsteadOfNewHead() throws Exception {
         var flow = createPublishedFlow("terminal-pr-push-retry-flow",
-                publicationGateFlowYaml("terminal-pr-push-retry-flow"), "review");
+                publicationFlowWithReviewedChange("terminal-pr-push-retry-flow", "push-retry-change.txt"), "prepare");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish push retry");
         RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
         Path repositoryRoot = Path.of(waiting.getWorkspaceRoot()).resolve("main");
         String workBranch = waiting.getWorkBranch();
-
-        // Чужая ветка с тем же именем на remote → push work-ветки отвергается как non-fast-forward
-        Path diverged = tempDir.resolve("diverged-" + UUID.randomUUID());
-        gitOutput(tempDir, "git", "clone", remoteRepo.toAbsolutePath().toString(), diverged.toString());
-        gitOutput(diverged, "git", "config", "user.email", "other@example.com");
-        gitOutput(diverged, "git", "config", "user.name", "Other");
-        gitOutput(diverged, "git", "checkout", "-b", workBranch);
-        Files.writeString(diverged.resolve("foreign.txt"), "foreign work\n");
-        gitOutput(diverged, "git", "add", ".");
-        gitOutput(diverged, "git", "commit", "-m", "foreign commit");
-        gitOutput(diverged, "git", "push", "origin", workBranch);
-
-        Files.writeString(repositoryRoot.resolve("push-retry-change.txt"), "publish this change\n");
-        approvePublicationGate(runId, token);
-
-        RunEntity pushFailed = waitForPublishErrorStep(runId, "push", Duration.ofSeconds(15));
-        Assertions.assertEquals("WORK_BRANCH_REJECTED", pushFailed.getErrorCode());
+        String remoteRef = "refs/heads/" + workBranch;
+        Path rejectPush = remoteRepo.resolve("hooks/pre-receive");
+        Assertions.assertEquals("publish this change\n",
+                Files.readString(repositoryRoot.resolve("push-retry-change.txt")));
+        RunEntity pushFailed;
+        try {
+            Files.writeString(rejectPush, "#!/bin/sh\nexit 1\n");
+            Assertions.assertTrue(rejectPush.toFile().setExecutable(true));
+            approveOwnedPublicationGate(runId);
+            pushFailed = waitForPublishErrorStep(runId, "push", Duration.ofSeconds(15));
+        } finally {
+            Files.deleteIfExists(rejectPush);
+        }
+        Assertions.assertEquals("PUBLISH_PUSH_UNCONFIRMED", pushFailed.getErrorCode());
         String committedSha = runRepositoryValue(runId, "main", "publish_commit_sha");
         Assertions.assertEquals(gitOutput(repositoryRoot, "git", "rev-parse", "HEAD").trim(), committedSha);
+        Assertions.assertEquals("FAILED", runRepositoryValue(runId, "main", "push_status"));
+        Assertions.assertNull(runRepositoryValue(runId, "main", "push_expected_remote_sha"));
+        Assertions.assertTrue(gitOutput(remoteRepo, "git", "for-each-ref", "--format=%(objectname)", remoteRef).isBlank());
 
-        // Остановку снимаем и двигаем голову ветки вручную, как это сделал бы человек или агент
-        gitOutput(diverged, "git", "push", "origin", "--delete", workBranch);
         Files.writeString(repositoryRoot.resolve("manual-change.txt"), "manual commit\n");
         gitOutput(repositoryRoot, "git", "add", ".");
         gitOutput(repositoryRoot, "git", "commit", "-m", "manual commit after push failure");
@@ -856,36 +906,42 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+        wakeOwnedRun(runId);
 
         RunEntity published = waitForRunStatus(runId, Duration.ofSeconds(15),
                 RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
         Assertions.assertEquals(RunStatus.AWAITING_MERGE, published.getStatus(),
                 published.getErrorCode() + ": " + published.getErrorMessage());
-        Assertions.assertEquals(headAfterManualCommit, runRepositoryValue(runId, "main", "publish_commit_sha"));
-        Assertions.assertEquals(
-                headAfterManualCommit,
-                gitOutput(remoteRepo, "git", "rev-parse", "refs/heads/" + workBranch).trim()
-        );
+        Assertions.assertEquals(committedSha, runRepositoryValue(runId, "main", "publish_commit_sha"));
+        Assertions.assertEquals(committedSha, gitOutput(remoteRepo, "git", "rev-parse", remoteRef).trim());
+        Assertions.assertEquals(headAfterManualCommit, gitOutput(repositoryRoot, "git", "rev-parse", "HEAD").trim());
+        Assertions.assertEquals("SUCCEEDED", runRepositoryValue(runId, "main", "push_status"));
+        Assertions.assertNull(runRepositoryValue(runId, "main", "push_expected_remote_sha"));
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='publish_push_reserved'
+                """, Integer.class, runId));
     }
 
     @Test
     void retryPublishMovesRunToAwaitingMergeAfterTransientFailure() throws Exception {
-        var flow = createPublishedFlow("terminal-pr-retry-flow", publicationGateFlowYaml("terminal-pr-retry-flow"), "review");
+        var flow = createPublishedFlow("terminal-pr-retry-flow",
+                publicationFlowWithReviewedChange("terminal-pr-retry-flow", "retry-publish-change.txt"), "prepare");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish retry");
         RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
 
-        Files.writeString(Path.of(waiting.getWorkspaceRoot()).resolve("main/retry-publish-change.txt"),
-                "publish this change\n");
+        Assertions.assertEquals("publish this change\n",
+                Files.readString(Path.of(waiting.getWorkspaceRoot()).resolve("main/retry-publish-change.txt")));
 
         stubRejectedPullRequest();
-        approvePublicationGate(runId, token);
+        approveOwnedPublicationGate(runId);
         waitForPublishErrorStep(runId, "create_pr", Duration.ofSeconds(15));
         stubCreatedPullRequest();
 
         mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+        wakeOwnedRun(runId);
 
         RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
         Assertions.assertEquals(RunStatus.AWAITING_MERGE, completed.getStatus(),
@@ -929,10 +985,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("running"));
+                .andExpect(jsonPath("$.data.run_id").value(runId.toString()));
+        wakeOwnedRun(runId);
 
-        // Wait for second attempt to fail (same cause — stub won't change README.md)
-        RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        // Wait for a new attempt to reach FAILED, rather than observing the previous failure.
+        awaitFailedAttempt(runId, 2);
+        RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.FAILED);
         Assertions.assertEquals(RunStatus.FAILED, failedAgain.getStatus());
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failedAgain.getErrorCode());
 
@@ -998,9 +1056,11 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
                         .andExpect(status().isOk())
-                        .andExpect(jsonPath("$.data.status").value("running"));
+                        .andExpect(jsonPath("$.data.run_id").value(runId.toString()));
+        wakeOwnedRun(runId);
 
-        RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        awaitFailedAttempt(runId, 4);
+        RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.FAILED);
         Assertions.assertEquals(RunStatus.FAILED, failedAgain.getStatus());
 
         List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
@@ -1127,6 +1187,54 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
         Assertions.assertEquals("terminal-fail", failed.getCurrentNodeId());
+    }
+
+    @Override
+    protected UUID createRunViaApi(String authToken, UUID projectId, String flowName, String request) throws Exception {
+        UUID runId = super.createRunViaApi(authToken, projectId, flowName, request);
+        wakeOwnedRun(runId);
+        return runId;
+    }
+
+    private void approveOwnedPublicationGate(UUID runId) throws Exception {
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_ASSIGNEE_DECISION);
+        String body = objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.getResourceVersion(),
+                "comment", "Approved", "reviewed_artifact_version_ids", List.of()));
+        UUID command = acceptGateCommand(runId, gate.getId(), "approve", body, "on_approve");
+        awaitGateCommand(gate.getId(), command, "applied");
+    }
+
+    private UUID acceptGateCommand(UUID runId, UUID gateId, String action, String body, String transition) throws Exception {
+        var response = mockMvc.perform(post("/api/gates/{gateId}/" + action, gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.gate_id").value(gateId.toString()))
+                .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
+                .andExpect(jsonPath("$.data.transition").value(transition))
+                .andReturn();
+        UUID command = UUID.fromString(parseJson(readBody(response)).path("data").path("command_id").asText());
+        wakeOwnedRun(runId);
+        return command;
+    }
+
+    private void awaitGateCommand(UUID gateId, UUID commandId, String outcome) {
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> mockMvc.perform(
+                        get("/api/gates/{gateId}/commands/{commandId}", gateId, commandId)
+                                .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.command_id").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.status").value(outcome))
+                .andExpect(jsonPath("$.data.finished_at").exists()));
+    }
+
+    private void awaitFailedAttempt(UUID runId, int minimumAttempt) {
+        await().atMost(Duration.ofSeconds(15)).until(() -> runRepository.findById(runId).orElseThrow().getStatus() == RunStatus.FAILED
+                && nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "ai-start")
+                        .getFirst().getAttemptNo() >= minimumAttempt);
     }
 
     private GateInstanceEntity waitForDifferentGate(UUID runId, UUID previousGateId, Duration timeout) {
@@ -1443,6 +1551,46 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId, marker);
+    }
+
+    private String publicationFlowWithReviewedChange(String flowId, String fileName) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Publication gate with prepared change
+                status: published
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare changes
+                    type: command
+                    instruction: |
+                      printf 'publish this change\\n' > %s
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: %s
+                        required: true
+                    on_success:
+                      transition: review
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    instruction: Review changes.
+                    execution_context: []
+                    assignee: TEAM_MEMBER
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: prepare
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                """.formatted(flowId, flowId, fileName, fileName);
     }
 
     private String terminalOnlyFlowYaml(String flowId) {
@@ -1920,7 +2068,9 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
+        wakeOwnedRun(runId);
+        return runId;
     }
 
     private String runRepositoryValue(UUID runId, String alias, String column) {

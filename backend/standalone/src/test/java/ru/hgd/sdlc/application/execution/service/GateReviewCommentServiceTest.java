@@ -11,6 +11,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
@@ -41,13 +44,16 @@ import static org.mockito.Mockito.reset;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewCommentService service;
     @Autowired GateReviewCycleRepository cycles;
     @Autowired GateReviewSlotRepository slots;
     @SpyBean GateReviewCommentRepository comments;
+    @SpyBean ObjectMapper receiptMapper;
     @Autowired RunRepositoryRepository repositories;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired IdempotencyRepository receipts;
@@ -70,7 +76,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         assignee = actor(TeamRole.DEV);
         reviewer = actor(TeamRole.QA);
         String marker = "{\"human_approval_contract\":\"role_review_v1\"}";
-        run = runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
+        run = persistOwnedRunFixture(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
                 .targetBranch("main").flowCanonicalName("comments@1.0")
                 .flowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"node_kind\":\"human_approval\","
                         + "\"assignee\":\"DEV\",\"reviewers\":[\"QA\",\"SA\"]}]}")
@@ -90,7 +96,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
         gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
         gateInstanceRepository.save(gate);
-        Path source = tempDir.resolve(path);
+        Path source = Path.of(run.getWorkspaceRoot()).resolve(path);
         Files.createDirectories(source.getParent());
         Files.writeString(source, "\ufeffReport\r\n😀 text\r");
         var diff = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
@@ -107,7 +113,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
         gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
         gateInstanceRepository.save(gate);
-        Path source = tempDir.resolve(path);
+        Path source = Path.of(run.getWorkspaceRoot()).resolve(path);
         Files.createDirectories(source.getParent());
         Files.writeString(source, "Report\n😀 text\n");
         var diff = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
@@ -116,7 +122,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         commandJson.putObject("artifactContext").put("workspacePath", path).put("contentSha256", sha256);
         commandJson.putObject("range").put("startLine", 2).put("startColumn", 1).put("endLine", 2).put("endColumn", 3);
         commandJson.put("selectedText", "😀").put("body", "fix unicode").put("clientRequestId", UUID.randomUUID().toString());
-        var command = objectMapper.treeToValue(commandJson, CreateGateReviewCommentCommand.class);
+        var command = confirm(gate.getId(), objectMapper.treeToValue(commandJson, CreateGateReviewCommentCommand.class), assignee);
         var saved = service.create(gate.getId(), command, assignee);
         assertEquals("RUN_ARTIFACT", objectMapper.valueToTree(saved).path("contextType").asText());
         assertEquals(2, saved.getStartLine());
@@ -140,11 +146,11 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         gate.setStatus(GateStatus.AWAITING_INPUT);
         gate.setPayloadJson("{\"human_input_artifacts\":[{\"workspace_path\":\"" + path + "\"}]}");
         gateInstanceRepository.save(gate);
-        Files.createDirectories(tempDir.resolve(path).getParent());
-        Files.writeString(tempDir.resolve(path), "server input");
+        Files.createDirectories(Path.of(run.getWorkspaceRoot()).resolve(path).getParent());
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve(path), "server input");
         var source = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
         assertEquals(path, source.artifactContext().workspacePath());
-        var command = artifactCommand(path, "server input", "server", new SelectionRange(1,1,1,7), UUID.randomUUID());
+        var command = confirm(gate.getId(), artifactCommand(path, "server input", "server", new SelectionRange(1,1,1,7), UUID.randomUUID()), assignee);
         var root = service.create(gate.getId(), command, assignee);
         assertNull(root.getReviewCycleId());
         assertTrue(cycles.findByGateId(gate.getId()).isEmpty());
@@ -154,7 +160,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         setPhase(GateStatus.SUBMITTED);
         assertThrows(ConflictException.class, () -> service.reply(gate.getId(), root.getId(), new CreateGateReviewReplyCommand("late", UUID.randomUUID()), assignee));
         assertEquals(root.getId(), service.create(gate.getId(), command, assignee).getId());
-        Files.delete(tempDir.resolve(path));
+        Files.delete(Path.of(run.getWorkspaceRoot()).resolve(path));
         assertEquals("server", service.list(gate.getId(), assignee).getFirst().getSelectedText());
     }
 
@@ -162,14 +168,14 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     void explicitOlderSourceOnNewGateCreatesNewRootWithoutMovingOriginalHistory() throws Exception {
         String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
         exposeRunSource(path, "text");
-        var command = artifactCommand(path, "text", "text", new SelectionRange(1,1,1,5), UUID.randomUUID());
+        var command = confirm(gate.getId(), artifactCommand(path, "text", "text", new SelectionRange(1,1,1,5), UUID.randomUUID()), assignee);
         var old = service.create(gate.getId(), command, assignee);
         setPhase(GateStatus.REWORK_REQUESTED);
         var next = gateInstanceRepository.save(GateInstanceEntity.builder().id(UUID.randomUUID()).runId(run.getId())
                 .nodeExecutionId(UUID.randomUUID()).nodeId("approval").gateKind(GateKind.HUMAN_APPROVAL)
                 .assigneeRole("DEV").status(GateStatus.AWAITING_ASSIGNEE_DECISION)
                 .payloadJson(gate.getPayloadJson()).openedAt(Instant.now()).build());
-        var fresh = service.create(next.getId(), command, assignee);
+        var fresh = service.create(next.getId(), confirm(next.getId(), command, assignee), assignee);
         assertNotEquals(old.getId(), fresh.getId());
         assertEquals(next.getId(), fresh.getGateId());
         assertEquals(path, fresh.getArtifactPath());
@@ -179,15 +185,19 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void preUpgradeCodeAndGeneralReceiptFingerprintsAndResponsesRemainReplayable(boolean code) throws Exception {
+    void currentCodeAndGeneralReceiptFingerprintsAndHistoricalResponseShapesRemainReplayable(boolean code) throws Exception {
         UUID request = UUID.fromString("00000000-0000-0000-0000-000000000011");
-        var command = code ? command(null, null, request, "HEAD", "main", "legacy") : new CreateGateReviewCommentCommand(null, null, null, null, null, null, null, null, null, "legacy", request);
+        var command = code
+                ? confirm(gate.getId(), command(null, null, request, "HEAD", "main", "legacy"), assignee)
+                : new CreateGateReviewCommentCommand(null, null, null, null, null, null, null, null, null, "legacy", request);
         var original = service.create(gate.getId(), command, assignee);
-        String legacyJson = "{\"expectedSlotVersion\":null,\"reviewerRole\":null,\"repositoryAlias\":null,\"filePath\":null,\"diffSide\":null,\"baseSha\":null,\"headSha\":null,\"range\":null,\"selectedText\":null,\"body\":\"legacy\",\"clientRequestId\":\"00000000-0000-0000-0000-000000000011\"}";
-        if (code) legacyJson = "{\"expectedSlotVersion\":null,\"reviewerRole\":null,\"repositoryAlias\":\"main\",\"filePath\":\"src/main.ts\",\"diffSide\":\"HEAD\",\"baseSha\":\"" + sha + "\",\"headSha\":\"" + sha + "\",\"range\":{\"startLine\":1,\"startColumn\":1,\"endLine\":1,\"endColumn\":8},\"selectedText\":\"snippet\",\"body\":\"legacy\",\"clientRequestId\":\"00000000-0000-0000-0000-000000000011\"}";
-        var receipt = receipts.findByIdempotencyKeyAndScope(request.toString(), "gate_review:comment:" + gate.getId() + ":" + assignee.getId()).orElseThrow();
-        String oldHash = ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(legacyJson);
-        assertEquals(oldHash, receipt.getRequestHash());
+        var receipt = receipts.findByIdempotencyKeyAndScope(request.toString(), "owned_gate_comment:" + gate.getId() + ":" + assignee.getId()).orElseThrow();
+        var payload = new java.util.LinkedHashMap<String, Object>();
+        payload.put("gate_id", gate.getId());
+        payload.put("message", command.receiptPayload());
+        String expectedHash = ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(objectMapper.writeValueAsString(payload));
+        assertEquals(expectedHash, receipt.getRequestHash());
+        receipt.setRequestHash(ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(objectMapper.writeValueAsString(payload.reversed())));
         var oldResponse = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(receipt.getResponseJson());
         oldResponse.remove(List.of("contextType", "artifactPath", "artifactContentSha256", "producerNodeId", "producerNodeExecutionId", "producerAttemptNo"));
         receipt.setResponseJson(objectMapper.writeValueAsString(oldResponse));
@@ -203,18 +213,18 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
         exposeRunSource(path, "first\n😀 text\n");
         var command = artifactCommand(path, "first\n😀 text\n", "first", new SelectionRange(1, 1, 1, 6), UUID.randomUUID());
-        Files.writeString(tempDir.resolve(path), "other\n😀 text\n");
-        assertTrue(assertThrows(ConflictException.class, () -> service.create(gate.getId(), command, assignee))
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve(path), "other\n😀 text\n");
+        assertTrue(assertThrows(ConflictException.class, () -> service.confirmContext(gate.getId(), command, assignee))
                 .getMessage().startsWith("STALE_ARTIFACT_SOURCE"));
         var badSnippet = artifactCommand(path, "other\n😀 text\n", "first", new SelectionRange(1, 1, 1, 6), UUID.randomUUID());
-        assertThrows(ValidationException.class, () -> service.create(gate.getId(), badSnippet, assignee));
+        assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), badSnippet, assignee));
         for (String invalid : List.of(".hgsdlc/../main/secret", ".hgsdlc/nodes//file", ".hgsdlc/nodes/./file", ".hgsdlc/a\\b", " .hgsdlc/a")) {
-            assertThrows(ValidationException.class, () -> service.create(gate.getId(), artifactCommand(invalid, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee));
+            assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), artifactCommand(invalid, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee));
         }
-        assertThrows(NotFoundException.class, () -> service.create(gate.getId(), artifactCommand(".hgsdlc/invisible.md", "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee));
+        assertThrows(NotFoundException.class, () -> service.confirmContext(gate.getId(), artifactCommand(".hgsdlc/invisible.md", "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee));
         var mixed = new CreateGateReviewCommentCommand(null, null, "main", "src/main.ts", "HEAD", sha, sha,
                 new SelectionRange(1, 1, 1, 6), "other", "mixed", UUID.randomUUID(), command.artifactContext());
-        assertThrows(ValidationException.class, () -> service.create(gate.getId(), mixed, assignee));
+        assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), mixed, assignee));
         assertTrue(service.list(gate.getId(), assignee).isEmpty());
     }
 
@@ -223,19 +233,19 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
         exposeRunSource(path, "text");
         var command = artifactCommand(path, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID());
-        Files.write(tempDir.resolve(path), new byte[]{0, 1, 2});
+        Files.write(Path.of(run.getWorkspaceRoot()).resolve(path), new byte[]{0, 1, 2});
         assertNull(gitReview.buildGateDiff(gate.getId(), path, null, assignee).artifactContext());
-        assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, assignee));
-        Files.writeString(tempDir.resolve(path), "a".repeat(512_001));
+        assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), command, assignee));
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve(path), "a".repeat(512_001));
         assertTrue(gitReview.buildGateDiff(gate.getId(), path, null, assignee).tooLarge());
-        assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, assignee));
-        Files.delete(tempDir.resolve(path));
-        assertThrows(NotFoundException.class, () -> service.create(gate.getId(), command, assignee));
+        assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), command, assignee));
+        Files.delete(Path.of(run.getWorkspaceRoot()).resolve(path));
+        assertThrows(NotFoundException.class, () -> service.confirmContext(gate.getId(), command, assignee));
         Path outside = Files.createTempFile("outside-source", ".md");
         try {
             Files.writeString(outside, "text");
-            Files.createSymbolicLink(tempDir.resolve(path), outside);
-            assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, assignee));
+            Files.createSymbolicLink(Path.of(run.getWorkspaceRoot()).resolve(path), outside);
+            assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), command, assignee));
         } finally { Files.deleteIfExists(outside); }
         assertTrue(service.list(gate.getId(), assignee).isEmpty());
     }
@@ -244,7 +254,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     void concurrentArtifactRetriesCreateOneRootAndChangedPayloadConflicts() throws Exception {
         String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
         exposeRunSource(path, "text");
-        var command = artifactCommand(path, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID());
+        var command = confirm(gate.getId(), artifactCommand(path, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee);
         try (var executor = Executors.newFixedThreadPool(2)) {
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch start = new CountDownLatch(1);
@@ -276,8 +286,8 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     private void exposeRunSource(String path, String text) throws Exception {
         gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
         gateInstanceRepository.save(gate);
-        Files.createDirectories(tempDir.resolve(path).getParent());
-        Files.writeString(tempDir.resolve(path), text);
+        Files.createDirectories(Path.of(run.getWorkspaceRoot()).resolve(path).getParent());
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve(path), text);
     }
 
     private CreateGateReviewCommentCommand artifactCommand(String path, String source, String selected,
@@ -291,16 +301,17 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     void assigneeAndOperatorCommentInEveryOpenPhaseWithoutChangingGateOrCycle(GateStatus phase) {
         var cycle = phase == GateStatus.AWAITING_ASSIGNEE_DECISION ? null : startReview();
         setPhase(phase);
-        long version = gate.getResourceVersion();
-        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "main feedback");
+        var command = confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "main feedback"), assignee);
+        var operator = User.builder().id(UUID.randomUUID()).username("operator").globalRole(GlobalRole.ADMIN).enabled(true).build();
+        var operatorCommand = confirm(gate.getId(), command(null, null, UUID.randomUUID(), "BASE", "main", "operator feedback"), operator);
+        long version = gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion();
         var saved = service.create(gate.getId(), command, assignee);
         assertEquals(assignee.getId(), saved.getAuthorUserId());
         assertEquals(assignee.getUsername(), saved.getAuthorUsername());
         assertEquals("DEV", saved.getAuthorRole());
         assertNotNull(saved.getCreatedAt());
         assertEquals(cycle == null ? null : cycle.getId(), saved.getReviewCycleId());
-        var operator = User.builder().id(UUID.randomUUID()).username("operator").globalRole(GlobalRole.ADMIN).enabled(true).build();
-        assertEquals("ADMIN", service.create(gate.getId(), command(null, null, UUID.randomUUID(), "BASE", "main", "operator feedback"), operator).getAuthorRole());
+        assertEquals("ADMIN", service.create(gate.getId(), operatorCommand, operator).getAuthorRole());
         assertEquals(version, gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion());
         if (cycle != null) {
             assertEquals(0, cycles.findByGateId(gate.getId()).orElseThrow().getResourceVersion());
@@ -311,7 +322,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     @Test
     void discussionNeverClaimsSlotsAndRemainsAvailableAfterPersonalVerdict() {
         var cycle = startReview();
-        var first = service.create(gate.getId(), command(TeamRole.QA, 999L, UUID.randomUUID(), "BASE", "main", "first"), reviewer);
+        var first = service.create(gate.getId(), confirm(gate.getId(), command(TeamRole.QA, 999L, UUID.randomUUID(), "BASE", "main", "first"), reviewer), reviewer);
         assertEquals(cycle.getId(), first.getReviewCycleId());
         assertNull(slot(TeamRole.QA).getReviewerUserId());
         assertEquals(0, slot(TeamRole.QA).getResourceVersion());
@@ -323,7 +334,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         slots.save(owned);
         reviewer.setUsername("renamed");
         reviewer.setTeamRole(TeamRole.TEAM_MEMBER);
-        var second = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "after verdict"), reviewer);
+        var second = service.create(gate.getId(), confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "after verdict"), reviewer), reviewer);
         assertEquals("TEAM_MEMBER", second.getAuthorRole());
         assertEquals("renamed", second.getAuthorUsername());
         assertEquals(2, service.list(gate.getId(), reviewer).size());
@@ -334,23 +345,26 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     void configuredRolesAndOperatorsDiscussRegardlessOfRequestedRoleOrOtherOwner() {
         startReview();
         var command = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "feedback");
-        assertNotNull(service.create(gate.getId(), command, actor(TeamRole.SA)));
+        var sa = actor(TeamRole.SA);
+        assertNotNull(service.create(gate.getId(), confirm(gate.getId(), command, sa), sa));
         var foreign = actor(TeamRole.QA);
         foreign.setTeamId(createTeam("foreign").getId());
         assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, foreign));
         var operator = User.builder().id(UUID.randomUUID()).username("admin").globalRole(GlobalRole.ADMIN).enabled(true).build();
-        assertNotNull(service.create(gate.getId(), command(null, 123L, UUID.randomUUID(), "HEAD", "main", "operator"), operator));
-        assertNotNull(service.create(gate.getId(), command, reviewer));
-        assertNotNull(service.create(gate.getId(), command(TeamRole.QA, 1L, UUID.randomUUID(), "HEAD", "main", "other"), actor(TeamRole.QA)));
+        assertNotNull(service.create(gate.getId(), confirm(gate.getId(), command(null, 123L, UUID.randomUUID(), "HEAD", "main", "operator"), operator), operator));
+        var reviewerCommand = confirm(gate.getId(), command, reviewer);
+        assertNotNull(service.create(gate.getId(), reviewerCommand, reviewer));
+        var other = actor(TeamRole.QA);
+        assertNotNull(service.create(gate.getId(), confirm(gate.getId(), command(TeamRole.QA, 1L, UUID.randomUUID(), "HEAD", "main", "other"), other), other));
         assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, actor(TeamRole.TEAM_MEMBER)));
         reviewer.setEnabled(false);
-        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, reviewer));
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), reviewerCommand, reviewer));
     }
 
     @Test
     void closedGateRejectsNewDiscussionButReplaysCompletedRequestWithCurrentAccess() {
         startReview();
-        var command = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "first");
+        var command = confirm(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "first"), reviewer);
         var first = service.create(gate.getId(), command, reviewer);
         assertThrows(ConflictException.class, () -> service.create(gate.getId(), command(TeamRole.QA, 2L, command.clientRequestId(), "HEAD", "main", "first"), reviewer));
         setPhase(GateStatus.APPROVED);
@@ -365,7 +379,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void completedCommentReplaysAfterRoleChangeButNewDiscussionRequiresConfiguredRole() {
-        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "saved");
+        var command = confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "saved"), reviewer);
         var first = service.create(gate.getId(), command, reviewer);
         reviewer.setTeamRole(TeamRole.TEAM_MEMBER);
         assertEquals(first.getId(), service.create(gate.getId(), command, reviewer).getId());
@@ -375,8 +389,8 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void repliesUseSavedRootWithoutWorkspaceAndNeverClaimSlotsEvenAfterVerdict() throws Exception {
-        var root = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "saved root"), reviewer);
-        try (var paths = Files.walk(tempDir.resolve("main"))) {
+        var root = service.create(gate.getId(), confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "saved root"), reviewer), reviewer);
+        try (var paths = Files.walk(Path.of(run.getWorkspaceRoot()).resolve("main"))) {
             for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
         }
         var request = new CreateGateReviewReplyCommand("reply without workspace", UUID.randomUUID());
@@ -399,7 +413,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void replyFailureRollsBackMessageAndReceipt() {
-        var root = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "root"), assignee);
+        var root = service.create(gate.getId(), confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "root"), assignee), assignee);
         var request = new CreateGateReviewReplyCommand("reply", UUID.randomUUID());
         doThrow(new IllegalStateException("reply insert failure")).when(comments).saveReply(any());
         assertThrows(IllegalStateException.class, () -> service.reply(gate.getId(), root.getId(), request, reviewer));
@@ -425,7 +439,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     @Test
     void insertFailureRollsBackClaimAndReceipt() {
         startReview();
-        var command = command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "first");
+        var command = confirm(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "first"), reviewer);
         doThrow(new IllegalStateException("insert failure")).when(comments).save(any());
         assertThrows(IllegalStateException.class, () -> service.create(gate.getId(), command, reviewer));
         assertEquals(GateReviewSlotStatus.PENDING, slot(TeamRole.QA).getStatus());
@@ -437,29 +451,20 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void responseSerializationFailureRollsBackCommentAndMarker() {
+    void responseSerializationFailureRollsBackCommentAndMarker() throws Exception {
         startReview();
-        ObjectMapper failingMapper = new ObjectMapper() {
-            @Override public String writeValueAsString(Object value) throws JsonProcessingException {
-                if (value instanceof GateReviewCommentEntity) throw new JsonProcessingException("response failure") {};
-                return super.writeValueAsString(value);
-            }
-        };
-        failingMapper.findAndRegisterModules();
-        var boundary = new GateReviewRequestReceiptService(receipts, failingMapper, transactionManager);
-        var requestId = UUID.randomUUID();
-        assertThrows(ValidationException.class, () -> boundary.executeInTransaction(gate.getId(), "comment", reviewer.getId(),
-                requestId, "request", GateReviewCommentEntity.class, () -> {
-                    var current = slot(TeamRole.QA);
-                    return comments.save(GateReviewCommentEntity.builder().id(UUID.randomUUID()).gateId(gate.getId())
-                            .reviewCycleId(current.getReviewCycleId()).authorUserId(reviewer.getId()).authorUsername(reviewer.getUsername())
-                            .authorRole("QA").repositoryAlias("main").filePath("src/main.ts").diffSide("HEAD")
-                            .baseSha(sha).headSha(sha).startLine(1).startColumn(1).endLine(1).endColumn(8)
-                            .selectedText("snippet").body("feedback").createdAt(Instant.now()).clientRequestId(requestId).build());
-                }));
-        assertEquals(GateReviewSlotStatus.PENDING, slot(TeamRole.QA).getStatus());
-        assertTrue(service.list(gate.getId(), assignee).isEmpty());
-        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+        var command = confirm(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "feedback"), reviewer);
+        doThrow(new JsonProcessingException("response failure") {}).when(receiptMapper).writeValueAsString(
+                org.mockito.ArgumentMatchers.isA(GateReviewCommentEntity.class));
+        try {
+            assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, reviewer));
+            assertEquals(GateReviewSlotStatus.PENDING, slot(TeamRole.QA).getStatus());
+            assertTrue(service.list(gate.getId(), assignee).isEmpty());
+            assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
+        } finally {
+            reset(receiptMapper);
+        }
+        assertNotNull(service.create(gate.getId(), command, reviewer));
     }
 
     @Test
@@ -469,7 +474,6 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         for (var invalid : List.of(
                 command(TeamRole.QA, 0L, UUID.randomUUID(), "UNKNOWN", "main", "feedback"),
                 command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "absent", "feedback"),
-                command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "  "),
                 replace(valid, "../secret", sha, new SelectionRange(1, 1, 1, 3), "x"),
                 replace(valid, "/absolute", sha, new SelectionRange(1, 1, 1, 3), "x"),
                 replace(valid, "C:\\secret", sha, new SelectionRange(1, 1, 1, 3), "x"),
@@ -480,21 +484,24 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
                 replace(valid, "src/main.ts", sha, new SelectionRange(1, 3, 1, 2), "x"),
                 replace(valid, "src/main.ts", sha, new SelectionRange(1, 1, 1, 3), "")
         )) {
-            assertThrows(ValidationException.class, () -> service.create(gate.getId(), invalid, reviewer), invalid.toString());
+            assertThrows(ValidationException.class, () -> service.confirmContext(gate.getId(), invalid, reviewer), invalid.toString());
         }
+        var blank = confirm(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "  "), reviewer);
+        assertThrows(ValidationException.class, () -> service.create(gate.getId(), blank, reviewer));
         assertNull(slot(TeamRole.QA).getReviewerUserId());
         assertTrue(service.list(gate.getId(), reviewer).isEmpty());
     }
 
     @Test
     void historyAndReplayRetainUncommittedSnippetAfterFileAndWorkspaceRemoval() throws Exception {
-        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "feedback");
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("main/src/main.ts"), "snippet in uncommitted source");
+        var command = confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "feedback"), assignee);
         var original = service.create(gate.getId(), command, assignee);
-        var frontend = service.create(gate.getId(), command(null, null, UUID.randomUUID(), "BASE", "frontend", "frontend feedback"), assignee);
+        var frontend = service.create(gate.getId(), confirm(gate.getId(), command(null, null, UUID.randomUUID(), "BASE", "frontend", "frontend feedback"), assignee), assignee);
         assertEquals("src/main.ts", frontend.getFilePath());
         assertEquals("frontend", frontend.getRepositoryAlias());
-        // There never was a src/main.ts file; the immutable selection is the submitted historical text.
-        try (var paths = Files.walk(tempDir.resolve("main"))) {
+        // The confirmation recorded the uncommitted text, which remains readable after workspace removal.
+        try (var paths = Files.walk(Path.of(run.getWorkspaceRoot()).resolve("main"))) {
             for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
         }
         setPhase(GateStatus.REWORK_REQUESTED);
@@ -516,15 +523,19 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         var cycle = startReview();
         slots.save(GateReviewSlotEntity.builder().id(UUID.randomUUID()).reviewCycleId(cycle.getId())
                 .reviewerRole(TeamRole.DEV).status(GateReviewSlotStatus.PENDING).build());
-        long gateVersion = gate.getResourceVersion();
         User dev = actor(TeamRole.DEV);
+        var confirmations = new java.util.HashMap<UUID, CreateGateReviewCommentCommand>();
+        for (User actor : List.of(reviewer, dev)) {
+            confirmations.put(actor.getId(), confirm(gate.getId(), command(actor.getTeamRole(), 0L, UUID.randomUUID(), "HEAD", "main", "independent"), actor));
+        }
+        long gateVersion = gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion();
         try (var executor = Executors.newFixedThreadPool(2)) {
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch start = new CountDownLatch(1);
             var actions = List.of(reviewer, dev).stream().map(actor -> executor.submit(() -> {
                 ready.countDown();
                 assertTrue(start.await(10, TimeUnit.SECONDS));
-                return service.create(gate.getId(), command(actor.getTeamRole(), 0L, UUID.randomUUID(), "HEAD", "main", "independent"), actor);
+                return service.create(gate.getId(), confirmations.get(actor.getId()), actor);
             })).toList();
             assertTrue(ready.await(10, TimeUnit.SECONDS));
             start.countDown();
@@ -552,6 +563,10 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     void twoQaUsersCanDiscussConcurrentlyWithoutClaimingSlot() throws Exception {
         startReview();
         User other = actor(TeamRole.QA);
+        var confirmations = new java.util.HashMap<UUID, CreateGateReviewCommentCommand>();
+        for (User actor : List.of(reviewer, other)) {
+            confirmations.put(actor.getId(), confirm(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "race"), actor));
+        }
         try (var executor = Executors.newFixedThreadPool(2)) {
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch start = new CountDownLatch(1);
@@ -559,7 +574,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
                 ready.countDown();
                 assertTrue(start.await(10, TimeUnit.SECONDS));
                 try {
-                    return service.create(gate.getId(), command(TeamRole.QA, 0L, UUID.randomUUID(), "HEAD", "main", "race"), actor);
+                    return service.create(gate.getId(), confirmations.get(actor.getId()), actor);
                 } catch (ConflictException expected) { return null; }
             })).toList();
             assertTrue(ready.await(10, TimeUnit.SECONDS));
@@ -576,7 +591,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void concurrentSameReceiptKeyReturnsOneImmutableResultOutsideFailedTransaction() throws Exception {
-        var command = command(null, null, UUID.randomUUID(), "HEAD", "main", "race replay");
+        var command = confirm(gate.getId(), command(null, null, UUID.randomUUID(), "HEAD", "main", "race replay"), assignee);
         try (var executor = Executors.newFixedThreadPool(2)) {
             CountDownLatch ready = new CountDownLatch(2);
             CountDownLatch start = new CountDownLatch(1);
@@ -595,8 +610,8 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
 
     @Test
     void diffDistinguishesSamePathInTwoRepositoriesAndWorkingTreeFromHeadCommit() throws Exception {
-        Files.writeString(tempDir.resolve("main/README.md"), "uncommitted main");
-        Files.writeString(tempDir.resolve("frontend/README.md"), "uncommitted frontend");
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("main/README.md"), "uncommitted main");
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("frontend/README.md"), "uncommitted frontend");
         var operator = User.builder().id(UUID.randomUUID()).username("admin").globalRole(GlobalRole.ADMIN).enabled(true).build();
         var main = gitReview.buildGateDiff(gate.getId(), "main/README.md", null, operator);
         var frontend = gitReview.buildGateDiff(gate.getId(), "frontend/README.md", null, operator);
@@ -625,16 +640,16 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     @EnumSource(value = GateStatus.class, names = {"AWAITING_ASSIGNEE_DECISION", "REVIEW_IN_PROGRESS", "AWAITING_FINAL_ASSIGNEE_DECISION"})
     void returnedGateDiffMetadataUsesSavedReviewBaselineInCurrentApprovalPhase(GateStatus phase) throws Exception {
         setPhase(GateStatus.TAKEOVER_IN_PROGRESS);
-        Files.writeString(tempDir.resolve("main/README.md"), "takeover main commit");
-        git(tempDir.resolve("main"), "add", "README.md");
-        git(tempDir.resolve("main"), "commit", "-m", "takeover main");
-        String head = git(tempDir.resolve("main"), "rev-parse", "HEAD").trim();
-        Files.writeString(tempDir.resolve("frontend/README.md"), "takeover frontend commit");
-        git(tempDir.resolve("frontend"), "add", "README.md");
-        git(tempDir.resolve("frontend"), "commit", "-m", "takeover frontend");
-        String frontendHead = git(tempDir.resolve("frontend"), "rev-parse", "HEAD").trim();
-        assertEquals("", git(tempDir.resolve("main"), "status", "--porcelain"));
-        assertEquals("", git(tempDir.resolve("frontend"), "status", "--porcelain"));
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("main/README.md"), "takeover main commit");
+        git(Path.of(run.getWorkspaceRoot()).resolve("main"), "add", "README.md");
+        git(Path.of(run.getWorkspaceRoot()).resolve("main"), "commit", "-m", "takeover main");
+        String head = git(Path.of(run.getWorkspaceRoot()).resolve("main"), "rev-parse", "HEAD").trim();
+        Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("frontend/README.md"), "takeover frontend commit");
+        git(Path.of(run.getWorkspaceRoot()).resolve("frontend"), "add", "README.md");
+        git(Path.of(run.getWorkspaceRoot()).resolve("frontend"), "commit", "-m", "takeover frontend");
+        String frontendHead = git(Path.of(run.getWorkspaceRoot()).resolve("frontend"), "rev-parse", "HEAD").trim();
+        assertEquals("", git(Path.of(run.getWorkspaceRoot()).resolve("main"), "status", "--porcelain"));
+        assertEquals("", git(Path.of(run.getWorkspaceRoot()).resolve("frontend"), "status", "--porcelain"));
 
         // Persist the return boundary and its per-repository baseline before entering review on this same gate.
         var updated = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(gate.getPayloadJson());
@@ -728,12 +743,14 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     }
 
     private String initRepository(String alias, String text) throws Exception {
-        Path root = Files.createDirectories(tempDir.resolve(alias));
+        Path root = Files.createDirectories(Path.of(run.getWorkspaceRoot()).resolve(alias));
         git(root, "init", "-b", "main");
         git(root, "config", "user.name", "Review Test");
         git(root, "config", "user.email", "review@example.com");
         Files.writeString(root.resolve("README.md"), text);
-        git(root, "add", "README.md");
+        Files.createDirectories(root.resolve("src"));
+        Files.writeString(root.resolve("src/main.ts"), "snippet in committed source");
+        git(root, "add", "README.md", "src/main.ts");
         git(root, "commit", "-m", "base");
         String commit = git(root, "rev-parse", "HEAD").trim();
         repositories.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(run.getId())
@@ -772,6 +789,15 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         gate.setStatus(phase);
         gate = gateInstanceRepository.save(gate);
+    }
+
+    private CreateGateReviewCommentCommand confirm(UUID gateId, CreateGateReviewCommentCommand command, User actor) {
+        String signature = service.confirmContext(gateId, command, actor);
+        assertFalse(signature.isBlank());
+        if (gateId.equals(gate.getId())) gate = gateInstanceRepository.findById(gateId).orElseThrow();
+        return new CreateGateReviewCommentCommand(command.expectedSlotVersion(), command.reviewerRole(),
+                command.repositoryAlias(), command.filePath(), command.diffSide(), command.baseSha(), command.headSha(),
+                command.range(), command.selectedText(), command.body(), command.clientRequestId(), command.artifactContext(), signature);
     }
 
     private CreateGateReviewCommentCommand command(TeamRole role, Long version, UUID requestId, String side, String alias, String body) {

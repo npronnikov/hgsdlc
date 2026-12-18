@@ -5,6 +5,10 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
+import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -40,12 +44,14 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 class AiRetryContinuationTest {
 
@@ -62,7 +68,13 @@ class AiRetryContinuationTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private CodingAgentPort codingAgentPort;
     private AiRetryContinuationProperties continuationProperties;
-    private LegacyRunStepService stepService;
+    private RunStepService stepService;
+    private OwnedAcpAttemptStart starter;
+    private RunWork queued;
+    private RunWork active;
+    private final List<AcpPreparedTurn.Followup> corrections = new ArrayList<>();
+    private Supplier<AcpTurnResult> initialResult;
+    private Supplier<AcpTurnResult> correctionResult;
     private AiNodeExecutionService service;
     private AiClarificationPaths clarificationPaths;
 
@@ -87,7 +99,7 @@ class AiRetryContinuationTest {
         McpWorkspaceMaterializer mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
         continuationProperties = new AiRetryContinuationProperties();
-        stepService = Mockito.mock(LegacyRunStepService.class);
+        stepService = Mockito.mock(RunStepService.class);
 
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
         Mockito.when(mcpWorkspaceMaterializer.materialize(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
@@ -141,6 +153,7 @@ class AiRetryContinuationTest {
                 .nodeKind("ai")
                 .attemptNo(1)
                 .status(NodeExecutionStatus.RUNNING)
+                .agentSessionId(SESSION_ID)
                 .startedAt(Instant.now())
                 .build();
 
@@ -166,8 +179,25 @@ class AiRetryContinuationTest {
                 new AgentPromptBuilder.AgentPromptPackage(new AgentPromptBuilder.AgentInput(
                         true, "task", List.of(), List.of(), List.of(), false, false,
                         List.of(), List.of(), List.of(), "draft", 1), "prompt", "checksum")));
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
-                .thenReturn(new AcpTurnResult(SESSION_ID, null, "end_turn", "done"));
+        UUID incarnation = UUID.randomUUID();
+        queued = new RunWork(runId, "worker-1", incarnation, 1, node.getId(), null);
+        active = new RunWork(runId, "worker-1", incarnation, 2, node.getId(), execution.getId());
+        var checkpoints = Mockito.mock(CheckpointService.class);
+        starter = new OwnedAcpAttemptStart(acpRuntimePort, nodeExecutionTxService,
+                Mockito.mock(OwnedRunWorkspacePreparation.class), checkpoints);
+        Mockito.when(checkpoints.preparePreAttemptCheckpoint(run, execution)).thenReturn(new PreparedCheckpoint("test-sha", "refs/checkpoint/test", Instant.now(), "checkpoint_created", List.of()));
+        Mockito.when(nodeExecutionTxService.recordStart(Mockito.eq(queued), Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(nodeExecutionTxService.findCommittedStart(Mockito.eq(queued), Mockito.any(), Mockito.any()))
+                .thenReturn(Optional.of(active));
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(execution.getId(), runId)).thenReturn(Optional.of(execution));
+        Mockito.when(stepService.isCurrentOwnedRun(active)).thenReturn(true);
+        Mockito.when(stepService.completeOwnedNode(Mockito.eq(active), Mockito.anyString(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(nodeExecutionTxService.recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
+                Mockito.anyString(), Mockito.any())).thenReturn(true);
+        initialResult = () -> new AcpTurnResult(SESSION_ID, null, "end_turn", "done");
+        correctionResult = initialResult;
+        Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any())).thenAnswer(call -> prepared(initialResult));
+        Mockito.when(acpRuntimePort.prompt(Mockito.any())).thenAnswer(call -> call.<AcpPreparedTurn>getArgument(0).prompt());
         Mockito.when(nodeExecutionSupportService.extractStepSummaryFromStdout("done")).thenReturn(SUMMARY_ON_SUCCESS);
         Mockito.when(nodeExecutionSupportService.extractStepSummaryFromStdout(SUMMARY_ON_BLOCKED)).thenReturn(SUMMARY_ON_BLOCKED);
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.empty());
@@ -181,32 +211,24 @@ class AiRetryContinuationTest {
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"),
                 missing("main/_bmad-output/prd.md", "project", "Required produced artifact missing: main/_bmad-output/prd.md"));
 
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
+        Assertions.assertTrue(executeOwned());
 
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(2);
-        Assertions.assertEquals(AcpSessionOperation.NEW_SESSION, turns.get(0).sessionOperation());
-        // продолжение передаётся с первого turn-а: оно запоминает сессию попытки
-        Assertions.assertNotNull(turns.get(0).clarificationTurn());
-        Assertions.assertNull(turns.get(0).clarificationTurn().reply());
-        Assertions.assertEquals(1, turns.get(0).clarificationTurn().turnNo());
-        Assertions.assertNull(turns.get(0).sessionId());
-
-        AcpRuntimePort.NodeTurnRequest regeneration = turns.get(1);
-        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, regeneration.sessionOperation());
-        Assertions.assertEquals(SESSION_ID, regeneration.sessionId());
-        Assertions.assertEquals(AiRetryContinuationPrompts.SESSION_LOOKUP, regeneration.sessionLookup());
-        Assertions.assertEquals(2, regeneration.clarificationTurn().turnNo());
-        String reply = regeneration.clarificationTurn().reply();
+        var initial = capturedTurns(2);
+        Assertions.assertEquals(AcpSessionOperation.NEW_SESSION, initial.sessionOperation());
+        Assertions.assertNull(initial.sessionId());
+        var correction = corrections.getFirst();
+        Assertions.assertEquals(2, correction.turnNo());
+        String reply = correction.reply();
         Assertions.assertTrue(reply.contains("task-key.md"), reply);
         Assertions.assertTrue(reply.contains("main/_bmad-output/prd.md"), reply);
         Assertions.assertTrue(reply.contains("scope: run") && reply.contains("scope: project"), reply);
         Assertions.assertTrue(reply.contains("the required outputs listed below are missing"), reply);
         Assertions.assertTrue(reply.contains("Keep every file you have already created"), reply);
-        Assertions.assertTrue(regeneration.clarificationTurn().deadlineNanos() > System.nanoTime());
+        Assertions.assertTrue(correction.deadlineNanos() > System.nanoTime());
 
-        Mockito.verify(nodeExecutionTxService).markNodeExecutionSucceeded(run.getId(), execution.getId(), "draft", SUMMARY_ON_SUCCESS);
-        Mockito.verify(stepService).applyTransition(Mockito.eq(run), Mockito.eq(execution), Mockito.any(), Mockito.eq("review"), Mockito.eq("on_success"));
-        Mockito.verify(stepService, Mockito.never()).revisit(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(stepService).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
+        Mockito.verify(stepService, Mockito.never()).completeOwnedRevisit(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(codingAgentPort).materializeWorkspace(Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
     }
@@ -217,15 +239,12 @@ class AiRetryContinuationTest {
         failValidationTimes(Integer.MAX_VALUE,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
         Assertions.assertEquals("Required produced artifact missing: task-key.md", failure.getMessage());
-        Assertions.assertEquals(1 + 2, capturedTurns(3).size());
-        Mockito.verify(nodeExecutionTxService, Mockito.never())
-                .markNodeExecutionSucceeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        capturedTurns(3);
+        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested", 2);
     }
 
@@ -235,33 +254,23 @@ class AiRetryContinuationTest {
         failValidationTimes(Integer.MAX_VALUE,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
-        Assertions.assertEquals(1, capturedTurns(1).size());
+        capturedTurns(1);
     }
 
     @Test
     void failedContinuationTurnSurfacesTheOriginalFailure() throws Exception {
-        AtomicInteger calls = new AtomicInteger();
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            if (calls.incrementAndGet() == 1) {
-                return new AcpTurnResult(SESSION_ID, null, "end_turn", "done");
-            }
-            throw new AcpRuntimeException("ACP_REQUEST_FAILED", "502 Decode server error");
-        });
+        correctionResult = () -> { throw new AcpRuntimeException("ACP_REQUEST_FAILED", "502 Decode server error"); };
         failValidationTimes(Integer.MAX_VALUE,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
         Assertions.assertEquals("Required produced artifact missing: task-key.md", failure.getMessage());
-        Assertions.assertEquals(2, capturedTurns(2).size());
+        capturedTurns(2);
         assertAudited("ai_retry_continuation_failed");
     }
 
@@ -275,14 +284,12 @@ class AiRetryContinuationTest {
             return null;
         });
 
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
+        Assertions.assertTrue(executeOwned());
 
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(2);
-        AcpRuntimePort.NodeTurnRequest continuation = turns.get(1);
-        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, continuation.sessionOperation());
-        Assertions.assertEquals(SESSION_ID, continuation.sessionId());
-        Assertions.assertTrue(continuation.clarificationTurn().reply().contains("not a JSON object"), continuation.clarificationTurn().reply());
-        Assertions.assertTrue(continuation.clarificationTurn().reply().contains("step-summary.json"), continuation.clarificationTurn().reply());
+        capturedTurns(2);
+        var continuation = corrections.getFirst();
+        Assertions.assertTrue(continuation.reply().contains("not a JSON object"), continuation.reply());
+        Assertions.assertTrue(continuation.reply().contains("step-summary.json"), continuation.reply());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
     }
@@ -293,40 +300,28 @@ class AiRetryContinuationTest {
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
         String needsInput = "{\"step_id\":\"draft\",\"attempt\":1,\"status\":\"needs_input\",\"clarification\":{\"form\":{}}}";
         Mockito.when(nodeExecutionSupportService.extractStepSummaryFromStdout(needsInput)).thenReturn(needsInput);
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            AcpRuntimePort.NodeTurnRequest request = invocation.getArgument(0);
-            return new AcpTurnResult(SESSION_ID, null, "end_turn",
-                    AiRetryContinuationPrompts.SESSION_LOOKUP.equals(request.sessionLookup()) ? needsInput : "done");
-        });
+        correctionResult = () -> new AcpTurnResult(SESSION_ID, null, "end_turn", needsInput);
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         // исходная ошибка попытки сохраняется: по ней работают retry_policy и повтор ноды
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
-        Assertions.assertEquals(2, capturedTurns(2).size());
+        capturedTurns(2);
         assertAudited("ai_retry_continuation_failed");
     }
 
     @Test
-    void capacityShortageOnContinuationRequeuesInsteadOfFailingTheAttempt() throws Exception {
+    void capacityFailureDuringCorrectionPreservesTheCommittedAttemptFailure() throws Exception {
         failValidationTimes(1,
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
-        AtomicInteger calls = new AtomicInteger();
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            if (calls.incrementAndGet() == 1) {
-                return new AcpTurnResult(SESSION_ID, null, "end_turn", "done");
-            }
-            throw new ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException(
-                    "process limit reached", Map.of());
-        });
+        correctionResult = () -> { throw new ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException(
+                "process limit reached", Map.of()); };
 
-        Assertions.assertThrows(
-                ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException.class,
-                () -> service.execute(stepService, run, node, execution));
-
-        Assertions.assertEquals(2, capturedTurns(2).size());
+        var failure = executeExpectingFailure();
+        Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
+        Assertions.assertEquals("Required produced artifact missing: task-key.md", failure.getMessage());
+        capturedTurns(2);
+        assertAudited("ai_retry_continuation_failed");
     }
 
     @Test
@@ -334,12 +329,11 @@ class AiRetryContinuationTest {
         failValidationTimes(1,
                 missingMutation("src/module.ts", "project", "Required expected_mutation not detected: src/module.ts"));
 
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
+        Assertions.assertTrue(executeOwned());
 
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(2);
-        AcpRuntimePort.NodeTurnRequest continuation = turns.get(1);
-        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, continuation.sessionOperation());
-        String reply = continuation.clarificationTurn().reply();
+        capturedTurns(2);
+        var continuation = corrections.getFirst();
+        String reply = continuation.reply();
         Assertions.assertTrue(reply.contains("declared changes listed below were not detected"), reply);
         Assertions.assertTrue(reply.contains("Declared changes not detected (expected_mutation)"), reply);
         Assertions.assertTrue(reply.contains("src/module.ts"), reply);
@@ -351,13 +345,11 @@ class AiRetryContinuationTest {
     void validationFailureWithoutMissingProducedOutputsIsNotContinued() throws Exception {
         failValidationTimes(Integer.MAX_VALUE);
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
         Assertions.assertEquals("Required expected_mutation not detected: src/", failure.getMessage());
-        Assertions.assertEquals(1, capturedTurns(1).size());
+        capturedTurns(1);
     }
 
     @Test
@@ -386,17 +378,15 @@ class AiRetryContinuationTest {
             return null;
         }).when(nodeExecutionSupportService).validateStepSummaryOrThrow(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyInt());
 
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
+        Assertions.assertTrue(executeOwned());
 
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(2);
-        AcpRuntimePort.NodeTurnRequest continuation = turns.get(1);
-        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, continuation.sessionOperation());
-        Assertions.assertEquals(SESSION_ID, continuation.sessionId());
-        String reply = continuation.clarificationTurn().reply();
+        capturedTurns(2);
+        var continuation = corrections.getFirst();
+        String reply = continuation.reply();
         Assertions.assertTrue(reply.contains("$.actions: is missing but it is required"), reply);
         Assertions.assertTrue(reply.contains("/tmp/run-root/step-summary.json"), reply);
         Assertions.assertTrue(reply.contains("Do not redo the task"), reply);
-        Mockito.verify(nodeExecutionTxService).markNodeExecutionSucceeded(run.getId(), execution.getId(), "draft", SUMMARY_ON_SUCCESS);
+        Mockito.verify(stepService).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
     }
@@ -411,115 +401,73 @@ class AiRetryContinuationTest {
         node.setHandlers(handlers);
         Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(SUMMARY_ON_SUCCESS)).thenReturn(null);
         Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(SUMMARY_ON_BLOCKED)).thenReturn("on_blocked");
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            AcpRuntimePort.NodeTurnRequest request = invocation.getArgument(0);
-            return new AcpTurnResult(SESSION_ID, null, "end_turn",
-                    AiRetryContinuationPrompts.SESSION_LOOKUP.equals(request.sessionLookup()) ? SUMMARY_ON_BLOCKED : "done");
-        });
+        correctionResult = () -> new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED);
 
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
+        Assertions.assertTrue(executeOwned());
 
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(2);
-        String reply = turns.get(1).clarificationTurn().reply();
+        capturedTurns(2);
+        String reply = corrections.getFirst().reply();
         Assertions.assertTrue(reply.contains("has no route"), reply);
         Assertions.assertTrue(reply.contains("on_success, on_blocked"), reply);
-        Mockito.verify(stepService).applyTransition(Mockito.eq(run), Mockito.eq(execution), Mockito.any(),
-                Mockito.eq("review"), Mockito.eq("on_blocked"));
+        Mockito.verify(stepService).completeOwnedNode(active, "on_blocked", SUMMARY_ON_BLOCKED);
     }
 
     @Test
     void undeclaredDynamicRouteIsAskedToBeFixedAndTheOriginalFailureIsKept() throws Exception {
         node.setRoutingType("dynamic");
         Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(Mockito.anyString())).thenReturn("user_defined_route");
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
-                .thenReturn(new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED));
+        initialResult = () -> new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED);
+        correctionResult = initialResult;
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         // the agent keeps answering with the same undeclared route: the attempt fails with the original code
         Assertions.assertEquals("TRANSITION_NOT_FOUND", failure.getErrorCode());
         Assertions.assertTrue(failure.getMessage().contains("user_defined_route"), failure.getMessage());
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(3);
-        for (AcpRuntimePort.NodeTurnRequest turn : turns.subList(1, 3)) {
-            Assertions.assertTrue(turn.clarificationTurn().reply().contains("\"user_defined_route\""));
-            Assertions.assertTrue(turn.clarificationTurn().reply().contains("on_success"));
+        capturedTurns(3);
+        for (var turn : corrections) {
+            Assertions.assertTrue(turn.reply().contains("\"user_defined_route\""));
+            Assertions.assertTrue(turn.reply().contains("on_success"));
         }
     }
 
     @Test
-    void timedOutTurnIsContinuedInTheSessionItAlreadyCreated() throws Exception {
-        AtomicInteger calls = new AtomicInteger();
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            AcpRuntimePort.NodeTurnRequest request = invocation.getArgument(0);
-            request.clarificationTurn().onSessionReady().accept(SESSION_ID);
-            if (calls.incrementAndGet() == 1) {
-                throw new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out");
-            }
-            return new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED);
-        });
-
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
-
-        List<AcpRuntimePort.NodeTurnRequest> turns = capturedTurns(2);
-        Assertions.assertEquals(AcpSessionOperation.NEW_SESSION, turns.get(0).sessionOperation());
-        AcpRuntimePort.NodeTurnRequest continuation = turns.get(1);
-        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, continuation.sessionOperation());
-        Assertions.assertEquals(SESSION_ID, continuation.sessionId());
-        Assertions.assertEquals(2, continuation.clarificationTurn().turnNo());
-        Assertions.assertTrue(continuation.clarificationTurn().reply().contains("interrupted (timeout)"));
-    }
-
-    @Test
-    void unconfirmedCompletionIsContinuedInTheSessionItAlreadyCreated() throws Exception {
-        AtomicInteger calls = new AtomicInteger();
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            AcpRuntimePort.NodeTurnRequest request = invocation.getArgument(0);
-            request.clarificationTurn().onSessionReady().accept(SESSION_ID);
-            if (calls.incrementAndGet() == 1) {
-                throw new AcpRuntimeException("ACP_COMPLETION_OBSERVATION_LOST", "Cannot confirm AI attempt completion");
-            }
-            return new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED);
-        });
-
-        Assertions.assertTrue(service.execute(stepService, run, node, execution));
-
-        AcpRuntimePort.NodeTurnRequest continuation = capturedTurns(2).get(1);
-        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, continuation.sessionOperation());
-        Assertions.assertTrue(continuation.clarificationTurn().reply()
-                .contains("completion could not be confirmed: ACP_COMPLETION_OBSERVATION_LOST"));
-    }
-
-    @Test
-    void turnFailureWithCodeNotConfiguredIsNotContinued() throws Exception {
-        continuationProperties.setErrorCodes(List.of(AiRetryContinuationProperties.NODE_VALIDATION_FAILED));
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            AcpRuntimePort.NodeTurnRequest request = invocation.getArgument(0);
-            request.clarificationTurn().onSessionReady().accept(SESSION_ID);
-            throw new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out");
-        });
-
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
-
+    void timedOutCommittedPromptIsNotReplayedEvenWithAKnownSession() throws Exception {
+        initialResult = () -> { throw new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out"); };
+        var failure = executeExpectingFailure();
         Assertions.assertEquals("ACP_TIMEOUT", failure.getErrorCode());
-        Assertions.assertEquals(1, capturedTurns(1).size());
+        Assertions.assertEquals(AcpSessionOperation.NEW_SESSION, capturedTurns(1).sessionOperation());
+        assertAudited("ai_retry_continuation_requested", 0);
     }
 
     @Test
-    void turnFailureWithoutALiveSessionIsNotContinued() throws Exception {
-        // the agent never reported its session: there is nothing to continue
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any()))
+    void unconfirmedCommittedPromptIsNotReplayedEvenWithAKnownSession() throws Exception {
+        initialResult = () -> { throw new AcpRuntimeException("ACP_COMPLETION_OBSERVATION_LOST", "Cannot confirm AI attempt completion"); };
+        var failure = executeExpectingFailure();
+        Assertions.assertEquals("ACP_COMPLETION_OBSERVATION_LOST", failure.getErrorCode());
+        capturedTurns(1);
+        assertAudited("ai_retry_continuation_requested", 0);
+    }
+
+    @Test
+    void validationFailureWithCodeNotConfiguredIsNotContinued() throws Exception {
+        continuationProperties.setErrorCodes(List.of(AiRetryContinuationProperties.NODE_SUMMARY_VALIDATION_FAILED));
+        failValidationTimes(Integer.MAX_VALUE, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+        var failure = executeExpectingFailure();
+        Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
+        capturedTurns(1);
+    }
+
+    @Test
+    void timeoutBeforeSessionPreparationCannotCommitOrSendAnAttempt() throws Exception {
+        Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any()))
                 .thenThrow(new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out"));
-
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
-
+        var failure = Assertions.assertThrows(AcpRuntimeException.class, this::executeOwned);
         Assertions.assertEquals("ACP_TIMEOUT", failure.getErrorCode());
-        Assertions.assertEquals(1, capturedTurns(1).size());
+        Mockito.verify(acpRuntimePort, Mockito.never()).prompt(Mockito.any());
+        Mockito.verify(nodeExecutionTxService, Mockito.never()).recordStart(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(stepService);
+        assertAudited("ai_retry_continuation_requested", 0);
     }
 
     @Test
@@ -531,20 +479,12 @@ class AiRetryContinuationTest {
             }
             return null;
         }).when(nodeExecutionSupportService).validateStepSummaryOrThrow(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyInt());
-        AtomicInteger turns = new AtomicInteger();
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenAnswer(invocation -> {
-            if (turns.incrementAndGet() == 1) {
-                return new AcpTurnResult(SESSION_ID, null, "end_turn", "done");
-            }
-            throw new AcpRuntimeException("ACP_REQUEST_FAILED", "502 Decode server error");
-        });
+        correctionResult = () -> { throw new AcpRuntimeException("ACP_REQUEST_FAILED", "502 Decode server error"); };
 
-        NodeFailureException failure = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(stepService, run, node, execution));
+        NodeFailureException failure = executeExpectingFailure();
 
         Assertions.assertEquals("NODE_SUMMARY_VALIDATION_FAILED", failure.getErrorCode());
-        Assertions.assertEquals(2, capturedTurns(2).size());
+        capturedTurns(2);
         assertAudited("ai_retry_continuation_failed");
     }
 
@@ -600,10 +540,33 @@ class AiRetryContinuationTest {
         return failure;
     }
 
-    private List<AcpRuntimePort.NodeTurnRequest> capturedTurns(int expectedCount) {
+    private boolean executeOwned() {
+        return service.executeOwned(stepService, starter, queued, run, node, execution);
+    }
+
+    private NodeFailureException executeExpectingFailure() {
+        Assertions.assertFalse(executeOwned());
+        var captor = ArgumentCaptor.forClass(NodeFailureException.class);
+        Mockito.verify(stepService).finishOwnedFailure(Mockito.eq(active), captor.capture());
+        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        return captor.getValue();
+    }
+
+    private AcpPreparedTurn prepared(Supplier<AcpTurnResult> result) {
+        return new AcpPreparedTurn(SESSION_ID, null, result, () -> {}, () -> {}, next -> {
+            corrections.add(next);
+            return prepared(correctionResult);
+        });
+    }
+
+    private AcpRuntimePort.NodeTurnRequest capturedTurns(int expectedCount) {
         ArgumentCaptor<AcpRuntimePort.NodeTurnRequest> captor = ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
-        Mockito.verify(acpRuntimePort, Mockito.times(expectedCount)).executeNodeTurn(captor.capture());
-        return captor.getAllValues();
+        Mockito.verify(acpRuntimePort).prepareNodeTurn(captor.capture());
+        Mockito.verify(acpRuntimePort, Mockito.times(expectedCount)).prompt(Mockito.any());
+        Mockito.verify(nodeExecutionTxService).recordStart(Mockito.eq(queued), Mockito.any(),
+                Mockito.eq(new NodeExecutionTxService.SessionRef(SESSION_ID, node.getModel(), null, null)));
+        Assertions.assertEquals(expectedCount - 1, corrections.size());
+        return captor.getValue();
     }
 
     private void assertAudited(String eventType) {

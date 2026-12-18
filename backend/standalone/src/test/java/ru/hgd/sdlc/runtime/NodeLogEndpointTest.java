@@ -1,12 +1,10 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,60 +12,50 @@ import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-class NodeLogEndpointTest {
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @Autowired
-    private ExecutionRunRepository runRepository;
-
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
+class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
-    @TempDir
-    Path tempDir;
-
     private String authToken;
+
+    private UUID projectId;
 
     @BeforeEach
     void setUp() throws Exception {
-        String loginPayload = objectMapper.writeValueAsString(new LoginPayload("test", "test"));
-        String response = mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(loginPayload))
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
-        authToken = objectMapper.readTree(response).path("data").path("token").asText();
+        resetRuntimeData();
+        configureRuntime(tempDir, null);
+        projectId = createProject("file:///unused.git").getId();
+        authToken = loginAsTestUser();
     }
 
     @Test
     void aiNodeLogStreamsParsedDeltasByOffset() throws Exception {
-        RunEntity run = createRun();
+        RunEntity run = createRun("ai-writer", "ai", "qwen", true);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.RUNNING);
-        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
         Files.createDirectories(nodeDir);
 
         String logContent = """
@@ -95,7 +83,7 @@ class NodeLogEndpointTest {
         long expectedFirstOffset = (logContent).getBytes(StandardCharsets.UTF_8).length;
         org.junit.jupiter.api.Assertions.assertEquals(expectedFirstOffset, firstOffset);
 
-                mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
                         .header("Authorization", "Bearer " + authToken)
                         .param("offset", String.valueOf(firstOffset)))
                 .andExpect(status().isOk())
@@ -106,13 +94,13 @@ class NodeLogEndpointTest {
 
     @Test
     void aiNodeLogIncludesNonJsonLines() throws Exception {
-        RunEntity run = createRun();
+        RunEntity run = createRun("ai-writer", "ai", "qwen", false);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
-        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
         Files.createDirectories(nodeDir);
         Files.writeString(nodeDir.resolve("agent.stdout.log"), "plain stderr-like warning\n", StandardCharsets.UTF_8);
 
-                mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content").value("plain stderr-like warning\n"))
@@ -121,9 +109,9 @@ class NodeLogEndpointTest {
 
     @Test
     void codexAiNodeLogRendersReasoningAndMessagesByRawOffset() throws Exception {
-        RunEntity run = createRun("{\"coding_agent\":\"codex\"}");
+        RunEntity run = createRun("codex-writer", "ai", "codex", false);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "codex-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
-        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("codex-writer").resolve("attempt-1");
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("codex-writer").resolve("attempt-1");
         Files.createDirectories(nodeDir);
 
         String logContent = """
@@ -147,9 +135,9 @@ class NodeLogEndpointTest {
 
     @Test
     void claudeAiNodeLogHidesToolUseAndRendersAgentText() throws Exception {
-        RunEntity run = createRun("{\"coding_agent\":\"claude\"}");
+        RunEntity run = createRun("claude-writer", "ai", "claude", false);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "claude-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
-        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("claude-writer").resolve("attempt-1");
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("claude-writer").resolve("attempt-1");
         Files.createDirectories(nodeDir);
 
         String logContent = """
@@ -177,9 +165,9 @@ class NodeLogEndpointTest {
 
     @Test
     void aiNodeStderrSourceReturnsRawStderrLog() throws Exception {
-        RunEntity run = createRun();
+        RunEntity run = createRun("ai-writer", "ai", "qwen", false);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.FAILED);
-        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
         Files.createDirectories(nodeDir);
         Files.writeString(nodeDir.resolve("agent.stdout.log"), "agent finished\n", StandardCharsets.UTF_8);
         // a JSON-looking line pins the RAW routing: the AI stdout parser would render it as plain text
@@ -204,9 +192,9 @@ class NodeLogEndpointTest {
 
     @Test
     void commandNodeStderrSourceReturnsCommandStderrLog() throws Exception {
-        RunEntity run = createRun();
+        RunEntity run = createRun("cmd", "command", "qwen", false);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "cmd", "command", 1, NodeExecutionStatus.SUCCEEDED);
-        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("cmd").resolve("attempt-1");
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("cmd").resolve("attempt-1");
         Files.createDirectories(nodeDir);
         Files.writeString(nodeDir.resolve("command.stderr.log"), "rm: nonexistent\n", StandardCharsets.UTF_8);
 
@@ -218,25 +206,28 @@ class NodeLogEndpointTest {
                 .andExpect(jsonPath("$.data.running").value(false));
     }
 
-    private RunEntity createRun() {
-        return createRun("{}");
-    }
-
-    private RunEntity createRun(String flowSnapshotJson) {
+    private RunEntity createRun(String nodeId, String nodeKind, String codingAgent, boolean atLoggedAttempt) {
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
-                .projectId(UUID.randomUUID())
+                .projectId(projectId)
                 .targetBranch("main")
                 .flowCanonicalName("test-flow")
-                .flowSnapshotJson(flowSnapshotJson)
+                .flowSnapshotJson("""
+                        {"coding_agent":"%s","nodes":[{"id":"%s","node_kind":"%s"},
+                          {"id":"next","node_kind":"command"}]}
+                        """.formatted(codingAgent, nodeId, nodeKind))
+                .checkpointMode("PER_ATTEMPT")
                 .status(RunStatus.RUNNING)
-                .currentNodeId("node-1")
+                .currentNodeId(atLoggedAttempt ? nodeId : "next")
                 .featureRequest("test feature request")
-                .workspaceRoot(tempDir.toString())
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
-        return runRepository.save(run);
+        run = persistOwnedRunFixture(run);
+        if (!atLoggedAttempt) {
+            createNodeExecution(run.getId(), "next", "command", 1, NodeExecutionStatus.RUNNING);
+        }
+        return run;
     }
 
     private NodeExecutionEntity createNodeExecution(
@@ -252,11 +243,12 @@ class NodeLogEndpointTest {
                 .nodeId(nodeId)
                 .nodeKind(nodeKind)
                 .attemptNo(attemptNo)
+                .currentLine(true)
                 .status(status)
                 .startedAt(Instant.now())
+                .finishedAt(status == NodeExecutionStatus.RUNNING ? null : Instant.now())
                 .build();
         return nodeExecutionRepository.save(execution);
     }
 
-    private record LoginPayload(String username, String password) {}
 }

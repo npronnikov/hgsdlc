@@ -352,8 +352,21 @@ public class RunPublishService {
             for (RunRepositoryWorkspace repository : changed) {
                 PreviousPr previous = previousPrs.get(repository.alias());
                 execution.requireCurrent();
-                PrResult pr = previous != null && previous.reusable()
-                        ? previous.pr() : createOrFindPullRequest(run, repository, templates);
+                PrResult pr;
+                try {
+                    pr = previous != null && previous.reusable()
+                            ? previous.pr() : createOrFindPullRequest(run, repository, templates);
+                } catch (PublishException failure) {
+                    if (execution.owned()) {
+                        try {
+                            markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas,
+                                    RunPublishStatus.FAILED, null);
+                        } catch (ConflictException moved) {
+                            failure.addSuppressed(moved);
+                        }
+                    }
+                    throw failure;
+                }
                 markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
                 if (previous != null && previous.closedWithoutMerge()) {
                     execution.record(tx -> tx.appendPublishAuditEvent(runId, "publish_stale_pr_recreated",

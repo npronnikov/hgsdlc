@@ -10,11 +10,17 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -22,15 +28,23 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class RunRepositoryTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
+    @Autowired
+    private PlatformTransactionManager transactions;
+
+    private UUID projectId;
+
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         resetRuntimeData();
+        projectId = createProject(initGitRemoteRepoOnce().toUri().toString()).getId();
     }
 
     @Test
@@ -42,10 +56,11 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
         Instant scheduledFor = Instant.now().truncatedTo(ChronoUnit.MICROS);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
-                .projectId(UUID.randomUUID())
+                .projectId(projectId)
                 .targetBranch("main")
                 .flowCanonicalName("flow@test")
                 .flowSnapshotJson("{}")
+                .checkpointMode("PER_ATTEMPT")
                 .status(RunStatus.CREATED)
                 .currentNodeId("n1")
                 .featureRequest("req")
@@ -55,12 +70,17 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
                 .scheduleId(scheduleId)
                 .scheduledFor(scheduledFor)
                 .build();
-        runRepository.save(run);
-
-        RunEntity persisted = runRepository.findById(run.getId()).orElseThrow();
-        Assertions.assertEquals("{\"ticket\":\"ABC-1\"}", persisted.getEnvironmentJson());
-        Assertions.assertEquals(scheduleId, persisted.getScheduleId());
-        Assertions.assertEquals(scheduledFor, persisted.getScheduledFor());
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            jdbcTemplate.execute("SET TIME ZONE '+03:00'");
+            try {
+                var persisted = persistOwnedRunFixture(run);
+                Assertions.assertEquals("{\"ticket\":\"ABC-1\"}", persisted.getEnvironmentJson());
+                Assertions.assertEquals(scheduleId, persisted.getScheduleId());
+                Assertions.assertEquals(scheduledFor, persisted.getScheduledFor());
+            } finally {
+                jdbcTemplate.execute("SET TIME ZONE LOCAL");
+            }
+        });
     }
 
     @Test
@@ -77,17 +97,19 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .projectId(UUID.randomUUID())
+                .projectId(projectId)
                 .targetBranch("main")
                 .flowCanonicalName("flow@test")
                 .flowSnapshotJson("{}")
+                .checkpointMode("PER_ATTEMPT")
                 .status(RunStatus.CREATED)
                 .currentNodeId("n1")
                 .featureRequest("req")
                 .createdBy("tester")
                 .createdAt(Instant.now())
-                .tokenUsageJson("{\"known\":true,\"total_tokens\":42}")
                 .build();
+        run = persistOwnedRunFixture(run);
+        run.setTokenUsageJson("{\"known\":true,\"total_tokens\":42}");
         runRepository.save(run);
 
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -100,7 +122,7 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
                 .startedAt(Instant.now())
                 .tokenUsageJson("{\"known\":true,\"total_tokens\":21}")
                 .build();
-        nodeExecutionRepository.save(execution);
+        persistAttemptHistory(execution);
 
         RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
         NodeExecutionEntity persistedExecution = nodeExecutionRepository.findById(execution.getId()).orElseThrow();
@@ -116,22 +138,25 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
         Instant lastSeenAt = processStartedAt.plusSeconds(3);
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .projectId(UUID.randomUUID())
+                .projectId(projectId)
                 .targetBranch("main")
                 .flowCanonicalName("flow@test")
                 .flowSnapshotJson("{}")
+                .checkpointMode("PER_ATTEMPT")
                 .status(RunStatus.CREATED)
                 .currentNodeId("n1")
                 .featureRequest("req")
                 .createdBy("tester")
                 .createdAt(Instant.now())
+                .aiSessionMode(AiSessionMode.SHARED_RUN_SESSION)
                 .runSessionId("acp-shared-session")
-                .acpProcessStatus(AcpProcessStatus.ACTIVE)
-                .acpProcessStartedAt(processStartedAt)
-                .acpProcessLastSeenAt(lastSeenAt)
-                .acpProcessCommand("qwen --acp")
-                .acpProcessPid(12345L)
                 .build();
+        run = persistOwnedRunFixture(run);
+        run.setAcpProcessStatus(AcpProcessStatus.ACTIVE);
+        run.setAcpProcessStartedAt(processStartedAt);
+        run.setAcpProcessLastSeenAt(lastSeenAt);
+        run.setAcpProcessCommand("qwen --acp");
+        run.setAcpProcessPid(12345L);
         runRepository.save(run);
 
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -146,7 +171,7 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
                 .requestedModel("qwen3-coder")
                 .effectiveModel("qwen3-coder-default")
                 .build();
-        nodeExecutionRepository.save(execution);
+        persistAttemptHistory(execution);
 
         RunEntity persistedRun = runRepository.findById(runId).orElseThrow();
         NodeExecutionEntity persistedExecution = nodeExecutionRepository.findById(execution.getId()).orElseThrow();

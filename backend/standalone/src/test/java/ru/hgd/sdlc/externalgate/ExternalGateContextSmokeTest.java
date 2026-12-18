@@ -4,7 +4,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
@@ -12,34 +16,11 @@ import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * Smoke boots полного контекста: Liquibase-ченджлог 103 (5 таблиц на H2
- * в PostgreSQL-режиме), маппинг сущностей, производные запросы JPA-репозиториев
- * и связка бинов внешнего гейта. Конфиг тестового профиля дублируется здесь,
- * потому что src/test/resources переносится в src/main/test отдельно.
- */
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
-@ActiveProfiles("test")
-@TestPropertySource(properties = {
-        "spring.datasource.url=jdbc:h2:mem:hgsdlc_external_gate_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=validate",
-        "spring.liquibase.enabled=true",
-        "spring.liquibase.change-log=classpath:db/changelog/test-legacy-runtime-schema.yaml",
-        "auth.initialization.mode=seed",
-        "auth.seed-users[0].username=test",
-        "auth.seed-users[0].display-name=Test User",
-        "auth.seed-users[0].password=test",
-        "auth.seed-users[0].global-role=FLOW_CONFIGURATOR",
-        "auth.seed-users[1].username=admin",
-        "auth.seed-users[1].display-name=Admin",
-        "auth.seed-users[1].password=admin",
-        "auth.seed-users[1].global-role=ADMIN",
-        "catalog.seed.repo-url=https://git.example.com/test-owner/test-repo.git",
-        "catalog.seed.default-branch=main",
-        "bench.scheduler.enabled=false",
-})
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class ExternalGateContextSmokeTest {
 
     @Autowired

@@ -1,88 +1,79 @@
 package ru.hgd.sdlc.runtime;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.time.Instant;
-import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.RunCreationTxService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import org.springframework.test.context.ContextConfiguration;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.RunGateMode;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.execution.RunPublishMode;
-import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.time.Duration;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
-class PerAttemptCheckpointIntegrationTest {
-    @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
-
-    @Autowired
-    private RunCreationTxService creation;
-
-    @Autowired
-    private NodeExecutionTxService nodeExecutionTxService;
-
-    @Autowired
-    private ExecutionRunRepository runRepository;
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
+class PerAttemptCheckpointIntegrationTest extends RuntimeIntegrationTestBase {
+    @Autowired ExecutionNodeExecutionRepository executions;
 
     @Test
-    void newRunsAndAttemptsUsePerAttemptModeWhileSqlInsertedLegacyRowsStayNull() {
-        UUID legacyRunId = UUID.randomUUID();
-        UUID legacyExecutionId = UUID.randomUUID();
-        jdbcTemplate.update("""
-                INSERT INTO runs (id, project_id, target_branch, flow_canonical_name,
-                    flow_snapshot_json, status, current_node_id, feature_request,
-                    created_by, created_at, work_branch, gate_mode, launch_source)
-                VALUES (?, ?, 'main', 'legacy-flow', '{}', 'CREATED', 'step',
-                    'legacy request', 'test', ?, 'main', 'REQUIRE_ALL_GATES', 'RUN_CONSOLE')
-                """, legacyRunId, UUID.randomUUID(), Instant.now());
-        jdbcTemplate.update("""
-                INSERT INTO node_executions (id, run_id, node_id, node_kind,
-                    attempt_no, status, started_at, pre_attempt_sha, checkpoint_ref)
-                VALUES (?, ?, 'step', 'ai', 1, 'SUCCEEDED', ?, 'legacy-sha',
-                    'refs/hgdlc/checkpoints/legacy/step/main/base')
-                """, legacyExecutionId, legacyRunId, Instant.now());
-
-        UUID newRunId = UUID.randomUUID();
-        creation.createRun(
-                newRunId, ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "new-flow", "{}", null,
-                RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
-                null, RunPublishMode.LOCAL, "main", RunPublishStatus.PENDING,
-                RunPublishStatus.PENDING, RunPublishStatus.PENDING, "step", "new request",
-                null, null, "[]", null, "test", Instant.now(),
-                RunGateMode.REQUIRE_ALL_GATES, false, null, null,
-                null, null, null, Map.of(), null, null, null, null);
-        UUID newExecutionId = nodeExecutionTxService.createNodeExecution(newRunId, "step", "ai", 1).getId();
-        UUID legacyNewExecutionId = nodeExecutionTxService.createNodeExecution(legacyRunId, "step", "ai", 2).getId();
-
-        assertNull(checkpointMode(legacyRunId));
-        assertTrue(!runRepository.findById(legacyRunId).orElseThrow().usesPerAttemptCheckpoints());
-        assertEquals("PER_ATTEMPT", checkpointMode(newRunId));
-        assertNull(currentLine(legacyExecutionId));
-        assertNull(currentLine(legacyNewExecutionId));
-        assertEquals("refs/hgdlc/checkpoints/legacy/step/main/base", jdbcTemplate.queryForObject(
-                "SELECT checkpoint_ref FROM node_executions WHERE id = ?", String.class, legacyExecutionId));
-        assertTrue(currentLine(newExecutionId));
-    }
-
-    private String checkpointMode(UUID runId) {
-        return jdbcTemplate.queryForObject("SELECT checkpoint_mode FROM runs WHERE id = ?", String.class, runId);
-    }
-
-    private Boolean currentLine(UUID executionId) {
-        return jdbcTemplate.queryForObject("SELECT current_line FROM node_executions WHERE id = ?", Boolean.class, executionId);
+    void newOwnedRunsAndAttemptsUsePerAttemptCheckpoints() throws Exception {
+        resetRuntimeData();
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("workspace"), remote);
+        var project = createProject(remote);
+        var flow = createPublishedFlow("current-checkpoint", """
+                id: current-checkpoint
+                version: "1.0"
+                canonical_name: current-checkpoint@1.0
+                title: Current checkpoint
+                status: published
+                start_node_id: step
+                failure_node_id: done
+                nodes:
+                  - id: step
+                    title: AI attempt
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare result.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: done}
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """, "step");
+        UUID runId = createRunViaApi(loginAsAdmin(), project.getId(), flow.getCanonicalName(), "Create a checkpoint");
+        wakeOwnedRun(runId);
+        var completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
+        assertTrue(completed.usesPerAttemptCheckpoints());
+        assertEquals("PER_ATTEMPT", jdbcTemplate.queryForObject(
+                "SELECT checkpoint_mode FROM runs WHERE id = ?", String.class, runId));
+        var attempt = executions.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step").orElseThrow();
+        assertEquals(1, attempt.getAttemptNo());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, attempt.getStatus());
+        assertTrue(attempt.getCurrentLine());
+        assertNotNull(attempt.getPreAttemptSha());
+        assertTrue(attempt.getCheckpointRef().endsWith("/attempt-" + attempt.getId()), attempt.getCheckpointRef());
+        assertTrue(jdbcTemplate.queryForObject("SELECT current_line FROM node_executions WHERE id = ?",
+                Boolean.class, attempt.getId()));
     }
 }

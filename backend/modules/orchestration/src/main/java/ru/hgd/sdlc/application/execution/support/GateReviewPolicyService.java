@@ -115,9 +115,21 @@ public class GateReviewPolicyService {
         assignees.requireAssignee(gate, actor);
     }
 
+    public void requireAssigneeAccess(GateInstanceEntity gate, User actor) {
+        assignees.requireAssigneeAccess(gate, actor);
+    }
+
     public void requireReviewer(UUID runId, TeamRole reviewerRole, UUID ownerId, User actor) {
         RunEntity run = requireReadAccess(runId, actor);
         requireHumanWriteAccess(run, actor);
+        requireReviewerIdentity(run, reviewerRole, ownerId, actor);
+    }
+
+    public void requireReviewerAccess(UUID runId, TeamRole reviewerRole, UUID ownerId, User actor) {
+        requireReviewerIdentity(requireReadAccess(runId, actor), reviewerRole, ownerId, actor);
+    }
+
+    private void requireReviewerIdentity(RunEntity run, TeamRole reviewerRole, UUID ownerId, User actor) {
         UUID projectTeamId = assignees.requireActiveProjectTeam(run);
         if (!actor.isTeamUser() || !actor.belongsToTeam(projectTeamId) || actor.getId() == null) {
             throw new ForbiddenException("Reviewer must be a current member of the project team");

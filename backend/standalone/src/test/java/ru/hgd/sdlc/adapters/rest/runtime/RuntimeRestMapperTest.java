@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -31,7 +30,7 @@ import java.util.Map;
 import java.util.UUID;
 
 class RuntimeRestMapperTest {
-    private final RuntimeRestMapper mapper = new RuntimeRestMapper(new ObjectMapper());
+    private final RuntimeReadMapper mapper = new RuntimeReadMapper(new ObjectMapper());
     private final RunCreationMapper creationMapper = new RunCreationMapper(new ObjectMapper());
 
     @Test
@@ -373,7 +372,7 @@ class RuntimeRestMapperTest {
     }
 
     @Test
-    void legacyRunReturnsNullModelResolution() {
+    void runWithoutAiReturnsNullModelResolution() {
         RuntimeController.RunResponse detail = mapper.toRunResponse(
                 RuntimeViewMapper.run(baseRun()), null, null, null, List.of(), List.of(), false, false
         );

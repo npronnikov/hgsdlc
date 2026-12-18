@@ -8,9 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -30,6 +32,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
@@ -46,17 +50,24 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.domain.team.Team;
@@ -284,6 +295,56 @@ public abstract class RuntimeIntegrationTestBase {
         fixtureContext.getBean(OwnedRunDispatcher.class).wake(runId);
     }
 
+    private WorkerRegistryRepository.Identity readFixtureOwner;
+
+    protected RunEntity persistOwnedRunFixture(RunEntity run) {
+        var worker = fixtureContext.getBeanProvider(WorkerRegistrationSession.class).getIfAvailable();
+        if (worker != null) {
+            return persistOwnedRunFixture(run, worker.identity().workerId(), worker.workspaceRoot());
+        }
+        // Read-only API contexts have no local Worker session. Register the addressed fixture owner.
+        if (readFixtureOwner == null) {
+            readFixtureOwner = new WorkerRegistryRepository.Identity("read-fixture-" + UUID.randomUUID(), UUID.randomUUID());
+            var registry = fixtureContext.getBean(WorkerRegistryRepository.class);
+            assertThat(registry.insertStarting(new WorkerRegistryRepository.Registration(readFixtureOwner,
+                    URI.create("http://localhost:8080/internal"), tempDir.toString(), "local", 1))).isTrue();
+        }
+        return persistOwnedRunFixture(run, readFixtureOwner.workerId(), tempDir.toString());
+    }
+
+    private RunEntity persistOwnedRunFixture(RunEntity run, String ownerId, String workspaceRoot) {
+        run.setWorkspaceRoot(RunWorkspaceRoot.resolve(workspaceRoot, run.getId()).toString());
+        var repository = fixtureContext.getBean(OwnedRunCreationRepository.class);
+        new TransactionTemplate(fixtureContext.getBean(PlatformTransactionManager.class)).executeWithoutResult(
+                transaction -> repository.insertRun(run, ownerId));
+        return runRepository.findById(run.getId()).orElseThrow();
+    }
+
+    protected NodeExecutionEntity persistAttemptHistory(NodeExecutionEntity attempt) {
+        var saved = fixtureContext.getBean(ExecutionNodeExecutionRepository.class).save(attempt);
+        fixtureContext.getBean(AuditTxService.class).appendAudit(saved.getRunId(), saved.getId(), null,
+                "node_execution_started", ActorType.SYSTEM, "runtime", Map.of());
+        return saved;
+    }
+
+    protected void assertOwnerRunCleanupResult(UUID runId, Path workspacePath) throws IOException {
+        var worker = fixtureContext.getBean(WorkerRegistrationSession.class);
+        boolean secureOperations;
+        try (var directory = Files.newDirectoryStream(Path.of(worker.workspaceRoot()))) {
+            secureOperations = directory instanceof SecureDirectoryStream<?>;
+        }
+        var errors = jdbcTemplate.queryForList("""
+                SELECT last_error FROM workspace_cleanup_jobs WHERE worker_id=? AND target_kind='RUN' AND target_key=?
+                """, String.class, worker.identity().workerId(), runId.toString());
+        if (secureOperations) {
+            assertThat(workspacePath).doesNotExist();
+            assertThat(errors).isEmpty();
+        } else {
+            assertThat(workspacePath).exists();
+            assertThat(errors).containsExactly("Cleanup could not verify or remove the target (IOException)");
+        }
+    }
+
     protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
         var session = fixtureContext.getBeanProvider(WorkerRegistrationSession.class).getIfAvailable();
         if (session != null && fixtureContext.getEnvironment().matchesProfiles("test-v2")) {
@@ -497,10 +558,10 @@ public abstract class RuntimeIntegrationTestBase {
                 .tags(List.of("runtime", "test"))
                 .flowKind("analysis")
                 .riskLevel("low")
-                .approvalStatus(FlowApprovalStatus.PUBLISHED)
-                .approvedBy("test")
-                .approvedAt(now)
-                .publishedAt(now)
+                .approvalStatus(publicationStatus == PublicationStatus.DRAFT ? FlowApprovalStatus.DRAFT : FlowApprovalStatus.PUBLISHED)
+                .approvedBy(publicationStatus == PublicationStatus.DRAFT ? null : "test")
+                .approvedAt(publicationStatus == PublicationStatus.DRAFT ? null : now)
+                .publishedAt(publicationStatus == PublicationStatus.DRAFT ? null : now)
                 .sourceRef("local")
                 .sourcePath(sourcePath)
                 .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
@@ -786,7 +847,8 @@ public abstract class RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.getResourceVersion(),
                                 "comment", "Approved", "reviewed_artifact_version_ids", List.of()))))
-                .andExpect(status().isOk());
+                .andExpect(status().isAccepted());
+        wakeOwnedRun(runId);
     }
 
     protected GateInstanceEntity waitForGateStatus(UUID runId, Duration timeout, GateStatus... statuses) {

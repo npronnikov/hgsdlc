@@ -13,6 +13,12 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
+import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
@@ -20,7 +26,6 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
@@ -35,7 +40,6 @@ import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -70,6 +74,8 @@ class AiNodeExecutionServiceTest {
     private RunWorkspaceBootstrap runWorkspaceBootstrap;
     private McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private AiNodeExecutionService service;
+    private OwnedAcpAttemptStart starter;
+    private RunStepService stepService;
 
     @BeforeEach
     void setUp() {
@@ -120,6 +126,11 @@ class AiNodeExecutionServiceTest {
                 List.of(codingAgentPort)
         );
         service.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
+        var checkpoints = Mockito.mock(CheckpointService.class);
+        Mockito.when(checkpoints.preparePreAttemptCheckpoint(Mockito.any(), Mockito.any())).thenReturn(new PreparedCheckpoint("test-sha", "refs/checkpoint/test", Instant.now(), "checkpoint_created", List.of()));
+        starter = new OwnedAcpAttemptStart(acpRuntimePort, nodeExecutionTxService,
+                Mockito.mock(OwnedRunWorkspacePreparation.class), checkpoints);
+        stepService = Mockito.mock(RunStepService.class);
     }
 
     @Test
@@ -194,7 +205,7 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
-    void executeForwardsNodeModelIntoMaterializationRequest() throws Exception {
+    void ownedPreparationForwardsNodeModelIntoMaterializationRequest() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -236,7 +247,7 @@ class AiNodeExecutionServiceTest {
 
         Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.prepareOwnedTurn(run, node, execution)
         );
 
         ArgumentCaptor<CodingAgentPort.MaterializationRequest> captor =
@@ -255,7 +266,7 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
-    void executeReportsMcpMaterializationFailureWithoutLaunchingAgent() throws Exception {
+    void ownedPreparationReportsMcpMaterializationFailureWithoutLaunchingAgent() throws Exception {
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
                 .id(runId)
@@ -302,7 +313,7 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.prepareOwnedTurn(run, node, execution)
         );
 
         Assertions.assertEquals("MCP_CONFIG_MATERIALIZATION_FAILED", ex.getErrorCode());
@@ -311,7 +322,7 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
-    void executeResolvesOpenCodeStrategyWhenRuntimeAndFlowMatch() throws Exception {
+    void ownedPreparationResolvesOpenCodeStrategyWhenRuntimeAndFlowMatch() throws Exception {
         CodingAgentPort openCodePort = Mockito.mock(CodingAgentPort.class);
         Mockito.when(openCodePort.codingAgent()).thenReturn("opencode");
         AiNodeExecutionService openCodeService = new AiNodeExecutionService(
@@ -372,7 +383,7 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> openCodeService.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> openCodeService.prepareOwnedTurn(run, node, execution)
         );
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
@@ -412,7 +423,7 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
-    void executeMaterializesRuntimeWorkspaceSettingsBeforeAgentWorkspace() throws Exception {
+    void ownedPreparationMaterializesRuntimeWorkspaceSettingsBeforeAgentWorkspace() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -451,15 +462,17 @@ class AiNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.prepareOwnedTurn(run, node, execution)
         );
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
-        Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, Path.of("/tmp/run-root"));
+        var order = Mockito.inOrder(runWorkspaceBootstrap, codingAgentPort);
+        order.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, Path.of("/tmp/run-root"));
+        order.verify(codingAgentPort).materializeWorkspace(Mockito.any());
     }
 
     @Test
-    void executeConvertsAcpProcessLimitToCapacityUnavailableWithoutTokenCapture() throws Exception {
+    void ownedPreparationCapacityLimitPreventsAttemptCommitAndTokenCapture() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -517,20 +530,20 @@ class AiNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(runRoot.resolve("node"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any())).thenReturn(context);
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpProcessLimitReachedException(
+        Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any())).thenThrow(new AcpProcessLimitReachedException(
                 "ACP process limit reached",
                 java.util.Map.of("max_live_processes", 1)
         ));
 
-        CapacityUnavailableException ex = Assertions.assertThrows(
-                CapacityUnavailableException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+        var queued = new RunWork(runId, "worker-1", UUID.randomUUID(), 1, node.getId(), null);
+        AcpProcessLimitReachedException ex = Assertions.assertThrows(
+                AcpProcessLimitReachedException.class,
+                () -> service.executeOwned(stepService, starter, queued, run, node, execution)
         );
 
-        Assertions.assertEquals("ACP_CAPACITY_UNAVAILABLE", ex.getErrorCode());
-        Mockito.verify(tokenUsageCaptureService, Mockito.never()).captureAfterAiInvocation(
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
-        );
+        Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", ex.getErrorCode());
+        Mockito.verifyNoInteractions(tokenUsageCaptureService, nodeExecutionTxService, stepService);
+        Mockito.verify(acpRuntimePort, Mockito.never()).prompt(Mockito.any());
     }
 
     @ParameterizedTest
@@ -538,11 +551,11 @@ class AiNodeExecutionServiceTest {
             "shared, RUN_MODEL_UNAVAILABLE, RUN_MODEL_UNAVAILABLE",
             "shared, ACP_COMPLETION_OBSERVATION_LOST, ACP_COMPLETION_OBSERVATION_LOST",
             "shared, ACP_COMPLETION_STOP_UNCONFIRMED, ACP_COMPLETION_STOP_UNCONFIRMED",
-            "shared, ACP_TIMEOUT, AGENT_SESSION_RESUME_FAILED",
-            "rework, ACP_TIMEOUT, AGENT_SESSION_RESUME_FAILED",
+            "shared, ACP_TIMEOUT, ACP_TIMEOUT",
+            "rework, ACP_TIMEOUT, ACP_TIMEOUT",
             "new, ACP_TIMEOUT, ACP_TIMEOUT"
     })
-    void executeClassifiesAcpErrorsForOrdinaryTurns(String sessionSource, String errorCode, String expectedCode)
+    void ownedCommittedPromptPreservesAcpErrorsForOrdinaryTurns(String sessionSource, String errorCode, String expectedCode)
             throws CodingAgentException {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
@@ -616,45 +629,58 @@ class AiNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(runRoot.resolve("node"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any())).thenReturn(context);
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(
-                errorCode,
-                "Cannot continue the AI attempt"
-        ));
+        var queued = new RunWork(runId, "worker-1", UUID.randomUUID(), 1, node.getId(), null);
+        var active = new RunWork(runId, "worker-1", queued.incarnationId(), 2, node.getId(), executionId);
+        String session = switch (sessionSource) {
+            case "shared" -> "run-session-1";
+            case "rework" -> "previous-session";
+            default -> "new-session";
+        };
+        Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any())).thenReturn(new AcpPreparedTurn(session, null,
+                () -> { throw new AcpRuntimeException(errorCode, "Cannot continue the AI attempt"); }, () -> {}));
+        Mockito.when(acpRuntimePort.prompt(Mockito.any())).thenAnswer(call -> call.<AcpPreparedTurn>getArgument(0).prompt());
+        Mockito.when(nodeExecutionTxService.recordStart(Mockito.eq(queued), Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(nodeExecutionTxService.findCommittedStart(Mockito.eq(queued), Mockito.any(), Mockito.any()))
+                .thenReturn(Optional.of(active));
+        Mockito.when(stepService.isCurrentOwnedRun(active)).thenReturn(true);
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(executionId, runId)).thenReturn(Optional.of(execution));
 
-        NodeFailureException exception = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
-        );
+        Assertions.assertFalse(service.executeOwned(stepService, starter, queued, run, node, execution));
 
-        Assertions.assertEquals(expectedCode, exception.getErrorCode());
+        var failure = ArgumentCaptor.forClass(NodeFailureException.class);
+        Mockito.verify(stepService).finishOwnedFailure(Mockito.eq(active), failure.capture());
+        Assertions.assertEquals(expectedCode, failure.getValue().getErrorCode());
         if ("RUN_MODEL_UNAVAILABLE".equals(errorCode)) {
             Mockito.verify(runModelResolutionService).reportUnavailableModel(
                     Mockito.same(run), Mockito.eq("codex"), Mockito.any(AcpRuntimeException.class));
         }
         var turn = ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
-        Mockito.verify(acpRuntimePort).executeNodeTurn(turn.capture());
+        Mockito.verify(acpRuntimePort).prepareNodeTurn(turn.capture());
         Assertions.assertEquals("new".equals(sessionSource) ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION,
                 turn.getValue().sessionOperation());
-        Assertions.assertEquals(switch (sessionSource) {
-            case "shared" -> "run-session-1";
-            case "rework" -> "previous-session";
-            default -> null;
-        }, turn.getValue().sessionId());
-        verifySessionLoadAudit(runId, executionId, expectedCode);
+        Assertions.assertEquals("new".equals(sessionSource) ? null : session, turn.getValue().sessionId());
+        Mockito.verify(nodeExecutionTxService).recordStart(Mockito.eq(queued), Mockito.any(),
+                Mockito.eq(new NodeExecutionTxService.SessionRef(session, node.getModel(), null, null)));
+        Mockito.verify(acpRuntimePort).prompt(Mockito.any());
+        Mockito.verify(tokenUsageCaptureService).captureOwnedAiTurn(Mockito.eq(active), Mockito.eq(execution),
+                Mockito.eq("codex"), Mockito.any(), Mockito.any(), Mockito.isNull(), Mockito.eq(1), Mockito.eq(0L), Mockito.eq(0L));
+        Mockito.verify(auditTxService, Mockito.never()).appendAudit(Mockito.eq(runId), Mockito.eq(executionId),
+                Mockito.isNull(), Mockito.eq("agent_session_load_failed"), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     @ParameterizedTest
     @CsvSource({
             "ACP_TIMEOUT, ACP_TIMEOUT",
-            "ACP_REQUEST_FAILED, AGENT_SESSION_RESUME_FAILED"
+            "ACP_REQUEST_FAILED, ACP_REQUEST_FAILED"
     })
-    void continueClarificationPreservesOnlyTimeoutFromLoadSession(String errorCode, String expectedCode) {
-        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING)
+    void ownedClarificationPreparationPreservesLoadFailureBeforeClaim(String errorCode, String expectedCode) {
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED)
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
                 .flowSnapshotJson("{\"coding_agent\":\"codex\"}").build();
         var node = NodeModel.builder().id("draft").nodeKind("ai")
                 .clarification(new AiClarificationConfig(true, null)).build();
         var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId(node.getId())
-                .status(NodeExecutionStatus.RUNNING).agentSessionId("attempt-session")
+                .status(NodeExecutionStatus.RUNNING).nodeKind("ai").attemptNo(1).agentSessionId("attempt-session")
                 .clarificationStateJson("""
                         {"mutations":{},"globProduced":{},"explicitProduced":{},"activeNanos":0}
                         """).build();
@@ -665,20 +691,28 @@ class AiNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(root.resolve("project"));
         Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(root);
         Mockito.when(runWorkspacePaths.nodeExecutionRoot(run, attempt)).thenReturn(root.resolve("attempt"));
-        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(errorCode, "test"));
+        var gateId = UUID.randomUUID();
+        var queued = new RunWork(run.getId(), "worker-1", UUID.randomUUID(), 1, node.getId(), attempt.getId());
+        var gates = Mockito.mock(AiClarificationGateService.class);
+        var reply = new AiClarificationGateService.OwnedReply(
+                new AiClarificationGateService.Continuation(attempt.getId(), 1, "Keep"), "attempt-session");
+        Mockito.when(gates.readOwnedReply(queued, gateId)).thenReturn(Optional.of(reply));
+        var processes = Mockito.mock(AcpProcessLifecyclePort.class);
+        var queue = Mockito.mock(RunWorkerQueueRepository.class);
+        var clarification = new OwnedAcpClarification(gates, queue, processes, acpRuntimePort);
+        service.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), gates);
+        Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(errorCode, "test"));
 
-        var failure = Assertions.assertThrows(NodeFailureException.class,
-                () -> service.continueClarification(Mockito.mock(LegacyRunStepService.class), run, node, attempt, 1, "Keep"));
+        var failure = Assertions.assertThrows(AcpRuntimeException.class,
+                () -> service.continueOwned(stepService, clarification, queued, gateId, run, node, attempt));
 
         Assertions.assertEquals(expectedCode, failure.getErrorCode());
-        Mockito.verify(acpRuntimePort).executeNodeTurn(Mockito.argThat(turn ->
-                turn.sessionOperation() == AcpSessionOperation.LOAD_SESSION && "Keep".equals(turn.clarificationTurn().reply())));
-        verifySessionLoadAudit(run.getId(), attempt.getId(), expectedCode);
-    }
-
-    private void verifySessionLoadAudit(UUID runId, UUID executionId, String errorCode) {
-        Mockito.verify(auditTxService, "AGENT_SESSION_RESUME_FAILED".equals(errorCode) ? Mockito.times(1) : Mockito.never())
-                .appendAudit(Mockito.eq(runId), Mockito.eq(executionId), Mockito.isNull(), Mockito.eq("agent_session_load_failed"),
-                        Mockito.eq(ActorType.SYSTEM), Mockito.eq("runtime"), Mockito.any());
+        Mockito.verify(acpRuntimePort).prepareNodeTurn(Mockito.argThat(turn ->
+                turn.sessionOperation() == AcpSessionOperation.LOAD_SESSION
+                        && "attempt-session".equals(turn.sessionId())
+                        && "Keep".equals(turn.clarificationTurn().reply()) && turn.clarificationTurn().turnNo() == 2));
+        Mockito.verify(gates, Mockito.never()).claimOwned(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(acpRuntimePort, Mockito.never()).prompt(Mockito.any());
+        Mockito.verifyNoInteractions(stepService, tokenUsageCaptureService, queue);
     }
 }

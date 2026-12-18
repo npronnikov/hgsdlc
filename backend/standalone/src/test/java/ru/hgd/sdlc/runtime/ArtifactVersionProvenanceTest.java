@@ -15,52 +15,46 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class ArtifactVersionProvenanceTest extends RuntimeIntegrationTestBase {
     @Autowired
     private AuditTxService auditTxService;
 
+    private UUID projectId;
+
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         resetRuntimeData();
-    }
-
-    @Test
-    void legacyWritesStillUpsertOneRowAndRetainLegacyIdentity() {
-        UUID runId = UUID.randomUUID();
-        ArtifactVersionEntity first = legacyWrite(runId, "first");
-        ArtifactVersionEntity second = legacyWrite(runId, "second");
-
-        Assertions.assertEquals(first.getId(), second.getId());
-        List<Map<String, Object>> rows = rows(runId);
-        Assertions.assertEquals(1, rows.size());
-        Assertions.assertEquals("legacy", rows.getFirst().get("IDENTITY_KEY"));
-        Assertions.assertNull(rows.getFirst().get("NODE_EXECUTION_ID"));
-        Assertions.assertEquals(2, ((Number) rows.getFirst().get("VERSION_NO")).intValue());
-        Assertions.assertEquals("second", rows.getFirst().get("PATH"));
+        projectId = createProject(initGitRemoteRepoOnce().toUri().toString()).getId();
     }
 
     @Test
     void executionWritesKeepDistinctRowsAndIncrementVersionAcrossAttempts() {
         UUID runId = UUID.randomUUID();
         createPerAttemptRun(runId);
-        ArtifactVersionEntity legacy = legacyWrite(runId, "legacy-path");
-        UUID firstExecution = UUID.randomUUID();
-        UUID secondExecution = UUID.randomUUID();
+        UUID firstExecution = createAttempt(runId, 1);
+        UUID secondExecution = createAttempt(runId, 2);
 
         ArtifactVersionEntity first = executionWrite(runId, firstExecution, "first-path");
         ArtifactVersionEntity firstUpdated = executionWrite(runId, firstExecution, "first-updated");
@@ -70,20 +64,19 @@ class ArtifactVersionProvenanceTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(first.getId(), firstUpdated.getId());
         Assertions.assertEquals(first.getId(), firstUpdatedAgain.getId());
         Assertions.assertNotEquals(first.getId(), second.getId());
-        Assertions.assertNotEquals(legacy.getId(), first.getId());
-        Assertions.assertEquals(5, firstUpdatedAgain.getVersionNo());
-        Assertions.assertEquals(4, second.getVersionNo());
+        Assertions.assertEquals(1, first.getVersionNo());
+        Assertions.assertEquals(2, firstUpdated.getVersionNo());
+        Assertions.assertEquals(4, firstUpdatedAgain.getVersionNo());
+        Assertions.assertEquals(3, second.getVersionNo());
 
         List<Map<String, Object>> rows = rows(runId);
-        Assertions.assertEquals(3, rows.size());
-        Map<String, Object> legacyRow = rowWithIdentity(rows, "legacy");
-        Assertions.assertEquals(legacy.getId(), legacyRow.get("ID"));
-        Assertions.assertEquals("legacy-path", legacyRow.get("PATH"));
-        Assertions.assertEquals(1, ((Number) legacyRow.get("VERSION_NO")).intValue());
-        Assertions.assertNull(legacyRow.get("NODE_EXECUTION_ID"));
+        Assertions.assertEquals(2, rows.size());
         Assertions.assertEquals(firstExecution, rowWithIdentity(rows, firstExecution.toString()).get("NODE_EXECUTION_ID"));
         Assertions.assertEquals(secondExecution, rowWithIdentity(rows, secondExecution.toString()).get("NODE_EXECUTION_ID"));
         Assertions.assertEquals("first-final", rowWithIdentity(rows, firstExecution.toString()).get("PATH"));
+        Assertions.assertEquals("second-path", rowWithIdentity(rows, secondExecution.toString()).get("PATH"));
+        Assertions.assertEquals(4, ((Number) rowWithIdentity(rows, firstExecution.toString()).get("VERSION_NO")).intValue());
+        Assertions.assertEquals(3, ((Number) rowWithIdentity(rows, secondExecution.toString()).get("VERSION_NO")).intValue());
     }
 
     @Test
@@ -92,13 +85,16 @@ class ArtifactVersionProvenanceTest extends RuntimeIntegrationTestBase {
         createPerAttemptRun(runId);
 
         int writers = 8;
+        List<UUID> executionIds = new java.util.ArrayList<>();
+        for (int i = 0; i < writers; i++) {
+            executionIds.add(createAttempt(runId, i + 1));
+        }
         CountDownLatch ready = new CountDownLatch(writers);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService executor = Executors.newFixedThreadPool(writers);
         try {
             List<Future<ArtifactVersionEntity>> writes = new java.util.ArrayList<>();
-            for (int i = 0; i < writers; i++) {
-                UUID executionId = UUID.randomUUID();
+            for (UUID executionId : executionIds) {
                 writes.add(executor.submit(() -> {
                     ready.countDown();
                     if (!start.await(10, TimeUnit.SECONDS)) {
@@ -115,7 +111,11 @@ class ArtifactVersionProvenanceTest extends RuntimeIntegrationTestBase {
             }
             versions.sort(Integer::compareTo);
             Assertions.assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), versions);
-            Assertions.assertEquals(writers, rows(runId).size());
+            var persisted = rows(runId);
+            Assertions.assertEquals(writers, persisted.size());
+            for (var artifact : persisted) {
+                Assertions.assertEquals(artifact.get("NODE_EXECUTION_ID").toString(), artifact.get("IDENTITY_KEY"));
+            }
         } finally {
             start.countDown();
             executor.shutdownNow();
@@ -123,14 +123,14 @@ class ArtifactVersionProvenanceTest extends RuntimeIntegrationTestBase {
     }
 
     private void createPerAttemptRun(UUID runId) {
-        runRepository.save(RunEntity.builder()
+        persistOwnedRunFixture(RunEntity.builder()
                 .id(runId)
-                .projectId(UUID.randomUUID())
+                .projectId(projectId)
                 .targetBranch("main")
                 .flowCanonicalName("flow@test")
                 .flowSnapshotJson("{}")
                 .checkpointMode("PER_ATTEMPT")
-                .status(RunStatus.CREATED)
+                .status(RunStatus.COMPLETED)
                 .currentNodeId("node")
                 .featureRequest("test")
                 .createdBy("tester")
@@ -138,9 +138,10 @@ class ArtifactVersionProvenanceTest extends RuntimeIntegrationTestBase {
                 .build());
     }
 
-    private ArtifactVersionEntity legacyWrite(UUID runId, String path) {
-        return auditTxService.recordArtifactVersion(
-                runId, "node", "key", path, ArtifactScope.RUN, ArtifactKind.PRODUCED, "checksum", 1);
+    private UUID createAttempt(UUID runId, int attemptNo) {
+        return persistAttemptHistory(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("node").nodeKind("command").attemptNo(attemptNo).currentLine(true)
+                .status(NodeExecutionStatus.SUCCEEDED).startedAt(java.time.Instant.now()).finishedAt(java.time.Instant.now()).build()).getId();
     }
 
     private ArtifactVersionEntity executionWrite(UUID runId, UUID executionId, String path) {

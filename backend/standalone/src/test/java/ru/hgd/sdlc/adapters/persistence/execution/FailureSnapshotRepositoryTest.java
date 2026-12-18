@@ -4,10 +4,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
@@ -24,11 +31,14 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
-class FailureSnapshotRepositoryTest {
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
+@Import(RuntimeIntegrationTestConfig.class)
+class FailureSnapshotRepositoryTest extends RuntimeIntegrationTestBase {
     @Autowired FailureSnapshotRepository snapshots;
     @Autowired FailureSnapshotOperationJpaRepository jpa;
-    @Autowired RunJpaRepository runs;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
 
@@ -140,9 +150,11 @@ class FailureSnapshotRepositoryTest {
     }
 
     private void insertRun() {
-        runs.saveAndFlush(RunEntity.builder()
+        resetRuntimeData();
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        persistOwnedRunFixture(RunEntity.builder()
                 .id(runId)
-                .projectId(UUID.randomUUID())
+                .projectId(project.getId())
                 .targetBranch("main")
                 .flowCanonicalName("test/failure-snapshot")
                 .flowSnapshotJson("{}")

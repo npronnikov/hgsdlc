@@ -16,10 +16,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -32,8 +35,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
 
     @Autowired
@@ -58,6 +63,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("literal-mutation-success", literalMutationFlowYaml("literal-mutation-success", true), "mutate-readme");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Update README");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -76,6 +82,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("literal-mutation-fail", literalMutationFlowYaml("literal-mutation-fail", false), "mutate-readme");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Leave README unchanged");
+        wakeOwnedRun(runId);
         var failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
@@ -89,6 +96,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("db-glob-mutation", dbGlobMutationFlowYaml("db-glob-mutation"), "seed-change");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Update produced tasks");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -107,6 +115,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("fs-glob-mutation-success", fsGlobMutationFlowYaml("fs-glob-mutation-success", true), "update-feature");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Create matching feature file");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -144,6 +153,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("fs-glob-mutation-fail", fsGlobMutationFlowYaml("fs-glob-mutation-fail", false), "update-feature");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Leave feature files unchanged");
+        wakeOwnedRun(runId);
         var failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());

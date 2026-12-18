@@ -10,7 +10,10 @@ import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -26,6 +29,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -40,29 +44,27 @@ class CommandNodeExecutionServiceTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private NodeExecutionSupportService nodeExecutionSupportService;
     private AuditTxService auditTxService;
-    private NodeExecutionTxService nodeExecutionTxService;
+    private RunWorkerQueueRepository queue;
     private ProcessExecutionPort processExecutionPort;
     private SettingsRepository settings;
     private RunWorkspacePaths runWorkspacePaths;
     private RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private WorkspaceFs workspaceFs;
-    private RevisitOrchestrationService revisitOrchestrationService;
-    private CommandNodeExecutionService service;
+    private OwnedCommandNodeExecutionService service;
 
     @BeforeEach
     void setUp() {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         nodeExecutionSupportService = Mockito.mock(NodeExecutionSupportService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
-        nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
+        queue = Mockito.mock(RunWorkerQueueRepository.class);
         processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         settings = Mockito.mock(SettingsRepository.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         workspaceFs = Mockito.mock(WorkspaceFs.class);
-        revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
 
-        var ownedCommands = new OwnedCommandNodeExecutionService(
+        service = new OwnedCommandNodeExecutionService(
                 new InstructionTemplateRenderer(),
                 new StepContextResolver(nodeExecutionRepository, new ObjectMapper()),
                 nodeExecutionSupportService,
@@ -75,10 +77,9 @@ class CommandNodeExecutionServiceTest {
                 runRepositoryWorkspaceService,
                 workspaceFs,
                 new ObjectMapper(),
-                null,
-                null
+                queue,
+                Mockito.mock(AcpProcessLifecyclePort.class)
         );
-        service = new CommandNodeExecutionService(ownedCommands, nodeExecutionTxService, revisitOrchestrationService);
     }
 
     @Test
@@ -99,7 +100,7 @@ class CommandNodeExecutionServiceTest {
                 .build();
         NodeExecutionEntity execution = commandExecution(runId, "draft");
 
-        stubSharedExecutionSetup(run, node, execution);
+        var work = stubSharedExecutionSetup(run, node, execution);
 
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
@@ -108,7 +109,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.invokeOwned(work, run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -151,7 +152,7 @@ class CommandNodeExecutionServiceTest {
                         """)
                 .build();
 
-        stubSharedExecutionSetup(run, node, execution);
+        var work = stubSharedExecutionSetup(run, node, execution);
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
                         runId, "prev_node", NodeExecutionStatus.SUCCEEDED))
                 .thenReturn(Optional.of(previousExecution));
@@ -166,7 +167,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.invokeOwned(work, run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -194,7 +195,7 @@ class CommandNodeExecutionServiceTest {
                 .build();
         NodeExecutionEntity execution = commandExecution(runId, "draft");
 
-        stubSharedExecutionSetup(run, node, execution);
+        var work = stubSharedExecutionSetup(run, node, execution);
 
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
@@ -203,7 +204,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.invokeOwned(work, run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -231,7 +232,7 @@ class CommandNodeExecutionServiceTest {
                 .build();
         NodeExecutionEntity execution = commandExecution(runId, "draft");
 
-        stubSharedExecutionSetup(run, node, execution);
+        var work = stubSharedExecutionSetup(run, node, execution);
         // Проект из URL репозитория fixture-repo.git: клон лежит в <runRoot>/fixture-repo,
         // а не в жёстком <runRoot>/main — рабочая директория обязана следовать alias.
         Mockito.when(runRepositoryWorkspaceService.primaryRepositoryRoot(run))
@@ -244,7 +245,7 @@ class CommandNodeExecutionServiceTest {
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> service.execute(Mockito.mock(LegacyRunStepService.class), run, node, execution)
+                () -> service.invokeOwned(work, run, node, execution)
         );
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
@@ -275,30 +276,30 @@ class CommandNodeExecutionServiceTest {
         NodeExecutionEntity execution = commandExecution(runId, "route-command");
         String stepSummaryJson = "{\"route\":\"on_branch\"}";
 
-        stubSharedExecutionSetup(run, node, execution);
+        var work = stubSharedExecutionSetup(run, node, execution);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(0, "", "", "stdout.log", "stderr.log"));
         Mockito.when(nodeExecutionSupportService.extractStepSummary(run, execution, ""))
                 .thenReturn(stepSummaryJson);
         Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson))
                 .thenReturn("on_branch");
-        LegacyRunStepService stepService = Mockito.mock(LegacyRunStepService.class);
-        Mockito.when(stepService.isRunCancelled(runId)).thenReturn(false);
-        ArgumentCaptor<RevisitDecision> decisionCaptor = ArgumentCaptor.forClass(RevisitDecision.class);
-
-        boolean continueLoop = service.execute(stepService, run, node, execution);
-
-        Assertions.assertTrue(continueLoop);
-        Mockito.verify(revisitOrchestrationService).revisit(
-                Mockito.eq(run),
-                Mockito.eq(execution.getId()),
-                Mockito.isNull(),
-                decisionCaptor.capture()
-        );
-        Assertions.assertEquals(ReworkSessionPolicy.NEW_SESSION, decisionCaptor.getValue().sessionPolicy());
+        var output = service.invokeOwned(work, run, node, execution).orElseThrow();
+        Assertions.assertEquals("on_branch", output.route());
+        Assertions.assertEquals(stepSummaryJson, output.stepSummaryJson());
+        var decision = service.resolveOwnedRevisit(run, node, execution, output).orElseThrow();
+        Assertions.assertEquals(new RevisitDecision("route-command", "on_branch", "next", true,
+                ReworkSessionPolicy.NEW_SESSION, null, null), decision);
     }
 
-    private void stubSharedExecutionSetup(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    private RunWork stubSharedExecutionSetup(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        run.setStatus(RunStatus.RUNNING);
+        run.setCurrentNodeId(node.getId());
+        run.setResourceVersion(7L);
+        var owner = new Identity("worker-1", UUID.randomUUID());
+        var work = new RunWork(run.getId(), owner.workerId(), owner.incarnationId(), run.getResourceVersion(),
+                node.getId(), execution.getId());
+        Mockito.when(queue.findOwnedRun(owner, run.getId())).thenReturn(Optional.of(
+                new RunWorkerQueueRepository.OwnedRun(work, RunStatus.RUNNING)));
         Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution))
                 .thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
         Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
@@ -313,6 +314,7 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-workspace"));
         Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-workspace"));
         Mockito.when(runRepositoryWorkspaceService.primaryRepositoryRoot(run)).thenReturn(Path.of("/tmp/run-workspace/main"));
+        return work;
     }
 
     private NodeExecutionEntity commandExecution(UUID runId, String nodeId) {

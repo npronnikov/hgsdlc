@@ -8,6 +8,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
@@ -34,7 +41,10 @@ import org.springframework.http.MediaType;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExternalAdapterConfigService adapters;
@@ -178,10 +188,10 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("INSERT INTO external_adapter_config "
                 + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
                 + "secret_ref, status, created_at, updated_at, resource_version) "
-                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'mem://legacy', 'ACTIVE', ?, ?, 0)",
-                id, project.getId(), now, now);
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', ?, 'ACTIVE', ?, ?, 0)",
+                id, project.getId(), secrets.store(new byte[] {1, 2, 3}), now, now);
         UUID runId = UUID.randomUUID();
-        runRepository.save(RunEntity.builder().id(runId).projectId(project.getId())
+        persistOwnedRunFixture(RunEntity.builder().id(runId).projectId(project.getId())
                 .targetBranch("main").flowCanonicalName("flow@test").flowSnapshotJson("{}")
                 .status(RunStatus.RUNNING).currentNodeId("gate").featureRequest("test")
                 .createdBy("tester").createdAt(now).build());
@@ -203,6 +213,7 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isConflict());
         run.setExternalGateRetryReservedAt(null);
         run.setStatus(RunStatus.COMPLETED);
+        run.setFinishedAt(now);
         runRepository.save(run);
         mockMvc.perform(delete(url).header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNoContent());
@@ -216,8 +227,8 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("INSERT INTO external_adapter_config "
                 + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
                 + "secret_ref, status, created_at, updated_at, resource_version) "
-                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'replacement-secret', 'ACTIVE', ?, ?, 0)",
-                replacementId, project.getId(), now, now);
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', ?, 'ACTIVE', ?, ?, 0)",
+                replacementId, project.getId(), secrets.store(new byte[] {4, 5, 6}), now, now);
         org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM external_adapter_config WHERE id = ?", Integer.class, replacementId));
         String purge = "{\"delete_before\":\"" + now.plusSeconds(120) + "\",\"dry_run\":false}";
@@ -234,8 +245,8 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
         jdbcTemplate.update("INSERT INTO external_adapter_config "
                 + "(id, project_id, provider_type, display_name, active_display_name, config_yaml, config_sha256, "
                 + "secret_ref, status, created_at, updated_at, resource_version) "
-                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', 'missing-secret', 'ACTIVE', ?, ?, 0)",
-                id, project.getId(), old, old);
+                + "VALUES (?, ?, 'jenkins', 'CI', 'CI', 'connection: {}', 'sha', ?, 'ACTIVE', ?, ?, 0)",
+                id, project.getId(), secrets.store(new byte[] {1, 2, 3}), old, old);
         UUID oldRun = persistCompletedRun(old);
         UUID otherRun = persistCompletedRun(Instant.parse("2026-10-01T00:00:00Z"));
         insertGateChain(oldRun, id, old);
@@ -261,17 +272,21 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
 
     private UUID persistCompletedRun(Instant createdAt) {
         UUID id = UUID.randomUUID();
-        runRepository.save(RunEntity.builder().id(id).projectId(project.getId())
+        RunEntity run = persistOwnedRunFixture(RunEntity.builder().id(id).projectId(project.getId())
                 .targetBranch("main").flowCanonicalName("flow@test").flowSnapshotJson("{}")
                 .status(RunStatus.COMPLETED).currentNodeId("done").featureRequest("test")
-                .createdBy("tester").createdAt(createdAt).finishedAt(createdAt.plusSeconds(60))
-                .build());
+                .createdBy("tester").createdAt(createdAt).build());
+        run.setFinishedAt(createdAt.plusSeconds(60));
+        runRepository.save(run);
         return id;
     }
 
     private void insertGateChain(UUID runId, String adapterId, Instant now) {
         UUID bindingId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
+        UUID attemptId = persistAttemptHistory(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("gate").nodeKind("external_gate").attemptNo(1).currentLine(true)
+                .status(NodeExecutionStatus.SUCCEEDED).startedAt(now).finishedAt(now).build()).getId();
         jdbcTemplate.update("INSERT INTO run_external_gate_binding "
                 + "(id, run_id, node_id, adapter_id, config_yaml, config_sha256, binding_source, bound_at) "
                 + "VALUES (?, ?, 'gate', ?, 'connection: {}', 'sha', 'USER_SELECTED', ?)",
@@ -280,7 +295,7 @@ class ExternalGateProjectControllerTest extends RuntimeIntegrationTestBase {
                 + "(id, run_id, node_execution_id, node_id, binding_id, adapter_id, provider_type, "
                 + "completion_mode, status, deadline_at, started_at, updated_at, resource_version) "
                 + "VALUES (?, ?, ?, 'gate', ?, ?, 'jenkins', 'POLLING', 'RESOLVED', ?, ?, ?, 0)",
-                executionId, runId, UUID.randomUUID(), bindingId, adapterId, now.plusSeconds(60), now, now);
+                executionId, runId, attemptId, bindingId, adapterId, now.plusSeconds(60), now, now);
         jdbcTemplate.update("INSERT INTO external_gate_exchange "
                 + "(id, execution_id, sequence_no, direction, exchange_type, request_method, request_url, created_at) "
                 + "VALUES (?, ?, 1, 'OUTBOUND', 'poll', 'GET', 'https://example.test', ?)",

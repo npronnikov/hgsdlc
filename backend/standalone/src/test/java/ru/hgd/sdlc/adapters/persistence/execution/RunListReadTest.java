@@ -9,10 +9,18 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -27,9 +35,12 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
-@Import(RunListReadTest.SqlCounterConfig.class)
-class RunListReadTest {
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
+@Import({RunListReadTest.SqlCounterConfig.class, RuntimeIntegrationTestConfig.class})
+class RunListReadTest extends RuntimeIntegrationTestBase {
     private static final ThreadLocal<List<String>> SQL = new ThreadLocal<>();
 
     @Autowired
@@ -45,6 +56,16 @@ class RunListReadTest {
     void pageReadsUseOneQueryPerResourceAndReturnOnlyLatestOpenGates() {
         List<UUID> runIds = IntStream.range(0, 200).mapToObj(index -> UUID.randomUUID()).toList();
         UUID foreignRunId = UUID.randomUUID();
+        resetRuntimeData();
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        var seededIds = new ArrayList<>(runIds);
+        seededIds.add(foreignRunId);
+        for (UUID runId : seededIds) {
+            persistOwnedRunFixture(RunEntity.builder().id(runId).projectId(project.getId())
+                    .targetBranch("main").flowCanonicalName("page-fixture@1").flowSnapshotJson("{}")
+                    .currentNodeId("review").featureRequest("owner run page fixture").status(RunStatus.WAITING_GATE)
+                    .createdBy("test").createdAt(Instant.now()).build());
+        }
         UUID firstRun = runIds.getFirst();
         UUID secondRun = runIds.get(1);
         UUID thirdRun = runIds.get(2);

@@ -95,6 +95,8 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -134,6 +136,8 @@ import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -261,6 +265,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired ProjectLaunchProfileService profiles;
     @Autowired McpSettingsService mcpSettings;
     @SpyBean OwnedRunCreationRepository ownedCreation;
+    @SpyBean ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository runBindings;
+    @SpyBean ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService externalBindings;
+    @SpyBean HookDispatchService hooks;
     @MockBean RunWorkerAdapter workerTransport;
     private UUID projectId;
     private String flow;
@@ -321,48 +328,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Test
     void normalOwnedRunPushesItsBranchAndOpensItsExternalGateOnce() throws Exception {
-        var adapterId = "jenkins@" + UUID.randomUUID();
-        var adapterYaml = "connection:\n  baseUrl: https://jenkins.example.test\n  username: test\njob:\n  path: test\n";
-        jdbcTemplate.update("""
-                INSERT INTO external_adapter_config(id,project_id,provider_type,display_name,status,completion_mode,
-                    completion_timeout_seconds,config_yaml,config_sha256,secret_ref,created_at,updated_at)
-                VALUES (?,?,'jenkins','Test Jenkins','ACTIVE','POLLING',120,?,'x','unused',now(),now())
-                """, adapterId, projectId, adapterYaml);
-        flow = createPublishedFlow("owned-external-gate", """
-                id: owned-external-gate
-                version: "1.0"
-                canonical_name: owned-external-gate@1.0
-                title: Owned external gate
-                start_node_id: prepare
-                failure_node_id: done
-                nodes:
-                  - id: prepare
-                    title: Prepare input
-                    type: command
-                    execution_context: []
-                    instruction: printf ready
-                    on_success:
-                      transition: verify-ci
-                  - id: verify-ci
-                    title: Run external CI
-                    type: external_gate
-                    execution_context: []
-                    adapter:
-                      type: jenkins
-                    on_success:
-                      transition: done
-                    on_rework:
-                      transition: prepare
-                      max_loop_count: 2
-                      keep_changes: true
-                      session_policy: new_session
-                    on_timeout:
-                      transition: done
-                  - id: done
-                    title: Done
-                    type: terminal
-                    execution_context: []
-                """, "prepare").getCanonicalName();
+        String adapterId = createOwnedExternalGateAdmissionFlow();
         var owner = registerWorker("worker-1", "compatible", settingsRevision());
         var neighbor = registerWorker("worker-2", "different-profile", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("external_gate_bindings", Map.of("verify-ci", adapterId))))
@@ -407,6 +373,118 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEmptyAdmission();
         registerWorker("worker-1", "compatible", settingsRevision());
         submit().andExpect(status().isCreated());
+    }
+
+    private String createOwnedExternalGateAdmissionFlow() throws Exception {
+        var adapter = beans.getBean(ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService.class);
+        String adapterId = adapter.create(new ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService.CreateCommand(
+                projectId, "jenkins", "Test Jenkins", """
+                connection:
+                  baseUrl: https://jenkins.example.test
+                  username: test
+                job:
+                  path: test
+                """, "test-token", true, ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.POLLING, null)).getId();
+        flow = createPublishedFlow("owned-external-gate", """
+                id: owned-external-gate
+                version: "1.0"
+                canonical_name: owned-external-gate@1.0
+                title: Owned external gate
+                start_node_id: prepare
+                failure_node_id: done
+                nodes:
+                  - id: prepare
+                    title: Prepare input
+                    type: command
+                    execution_context: []
+                    instruction: printf ready
+                    on_success:
+                      transition: verify-ci
+                  - id: verify-ci
+                    title: Run external CI
+                    type: external_gate
+                    execution_context: []
+                    adapter:
+                      type: jenkins
+                    on_success:
+                      transition: done
+                    on_rework:
+                      transition: prepare
+                      max_loop_count: 2
+                      keep_changes: true
+                      session_policy: new_session
+                    on_timeout:
+                      transition: done
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """, "prepare").getCanonicalName();
+        return adapterId;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void bindingFailureRollsBackOwnedAdmissionAndAllowsTheSameKeyToRetry(boolean externalGate) throws Exception {
+        String adapterId = createOwnedExternalGateAdmissionFlow();
+        registerWorker("worker-1", "compatible", settingsRevision());
+        var options = Map.<String, Object>of("external_gate_bindings", Map.of("verify-ci", adapterId));
+        if (externalGate) {
+            doAnswer(call -> {
+                assertEquals(1, count("runs"));
+                UUID runId = call.getArgument(0);
+                assertEquals(1, runBindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId).size());
+                throw new IllegalStateException("injected external gate binding failure");
+            }).when(externalBindings).bindForRun(any(), any(), anyMap());
+        } else {
+            doAnswer(call -> {
+                assertEquals(1, count("runs"));
+                throw new IllegalStateException("injected repository binding failure");
+            }).when(runBindings).saveAll(anyList());
+        }
+        submit(options).andExpect(status().isInternalServerError());
+        assertEmptyAdmission();
+        assertEquals(0, count("run_external_gate_binding"));
+        assertEquals(0, count("audit_events"));
+        reset(runBindings, externalBindings);
+        UUID runId = UUID.fromString(createdData(submit(options)).path("run_id").asText());
+        assertEquals(RunStatus.CREATED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(1, count("run_repositories"));
+        assertEquals(1, count("run_external_gate_binding"));
+        assertEquals(1L, auditEventRepository.countByRunId(runId));
+    }
+
+    @Test
+    void concurrentOwnedAdmissionAndAdapterDeletionCannotLeaveAPartiallyBoundRun() throws Exception {
+        String adapterId = createOwnedExternalGateAdmissionFlow();
+        registerWorker("worker-1", "compatible", settingsRevision());
+        var adapter = beans.getBean(ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService.class);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var create = pool.submit(() -> {
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                return submit(Map.of("external_gate_bindings", Map.of("verify-ci", adapterId)))
+                        .andReturn().getResponse().getStatus();
+            });
+            var delete = pool.submit(() -> {
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                try {
+                    adapter.delete(projectId, adapterId);
+                    return true;
+                } catch (ru.hgd.sdlc.domain.shared.ConflictException inUse) {
+                    return false;
+                }
+            });
+            start.countDown();
+            int status = create.get(15, TimeUnit.SECONDS);
+            boolean deleted = delete.get(15, TimeUnit.SECONDS);
+            boolean created = status == 201;
+            if (!created) assertTrue(status == 400 || status == 409, "unexpected launch status " + status);
+            assertNotEquals(created, deleted);
+            assertEquals(created ? 1 : 0, count("runs"));
+            assertEquals(created ? 1 : 0, count("run_external_gate_binding"));
+            assertEquals(created ? 1 : 0, count("run_repositories"));
+        }
     }
 
     @Test
@@ -556,7 +634,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             });
             run = UUID.fromString(objectMapper.readTree(trigger.get(15, TimeUnit.SECONDS)).path("data").path("last_run_id").asText());
         }
-        assertEquals(scheduleId, runRepository.findById(run).orElseThrow().getScheduleId());
+        var persisted = runRepository.findById(run).orElseThrow();
+        assertEquals(scheduleId, persisted.getScheduleId());
+        var inserted = org.mockito.ArgumentCaptor.forClass(ru.hgd.sdlc.domain.execution.RunEntity.class);
+        verify(AopTestUtils.<OwnedRunCreationRepository>getUltimateTargetObject(ownedCreation))
+                .insertRun(inserted.capture(), eq(worker.workerId()));
+        assertNotNull(inserted.getValue().getScheduledFor());
+        assertEquals(inserted.getValue().getScheduledFor(), persisted.getScheduledFor());
         verify(workerTransport).wake(run);
     }
 
@@ -985,6 +1069,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var result = starter.execute(queued, run, attempt, () -> aiNodes.prepareOwnedTurn(run, node, attempt));
         var started = result.orElseThrow();
         assertEquals("normal prompt", started.result().text());
+        var startedRun = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.RUNNING, startedRun.getStatus());
+        assertNull(startedRun.getQueuedAt());
+        assertNull(startedRun.getQueuedReason());
         var stdout = Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("usage.jsonl"), """
                 {"type":"token_usage","usage":{"input_tokens":8,"output_tokens":5,"total_tokens":13}}
                 """);
@@ -1241,15 +1329,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
-    @Test
-    void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit(boolean sharedSession) throws Exception {
         flow = createOwnedAiFlow();
         var worker = registerWorker("worker-1", "compatible", settingsRevision());
-        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode",
+                sharedSession ? "shared_run_session" : "isolated_attempt_sessions"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var earlier = persistEarlierSucceededAttempt(runId, "build");
         var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                 "TRANSIENT_AGENT_ERROR", "Agent reported a transient error", false);
-        for (int attemptNo = 1; attemptNo <= 2; attemptNo++) {
+        for (int attemptNo = 2; attemptNo <= 3; attemptNo++) {
             var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals("build", queued.nodeId());
             var run = runRepository.findById(runId).orElseThrow();
@@ -1257,21 +1348,34 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(attemptNo).build();
             var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, attempt);
             var plan = new NodeExecutionTxService.AttemptPlan(attempt.getId(), "ai", attemptNo, checkpoint);
-            var session = new NodeExecutionTxService.SessionRef("isolated-" + attemptNo, null, null, null);
+            var session = new NodeExecutionTxService.SessionRef(
+                    sharedSession ? "shared-retry-session" : "isolated-" + attemptNo, null, null, null);
             assertTrue(nodeTransactions.recordStart(queued, plan, session));
             var running = nodeTransactions.findCommittedStart(queued, plan, session).orElseThrow();
+            assertTrue(running.resourceVersion() > queued.resourceVersion());
+            if (sharedSession) {
+                assertEquals("shared-retry-session", runRepository.findById(runId).orElseThrow().getRunSessionId());
+            }
             Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
             Files.writeString(readme, "uncommitted edit from attempt " + attemptNo);
             assertTrue(steps.finishOwnedFailure(running, failure));
             var failed = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
             assertEquals("FAILED", failed.getStatus().name());
             assertEquals("TRANSIENT_AGENT_ERROR", failed.getErrorCode());
-            assertEquals(attemptNo == 2, failed.getCurrentLine());
-            if (attemptNo == 1) {
+            assertEquals(checkpoint.sha(), failed.getPreAttemptSha());
+            assertEquals(checkpoint.ref(), failed.getCheckpointRef());
+            assertEquals(attemptNo == 3, failed.getCurrentLine());
+            if (attemptNo == 2) {
                 assertEquals("# Runtime integration test", Files.readString(readme).trim());
                 assertFalse(steps.finishOwnedFailure(running, failure));
+                assertEquals(attempt.getId(), jdbcTemplate.queryForObject("""
+                        SELECT node_execution_id FROM audit_events WHERE run_id=? AND event_type='workspace_rollback_applied'
+                        """, UUID.class, runId));
             }
         }
+        var earlierAfterRetry = attempts.findById(earlier.getId()).orElseThrow();
+        assertEquals(NodeExecutionStatus.SUCCEEDED, earlierAfterRetry.getStatus());
+        assertTrue(Boolean.TRUE.equals(earlierAfterRetry.getCurrentLine()));
         var finished = runRepository.findById(runId).orElseThrow();
         assertEquals("complete", finished.getCurrentNodeId());
         assertEquals("QUEUED", finished.getStatus().name());
@@ -1281,6 +1385,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'node_auto_retry_exhausted'
                 """, Integer.class, runId));
+    }
+
+    private NodeExecutionEntity persistEarlierSucceededAttempt(UUID runId, String nodeId) {
+        var now = Instant.now();
+        return attempts.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(nodeId)
+                .nodeKind("ai").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED).currentLine(true)
+                .startedAt(now.minusSeconds(1)).finishedAt(now).build());
     }
 
     @Test
@@ -1398,6 +1509,302 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("QA", payload.path("reviewers").get(0).asText());
         UUID activeAttempt = queue.findOwnedRun(worker, runId).orElseThrow().fence().attemptId();
         assertEquals(activeAttempt, gate.get("node_execution_id"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(ApprovalCommitScenario.class)
+    void ownedApprovalCommitsExpectedMetadataAndPreservesRuntimeFiles(ApprovalCommitScenario scenario) throws Exception {
+        flow = createOwnedApprovalFlow(scenario == ApprovalCommitScenario.EMPTY ? "printf ''" : "printf 'review content' > review.txt");
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        UUID gateId = openApprovalGate(owner, runId);
+        var run = runRepository.findById(runId).orElseThrow();
+        Path root = Path.of(run.getWorkspaceRoot());
+        Path repo = root.resolve("main");
+        Path displayArtifact = root.resolve(".hgsdlc/nodes/review/attempt-1/summary.md");
+        Files.createDirectories(displayArtifact.getParent());
+        Files.writeString(displayArtifact, "Display-only artifact must remain outside the commit");
+        String headBefore = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+
+        var delivery = List.of(UUID.randomUUID());
+        when(hooks.enqueue(runId, WebhookEvent.GATE_DECIDED)).thenReturn(delivery);
+        var committedState = new ArrayList<String>();
+        doAnswer(call -> {
+            var read = new TransactionTemplate(transactions);
+            read.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            read.executeWithoutResult(status -> {
+                var persisted = runRepository.findById(runId).orElseThrow();
+                committedState.add(persisted.getStatus().name());
+                committedState.add(jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id=?", String.class, gateId));
+                committedState.add(persisted.getCurrentNodeId());
+            });
+            return null;
+        }).when(hooks).deliver(delivery);
+        var version = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id=?", Long.class, gateId);
+        submitApproval(gateId, UUID.randomUUID().toString(), objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", version, "comment", scenario.comment))).andExpect(status().isAccepted());
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        verify(hooks, times(1)).deliver(delivery);
+        assertEquals(List.of("QUEUED", "APPROVED", "complete"), committedState);
+
+        assertNotEquals(headBefore, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
+        assertEquals("hgdlc(approve): gate=" + gateId + " run=" + runId,
+                runFixtureCommand(repo, "git", "log", "-1", "--pretty=%s"));
+        String body = runFixtureCommand(repo, "git", "log", "-1", "--pretty=%B");
+        assertTrue(body.contains("Approved-By: admin"));
+        String marker = "HGSDLC-Approval-Operation: " + runId + ":" + gateId + ":direct";
+        assertTrue(body.lines().anyMatch(marker::equals));
+        if (scenario == ApprovalCommitScenario.NORMALIZED) {
+            assertTrue(body.contains("Gate-Comment:\nLine 1\nLine 2\nLine 3"));
+        } else if (scenario == ApprovalCommitScenario.BLANK) {
+            assertFalse(body.contains("Gate-Comment:"));
+        } else if (scenario == ApprovalCommitScenario.LONG) {
+            int begin = body.indexOf("Gate-Comment:\n");
+            int end = body.indexOf("\n\n" + marker, begin);
+            assertTrue(begin >= 0 && end > begin);
+            assertEquals("X".repeat(400), body.substring(begin + "Gate-Comment:\n".length(), end).trim());
+        }
+        var files = runFixtureCommand(repo, "git", "show", "--name-only", "--pretty=format:", "HEAD").lines()
+                .filter(name -> !name.isBlank()).toList();
+        if (scenario == ApprovalCommitScenario.EMPTY) {
+            assertTrue(files.isEmpty());
+        } else {
+            assertTrue(files.contains("review.txt"), files.toString());
+        }
+        assertTrue(files.stream().noneMatch(name -> name.startsWith(".hgsdlc/")));
+        assertTrue(Files.exists(displayArtifact));
+    }
+
+    private enum ApprovalCommitScenario {
+        NORMALIZED("Line 1\r\nLine 2\rLine 3"), BLANK("   "), LONG("X".repeat(1200)), EMPTY("Approve");
+
+        private final String comment;
+
+        ApprovalCommitScenario(String comment) {
+            this.comment = comment;
+        }
+    }
+
+    private UUID openApprovalGate(Identity owner, UUID runId) {
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        return jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id=?", UUID.class, runId);
+    }
+
+    @Test
+    void ownedIdeTakeoverPushesWorkBranchAndRejectsAnUnchangedRemoteHead() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        UUID gateId = openApprovalGate(owner, runId);
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        var version = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id=?", Long.class, gateId);
+        var started = ownedTakeover.start(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new StartTakeoverCommand(version, "Take over in IDE", "ide", UUID.randomUUID()), actor);
+        assertEquals(RunStatus.HUMAN_TAKEOVER, started.run().getStatus());
+        assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, started.gate().getStatus());
+        var payload = gatePayload(gateId);
+        assertEquals(started.run().getWorkBranch(), payload.path("takeover_branch").asText());
+        assertEquals("origin", payload.path("takeover_remote_name").asText());
+        String baseSha = payload.path("takeover_base_head_sha").asText();
+        assertFalse(baseSha.isBlank());
+        Path repo = Path.of(started.run().getWorkspaceRoot(), "main");
+        assertEquals(baseSha, runFixtureCommand(repo, "git", "ls-remote", "--heads", "origin",
+                started.run().getWorkBranch()).split("\\s+")[0]);
+
+        assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () ->
+                ownedTakeover.complete(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                        new CompleteTakeoverCommand(started.gate().getResourceVersion(), "Continue flow", null, false,
+                                TakeoverCompletionMode.APPROVE_AND_CONTINUE, UUID.randomUUID()), actor));
+        assertEquals(RunStatus.HUMAN_TAKEOVER, runRepository.findStatusById(runId).orElseThrow());
+        assertEquals("TAKEOVER_IN_PROGRESS", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id=?",
+                String.class, gateId));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GateStatus.class, names = {"AWAITING_ASSIGNEE_DECISION", "AWAITING_FINAL_ASSIGNEE_DECISION"})
+    void ownedAssigneeTakeoverRoundTripPreservesOriginAndReviewHistory(GateStatus origin) throws Exception {
+        flow = createOwnedApprovalFlow();
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        UUID gateId = openApprovalGate(owner, runId);
+        if (origin == GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION) {
+            var reviewer = createTeamUser("takeover-qa", "test", ru.hgd.sdlc.domain.auth.TeamRole.QA,
+                    ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
+            long version = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id=?", Long.class, gateId);
+            var startedReview = mockMvc.perform(post("/api/runtime/gates/{gateId}/start-review", gateId)
+                            .header("Authorization", "Bearer " + token).contentType("application/json")
+                            .content(objectMapper.writeValueAsString(Map.of("expected_gate_version", version,
+                                    "initial_verdict", "APPROVE", "client_request_id", UUID.randomUUID().toString()))))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            long cycleVersion = objectMapper.readTree(startedReview).path("data").path("cycle").path("version").asLong();
+            mockMvc.perform(post("/api/runtime/gates/{gateId}/review-decision", gateId)
+                            .header("Authorization", "Bearer " + loginFresh(reviewer.getUsername(), "test"))
+                            .contentType("application/json").content(objectMapper.writeValueAsString(Map.of(
+                                    "expected_cycle_version", cycleVersion, "verdict", "REWORK", "reviewer_role", "QA",
+                                    "comment", "Needs changes", "client_request_id", UUID.randomUUID().toString()))))
+                    .andExpect(status().isOk());
+        }
+        assertEquals(origin.name(), jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id=?", String.class, gateId));
+        var cycleIds = jdbcTemplate.queryForList("SELECT id FROM gate_review_cycles WHERE gate_id=?", UUID.class, gateId);
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        long version = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id=?", Long.class, gateId);
+        var first = ownedTakeover.start(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new StartTakeoverCommand(version, "Take over", "local", UUID.randomUUID()), actor);
+        var firstPayload = gatePayload(gateId);
+        assertEquals(origin.name(), firstPayload.path("takeover").path("origin_approval_phase").asText());
+        assertTrue(firstPayload.hasNonNull("takeover_snapshot_commit_sha"));
+        assertEquals("Take over", firstPayload.path("takeover_comment").asText());
+
+        var returned = ownedTakeover.complete(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new CompleteTakeoverCommand(first.gate().getResourceVersion(), "Back to gate", null, true,
+                        TakeoverCompletionMode.RETURN_TO_GATE, UUID.randomUUID()), actor);
+        assertEquals(origin, returned.gate().getStatus());
+        assertReviewHistoryPreserved(gateId, cycleIds);
+        var completedPayload = gatePayload(gateId);
+        assertTrue(completedPayload.hasNonNull("takeover_completed_at"));
+        assertEquals("Back to gate", completedPayload.path("takeover_complete_comment").asText());
+
+        var next = ownedTakeover.start(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new StartTakeoverCommand(returned.gate().getResourceVersion(), "   ", "local", UUID.randomUUID()), actor);
+        var secondPayload = gatePayload(gateId);
+        assertNotEquals(firstPayload.path("takeover_session_id"), secondPayload.path("takeover_session_id"));
+        for (String field : List.of("takeover_completed_by", "takeover_completed_at", "takeover_completion_mode",
+                "takeover_completed_repositories", "takeover_remote_head_sha", "takeover_complete_comment",
+                "takeover_snapshot_commit_sha", "takeover_comment", "takeover_repository_base_head_shas")) {
+            assertFalse(secondPayload.has(field), field);
+        }
+        assertEquals("role_review_v1", secondPayload.path("human_approval_contract").asText());
+        assertEquals("TEAM_MEMBER", secondPayload.path("assignee_role").asText());
+        assertEquals("TEAM_MEMBER", next.gate().getAssigneeRole());
+        assertEquals("QA", secondPayload.path("reviewers").get(0).asText());
+        assertEquals(origin.name(), secondPayload.path("takeover").path("origin_approval_phase").asText());
+        assertEquals(firstPayload.path("review_base_head_shas"), secondPayload.path("review_base_head_shas"));
+        assertReviewHistoryPreserved(gateId, cycleIds);
+
+        var approved = ownedTakeover.complete(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new CompleteTakeoverCommand(next.gate().getResourceVersion(), "Complete", null, true,
+                        TakeoverCompletionMode.APPROVE_AND_CONTINUE, UUID.randomUUID()), actor);
+        assertEquals(GateStatus.APPROVED, approved.gate().getStatus());
+        assertEquals("role_review_v1", gatePayload(gateId).path("human_approval_contract").asText());
+        assertReviewHistoryPreserved(gateId, cycleIds);
+    }
+
+    @Test
+    void ownedTakeoverApprovalPreservesRunArtifactForFollowingNode() throws Exception {
+        String flowId = "gate-takeover-preserve-run-artifacts";
+        flow = createPublishedFlow(flowId, takeoverPreserveRunArtifactsFlowYaml(flowId), "write-plan").getCanonicalName();
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        for (String phase : List.of("write-plan", "review-plan")) {
+            var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id=?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var run = runRepository.findById(runId).orElseThrow();
+        Path artifact = Path.of(run.getWorkspaceRoot(), ".hgsdlc/nodes/write-plan/attempt-1/implementation-plan.md");
+        String originalArtifact = Files.readString(artifact);
+        assertTrue(originalArtifact.contains("plan for takeover"));
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        var started = ownedTakeover.start(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new StartTakeoverCommand(((Number) gate.get("resource_version")).longValue(), "Take over locally", "local",
+                        UUID.randomUUID()), actor);
+        ownedTakeover.complete(queue.findOwnedRun(owner, runId).orElseThrow().fence(), gateId,
+                new CompleteTakeoverCommand(started.gate().getResourceVersion(), "Continue flow", null, true,
+                        TakeoverCompletionMode.APPROVE_AND_CONTINUE, UUID.randomUUID()), actor);
+        var continued = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.QUEUED, continued.getStatus());
+        assertEquals("apply-plan", continued.getCurrentNodeId());
+        assertEquals(originalArtifact, Files.readString(artifact));
+    }
+
+    private String takeoverPreserveRunArtifactsFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Takeover Preserve Run Artifacts Flow
+                description: Ensure takeover completion does not delete run-scoped artifacts
+                status: published
+                start_node_id: write-plan
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: write-plan
+                    title: Write Plan
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      echo "plan for takeover" > implementation-plan.md
+                    produced_artifacts:
+                      - scope: run
+                        path: implementation-plan.md
+                        required: true
+                    expected_mutations: []
+                    on_success:
+                      transition: review-plan
+                    on_failure:
+                      transition: complete
+
+                  - id: review-plan
+                    title: Review Plan
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review the plan.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: apply-plan
+                    on_rework:
+                      transition: write-plan
+                    assignee: TEAM_MEMBER
+
+                  - id: apply-plan
+                    title: Apply Plan
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context:
+                      - type: artifact_ref
+                        node_id: write-plan
+                        path: implementation-plan.md
+                        scope: run
+                        required: true
+                        modifiable: false
+                        transfer_mode: by_ref
+                    instruction: |
+                      echo "apply plan"
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private void assertReviewHistoryPreserved(UUID gateId, List<UUID> cycles) {
+        assertEquals(cycles, jdbcTemplate.queryForList("SELECT id FROM gate_review_cycles WHERE gate_id=?", UUID.class, gateId));
+        for (UUID cycle : cycles) {
+            assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM gate_review_slots WHERE review_cycle_id=?",
+                    Integer.class, cycle));
+        }
     }
 
     @Test
@@ -1583,6 +1990,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         if (draining) {
             assertTrue(registry.beginOperatorDrain(worker));
         }
+        var commitSettings = beans.getBean(ru.hgd.sdlc.application.project.ProjectCommitSettingsService.class);
+        commitSettings.update(run.getProjectId(), ru.hgd.sdlc.domain.project.GateCommitIdentityMode.PLATFORM_USER,
+                commitSettings.get(run.getProjectId()).resourceVersion());
         var accepted = benchmarkApproval.accept(target, worker);
         assertEquals(202, accepted.status());
         assertEquals(gateId, accepted.body().gateId());
@@ -1613,11 +2023,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, runId, gateId));
         assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id=?", UUID.class, runId));
         assertEquals(1, gatePayload(gateId).path("worker_commands").size());
+        var identity = objectMapper.treeToValue(gatePayload(gateId).path("worker_commands").get(0).path("approval_identity"),
+                ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver.ApprovalIdentity.class);
+        assertEquals(ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL, identity.mode());
         var queued = queue.findDispatchable(worker, runId).orElseThrow().fence();
         assertTrue(steps.processOwnedExecutionStep(queued, null, null));
         var payload = gatePayload(gateId);
         assertEquals("APPLIED", payload.path("worker_commands").get(0).path("status").asText());
         assertEquals("SYSTEM", payload.path("decision_actor_type").asText());
+        Path repository = Path.of(run.getWorkspaceRoot(), "main");
+        assertTrue(runFixtureCommand(repository, "git", "log", "-1", "--format=%B").contains("Approved-By: benchmark-system"));
+        assertEquals(List.of(identity.authorName(), identity.authorEmail(), identity.committerName(), identity.committerEmail()),
+                runFixtureCommand(repository, "git", "show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD").lines().toList());
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertEquals(accepted, benchmarkApproval.accept(target, worker));
     }
@@ -1835,7 +2252,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals(phase, work.nodeId());
             assertTrue(steps.processOwnedExecutionStep(work, null, null));
         }
-        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version, node_execution_id FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
         var confirmed = saveApprovalComment(gateId, "confirmed remark");
         var excluded = saveApprovalComment(gateId, "excluded remark");
@@ -1896,7 +2313,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         var resumed = replaceOwnedInputWorker(replacement);
         assertFalse(steps.processOwnedExecutionStep(work, null, null));
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(resumed, runId).orElseThrow().fence(), null, null));
+        var resumedFence = queue.findOwnedRun(resumed, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(resumedFence, null, null));
+        assertFalse(steps.processOwnedExecutionStep(resumedFence, null, null));
         assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
         assertEquals("prepare", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
@@ -1912,7 +2331,23 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertFalse(instruction.contains("excluded remark"));
         var revisited = auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "revisit_requested")
                 .orElseThrow();
-        assertEquals(instruction, objectMapper.readTree(revisited.getPayloadJson()).path("rework_instruction").asText());
+        var revisitPayload = objectMapper.readTree(revisited.getPayloadJson());
+        assertEquals(instruction, revisitPayload.path("rework_instruction").asText());
+        UUID targetAttemptId = (UUID) source.get("id");
+        UUID gateAttemptId = (UUID) gate.get("node_execution_id");
+        assertEquals(targetAttemptId.toString(), revisitPayload.path("target_execution_id").asText());
+        assertEquals(objectMapper.valueToTree(List.of(targetAttemptId.toString(), gateAttemptId.toString())),
+                revisitPayload.path("excluded_execution_ids"));
+        var historicalTarget = attempts.findByIdAndRunId(targetAttemptId, runId).orElseThrow();
+        var historicalGate = attempts.findByIdAndRunId(gateAttemptId, runId).orElseThrow();
+        assertFalse(historicalTarget.getCurrentLine());
+        assertFalse(historicalGate.getCurrentLine());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, historicalTarget.getStatus());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, historicalGate.getStatus());
+        assertEquals(source.get("pre_attempt_sha"), historicalTarget.getPreAttemptSha());
+        assertEquals(source.get("checkpoint_ref"), historicalTarget.getCheckpointRef());
+        assertEquals(historicalTarget.getPreAttemptSha(), runFixtureCommand(root.resolve("main"),
+                "git", "rev-parse", historicalTarget.getCheckpointRef()));
 
         for (String phase : List.of("prepare", "review")) {
             var next = queue.findOwnedRun(resumed, runId).orElseThrow().fence();
@@ -2190,6 +2625,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private String createOwnedApprovalFlow() throws Exception {
+        return createOwnedApprovalFlow("printf 'review content' > review.txt");
+    }
+
+    private String createOwnedApprovalFlow(String instruction) throws Exception {
         return createPublishedFlow("owned-approval", """
                 id: owned-approval
                 version: "1.0"
@@ -2202,7 +2641,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                   - id: prepare
                     title: Prepare review
                     type: command
-                    instruction: printf 'review content' > review.txt
+                    instruction: %s
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
@@ -2223,7 +2662,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """, "prepare").getCanonicalName();
+                """.formatted(instruction), "prepare").getCanonicalName();
     }
 
     @ParameterizedTest
@@ -2757,9 +3196,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID otherRun = UUID.fromString(createdData(submit(Map.of(), UUID.randomUUID().toString())).path("run_id").asText());
         assertEquals(firstWorker.workerId(), queue.findOwner(firstRun).orElseThrow());
         assertEquals(otherWorker.workerId(), queue.findOwner(otherRun).orElseThrow());
-        jdbcTemplate.update("""
-                UPDATE runs SET status = 'FAILED', external_gate_retry_reserved_at = now() WHERE id IN (?, ?)
-                """, firstRun, otherRun);
+        jdbcTemplate.update("UPDATE runs SET status = 'FAILED' WHERE id=?", otherRun);
+        var manualRetry = beans.getBean(ru.hgd.sdlc.application.execution.RunManualRetryTxService.class);
+        var reserved = manualRetry.reserveOwnedManualRetry(queue.findOwnedRun(firstWorker, firstRun).orElseThrow().fence());
+        manualRetry.reserveOwnedManualRetry(queue.findOwnedRun(otherWorker, otherRun).orElseThrow().fence());
+        assertEquals(reserved, queue.findOwnedRun(firstWorker, firstRun).orElseThrow().fence());
+        assertNotNull(runRepository.findById(firstRun).orElseThrow().getExternalGateRetryReservedAt());
+        assertNotNull(runRepository.findById(otherRun).orElseThrow().getExternalGateRetryReservedAt());
 
         var replacement = startOwnedInputWorker(firstWorker);
         assertTrue(startupRecovery.reconcileBeforeReady(replacement));
@@ -2777,12 +3220,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var earlier = persistEarlierSucceededAttempt(runId, "build");
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         var run = runRepository.findById(runId).orElseThrow();
         var initial = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(queued.nodeId())
-                .nodeKind("ai").attemptNo(1).build();
+                .nodeKind("ai").attemptNo(2).build();
         var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, initial);
-        assertTrue(nodeTransactions.recordStart(queued, new NodeExecutionTxService.AttemptPlan(initial.getId(), "ai", 1, checkpoint),
+        assertTrue(nodeTransactions.recordStart(queued, new NodeExecutionTxService.AttemptPlan(initial.getId(), "ai", 2, checkpoint),
                 new NodeExecutionTxService.SessionRef("isolated-retry", null, null, null)));
         Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
         Files.writeString(readme, "uncommitted edit from a failed attempt");
@@ -2804,10 +3248,21 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("# Runtime integration test", Files.readString(readme).trim());
         assertEquals(worker.workerId(), queue.findOwner(runId).orElseThrow());
         assertEquals(queued.nodeId(), queue.findDispatchable(worker, runId).orElseThrow().fence().nodeId());
-        assertFalse(Boolean.TRUE.equals(attempts.findById(initial.getId()).orElseThrow().getCurrentLine()));
+        var historicalFailure = attempts.findById(initial.getId()).orElseThrow();
+        assertFalse(Boolean.TRUE.equals(historicalFailure.getCurrentLine()));
+        assertEquals(checkpoint.sha(), historicalFailure.getPreAttemptSha());
+        assertEquals(checkpoint.ref(), historicalFailure.getCheckpointRef());
+        assertTrue(Boolean.TRUE.equals(attempts.findById(earlier.getId()).orElseThrow().getCurrentLine()));
         assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () -> ownedRunManualRetry.retry(failed, admin));
         assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_retry_requested'",
                 Integer.class, runId));
+        var next = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(queued.nodeId())
+                .nodeKind("ai").attemptNo(3).build();
+        var nextCheckpoint = checkpoints.preparePreAttemptCheckpoint(retried, next);
+        assertTrue(nodeTransactions.recordStart(queue.findOwnedRun(worker, runId).orElseThrow().fence(),
+                new NodeExecutionTxService.AttemptPlan(next.getId(), "ai", 3, nextCheckpoint),
+                new NodeExecutionTxService.SessionRef("isolated-retry-next", null, null, null)));
+        assertTrue(Boolean.TRUE.equals(attempts.findById(next.getId()).orElseThrow().getCurrentLine()));
     }
 
     @Test
@@ -2937,6 +3392,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         Path output = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main", "debug.txt");
         assertEquals("work", Files.readString(output));
 
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        var oldPublication = queue.findOwnedRun(owner, runId).orElseThrow();
+        assertEquals(RunStatus.WAITING_PUBLISH, oldPublication.status());
         var actor = userRepository.findByUsername("admin").orElseThrow();
         stops.requestStop(runId, actor, ignored -> {});
         assertTrue(stopFinalizer.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
@@ -2969,8 +3427,20 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(interrupted.getId(), recovered.operationId());
         assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, recovered.status());
         assertFalse(Files.exists(output));
+        runPublication.publishOwned(oldPublication.fence());
+        assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, "publish_started"));
 
-        var finalWorker = replaceOwnedInputWorker(replacement);
+        var finalWorker = startOwnedInputWorker(replacement);
+        assertTrue(startupRecovery.reconcileBeforeReady(finalWorker));
+        var queuedAfterRestart = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.QUEUED, queuedAfterRestart.getStatus());
+        assertEquals("executor_capacity", queuedAfterRestart.getQueuedReason());
+        var pendingDispatch = continuation.current(runId, actor);
+        assertEquals(interrupted.getId(), pendingDispatch.getId());
+        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, pendingDispatch.getStatus());
+        assertEquals(1, attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").size());
+        assertTrue(registry.markReady(finalWorker, settingsRevision()));
         var scheduled = queue.findDispatchable(finalWorker, runId).orElseThrow().fence();
         assertEquals("prepare", scheduled.nodeId());
         assertTrue(steps.processOwnedExecutionStep(scheduled, null, null));
@@ -2980,6 +3450,105 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(interrupted.getId(), receipt.getId());
         assertEquals(DebugContinuationStatus.COMMITTED, receipt.getStatus());
         assertEquals(2, attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"shared_run_session", "isolated_attempt_sessions"})
+    void ownedDebugRestartStartsExactlyOneNewAiSession(String sessionMode) throws Exception {
+        var owner = registerWorker("worker-1", "compatible", settingsRevision());
+        var draft = createDraftFlow("restart-debug", """
+                id: restart-debug
+                version: "1.0"
+                canonical_name: restart-debug@1.0
+                title: Debug restart
+                start_node_id: work
+                failure_node_id: failed
+                nodes:
+                  - id: work
+                    title: Work
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: '[[FAIL]]'
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: done}
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                  - id: failed
+                    title: Failed
+                    type: terminal
+                    terminal_status: failed
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "work", PublicationStatus.DRAFT);
+        flow = draft.getCanonicalName();
+        UUID runId = UUID.fromString(createdData(submit(Map.of("debug_mode", true,
+                "ai_session_mode", sessionMode, "expected_draft_resource_version", draft.getResourceVersion())))
+                .path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        AcpRuntimePort acp = spy(beans.getBean(AcpRuntimePort.class));
+        var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), starter, null));
+        if (runRepository.findById(runId).orElseThrow().getStatus() == RunStatus.QUEUED) {
+            assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        }
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, failed.getStatus(), failed.getErrorMessage());
+        var anchor = attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst();
+        assertNotNull(anchor.getCheckpointRef());
+        String oldSession = anchor.getAgentSessionId();
+        assertNotNull(oldSession);
+        failed.setRunSessionId(oldSession);
+        runRepository.save(failed);
+        Path readme = Path.of(failed.getWorkspaceRoot(), "main", "README.md");
+        String original = Files.readString(readme);
+        Files.writeString(readme, "uncommitted change after checkpoint");
+        draft.setFlowYaml(draft.getFlowYaml().replace("[[FAIL]]", "continue successfully"));
+        draft = flowVersionRepository.save(draft);
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        var continuation = beans.getBean(DebugContinuationService.class);
+        var stopped = queue.findOwnedRun(owner, runId).orElseThrow();
+        var operation = continuation.continueOwned(stopped.fence(), stopped.status(), "restart-key", anchor.getId(),
+                draft.getResourceVersion(), stopped.fence().resourceVersion(), actor);
+        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, operation.status());
+        assertEquals(original, Files.readString(readme));
+        verify(revisitWorkspace).restoreCheckpoint(any(), any());
+
+        var replacement = startOwnedInputWorker(owner);
+        assertTrue(startupRecovery.reconcileBeforeReady(replacement));
+        assertTrue(registry.markReady(replacement, settingsRevision()));
+        var queued = queue.findOwnedRun(replacement, runId).orElseThrow();
+        assertEquals(RunStatus.QUEUED, queued.status());
+        assertEquals(operation, continuation.retryOwned(queued.fence(), queued.status(), operation.operationId(), actor));
+        assertEquals(operation, continuation.retryOwned(queued.fence(), queued.status(), operation.operationId(), actor));
+        clearInvocations(acp);
+        assertTrue(steps.processOwnedExecutionStep(queued.fence(), starter, null));
+        assertFalse(steps.processOwnedExecutionStep(queued.fence(), starter, null));
+        var turn = org.mockito.ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
+        verify(acp).prepareNodeTurn(turn.capture());
+        assertEquals(AcpSessionOperation.NEW_SESSION, turn.getValue().sessionOperation());
+        assertNull(turn.getValue().sessionId());
+        assertTrue(turn.getValue().node().instruction().contains("continue successfully"));
+        var nodeAttempts = attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work");
+        assertEquals(2, nodeAttempts.size());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, nodeAttempts.getFirst().getStatus());
+        assertNotEquals(oldSession, nodeAttempts.getFirst().getAgentSessionId());
+        assertFalse(nodeAttempts.getLast().getCurrentLine());
+        assertEquals(DebugContinuationStatus.COMMITTED, continuation.current(runId, actor).getStatus());
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(replacement, runId).orElseThrow().fence(), null, null));
+        var publish = queue.findOwnedRun(replacement, runId).orElseThrow();
+        if (publish.status() == RunStatus.WAITING_PUBLISH) {
+            runPublication.publishOwned(publish.fence());
+        }
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        verify(revisitWorkspace, times(1)).restoreCheckpoint(any(), any());
     }
 
     @Test
@@ -4006,6 +4575,85 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertTrue(message.contains("build") && message.contains("check") && message.contains("MCP"));
             assertEmptyAdmission();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unavailableMcpRefRejectsAdmissionWithoutRunOrWorkspace(boolean disabled) throws Exception {
+        String ref = "unavailable-fixture";
+        String code = disabled ? "MCP_REF_DISABLED" : "MCP_REF_NOT_FOUND";
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var config = objectMapper.readTree("""
+                {"connection":{"type":"LOCAL_COMMAND","command":"echo"}}
+                """);
+        var unavailable = disabled ? mcpSettings.create(projectId,
+                new CreateMcpServerSettingCommand(ref, "test tools", false, config), admin) : null;
+        registerWorker("worker-1", "compatible", settingsRevision());
+        flow = createPublishedFlow("unavailable-mcp", """
+                id: unavailable-mcp
+                version: "1.0"
+                canonical_name: unavailable-mcp@1.0
+                title: Unavailable MCP
+                status: published
+                start_node_id: build
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    mcp_refs: [unavailable-fixture]
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "build").getCanonicalName();
+        clearInvocations(workspace, bootstrap);
+
+        mockMvc.perform(post("/api/runs/mcp-preflight")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "flow_canonical_name", flow))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].node_id").value("build"))
+                .andExpect(jsonPath("$.data[0].mcp_ref").value(ref))
+                .andExpect(jsonPath("$.data[0].code").value(code));
+        var response = submit().andExpect(status().isBadRequest()).andReturn().getResponse();
+        assertEquals("MCP ref '" + ref + "' unavailable for project: " + code,
+                objectMapper.readTree(response.getContentAsString()).path("error").path("message").asText());
+        assertEmptyAdmission();
+        assertEquals(0, count("node_executions"));
+        assertEquals(0, count("audit_events"));
+        assertFalse(Files.exists(tempDir.resolve("worker-pvc")));
+        verifyNoInteractions(workspace, bootstrap);
+
+        if (unavailable == null) {
+            mcpSettings.create(projectId, new CreateMcpServerSettingCommand(ref, "test tools", true, config), admin);
+        } else {
+            mcpSettings.setEnabled(projectId, unavailable.id(), true, unavailable.resourceVersion(), admin);
+        }
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.CREATED, run.getStatus());
+        assertEquals(1, count("run_repositories"));
+        assertEquals(1L, auditEventRepository.countByRunId(runId));
+        var snapshot = objectMapper.readTree(run.getMcpSnapshotJson());
+        assertEquals("echo", snapshot.path("settings").path(ref).at("/config/connection/command").asText());
+        var binding = snapshot.path("node_bindings").path("build");
+        assertEquals(objectMapper.valueToTree(List.of(ref)), binding.path("requested_refs"));
+        assertEquals(objectMapper.valueToTree(List.of(ref)), binding.path("resolved_refs"));
+        assertTrue(binding.path("skipped_refs").isArray() && binding.path("skipped_refs").isEmpty());
+        assertTrue(snapshot.path("warnings").isArray() && snapshot.path("warnings").isEmpty());
     }
 
     private byte[] officeFile(Map<String, String> entries) throws Exception {

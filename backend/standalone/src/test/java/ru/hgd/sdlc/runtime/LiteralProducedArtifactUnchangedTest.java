@@ -9,8 +9,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -25,8 +28,10 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
 
     @Autowired
@@ -53,6 +58,7 @@ class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("literal-artifact-ok", literalArtifactFlowYaml("literal-artifact-ok"), "create-output");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Generate output");
+        wakeOwnedRun(runId);
         var completed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
@@ -68,16 +74,23 @@ class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
 
     @Test
     void literalArtifactPreExistingFilePassesExistenceCheck() throws Exception {
-        // Run 1 creates the file
-        var flowA = createPublishedFlow("literal-pre-create", literalArtifactFlowYaml("literal-pre-create"), "create-output");
-        UUID runIdA = createRunViaApi(token, project.getId(), flowA.getCanonicalName(), "Setup file");
-        waitForRunStatus(runIdA, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED);
-
-        // Run 2 does NOT create the file but it pre-exists in workspace — literal check is existence-only
-        // Note: this is expected behavior for literal paths (no snapshot diff required).
-        // The file lives at workspace/<runIdA>/output.txt — run 2 has a DIFFERENT workspace, so this
-        // test just verifies the happy-path: command creates file → passes.
-        // (Cross-run workspace sharing is not implemented in tests; literal behavior is already covered above.)
+        var flow = createPublishedFlow("literal-pre-existing", literalArtifactFlowYaml("literal-pre-existing")
+                .replace("echo \"done\" > output.txt", "test -f README.md && cat README.md")
+                .replace("path: output.txt", "path: README.md"), "create-output");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Use the existing README");
+        wakeOwnedRun(runId);
+        var completed = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus(), completed.getErrorMessage());
+        var artifact = artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(runId, "create-output", "README").orElseThrow();
+        UUID executionId = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "create-output")
+                .orElseThrow().getId();
+        Assertions.assertEquals(executionId, artifact.getNodeExecutionId());
+        Assertions.assertEquals(executionId.toString(), artifact.getIdentityKey());
+        String report = java.nio.file.Files.readString(java.nio.file.Path.of(artifact.getPath()));
+        Assertions.assertTrue(report.startsWith("# Create Output\n"), report);
+        Assertions.assertTrue(report.contains("- run_id: " + runId), report);
+        Assertions.assertTrue(report.contains("test -f README.md && cat README.md"), report);
+        Assertions.assertTrue(report.contains("```text\n# Runtime integration test"), report);
     }
 
     private String literalArtifactFlowYaml(String flowId) {

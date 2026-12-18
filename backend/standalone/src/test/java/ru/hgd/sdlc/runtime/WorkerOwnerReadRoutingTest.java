@@ -38,7 +38,6 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
-import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -60,7 +59,6 @@ import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
-import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -68,8 +66,7 @@ import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunFileEditService;
 import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
-import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
-import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RoutedTakeover;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRunControlService;
@@ -126,9 +123,6 @@ class WorkerOwnerReadRoutingTest {
     @Mock ExecutionGateInstanceRepository gates;
     @Mock GateReviewCommentService gateComments;
     @Mock OwnedRunCrashRecovery crashRecovery;
-    @Mock RunLifecycleService lifecycle;
-    @InjectMocks RuntimeQueryService queries;
-    @InjectMocks RuntimeCommandService commands;
     @InjectMocks GateReviewQueryService reviews;
 
     private RunOwnerDataQueryService ownerDataQueries(Optional<RunOwnerWorkspaceReader> client, String role) {
@@ -551,9 +545,7 @@ class WorkerOwnerReadRoutingTest {
         when(registry.findRoutes()).thenReturn(List.of(new Route(owner,
                 URI.create("http://127.0.0.1:" + worker.getAddress().getPort()), State.READY)));
         when(authorization.requireGateRespond(gateId, actor)).thenReturn(gate);
-        var local = mock(GateDecisionService.class);
-        ReflectionTestUtils.setField(commands, "gateDecisionService", local);
-        ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover",
+        var commands = new RoutedTakeover(authorization,
                 new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper),
                 new TakeoverReplyRecovery(authorization, new JsonPayloads(mapper)));
         var controller = new TakeoverController(commands);
@@ -573,7 +565,7 @@ class WorkerOwnerReadRoutingTest {
         }
         mvc.perform(request).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
-        verifyNoInteractions(local);
+        verifyNoInteractions(localFiles, localEdits);
     }
 
     @Test

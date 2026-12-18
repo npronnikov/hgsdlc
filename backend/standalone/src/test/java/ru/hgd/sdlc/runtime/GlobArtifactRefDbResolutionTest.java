@@ -6,8 +6,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -23,8 +26,10 @@ import java.util.UUID;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
 
     private String token;
@@ -49,6 +54,7 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-db-resolve", dbResolveFlowYaml("glob-db-resolve"), "ai-propose");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "DB artifact ref resolution");
+        wakeOwnedRun(runId);
         var result = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, result.getStatus(),
@@ -60,6 +66,7 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-db-optional", optionalMissingFlowYaml("glob-db-optional"), "data-gen");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Optional missing artifact ref");
+        wakeOwnedRun(runId);
         var result = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, result.getStatus(),
@@ -71,6 +78,7 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-db-required", requiredMissingFlowYaml("glob-db-required"), "data-gen");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Required missing artifact ref");
+        wakeOwnedRun(runId);
         var result = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.FAILED, result.getStatus(),
@@ -86,6 +94,7 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("glob-fs-fallback", fsFallbackFlowYaml("glob-fs-fallback"), "data-consumer");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "FS glob fallback");
+        wakeOwnedRun(runId);
         var result = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
 
         Assertions.assertEquals(RunStatus.COMPLETED, result.getStatus(),

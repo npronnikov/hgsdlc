@@ -1,13 +1,24 @@
 package ru.hgd.sdlc.runtime;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
@@ -26,14 +37,24 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
-@ActiveProfiles("test")
-class DebugContinuationServiceTest {
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
+class DebugContinuationServiceTest extends RuntimeIntegrationTestBase {
     @Autowired DebugContinuationTxService continuationTx;
     @Autowired DebugContinuationRepository continuations;
     @Autowired ExecutionRunRepository runs;
-    @Autowired ExecutionAuditEventRepository audits;
+    @Autowired RunWorkerQueueRepository queue;
+    @Autowired WorkerRegistrationSession worker;
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired NodeExecutionTxService nodeTx;
+
+    @BeforeEach
+    void setUp() {
+        resetRuntimeData();
+    }
 
     @Test
     void overlayChangesOnlyAiFieldsInCurrentRuntimeSnapshot() throws Exception {
@@ -53,24 +74,24 @@ class DebugContinuationServiceTest {
     @Test
     void commitExcludesOnlySuffixAndStartsNewWorkerEpoch() {
         RunEntity run = run();
-        NodeExecutionEntity first = nodeTx.createNodeExecution(run.getId(), "A", "ai", 1);
-        NodeExecutionEntity beforeAnchor = nodeTx.createNodeExecution(run.getId(), "B", "ai", 1);
-        NodeExecutionEntity anchor = nodeTx.createNodeExecution(run.getId(), "A", "ai", 2);
-        NodeExecutionEntity afterAnchor = nodeTx.createNodeExecution(run.getId(), "C", "command", 1);
+        NodeExecutionEntity first = attempt(run.getId(), "A", "ai", 1);
+        NodeExecutionEntity beforeAnchor = attempt(run.getId(), "B", "ai", 1);
+        NodeExecutionEntity anchor = attempt(run.getId(), "A", "ai", 2);
+        NodeExecutionEntity afterAnchor = attempt(run.getId(), "C", "command", 1);
         run.setStatus(RunStatus.FAILED);
         runs.save(run);
         long version = runs.findById(run.getId()).orElseThrow().getResourceVersion();
-        DebugContinuationEntity operation = continuationTx.prepare(run.getId(), "test-key", anchor.getId(),
+        DebugContinuationEntity operation = continuationTx.prepare(work(run.getId()), RunStatus.FAILED, run.getId(), "test-key", anchor.getId(),
                 4, version, frozen(anchor, version, "new snapshot"));
 
-        continuationTx.commit(run.getId(), operation.getId(), anchor.getId(), "tester");
+        continuationTx.commit(work(run.getId()), RunStatus.FAILED, run.getId(), operation.getId(), anchor.getId(), "tester");
 
         assertTrue(executions.findById(first.getId()).orElseThrow().getCurrentLine());
         assertTrue(executions.findById(beforeAnchor.getId()).orElseThrow().getCurrentLine());
         assertFalse(executions.findById(anchor.getId()).orElseThrow().getCurrentLine());
         assertFalse(executions.findById(afterAnchor.getId()).orElseThrow().getCurrentLine());
         RunEntity resumed = runs.findById(run.getId()).orElseThrow();
-        assertEquals(RunStatus.RUNNING, resumed.getStatus());
+        assertEquals(RunStatus.QUEUED, resumed.getStatus());
         assertEquals("A", resumed.getCurrentNodeId());
         assertEquals("new snapshot", resumed.getFlowSnapshotJson());
         assertEquals(1, resumed.getDebugContinuationEpoch());
@@ -82,60 +103,50 @@ class DebugContinuationServiceTest {
         assertThrows(ConflictException.class, () -> continuationTx.requireNoPendingIntent(run.getId()));
         assertDoesNotThrow(() -> continuationTx.requireNoPendingGitRestore(run.getId()));
         ConflictException secondIntent = assertThrows(ConflictException.class,
-                () -> continuationTx.prepare(run.getId(), "second-key", anchor.getId(), 4,
+                () -> continuationTx.prepare(work(run.getId()), RunStatus.QUEUED, run.getId(), "second-key", anchor.getId(), 4,
                         resumed.getResourceVersion(), "payload"));
         assertEquals("DEBUG_CONTINUATION_PENDING", secondIntent.getMessage());
-        assertFalse(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
-        continuationTx.markDispatched(run.getId(), operation.getId());
+
+        RunWork queued = work(run.getId());
+        UUID nextAttempt = UUID.randomUUID();
+        assertTrue(nodeTx.recordStart(queued, new NodeExecutionTxService.AttemptPlan(nextAttempt, "ai", 3, checkpoint()),
+                new NodeExecutionTxService.SessionRef("new-session", null, null, "debug_continuation")));
+        assertFalse(nodeTx.recordStart(queued, new NodeExecutionTxService.AttemptPlan(nextAttempt, "ai", 3, checkpoint()),
+                new NodeExecutionTxService.SessionRef("new-session", null, null, "debug_continuation")));
         assertEquals(DebugContinuationStatus.COMMITTED,
                 continuations.findByIdAndRunId(operation.getId(), run.getId()).orElseThrow().getStatus());
-        assertTrue(continuationTx.reopenUnstartedDispatch(run.getId()));
-        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH,
-                continuations.findByIdAndRunId(operation.getId(), run.getId()).orElseThrow().getStatus());
-        assertEquals("DISPATCH_RETRY_REQUIRED",
-                continuations.findByIdAndRunId(operation.getId(), run.getId()).orElseThrow().getFailureCode());
-        audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
-                .eventType(AuditEvent.RUN_CRASHED).eventTime(Instant.now())
-                .actorType(ActorType.SYSTEM).actorId("runtime").payloadJson("{}").build());
-        assertFalse(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
-        audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
-                .eventType("node_execution_started").eventTime(Instant.now())
-                .actorType(ActorType.SYSTEM).actorId("runtime").payloadJson("{}").build());
-        assertTrue(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
-        continuationTx.markDispatched(run.getId(), operation.getId());
-        assertFalse(continuationTx.reopenUnstartedDispatch(run.getId()));
-        assertEquals(DebugContinuationStatus.COMMITTED,
-                continuations.findByIdAndRunId(operation.getId(), run.getId()).orElseThrow().getStatus());
+        assertFalse(runs.findById(run.getId()).orElseThrow().isDebugNewSessionPending());
+        assertEquals("new-session", executions.findById(nextAttempt).orElseThrow().getAgentSessionId());
     }
 
     @Test
     void pendingIntentBlocksOtherRequestKeys() {
         RunEntity run = run();
-        NodeExecutionEntity anchor = nodeTx.createNodeExecution(run.getId(), "A", "ai", 1);
+        NodeExecutionEntity anchor = attempt(run.getId(), "A", "ai", 1);
         run.setStatus(RunStatus.FAILED);
         runs.save(run);
-        continuationTx.prepare(run.getId(), "first", anchor.getId(), 4,
+        continuationTx.prepare(work(run.getId()), RunStatus.FAILED, run.getId(), "first", anchor.getId(), 4,
                 runs.findById(run.getId()).orElseThrow().getResourceVersion(), "payload");
         long version = runs.findById(run.getId()).orElseThrow().getResourceVersion();
-        assertThrows(ConflictException.class, () -> continuationTx.prepare(run.getId(), "second",
+        assertThrows(ConflictException.class, () -> continuationTx.prepare(work(run.getId()), RunStatus.FAILED, run.getId(), "second",
                 anchor.getId(), 4, version, "payload"));
     }
 
     @Test
     void databaseMutationAfterIntentPreventsLineCommit() {
         RunEntity run = run();
-        NodeExecutionEntity anchor = nodeTx.createNodeExecution(run.getId(), "A", "ai", 1);
+        NodeExecutionEntity anchor = attempt(run.getId(), "A", "ai", 1);
         run.setStatus(RunStatus.FAILED);
         runs.save(run);
         long version = runs.findById(run.getId()).orElseThrow().getResourceVersion();
-        DebugContinuationEntity operation = continuationTx.prepare(run.getId(), "stale", anchor.getId(), 4,
+        DebugContinuationEntity operation = continuationTx.prepare(work(run.getId()), RunStatus.FAILED, run.getId(), "stale", anchor.getId(), 4,
                 version, frozen(anchor, version, "new"));
         RunEntity changed = runs.findById(run.getId()).orElseThrow();
         changed.setErrorMessage("new external update");
         runs.save(changed);
 
         assertThrows(ConflictException.class,
-                () -> continuationTx.commit(run.getId(), operation.getId(), anchor.getId(), "tester"));
+                () -> continuationTx.commit(work(run.getId()), RunStatus.FAILED, run.getId(), operation.getId(), anchor.getId(), "tester"));
         assertTrue(executions.findById(anchor.getId()).orElseThrow().getCurrentLine());
         assertEquals(RunStatus.FAILED, runs.findById(run.getId()).orElseThrow().getStatus());
     }
@@ -144,36 +155,68 @@ class DebugContinuationServiceTest {
     void commandAttemptKeepsNewSessionPendingUntilFirstAiAttempt() {
         RunEntity run = run();
         run.setDebugNewSessionPending(true);
+        run.setStatus(RunStatus.QUEUED);
+        run.setCurrentNodeId("command");
         runs.save(run);
-        nodeTx.createNodeExecution(run.getId(), "command", "command", 1);
+        UUID command = UUID.randomUUID();
+        assertTrue(nodeTx.recordStart(work(run.getId()),
+                new NodeExecutionTxService.AttemptPlan(command, "command", 1, checkpoint()), null));
         assertTrue(runs.findById(run.getId()).orElseThrow().isDebugNewSessionPending());
-        nodeTx.createNodeExecution(run.getId(), "ai", "ai", 1);
+        NodeExecutionEntity completed = executions.findById(command).orElseThrow();
+        completed.setStatus(NodeExecutionStatus.SUCCEEDED);
+        completed.setFinishedAt(Instant.now());
+        executions.save(completed);
+        RunEntity next = runs.findById(run.getId()).orElseThrow();
+        next.setStatus(RunStatus.QUEUED);
+        next.setCurrentNodeId("ai");
+        runs.save(next);
+        assertTrue(nodeTx.recordStart(work(run.getId()),
+                new NodeExecutionTxService.AttemptPlan(UUID.randomUUID(), "ai", 1, checkpoint()),
+                new NodeExecutionTxService.SessionRef("new-session", null, null, "debug_continuation")));
         assertFalse(runs.findById(run.getId()).orElseThrow().isDebugNewSessionPending());
     }
 
     @Test
     void restoreFailureCodeSurvivesReloadForRetryScreen() {
         RunEntity run = run();
-        NodeExecutionEntity anchor = nodeTx.createNodeExecution(run.getId(), "A", "ai", 1);
+        NodeExecutionEntity anchor = attempt(run.getId(), "A", "ai", 1);
         run.setStatus(RunStatus.FAILED);
         runs.save(run);
-        DebugContinuationEntity operation = continuationTx.prepare(run.getId(), "failure-code", anchor.getId(),
+        DebugContinuationEntity operation = continuationTx.prepare(work(run.getId()), RunStatus.FAILED, run.getId(), "failure-code", anchor.getId(),
                 4, runs.findById(run.getId()).orElseThrow().getResourceVersion(), "payload");
 
-        continuationTx.markNeedsRestore(run.getId(), operation.getId(), "WORKSPACE_MISSING");
+        continuationTx.markNeedsRestore(work(run.getId()), RunStatus.FAILED, run.getId(), operation.getId(), "WORKSPACE_MISSING");
 
         assertEquals("WORKSPACE_MISSING", continuations.findByIdAndRunId(operation.getId(), run.getId())
                 .orElseThrow().getFailureCode());
     }
 
     private RunEntity run() {
-        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).projectId(UUID.randomUUID())
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).projectId(createProject(initGitRemoteRepoOnce().toUri().toString()).getId())
                 .targetBranch("main").flowCanonicalName("flow").flowSnapshotJson("old snapshot")
                 .debugFlowBaselineJson("{}") .checkpointMode("PER_ATTEMPT")
                 .launchSource(RunLaunchSource.FLOW_DEBUGGER).debugMode(true)
                 .currentNodeId("A").featureRequest("test").status(RunStatus.RUNNING)
                 .createdBy("tester").createdAt(Instant.now()).publishStatus(RunPublishStatus.PENDING).build();
-        return runs.save(run);
+        return persistOwnedRunFixture(run);
+    }
+
+    private RunWork work(UUID runId) {
+        return queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence();
+    }
+
+    private NodeExecutionEntity attempt(UUID runId, String node, String kind, int number) {
+        Instant startedAt = Instant.now();
+        return persistAttemptHistory(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(node).nodeKind(kind).attemptNo(number).status(NodeExecutionStatus.SUCCEEDED)
+                .currentLine(true).startedAt(startedAt).finishedAt(startedAt)
+                .preAttemptSha("sha").checkpointRef("refs/checkpoint/" + UUID.randomUUID())
+                .preAttemptCreatedAt(startedAt).build());
+    }
+
+    private PreparedCheckpoint checkpoint() {
+        return new PreparedCheckpoint("sha", "refs/checkpoint/" + UUID.randomUUID(), Instant.now(),
+                "checkpoint_created", List.of());
     }
 
     private String frozen(NodeExecutionEntity anchor, long version, String snapshot) {

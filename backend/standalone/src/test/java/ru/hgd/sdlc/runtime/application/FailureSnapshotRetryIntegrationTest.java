@@ -2,25 +2,38 @@ package ru.hgd.sdlc.runtime.application;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -32,20 +45,38 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = "catalog.seed.repo-url=")
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @Import(RuntimeIntegrationTestConfig.class)
+@Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
 class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
+    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    @TempDir static Path volume;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        var source = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        WorkerSchemaTestDatabase.migrate(source);
+        WorkerSchemaTestDatabase.setQueuePollInterval(source, Duration.ofHours(1));
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("hgsdlc.worker.workspace-root", volume::toString);
+    }
+
     @Autowired private FailureSnapshotService snapshots;
     @Autowired private RunRepositoryRepository bindings;
     @Autowired private GateApproveCommitService approvalCommits;
@@ -53,6 +84,9 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired private RunCleanupService cleanup;
     @Autowired private FailureSnapshotRepository operations;
     @Autowired private ExecutionNodeExecutionRepository nodeExecutions;
+    @Autowired private RunWorkerQueueRepository queue;
+    @Autowired private WorkerRegistrationSession worker;
+    @Autowired private WorkerWorkspaceCleanupExecutor cleanupExecutor;
 
     private Path remote;
     private Project project;
@@ -64,6 +98,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         remote = initGitRemoteRepoOnce();
         String remoteUrl = remote.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), remoteUrl);
+        awaitWorkerSettingsApplied(worker.identity().workerId());
         project = createProject(remoteUrl);
         token = loginAsTestUser();
     }
@@ -77,7 +112,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Files.writeString(checkout.resolve("README.md"), "edited after failure\n");
         Files.writeString(checkout.resolve("new-file.txt"), "new after failure\n");
 
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
+        var captured = capture(failed.getId(), UUID.randomUUID().toString()).snapshot();
         String sha = captured.repositories().getFirst().snapshotSha();
         assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
         assertEquals("edited after failure", git(checkout, "show", sha + ":README.md"));
@@ -85,6 +120,8 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
 
         mockMvc.perform(post("/api/runs/{runId}/retry", failed.getId())
                 .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        await().atMost(Duration.ofSeconds(15)).until(() -> nodeExecutions.findByRunIdOrderByStartedAtAsc(failed.getId())
+                .stream().filter(attempt -> "ai-start".equals(attempt.getNodeId())).count() == 2);
         waitForRunStatus(failed.getId(), Duration.ofSeconds(10), RunStatus.FAILED);
         assertEquals(workHead, git(checkout, "rev-parse", "HEAD"));
         assertEquals(indexBefore, git(checkout, "ls-files", "--stage"));
@@ -100,7 +137,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
         Files.writeString(checkout.resolve("unknown-error.txt"), "capturable\n");
 
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
+        var captured = capture(failed.getId(), UUID.randomUUID().toString()).snapshot();
 
         assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
         assertEquals("capturable", git(checkout, "show", captured.repositories().getFirst().snapshotSha() + ":unknown-error.txt"));
@@ -131,7 +168,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         failed = runRepository.save(failed);
         Files.writeString(checkout.resolve("after-approval.txt"), "failure edits\n");
 
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
+        var captured = capture(failed.getId(), UUID.randomUUID().toString()).snapshot();
         String snapshotSha = captured.repositories().getFirst().snapshotSha();
 
         assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
@@ -157,7 +194,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         failed.setErrorCode("FAILURE_AFTER_APPROVAL");
         failed = runRepository.save(failed);
 
-        var outcome = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var outcome = capture(failed.getId(), UUID.randomUUID().toString());
         var captured = outcome.snapshot();
         String snapshotSha = captured.repositories().getFirst().snapshotSha();
 
@@ -168,7 +205,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(snapshotSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
         assertEquals("approved without edits", git(remote, "show", snapshotSha + ":approved-only.txt"));
 
-        var repeated = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var repeated = capture(failed.getId(), UUID.randomUUID().toString());
 
         assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED,
                 repeated.kind());
@@ -191,7 +228,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Files.writeString(hook, "#!/bin/sh\nexit 1\n");
         hook.toFile().setExecutable(true);
 
-        var partial = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
+        var partial = capture(failed.getId(), UUID.randomUUID().toString()).snapshot();
         String mainSha = partial.repositories().stream().filter(repository -> repository.alias().equals("main"))
                 .findFirst().orElseThrow().snapshotSha();
         String otherSha = partial.repositories().stream().filter(repository -> repository.alias().equals("other"))
@@ -201,7 +238,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         Files.delete(hook);
 
         String secondKey = UUID.randomUUID().toString();
-        var retryOutcome = snapshots.capture(failed.getId(), secondKey, "tester");
+        var retryOutcome = capture(failed.getId(), secondKey);
         var second = retryOutcome.snapshot();
 
         assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.PROCESSED,
@@ -220,7 +257,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals("first edit", git(otherCheckout, "show", secondOtherSha + ":other-edit.txt"));
         assertEquals(secondMainSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
         Files.writeString(otherCheckout.resolve("other-edit.txt"), "later edit\n");
-        var replayed = snapshots.capture(failed.getId(), secondKey, "tester");
+        var replayed = capture(failed.getId(), secondKey);
         assertEquals(second.operationId(), replayed.snapshot().operationId());
         assertEquals(secondOtherSha, replayed.snapshot().repositories().stream()
                 .filter(repository -> repository.alias().equals("other")).findFirst().orElseThrow().snapshotSha());
@@ -232,8 +269,9 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         RunEntity failed = failedAiRun("snapshot-purge");
         Path runRoot = Path.of(failed.getWorkspaceRoot());
         Files.writeString(runRoot.resolve("main/purge-edit.txt"), "saved before purge\n");
-        var captured = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester").snapshot();
+        var captured = capture(failed.getId(), UUID.randomUUID().toString()).snapshot();
         String sha = captured.repositories().getFirst().snapshotSha();
+        assertTrue(fixtureContext.getBean(RunActivityRegistry.class).awaitWorkerWriters(Duration.ofSeconds(10)));
 
         var purged = cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(
                 java.time.Instant.now().plusSeconds(60), false, "tester"));
@@ -241,8 +279,13 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(1, purged.candidateRunCount());
         assertTrue(runRepository.findById(failed.getId()).isEmpty());
         assertTrue(operations.findByIdAndRunId(captured.operationId(), failed.getId()).isEmpty());
-        assertFalse(Files.exists(runRoot));
+        cleanupExecutor.poll();
+        assertOwnerRunCleanupResult(failed.getId(), runRoot);
         assertEquals(sha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    private ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome capture(UUID runId, String requestKey) {
+        return snapshots.captureOwned(queue.findOwnedRun(worker.identity(), runId).orElseThrow(), requestKey, "tester");
     }
 
     private RunEntity failedAiRun(String flowId) throws Exception {
@@ -292,10 +335,16 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId), "ai-start");
-        UUID id = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Capture failed run");
-        RunEntity failed = waitForRunStatus(id, Duration.ofSeconds(10), RunStatus.FAILED);
-        failed.setPublishMode(RunPublishMode.BRANCH);
-        return runRepository.save(failed);
+        var response = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("project_id", project.getId(),
+                                "flow_canonical_name", flow.getCanonicalName(), "feature_request", "Capture failed run",
+                                "publish_mode", "branch", "ai_session_mode", "isolated_attempt_sessions"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        UUID id = UUID.fromString(objectMapper.readTree(response).path("data").path("run_id").asText());
+        return waitForRunStatus(id, Duration.ofSeconds(10), RunStatus.FAILED);
     }
 
     private String git(Path directory, String... arguments) throws Exception {

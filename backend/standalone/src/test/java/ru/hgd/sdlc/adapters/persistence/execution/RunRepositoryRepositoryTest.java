@@ -5,10 +5,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 
 import java.time.Instant;
@@ -16,22 +24,23 @@ import java.util.List;
 import java.util.UUID;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
-class RunRepositoryRepositoryTest {
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
+@Import(RuntimeIntegrationTestConfig.class)
+class RunRepositoryRepositoryTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunRepositoryRepository repository;
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
-
     @BeforeEach
     void setUp() {
-        jdbcTemplate.execute("DELETE FROM run_repositories");
+        resetRuntimeData();
     }
 
     @Test
     void firstBaseHeadIsRetainedIndependentlyForEachAlias() {
-        UUID runId = UUID.randomUUID();
+        UUID runId = createOwnedRun();
         saveRunRepository(runId, "web", 0);
         saveRunRepository(runId, "api", 1);
 
@@ -47,13 +56,21 @@ class RunRepositoryRepositoryTest {
 
     @Test
     void runRepositoriesAreReturnedInSelectionOrder() {
-        UUID runId = UUID.randomUUID();
+        UUID runId = createOwnedRun();
         saveRunRepository(runId, "api", 1);
         saveRunRepository(runId, "web", 0);
 
         List<RunRepositoryEntity> loaded = repository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
 
         Assertions.assertEquals(List.of("web", "api"), loaded.stream().map(RunRepositoryEntity::getAlias).toList());
+    }
+
+    private UUID createOwnedRun() {
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        return persistOwnedRunFixture(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
+                .targetBranch("main").flowCanonicalName("repository-fixture@1").flowSnapshotJson("{}")
+                .currentNodeId("start").featureRequest("persisted repository query").status(RunStatus.CREATED)
+                .createdBy("test").createdAt(Instant.now()).build()).getId();
     }
 
     private RunRepositoryEntity saveRunRepository(UUID runId, String alias, int selectionOrder) {

@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,6 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +40,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -46,23 +50,31 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -82,7 +94,6 @@ import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
-import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -91,7 +102,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
@@ -101,16 +114,28 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     private RunWorkspaceCleanupLogJpaRepository cleanupLogJpaRepository;
 
     @Autowired
-    private ServerMetricSampleJpaRepository serverMetricSampleJpaRepository;
-
-    @SpyBean
-    private ExecutionCommandUseCase executionCommandUseCase;
+    private OwnedRunWorkspaceRetention ownerRetention;
 
     @Autowired
     private RunCreationUseCase runCreation;
 
     @SpyBean
-    private RunStateTxService runStateTxService;
+    private OwnedRunDispatcher dispatcher;
+
+    @Autowired
+    private WorkerRegistrationSession worker;
+
+    @Autowired
+    private OwnedRunCreationRepository ownedRuns;
+
+    @Autowired
+    private TransactionTemplate transactions;
+
+    @Autowired
+    private RunWorkerQueueRepository workerQueue;
+
+    @SpyBean
+    private WorkerWorkspaceCleanupExecutor cleanupExecutor;
 
     @SpyBean
     private HumanTakeoverTxService takeoverTransactions;
@@ -128,21 +153,26 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunRepositoryRepository runRepositoryRepository;
 
-    @Autowired
-    private RuntimeIntegrationTestConfig.ControllableTaskExecutor controllableTaskExecutor;
-
+    private final List<UUID> persistedFixtureRuns = new ArrayList<>();
     private String token;
     private Project project;
 
     @BeforeEach
     void setUp() throws Exception {
-        controllableTaskExecutor.acceptSubmissions();
         resetRuntimeData();
         var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         token = loginAsTestUser();
         project = createProject(repoUrl);
+    }
+
+    @AfterEach
+    void finishSyntheticActiveRows() {
+        // These metadata fixtures have no executing tick to cancel.
+        for (UUID runId : persistedFixtureRuns) {
+            jdbcTemplate.update("UPDATE runs SET status='CANCELLED' WHERE id=? AND status IN ('RUNNING','WAITING_GATE','STOPPING')", runId);
+        }
     }
 
     @Test
@@ -168,274 +198,139 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @Test
     void concurrentApproveWithSameVersionCommitsDecisionExactlyOnce() throws Exception {
-        var flow = createPublishedFlow(
-                "ctrl-concurrent-gate-approve",
-                approvalFlowYaml("ctrl-concurrent-gate-approve"),
-                "implement-change"
-        );
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Approve once under concurrent requests"
-        );
+        var flow = createPublishedFlow("ctrl-concurrent-gate-approve", approvalFlowYaml("ctrl-concurrent-gate-approve"), "implement-change");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve once under concurrent requests");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
-
         CountDownLatch firstAtGit = new CountDownLatch(1);
-        CountDownLatch releaseFirstGit = new CountDownLatch(1);
-        CountDownLatch secondAtGit = new CountDownLatch(1);
-        CountDownLatch releaseSecondGit = new CountDownLatch(1);
+        CountDownLatch releaseGit = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
         org.mockito.Mockito.doAnswer(invocation -> {
-            int call = calls.incrementAndGet();
-            if (call == 1) {
-                firstAtGit.countDown();
-                Assertions.assertTrue(releaseFirstGit.await(10, TimeUnit.SECONDS));
-            } else if (call == 2) {
-                secondAtGit.countDown();
-                Assertions.assertTrue(releaseSecondGit.await(10, TimeUnit.SECONDS));
-            }
+            calls.incrementAndGet();
+            firstAtGit.countDown();
+            assertTrue(releaseGit.await(10, TimeUnit.SECONDS));
             return invocation.callRealMethod();
         }).when(gateApproveCommitService).commitApproveRepositories(
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()
-        );
-        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 
-        String requestJson = objectMapper.writeValueAsString(Map.of(
-                "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Approve concurrently"
-        ));
-        CompletableFuture<MvcResult> first = CompletableFuture.supplyAsync(
-                () -> approveGateRequest(gate.getId(), requestJson)
-        );
-        Assertions.assertTrue(firstAtGit.await(10, TimeUnit.SECONDS));
-        CompletableFuture<MvcResult> second = CompletableFuture.supplyAsync(
-                () -> approveGateRequest(gate.getId(), requestJson)
-        );
-
-        boolean secondReachedGitWhileFirstHeld = secondAtGit.await(250, TimeUnit.MILLISECONDS);
-        releaseFirstGit.countDown();
-        MvcResult firstResult = first.get(10, TimeUnit.SECONDS);
-        releaseSecondGit.countDown();
-        MvcResult secondResult = second.get(10, TimeUnit.SECONDS);
-
-        Assertions.assertFalse(
-                secondReachedGitWhileFirstHeld,
-                "same-run approval must be serialized before read-side validation and Git"
-        );
-        Assertions.assertEquals(200, firstResult.getResponse().getStatus());
-        Assertions.assertEquals(409, secondResult.getResponse().getStatus());
-        org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.times(1))
-                .commitApproveRepositories(
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any()
-                );
+        String requestJson = approvalRequestJson(gate, "Approve concurrently");
+        var first = approveGateRequest(gate.getId(), requestJson);
+        assertEquals(202, first.getResponse().getStatus());
+        UUID commandId = acceptedCommandId(first);
+        try {
+            assertTrue(firstAtGit.await(10, TimeUnit.SECONDS));
+            var second = approveGateRequest(gate.getId(), requestJson);
+            assertEquals(409, second.getResponse().getStatus());
+            assertEquals(1, calls.get());
+            assertGateCommandStatus(gate.getId(), commandId, "accepted");
+        } finally {
+            releaseGit.countDown();
+        }
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
+        assertGateCommandStatus(gate.getId(), commandId, "applied");
+        assertEquals(1, calls.get());
         org.mockito.Mockito.verify(gateApproveCommitService).commitApproveRepositories(
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("test"),
-                org.mockito.ArgumentMatchers.argThat(identity ->
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("test"), org.mockito.ArgumentMatchers.argThat(identity ->
                         identity.mode() == ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL
-                                && "Runtime Test".equals(identity.authorName())));
-
+                                && "Runtime Test".equals(identity.authorName())), org.mockito.ArgumentMatchers.any());
         List<AuditEventEntity> auditEvents = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
-        Assertions.assertEquals(1L, auditEvents.stream()
-                .filter(event -> "gate_approve_commit_created".equals(event.getEventType()))
-                .count());
-        Assertions.assertEquals(1L, auditEvents.stream()
-                .filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType()))
-                .count());
-        Assertions.assertEquals(1L, auditEvents.stream()
-                .filter(event -> "transition_applied".equals(event.getEventType()))
+        assertEquals(1L, auditEvents.stream().filter(event -> "gate_approve_commit_created".equals(event.getEventType())).count());
+        assertEquals(1L, auditEvents.stream().filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType())).count());
+        assertEquals(1L, auditEvents.stream().filter(event -> "transition_applied".equals(event.getEventType()))
                 .filter(event -> {
                     try {
-                        return "on_approve".equals(objectMapper.readTree(event.getPayloadJson())
-                                .path("transition").asText());
-                    } catch (Exception ex) {
-                        throw new AssertionError(ex);
+                        return "on_approve".equals(objectMapper.readTree(event.getPayloadJson()).path("transition").asText());
+                    } catch (Exception failure) {
+                        throw new AssertionError(failure);
                     }
-                })
-                .count());
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
-                .dispatchProcessRunStep(runId, run.getDebugContinuationEpoch());
-
-        String approvalOperationMarkers = runCommand(
-                Path.of(run.getWorkspaceRoot()).resolve("main"),
-                "git",
-                "log",
-                "--format=%(trailers:key=HGSDLC-Approval-Operation,valueonly)"
-        );
-        Assertions.assertEquals(
-                1L,
-                approvalOperationMarkers.lines().filter(line -> !line.isBlank()).count()
-        );
+                }).count());
+        String markers = runCommand(Path.of(run.getWorkspaceRoot()).resolve("main"), "git", "log",
+                "--format=%(trailers:key=HGSDLC-Approval-Operation,valueonly)");
+        assertEquals(1L, markers.lines().filter(line -> !line.isBlank()).count());
     }
 
     @Test
-    void ordinaryApprovalLateAuditFailureRollsBackGateNodeRunScheduleAndAudits() throws Exception {
-        var flow = createPublishedFlow(
-                "ctrl-atomic-gate-approve",
-                approvalFlowYaml("ctrl-atomic-gate-approve"),
-                "implement-change"
-        );
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Rollback ordinary approval as one aggregate"
-        );
+    void ordinaryApprovalLateAuditFailureKeepsAcceptedCommandForRetry() throws Exception {
+        var flow = createPublishedFlow("ctrl-atomic-gate-approve", approvalFlowYaml("ctrl-atomic-gate-approve"), "implement-change");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Rollback ordinary approval as one aggregate");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
-        long auditCountBefore = auditEventRepository.countByRunId(runId);
+        org.mockito.Mockito.doNothing().when(dispatcher).wake(runId);
+        var accepted = approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve atomically"));
+        assertEquals(202, accepted.getResponse().getStatus());
+        UUID commandId = acceptedCommandId(accepted);
+        failAndVerifyPendingGateTransition(runId, gate, commandId);
 
-        org.mockito.Mockito.doThrow(new RuntimeException("simulated transition audit failure"))
-                .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
-                        event -> "transition_applied".equals(event.getEventType())
-                ));
-
-        MvcResult failed = approveGateRequest(gate.getId(), objectMapper.writeValueAsString(Map.of(
-                "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Approve atomically"
-        )));
-
-        Assertions.assertEquals(500, failed.getResponse().getStatus());
-        Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
-        Assertions.assertEquals(
-                GateStatus.AWAITING_ASSIGNEE_DECISION,
-                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
-        );
-        Assertions.assertEquals(
-                NodeExecutionStatus.WAITING_GATE,
-                nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus()
-        );
-        Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(runId);
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
+        dispatcher.poll(100);
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
+        assertGateCommandStatus(gate.getId(), commandId, "applied");
+        assertEquals(1L, auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.GATE_APPROVED.equals(event.getEventType())).count());
     }
 
     @Test
-    void approvalAndReworkWithSameVersionAreSerializedBeforeGitAndDecisionContext() throws Exception {
-        var flow = createPublishedFlow(
-                "ctrl-approve-rework-race",
-                approvalFlowYaml("ctrl-approve-rework-race"),
-                "implement-change"
-        );
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Approval wins while holding run workflow lock"
-        );
+    void approvalAndReworkWithSameVersionAcceptOnlyOneCommand() throws Exception {
+        var flow = createPublishedFlow("ctrl-approve-rework-race", approvalFlowYaml("ctrl-approve-rework-race"), "implement-change");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approval wins while owner applies it");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         CountDownLatch approvalAtGit = new CountDownLatch(1);
         CountDownLatch releaseApprovalGit = new CountDownLatch(1);
         org.mockito.Mockito.doAnswer(invocation -> {
             approvalAtGit.countDown();
-            Assertions.assertTrue(releaseApprovalGit.await(10, TimeUnit.SECONDS));
+            assertTrue(releaseApprovalGit.await(10, TimeUnit.SECONDS));
             return invocation.callRealMethod();
         }).when(gateApproveCommitService).commitApproveRepositories(
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()
-        );
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 
-        CompletableFuture<MvcResult> approval = CompletableFuture.supplyAsync(
-                () -> approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve"))
-        );
-        Assertions.assertTrue(approvalAtGit.await(10, TimeUnit.SECONDS));
-        CompletableFuture<MvcResult> rework = CompletableFuture.supplyAsync(
-                () -> reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework"))
-        );
-
-        boolean reworkCompletedWhileApprovalHeld = rework.isDone()
-                || waitUntilDone(rework, 750, TimeUnit.MILLISECONDS);
-        releaseApprovalGit.countDown();
-        MvcResult approvalResult = approval.get(10, TimeUnit.SECONDS);
-        MvcResult reworkResult = rework.get(10, TimeUnit.SECONDS);
-
-        Assertions.assertFalse(reworkCompletedWhileApprovalHeld);
-        Assertions.assertEquals(200, approvalResult.getResponse().getStatus());
-        Assertions.assertEquals(409, reworkResult.getResponse().getStatus());
-        Assertions.assertEquals(
-                GateStatus.APPROVED,
-                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
-        );
+        var approval = approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve"));
+        assertEquals(202, approval.getResponse().getStatus());
+        try {
+            assertTrue(approvalAtGit.await(10, TimeUnit.SECONDS));
+            var rework = reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework"));
+            assertEquals(409, rework.getResponse().getStatus());
+            assertGateCommandStatus(gate.getId(), acceptedCommandId(approval), "accepted");
+        } finally {
+            releaseApprovalGit.countDown();
+        }
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
+        assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        assertGateCommandStatus(gate.getId(), acceptedCommandId(approval), "applied");
     }
 
     @Test
-    void takeoverStartAndApprovalUseTheSameRunWorkflowLock() throws Exception {
-        var flow = createPublishedFlow(
-                "ctrl-start-approve-race",
-                approvalFlowYaml("ctrl-start-approve-race"),
-                "implement-change"
-        );
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Takeover start wins while holding run workflow lock"
-        );
+    void takeoverStartAndApprovalAreFencedByTheSameRunTransition() throws Exception {
+        var flow = createPublishedFlow("ctrl-start-approve-race", approvalFlowYaml("ctrl-start-approve-race"), "implement-change");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Takeover start wins while holding the transition lock");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
         CountDownLatch startAtAggregate = new CountDownLatch(1);
         CountDownLatch releaseStartAggregate = new CountDownLatch(1);
-        CountDownLatch approvalAtGit = new CountDownLatch(1);
         org.mockito.Mockito.doAnswer(invocation -> {
             startAtAggregate.countDown();
-            Assertions.assertTrue(releaseStartAggregate.await(10, TimeUnit.SECONDS));
+            assertTrue(releaseStartAggregate.await(10, TimeUnit.SECONDS));
             return invocation.callRealMethod();
-        }).when(takeoverTransactions).startHumanTakeover(org.mockito.ArgumentMatchers.any());
-        org.mockito.Mockito.doAnswer(invocation -> {
-            approvalAtGit.countDown();
-            return invocation.callRealMethod();
-        }).when(gateApproveCommitService).commitApproveRepositories(
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()
-        );
+        }).when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(event ->
+                AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType())));
 
-        CompletableFuture<MvcResult> start = CompletableFuture.supplyAsync(
-                () -> startTakeoverRequest(gate.getId(), gate.getResourceVersion())
-        );
-        Assertions.assertTrue(startAtAggregate.await(10, TimeUnit.SECONDS));
-        CompletableFuture<MvcResult> approval = CompletableFuture.supplyAsync(
-                () -> approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve"))
-        );
-
-        boolean approvalReachedGitWhileStartHeld = approvalAtGit.await(250, TimeUnit.MILLISECONDS);
-        releaseStartAggregate.countDown();
-        MvcResult startResult = start.get(10, TimeUnit.SECONDS);
-        MvcResult approvalResult = approval.get(10, TimeUnit.SECONDS);
-
-        Assertions.assertFalse(approvalReachedGitWhileStartHeld);
-        Assertions.assertEquals(200, startResult.getResponse().getStatus());
-        Assertions.assertEquals(409, approvalResult.getResponse().getStatus());
-        Assertions.assertEquals(
-                GateStatus.TAKEOVER_IN_PROGRESS,
-                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
-        );
-        org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.never())
-                .commitApproveRepositories(
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any(),
-                        org.mockito.ArgumentMatchers.any()
-                );
+        var start = CompletableFuture.supplyAsync(() -> startTakeoverRequest(gate.getId(), gate.getResourceVersion()));
+        CompletableFuture<MvcResult> approval;
+        try {
+            assertTrue(startAtAggregate.await(10, TimeUnit.SECONDS));
+            approval = CompletableFuture.supplyAsync(() -> approveGateRequest(gate.getId(), approvalRequestJson(gate, "Approve")));
+            assertFalse(waitUntilDone(approval, 250, TimeUnit.MILLISECONDS));
+        } finally {
+            releaseStartAggregate.countDown();
+        }
+        assertEquals(200, start.get(10, TimeUnit.SECONDS).getResponse().getStatus());
+        assertEquals(409, approval.get(10, TimeUnit.SECONDS).getResponse().getStatus());
+        assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        org.mockito.Mockito.verify(gateApproveCommitService, org.mockito.Mockito.never()).commitApproveRepositories(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -483,43 +378,57 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void reworkTransitionAuditFailureRollsBackDecisionAggregate() throws Exception {
-        var flow = createPublishedFlow(
-                "ctrl-rework-audit-rollback",
-                approvalFlowYaml("ctrl-rework-audit-rollback"),
-                "implement-change"
-        );
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Rollback rework as one aggregate"
-        );
+    void reworkTransitionAuditFailureKeepsAcceptedCommandForRetry() throws Exception {
+        var flow = createPublishedFlow("ctrl-rework-audit-rollback", approvalFlowYaml("ctrl-rework-audit-rollback"), "implement-change");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Rollback rework as one aggregate");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
-        long auditCountBefore = auditEventRepository.countByRunId(runId);
-        org.mockito.Mockito.doThrow(new RuntimeException("simulated rework transition audit failure"))
-                .when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
-                        event -> "transition_applied".equals(event.getEventType())
-                ));
+        org.mockito.Mockito.doNothing().when(dispatcher).wake(runId);
+        var accepted = reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework atomically"));
+        assertEquals(202, accepted.getResponse().getStatus());
+        UUID commandId = acceptedCommandId(accepted);
+        failAndVerifyPendingGateTransition(runId, gate, commandId);
 
-        MvcResult failed = reworkGateRequest(gate.getId(), reworkRequestJson(gate, "Rework atomically"));
+        dispatcher.poll(100);
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+        assertGateCommandStatus(gate.getId(), commandId, "applied");
+        assertEquals(GateStatus.REWORK_REQUESTED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        assertEquals(1L, auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.GATE_REWORK_REQUESTED.equals(event.getEventType())).count());
+    }
 
-        Assertions.assertEquals(500, failed.getResponse().getStatus());
-        Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
-        Assertions.assertEquals(
-                GateStatus.AWAITING_ASSIGNEE_DECISION,
-                gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus()
-        );
-        Assertions.assertEquals(
-                NodeExecutionStatus.WAITING_GATE,
-                nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus()
-        );
-        Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(runId);
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
+    private void failAndVerifyPendingGateTransition(UUID runId, GateInstanceEntity gate, UUID commandId) throws Exception {
+        long auditCountAfterAdmission = auditEventRepository.countByRunId(runId);
+        CountDownLatch failure = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            failure.countDown();
+            throw new IllegalStateException("simulated transition audit failure");
+        }).when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
+                event -> "transition_applied".equals(event.getEventType())));
+        org.mockito.Mockito.doCallRealMethod().when(dispatcher).wake(runId);
+        dispatcher.poll(100);
+        assertTrue(failure.await(10, TimeUnit.SECONDS));
+        assertTrue(fixtureContext.getBean(ru.hgd.sdlc.application.execution.service.RunActivityRegistry.class)
+                .awaitWorkerWriters(Duration.ofSeconds(10)));
+        assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.WAITING_GATE, nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertEquals(auditCountAfterAdmission, auditEventRepository.countByRunId(runId));
+        assertGateCommandStatus(gate.getId(), commandId, "accepted");
+        org.mockito.Mockito.doCallRealMethod().when(spiedAuditEventRepository).save(org.mockito.ArgumentMatchers.argThat(
+                event -> "transition_applied".equals(event.getEventType())));
+    }
+
+    private UUID acceptedCommandId(MvcResult result) throws Exception {
+        return UUID.fromString(parseJson(readBody(result)).path("data").path("command_id").asText());
+    }
+
+    private void assertGateCommandStatus(UUID gateId, UUID commandId, String expected) throws Exception {
+        mockMvc.perform(get("/api/gates/{gateId}/commands/{commandId}", gateId, commandId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.command_id").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.status").value(expected));
     }
 
     @Test
@@ -564,6 +473,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void acpProcessStatusReturnsSnapshotForPlatformOperator() throws Exception {
         mockMvc.perform(get("/api/runtime/acp/processes")
+                        .param("worker_id", worker.identity().workerId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.max_live_processes").value(4))
@@ -581,6 +491,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
 
         mockMvc.perform(get("/api/runtime/acp/processes")
+                        .param("worker_id", worker.identity().workerId())
                         .header("Authorization", "Bearer " + teamToken))
                 .andExpect(status().isForbidden());
     }
@@ -596,7 +507,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.team_id").value(team.getId().toString()))
                 .andExpect(jsonPath("$.data.team_name").value(team.getName()))
-                .andExpect(jsonPath("$.data.worker_id").hasJsonPath());
+                .andExpect(jsonPath("$.data.worker_id").value(worker.identity().workerId()));
     }
 
     @Test
@@ -680,16 +591,13 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
 
-        assertLaunchParamsFullTemplate(runId, hookId, flow.getCanonicalName(), true);
-
-        // runs created before launch_params_json (and benchmark runs) reconstruct from run state
-        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
-        assertLaunchParamsFullTemplate(runId, hookId, flow.getCanonicalName(), false);
+        assertLaunchParamsFullTemplate(runId, hookId, flow.getCanonicalName());
     }
 
     @Test
     void launchParamsOmitRemovedPrCommitStrategy() throws Exception {
         var flow = createPublishedFlow("ctrl-launch-params-pr-flow", terminalOnlyFlowYaml("ctrl-launch-params-pr-flow"), "complete");
+        org.mockito.Mockito.doNothing().when(dispatcher).wake(org.mockito.ArgumentMatchers.any(UUID.class));
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", project.getId(),
@@ -721,15 +629,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
     }
 
-    /**
-     * Старые снапшоты читаются ленивым ObjectMapper'ом приложения (без аннотаций на
-     * RunLaunchSnapshot), поэтому проверяем именно внедрённый бин: unit-тест собирает
-     * свой маппер и не поймал бы включение FAIL_ON_UNKNOWN_PROPERTIES в конфиге.
-     * featureRequest в снапшоте отличается от значения в строке рана — так видно, что
-     * ответ пришёл из снапшота, а не из молчаливого фолбэка reconstruct().
-     */
     @Test
-    void launchParamsReadLegacySnapshotWithRemovedAndUnknownFields() throws Exception {
+    void launchParamsToleratesUnknownFieldsInCurrentSnapshot() throws Exception {
         var flow = createPublishedFlow("ctrl-launch-params-legacy-snapshot-flow",
                 terminalOnlyFlowYaml("ctrl-launch-params-legacy-snapshot-flow"), "complete");
 
@@ -754,26 +655,21 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
 
-        jdbcTemplate.update(
-                "UPDATE runs SET launch_params_json = ? WHERE id = ?",
-                """
-                {"featureRequest":"From legacy snapshot","aiSessionMode":"isolated_attempt_sessions",
-                 "publishMode":"local","gateMode":"require_all_gates","prCommitStrategy":"squash",
-                 "unexpectedField":true,"debugMode":false}
-                """,
-                runId
-        );
+        ObjectNode snapshot = (ObjectNode) objectMapper.readTree(runRepository.findById(runId).orElseThrow().getLaunchParamsJson());
+        snapshot.put("featureRequest", "From stored snapshot");
+        snapshot.put("unexpectedField", true);
+        jdbcTemplate.update("UPDATE runs SET launch_params_json = ? WHERE id = ?", objectMapper.writeValueAsString(snapshot), runId);
 
         mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.feature_request").value("From legacy snapshot"))
+                .andExpect(jsonPath("$.data.feature_request").value("From stored snapshot"))
                 .andExpect(jsonPath("$.data.publish_mode").value("local"))
                 .andExpect(jsonPath("$.data.pr_commit_strategy").doesNotExist());
     }
 
     @Test
-    void launchParamsReconstructsLegacyRunWithMultiRepoSelection() throws Exception {
+    void launchParamsReadsCurrentMultiRepoSelectionSnapshot() throws Exception {
         var flow = createPublishedFlow("ctrl-launch-params-legacy-flow", terminalOnlyFlowYaml("ctrl-launch-params-legacy-flow"), "complete");
         jdbcTemplate.update(
                 """
@@ -792,7 +688,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", project.getId(),
                 "flow_canonical_name", flow.getCanonicalName(),
-                "feature_request", "Legacy launch params test",
+                "feature_request", "Multi-repository launch params test",
                 "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
@@ -813,9 +709,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
 
-        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
-
-        // flow_repository_alias is not stored on legacy runs: reconstruction matches it by effective branch
         mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
@@ -936,7 +829,15 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
 
-        RunEntity run = runRepository.findById(runId).orElseThrow();
+        var storedInputs = ownedRuns.findLaunchInputs(runId);
+        Assertions.assertEquals(1, storedInputs.size());
+        var storedInput = storedInputs.getFirst();
+        assertEquals(0, storedInput.ordinal());
+        assertEquals("spec.md", storedInput.name());
+        assertEquals(specBytes.length, storedInput.content().length);
+        assertEquals(ChecksumUtil.sha256(specBytes), ChecksumUtil.sha256(storedInput.content()));
+        Assertions.assertArrayEquals(specBytes, storedInput.content());
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
         Path userCtx = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("user_ctx");
         Assertions.assertEquals("# Spec\nline\n", Files.readString(userCtx.resolve("spec.md")));
         Assertions.assertTrue(run.getContextFileManifestJson().contains(".hgsdlc/user_ctx/spec.md"));
@@ -951,23 +852,19 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
 
-        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
-        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
-
-        List<AuditEventEntity> attached = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
-                .filter(event -> "user_files_attached".equals(event.getEventType()))
-                .toList();
-        Assertions.assertEquals(1, attached.size());
-        AuditEventEntity auditEvent = attached.getFirst();
-        Assertions.assertEquals(ActorType.HUMAN, auditEvent.getActorType());
-        Assertions.assertEquals("test", auditEvent.getActorId());
-        JsonNode payload = objectMapper.readTree(auditEvent.getPayloadJson());
-        Assertions.assertEquals("spec.md", payload.get(0).path("name").asText());
-        Assertions.assertEquals(specBytes.length, payload.get(0).path("size_bytes").asLong());
-        Assertions.assertEquals(ChecksumUtil.sha256(specBytes), payload.get(0).path("sha256").asText());
+        var audits = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
+        var created = audits.stream().filter(event -> "run_created".equals(event.getEventType())).toList();
+        assertEquals(1, created.size());
+        assertEquals(ActorType.HUMAN, created.getFirst().getActorType());
+        assertEquals("test", created.getFirst().getActorId());
+        var prepared = audits.stream().filter(event -> "workspace_prepared".equals(event.getEventType())).toList();
+        assertEquals(1, prepared.size());
+        assertEquals(ActorType.SYSTEM, prepared.getFirst().getActorType());
+        assertEquals("runtime", prepared.getFirst().getActorId());
+        assertTrue(prepared.getFirst().getSequenceNo() > created.getFirst().getSequenceNo());
+        JsonNode payload = objectMapper.readTree(prepared.getFirst().getPayloadJson());
+        assertEquals(worker.identity().workerId(), payload.path("worker_id").asText());
+        assertEquals(run.getWorkspaceRoot(), payload.path("workspace_root").asText());
     }
 
     @Test
@@ -1001,6 +898,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
 
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
         jdbcTemplate.update(
                 "UPDATE runs SET context_file_manifest_json = ? WHERE id = ?",
                 "[\".hgsdlc/user_ctx/spec.md\", \"nodes/ai/spec.json\"]",
@@ -1018,12 +916,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.user_files.length()").value(1))
                 .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
 
-        jdbcTemplate.update("UPDATE runs SET launch_params_json = NULL WHERE id = ?", runId);
-        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.user_files.length()").value(1))
-                .andExpect(jsonPath("$.data.user_files[0]").value(".hgsdlc/user_ctx/spec.md"));
     }
 
     @Test
@@ -1052,7 +944,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
 
-        Assertions.assertEquals("[]", runRepository.findById(runId).orElseThrow().getContextFileManifestJson());
+        Assertions.assertEquals("[]", waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED).getContextFileManifestJson());
         mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
@@ -1103,7 +995,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void createRunWithInvalidUserFileLeavesNoRunDirectory() throws Exception {
         var flow = createPublishedFlow("ctrl-bad-user-file-flow", terminalOnlyFlowYaml("ctrl-bad-user-file-flow"), "complete");
-        Path runsRoot = tempDir.resolve("workspace/runs");
+        Path runsRoot = Path.of(worker.workspaceRoot()).resolve("runs");
         long directoriesBefore = countChildDirectories(runsRoot);
 
         String body = objectMapper.writeValueAsString(Map.of(
@@ -1129,14 +1021,16 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.error.message").value("invalid user file name: ../evil.md"));
 
         Assertions.assertEquals(directoriesBefore, countChildDirectories(runsRoot));
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT count(*) FROM runs", Long.class));
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT count(*) FROM run_input_files", Long.class));
     }
 
     @Test
-    void createRunWithRolledBackReceiptRemovesUncommittedWorkspace() throws Exception {
+    void createRunWithRolledBackReceiptLeavesNoAdmissionOrWorkspace() throws Exception {
         var flow = createPublishedFlow("ctrl-create-rollback-flow",
                 terminalOnlyFlowYaml("ctrl-create-rollback-flow"), "complete");
         var actor = userRepository.findByUsername("test").orElseThrow();
-        Path runsRoot = tempDir.resolve("workspace/runs");
+        Path runsRoot = Path.of(worker.workspaceRoot()).resolve("runs");
         long directoriesBefore = countChildDirectories(runsRoot);
         var receipt = new OperationGateway.Request<>(UUID.randomUUID().toString(), "runs.create", "test-hash",
                 UUID.class);
@@ -1149,6 +1043,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 run -> { throw new IllegalStateException("simulated failure mapping the response"); }));
 
         assertEquals(directoriesBefore, countChildDirectories(runsRoot));
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT count(*) FROM runs", Long.class));
         assertEquals(0L, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM idempotency_keys WHERE idempotency_key = ?", Long.class, receipt.key()));
     }
@@ -1160,30 +1055,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         try (var children = Files.list(root)) {
             return children.filter(Files::isDirectory).count();
         }
-    }
-
-    @Test
-    void createRunFailsWhenRequiredEnvMissing() throws Exception {
-        var flow = createPublishedFlow("ctrl-env-required-flow", aiEnvFlowYaml("ctrl-env-required-flow"), "ai-step");
-
-        String body = objectMapper.writeValueAsString(Map.of(
-                "project_id", project.getId(),
-                "target_branch", "main",
-                "flow_canonical_name", flow.getCanonicalName(),
-                "feature_request", "Create run missing env test",
-                "launch_source", "run_console",
-                "ai_session_mode", "isolated_attempt_sessions",
-                "publish_mode", "local",
-                "env", Map.of("ticket", "ABC-1")
-        ));
-
-        mockMvc.perform(post("/api/runs")
-                        .header("Authorization", "Bearer " + token)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
     }
 
     @Test
@@ -1429,7 +1300,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void cancelRunWaitingAtGateReturns200() throws Exception {
+    void cancelRunWaitingAtGateAcceptsStopAndFinishesCancellation() throws Exception {
         var flow = createPublishedFlow("ctrl-cancel-flow", approvalFlowYaml("ctrl-cancel-flow"), "implement-change");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Cancel test");
@@ -1437,9 +1308,10 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         mockMvc.perform(post("/api/runs/{runId}/cancel", runId)
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
+                .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
-                .andExpect(jsonPath("$.data.status").isString());
+                .andExpect(jsonPath("$.data.status").value("stopping"));
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED);
     }
 
     @Test
@@ -1452,6 +1324,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Retry agent failure");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        assertTrue(fixtureContext.getBean(RunActivityRegistry.class).awaitWorkerWriters(Duration.ofSeconds(10)));
 
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
@@ -1788,6 +1661,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/submit-input", gate.getId())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(submitBody))
@@ -2057,22 +1931,31 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void recoverRunEndpointReturnsRunningStateAndCompletesAsyncAfterCrash() throws Exception {
+    void recoverRunEndpointQueuesOwnedRunAndCompletesAsyncAfterCrash() throws Exception {
         var flow = createPublishedFlow("ctrl-recover-crashed-flow", terminalOnlyFlowYaml("ctrl-recover-crashed-flow"), "complete");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Recover crashed run");
-        RunEntity run = runRepository.findById(runId).orElseThrow();
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
+        assertTrue(fixtureContext.getBean(RunActivityRegistry.class).awaitWorkerWriters(Duration.ofSeconds(10)));
+        var interrupted = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId).getLast();
+        interrupted.setStatus(NodeExecutionStatus.CRASHED);
+        nodeExecutionRepository.save(interrupted);
         run.setStatus(RunStatus.CRASHED);
         run.setErrorCode("RUNTIME_CRASHED");
         run.setErrorMessage("Run crashed after backend restart reconciliation; manual recovery is required");
         runRepository.save(run);
+        org.mockito.Mockito.doNothing().when(dispatcher).wake(runId);
 
         mockMvc.perform(post("/api/runs/{runId}/recover", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
-                .andExpect(jsonPath("$.data.status").value("running"));
+                .andExpect(jsonPath("$.data.status").value("queued"));
 
+        assertEquals(List.of(runId), workerQueue.findDueOwned(worker.identity().workerId(), null, 100)
+                .stream().map(RunWorkerQueueRepository.DueRun::runId).toList());
+        org.mockito.Mockito.doCallRealMethod().when(dispatcher).wake(runId);
+        dispatcher.poll(100);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
 
@@ -2180,7 +2063,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "comment", "Continue flow",
                 "expected_remote_head_sha", remoteHeadSha
         ));
-        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+        org.mockito.Mockito.clearInvocations(dispatcher);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -2192,8 +2075,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.transition").value("on_approve"))
                 .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
 
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
-                .dispatchProcessRunStep(runId, run.getDebugContinuationEpoch());
+        org.mockito.Mockito.verify(dispatcher, org.mockito.Mockito.times(1)).wake(worker.identity(), runId);
         JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
                 .findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
@@ -2208,7 +2090,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void continueTakeoverEndpointReturnsCommittedApprovalWhenDispatchSubmissionIsRejected() throws Exception {
+    void continueTakeoverEndpointReturnsCommittedApprovalWhenImmediateWakeDoesNotDispatch() throws Exception {
         var flow = createPublishedFlow(
                 "ctrl-continue-takeover-rejected-dispatch-flow",
                 approvalFlowYaml("ctrl-continue-takeover-rejected-dispatch-flow"),
@@ -2236,9 +2118,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "comment", "Continue flow",
                 "expected_remote_head_sha", remoteHeadSha
         ));
-        controllableTaskExecutor.rejectSubmissions(
-                "https://alice:super-secret@example.com/repo.git /Users/alice/private/repo"
-        );
+        org.mockito.Mockito.doReturn(true).when(dispatcher).wake(worker.identity(), runId);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -2252,11 +2132,11 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
-        Assertions.assertEquals(List.of(runId), runRepository.findOldestQueuedRunIds("executor_capacity", 100));
-        Assertions.assertTrue(runRepository.findOldestQueuedRunIds("acp_capacity", 100).isEmpty());
-        // Simulate a later scheduler pass: the decision is already committed, only dispatch is retried.
-        controllableTaskExecutor.acceptSubmissions();
-        executionCommandUseCase.dispatchProcessRunStep(runId);
+        Assertions.assertEquals(List.of(runId), workerQueue.findDueOwned(worker.identity().workerId(), null, 100)
+                .stream().map(RunWorkerQueueRepository.DueRun::runId).toList());
+        // A later poll drives the committed decision when the immediate wake did not dispatch work.
+        org.mockito.Mockito.doCallRealMethod().when(dispatcher).wake(worker.identity(), runId);
+        dispatcher.poll(100);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         mockMvc.perform(get("/api/runtime/gates/{gateId}/review", gate.getId())
                         .header("Authorization", "Bearer " + token))
@@ -2301,7 +2181,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "expected_remote_head_sha", remoteHeadSha,
                 "without_approval", true
         ));
-        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+        org.mockito.Mockito.clearInvocations(dispatcher);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -2313,10 +2193,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.transition").value(nullValue()))
                 .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
 
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(runId);
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
+        org.mockito.Mockito.verify(dispatcher, org.mockito.Mockito.never()).wake(worker.identity(), runId);
+        org.mockito.Mockito.verify(dispatcher, org.mockito.Mockito.never()).wake(runId);
 
         GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, awaitingGate.getStatus());
@@ -2331,7 +2209,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
-                .andExpect(status().isOk());
+                .andExpect(status().isAccepted());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -2369,7 +2247,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "expected_remote_head_sha", remoteHeadSha,
                 "completion_mode", "return_to_gate"
         ));
-        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+        org.mockito.Mockito.clearInvocations(dispatcher);
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -2381,10 +2259,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.transition").value(nullValue()))
                 .andExpect(jsonPath("$.data.completion_mode").value("return_to_gate"));
 
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(runId);
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
-                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
+        org.mockito.Mockito.verify(dispatcher, org.mockito.Mockito.never()).wake(worker.identity(), runId);
+        org.mockito.Mockito.verify(dispatcher, org.mockito.Mockito.never()).wake(runId);
         JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
                 .findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
@@ -2408,7 +2284,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
-                .andExpect(status().isOk());
+                .andExpect(status().isAccepted());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -2499,9 +2375,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
                 .count();
         org.mockito.Mockito.doThrow(new RuntimeException("simulated aggregate transition failure"))
-                .when(takeoverTransactions).startHumanTakeover(org.mockito.ArgumentMatchers.argThat(
-                        command -> runId.equals(command.runId())
-                ));
+                .when(takeoverTransactions).startHumanTakeover(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.argThat(command -> runId.equals(command.runId())));
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -2536,8 +2411,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 )));
 
         org.mockito.Mockito.doCallRealMethod().when(takeoverTransactions).startHumanTakeover(
-                org.mockito.ArgumentMatchers.argThat(command -> runId.equals(command.runId()))
-        );
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.argThat(command -> runId.equals(command.runId())));
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -2602,7 +2476,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 )));
 
         GateInstanceEntity secondReturnedGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        org.mockito.Mockito.clearInvocations(executionCommandUseCase);
+        org.mockito.Mockito.clearInvocations(dispatcher);
         mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
                             .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token)
@@ -2611,13 +2485,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                                 "expected_gate_version", secondReturnedGate.getResourceVersion(),
                                 "comment", "Approve cumulative A to D review"
                         ))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("awaiting_assignee_decision"))
                 .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"));
 
-        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
-                .dispatchProcessRunStep(runId, run.getDebugContinuationEpoch());
+        org.mockito.Mockito.verify(dispatcher, org.mockito.Mockito.times(1)).wake(runId);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         String approvalOperationMarkers = runCommand(
                 repositoryRoot,
@@ -3123,12 +2996,14 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.candidate_run_count").value(1))
                 .andExpect(jsonPath("$.data.workspace_directory_count").value(1));
+        assertEquals(0L, jdbcTemplate.queryForObject("SELECT count(*) FROM workspace_cleanup_jobs", Long.class));
 
         String deleteBody = objectMapper.writeValueAsString(Map.of(
                 "delete_before", cutoff.toString(),
                 "dry_run", false
         ));
 
+        org.mockito.Mockito.doNothing().when(cleanupExecutor).poll();
         mockMvc.perform(post("/api/runs/purge")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -3142,7 +3017,13 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         RunScheduleEntity persistedSchedule = runScheduleJpaRepository.findById(schedule.getId()).orElseThrow();
         Assertions.assertNull(persistedSchedule.getLastRunId());
         Assertions.assertNull(persistedSchedule.getLastRunStatus());
-        Assertions.assertFalse(Files.exists(oldWorkspace));
+        Assertions.assertTrue(Files.exists(oldWorkspace.resolve("note.txt")));
+        assertEquals(1L, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM workspace_cleanup_jobs WHERE worker_id=? AND target_kind='RUN' AND target_key=? AND path=?
+                """, Long.class, worker.identity().workerId(), oldRun.getId().toString(), oldWorkspace.toString()));
+        org.mockito.Mockito.doCallRealMethod().when(cleanupExecutor).poll();
+        cleanupExecutor.poll();
+        assertOwnerRunCleanupResult(oldRun.getId(), oldWorkspace);
 
         mockMvc.perform(get("/api/runs/{runId}", oldRun.getId())
                         .header("Authorization", "Bearer " + token))
@@ -3169,7 +3050,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void workspaceCleanupStatusReturnsLogAndDiskForOperator() throws Exception {
         RunEntity cleanedRun = persistRun("ctrl-cleanup-status", Instant.now().minus(Duration.ofDays(4)));
-        Files.createDirectories(tempDir.resolve("workspace"));
+        Files.createDirectories(Path.of(worker.workspaceRoot()));
         cleanupLogJpaRepository.save(RunWorkspaceCleanupLogEntity.builder()
                 .id(UUID.randomUUID())
                 .cleanedAt(Instant.now().minusSeconds(60))
@@ -3181,6 +3062,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .build());
 
         mockMvc.perform(get("/api/runtime/workspace-cleanup")
+                        .param("worker_id", worker.identity().workerId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.log.length()").value(1))
@@ -3210,6 +3092,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .build());
 
         mockMvc.perform(get("/api/runtime/workspace-cleanup")
+                        .param("worker_id", worker.identity().workerId())
                         .header("Authorization", "Bearer " + teamToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.log[0].run_id").value(otherTeamRun.getId().toString()))
@@ -3224,27 +3107,42 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void workspaceRetentionPrunesOnlyExpiredCompletedLogs() {
+        Instant now = Instant.now();
+        UUID staleOrphan = UUID.randomUUID();
+        UUID freshOrphan = UUID.randomUUID();
+        var cleared = persistRun("cleanup-cleared-log", now.minus(Duration.ofDays(100)));
+        cleared.setClearedAt(now.minus(Duration.ofDays(92)));
+        runRepository.save(cleared);
+        var uncleared = persistRun("cleanup-uncleared-log", now.minusSeconds(60));
+        for (UUID runId : List.of(staleOrphan, freshOrphan, cleared.getId(), uncleared.getId())) {
+            cleanupLogJpaRepository.save(RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID())
+                    .runId(runId).runStatus(RunStatus.COMPLETED)
+                    .cleanedAt(now.minus(Duration.ofDays(runId.equals(freshOrphan) ? 1 : 91)))
+                    .sizeBytes(1L).reason(WorkspaceCleanupReason.AGE).triggeredBy("test").build());
+        }
+
+        var result = ownerRetention.cleanup("operator", false);
+
+        Assertions.assertEquals(0, result.deletedRunCount());
+        Assertions.assertEquals(0L, result.bytesFreed());
+        Assertions.assertEquals(java.util.Set.of(freshOrphan, uncleared.getId()),
+                cleanupLogJpaRepository.findTop100ByOrderByCleanedAtDescIdDesc().stream()
+                        .map(RunWorkspaceCleanupLogEntity::getRunId).collect(java.util.stream.Collectors.toSet()));
+        Assertions.assertNull(runRepository.findById(uncleared.getId()).orElseThrow().getClearedAt());
+    }
+
+    @Test
     void serverStateMetricsReturnsWindowSamplesAscByCapturedAt() throws Exception {
-        jdbcTemplate.execute("DELETE FROM server_metric_samples");
+        jdbcTemplate.execute("DELETE FROM worker_metric_samples");
         // окно в прошлом, чтобы живой сэмплер (real clock) не попадал в выборку
         Instant windowEnd = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
         Instant windowStart = windowEnd.minus(Duration.ofMinutes(15));
-        serverMetricSampleJpaRepository.save(ServerMetricSampleEntity.builder()
-                .id(UUID.randomUUID())
-                .capturedAt(windowEnd)
-                .cpuPercent(70.5)
-                .memUsedBytes(12_000L)
-                .memTotalBytes(16_000L)
-                .build());
-        serverMetricSampleJpaRepository.save(ServerMetricSampleEntity.builder()
-                .id(UUID.randomUUID())
-                .capturedAt(windowStart)
-                .cpuPercent(null)
-                .memUsedBytes(8_000L)
-                .memTotalBytes(16_000L)
-                .build());
+        insertMetric(windowEnd, 70.5, 12_000L, 16_000L);
+        insertMetric(windowStart, null, 8_000L, 16_000L);
 
         mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("worker_id", worker.identity().workerId())
                         .param("from", windowStart.toString())
                         .param("to", windowEnd.toString())
                         .header("Authorization", "Bearer " + token))
@@ -3261,13 +3159,13 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void serverStateMetricsCapsResponseToLatestSamples() throws Exception {
-        jdbcTemplate.execute("DELETE FROM server_metric_samples");
+    void serverStateMetricsCapsResponseWhileKeepingWholeWindow() throws Exception {
+        jdbcTemplate.execute("DELETE FROM worker_metric_samples");
         Instant windowEnd = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS);
         Instant windowStart = windowEnd.minus(Duration.ofMinutes(90));
         int total = ServerMetricQueryService.MAX_SAMPLES + 3;
         jdbcTemplate.batchUpdate(
-                "INSERT INTO server_metric_samples (id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO worker_metric_samples (id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes, worker_id, incarnation_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 new BatchPreparedStatementSetter() {
                     @Override
                     public void setValues(PreparedStatement ps, int i) throws SQLException {
@@ -3276,6 +3174,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         ps.setObject(3, 50.0);
                         ps.setLong(4, 8_000L);
                         ps.setLong(5, 16_000L);
+                        ps.setString(6, worker.identity().workerId());
+                        ps.setObject(7, worker.identity().incarnationId());
                     }
 
                     @Override
@@ -3284,15 +3184,25 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     }
                 });
 
-        mockMvc.perform(get("/api/runtime/server-state/metrics")
+        var result = mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("worker_id", worker.identity().workerId())
                         .param("from", windowStart.toString())
                         .param("to", windowEnd.toString())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.samples.length()").value(ServerMetricQueryService.MAX_SAMPLES))
-                .andExpect(jsonPath("$.data.samples[0].captured_at").value(windowStart.plusSeconds(3).toString()))
-                .andExpect(jsonPath("$.data.samples[" + (ServerMetricQueryService.MAX_SAMPLES - 1) + "].captured_at")
-                        .value(windowStart.plusSeconds(total - 1).toString()));
+                .andExpect(jsonPath("$.data.samples.length()").value(lessThanOrEqualTo(ServerMetricQueryService.MAX_SAMPLES)))
+                .andExpect(jsonPath("$.data.samples[0].captured_at").value(windowStart.plusSeconds(1).toString()))
+                .andReturn();
+        var samples = parseJson(readBody(result)).path("data").path("samples");
+        assertEquals(windowStart.plusSeconds(total - 1).toString(), samples.get(samples.size() - 1).path("captured_at").asText());
+    }
+
+    private void insertMetric(Instant capturedAt, Double cpu, long used, long total) {
+        jdbcTemplate.update("""
+                INSERT INTO worker_metric_samples(id,captured_at,cpu_percent,mem_used_bytes,mem_total_bytes,worker_id,incarnation_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), OffsetDateTime.ofInstant(capturedAt, ZoneOffset.UTC), cpu, used, total,
+                worker.identity().workerId(), worker.identity().incarnationId());
     }
 
     @Test
@@ -3300,18 +3210,21 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Instant from = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
 
         mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("worker_id", worker.identity().workerId())
                         .param("from", from.toString())
                         .param("to", from.toString())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("worker_id", worker.identity().workerId())
                         .param("from", from.plusSeconds(60).toString())
                         .param("to", from.toString())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("worker_id", worker.identity().workerId())
                         .param("from", from.toString())
                         .param("to", from.plus(Duration.ofDays(7)).plusSeconds(1).toString())
                         .header("Authorization", "Bearer " + token))
@@ -3325,6 +3238,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Instant from = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
 
         mockMvc.perform(get("/api/runtime/server-state/metrics")
+                        .param("worker_id", worker.identity().workerId())
                         .param("from", from.toString())
                         .param("to", from.plus(Duration.ofMinutes(15)).toString())
                         .header("Authorization", "Bearer " + teamToken))
@@ -3393,8 +3307,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(ownDebugRun.getId().toString(), runs.get(0).path("run_id").asText());
     }
 
-    private void assertLaunchParamsFullTemplate(UUID runId, UUID hookId, String flowCanonicalName, boolean storedSnapshot) throws Exception {
-        ResultActions response = mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
+    private void assertLaunchParamsFullTemplate(UUID runId, UUID hookId, String flowCanonicalName) throws Exception {
+        mockMvc.perform(get("/api/runs/{runId}/launch-params", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
@@ -3410,16 +3324,11 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.repository_aliases[0]").value("api"))
                 .andExpect(jsonPath("$.data.repository_aliases", hasSize(1)))
                 .andExpect(jsonPath("$.data.flow_repository_alias").value("api"))
-                .andExpect(jsonPath("$.data.repository_branch_overrides.api").value("release/api"));
-        if (storedSnapshot) {
-            response.andExpect(jsonPath("$.data.outbound_hooks[0]").value(hookId.toString()))
-                    .andExpect(jsonPath("$.data.outbound_hooks", hasSize(1)))
-                    .andExpect(jsonPath("$.data.repository_alias_mapping").exists())
-                    .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
-        } else {
-            response.andExpect(jsonPath("$.data.outbound_hooks").isEmpty())
-                    .andExpect(jsonPath("$.data.repository_alias_mapping").doesNotExist());
-        }
+                .andExpect(jsonPath("$.data.repository_branch_overrides.api").value("release/api"))
+                .andExpect(jsonPath("$.data.outbound_hooks[0]").value(hookId.toString()))
+                .andExpect(jsonPath("$.data.outbound_hooks", hasSize(1)))
+                .andExpect(jsonPath("$.data.repository_alias_mapping").exists())
+                .andExpect(jsonPath("$.data.repository_alias_mapping").isEmpty());
     }
 
     private RunEntity persistRun(String flowName, Instant createdAt) {
@@ -3471,13 +3380,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .currentNodeId("done")
                 .featureRequest("Bulk delete test")
                 .debugMode(debugMode)
-                .workspaceRoot(tempDir.resolve("workspace/runs").resolve(runId.toString()).toString())
+                .workspaceRoot(RunWorkspaceRoot.resolve(worker.workspaceRoot(), runId).toString())
                 .createdBy(createdBy)
                 .createdAt(createdAt)
                 .startedAt(createdAt)
                 .finishedAt(finishedAt)
                 .build();
-        return runRepository.save(run);
+        transactions.executeWithoutResult(transaction -> {
+            ownedRuns.insertRun(run, worker.identity().workerId());
+            jdbcTemplate.update("UPDATE runs SET started_at=?, finished_at=? WHERE id=?", createdAt, finishedAt, runId);
+        });
+        persistedFixtureRuns.add(runId);
+        return runRepository.findById(runId).orElseThrow();
     }
 
     private void persistAuditEvent(UUID runId, Instant eventTime, String eventType) {
@@ -3834,41 +3748,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     on_rework:
                       transition: implement-change
                     assignee: TEAM_MEMBER
-
-                  - id: complete
-                    title: Terminal
-                    type: terminal
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                """.formatted(flowId, flowId);
-    }
-
-    private String aiEnvFlowYaml(String flowId) {
-        return """
-                id: %s
-                version: "1.0"
-                canonical_name: %s@1.0
-                title: AI Env Flow
-                description: Controller test AI env flow
-                status: published
-                start_node_id: ai-step
-                fail_on_missing_declared_output: true
-                fail_on_missing_expected_mutation: true
-
-                nodes:
-                  - id: ai-step
-                    title: AI Step
-                    type: ai
-                    routing_type: static
-                    execution_context: []
-                    instruction: |
-                      Use ticket ${env.ticket} and team ${env["team"]}.
-                    skill_refs: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                    on_success:
-                      transition: complete
 
                   - id: complete
                     title: Terminal

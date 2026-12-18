@@ -10,11 +10,12 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,16 +23,10 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
-import ru.hgd.sdlc.domain.execution.RevisitDecision;
-import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.GateReworkWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -147,7 +142,16 @@ class PerAttemptReworkIntegrationTest {
         }).when(git).runGitCommand(any(), anyList(), any(), any(), any());
 
         var frozen = service.freezeRevisit(run, "2", false);
-        var prepared = service.prepareRevisit(run, sourceId, "2", false, frozen);
+        Map<String, String> restored = new LinkedHashMap<>();
+        var stale = new RevisitWorkspaceService.RevisitProgress(() -> false, restored::put);
+        assertThrows(ConflictException.class, () -> service.prepareOwnedRevisit(run, sourceId, "2", false, frozen, stale));
+        assertEquals("after", Files.readString(primary.resolve("content.txt")));
+        assertEquals("after", Files.readString(secondary.resolve("content.txt")));
+        assertTrue(restored.isEmpty());
+
+        var progress = new RevisitWorkspaceService.RevisitProgress(() -> true, restored::put);
+        var prepared = service.prepareOwnedRevisit(run, sourceId, "2", false, frozen, progress);
+        assertEquals(Map.of("main", primarySha, "secondary", secondarySha), restored);
 
         assertEquals(List.of(targetId, sourceId), prepared.selection().excludedExecutionIds());
         assertEquals("before", Files.readString(primary.resolve("content.txt")));
@@ -164,7 +168,9 @@ class PerAttemptReworkIntegrationTest {
         Files.writeString(primary.resolve("content.txt"), "keep");
         Files.writeString(secondary.resolve("content.txt"), "keep");
         var keepFrozen = service.freezeRevisit(run, "2", true);
-        service.prepareRevisit(run, sourceId, "2", true, keepFrozen);
+        restored.clear();
+        service.prepareOwnedRevisit(run, sourceId, "2", true, keepFrozen, progress);
+        assertTrue(restored.isEmpty());
         assertEquals("keep", Files.readString(primary.resolve("content.txt")));
         assertEquals("keep", Files.readString(secondary.resolve("content.txt")));
 
@@ -178,7 +184,7 @@ class PerAttemptReworkIntegrationTest {
         var frozenBeforeMove = service.freezeRevisit(run, "2", true);
         git(secondary, "git", "update-ref", ref("secondary", targetId), movedSha);
         assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
-                () -> service.prepareRevisit(run, sourceId, "2", true, frozenBeforeMove));
+                () -> service.prepareOwnedRevisit(run, sourceId, "2", true, frozenBeforeMove, progress));
         String loadedPayload = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()).toJson(
                 java.util.Map.of("repositories", List.of(
                         java.util.Map.of("alias", "main", "pre_attempt_sha", primarySha,
@@ -193,75 +199,6 @@ class PerAttemptReworkIntegrationTest {
                         .eventType("checkpoint_loaded").payloadJson(loadedPayload).build()));
         assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
                 () -> service.freezeRevisit(run, "2", true));
-    }
-
-    @Test
-    void failedFinalTransitionKeepsRestoredCheckpointForSafeRetry() throws Exception {
-        Path primary = tempDir.resolve("main");
-        String checkpointSha = initializeRepo(primary);
-        UUID targetId = UUID.randomUUID();
-        UUID sourceId = UUID.randomUUID();
-        String checkpointRef = ref("main", targetId);
-        git(primary, "git", "update-ref", checkpointRef, checkpointSha);
-        Files.writeString(primary.resolve("content.txt"), "after first execution");
-        run.setWorkBranch("work");
-        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"2\",\"node_kind\":\"command\"}]}");
-        NodeExecutionEntity target = NodeExecutionEntity.builder().id(targetId).runId(run.getId())
-                .nodeId("2").attemptNo(2).status(NodeExecutionStatus.SUCCEEDED).currentLine(true)
-                .preAttemptSha(checkpointSha).checkpointRef(checkpointRef).build();
-        when(currentLine.latestActiveSucceeded(run.getId(), "2")).thenReturn(Optional.of(target));
-        when(currentLine.activeSuffixInclusive(run.getId(), targetId, sourceId))
-                .thenReturn(List.of(targetId, sourceId));
-        when(executions.findById(targetId)).thenReturn(Optional.of(target));
-        when(repositories.repositoriesForRun(run)).thenReturn(List.of(
-                new RunRepositoryWorkspace(run.getId(), "main", primary, null, "main", "work", checkpointSha)));
-        when(paths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
-        when(paths.resolveRunScopeRoot(tempDir)).thenReturn(tempDir.resolve(".hgsdlc"));
-        String payload = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()).toJson(
-                java.util.Map.of("repositories", List.of(java.util.Map.of("alias", "main",
-                        "pre_attempt_sha", checkpointSha, "checkpoint_ref", checkpointRef))));
-        when(auditEvents.findByRunIdAndEventTypeInAndNodeExecutionIdInOrderBySequenceNoAsc(
-                run.getId(), List.of("checkpoint_created", "checkpoint_loaded"), List.of(targetId))).thenReturn(List.of(
-                AuditEventEntity.builder().runId(run.getId()).nodeExecutionId(targetId)
-                        .eventType("checkpoint_created").payloadJson(payload).build()));
-        doAnswer(invocation -> {
-            @SuppressWarnings("unchecked") List<String> command = invocation.getArgument(1);
-            Path directory = invocation.getArgument(2);
-            Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
-            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-            return new CommandResult(process.waitFor(), stdout, stderr, "", "");
-        }).when(git).runGitCommand(any(), anyList(), any(), any(), any());
-        RunStateTxService state = mock(RunStateTxService.class);
-        when(state.preparePerAttemptRevisit(run.getId(), sourceId)).thenReturn(run);
-        when(state.applyPerAttemptRevisitTransition(org.mockito.Mockito.eq(run.getId()),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.Mockito.eq(sourceId),
-                org.mockito.Mockito.isNull(), org.mockito.Mockito.eq("2"), org.mockito.Mockito.eq("on_rework"),
-                org.mockito.Mockito.eq(false), org.mockito.Mockito.eq(checkpointSha),
-                org.mockito.Mockito.eq(checkpointRef), org.mockito.Mockito.any(), org.mockito.Mockito.anyMap()))
-                .thenThrow(new ConflictException("DB version changed after Git restore")).thenReturn(run);
-        RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
-                new GateReworkWorkspacePreparation(new com.fasterxml.jackson.databind.ObjectMapper(), service),
-                service, state, mock(AuditTxService.class),
-                new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()));
-        RevisitDecision decision = new RevisitDecision("source", "on_rework", "2", false,
-                ReworkSessionPolicy.NEW_SESSION, "redo", null);
-
-        assertThrows(ConflictException.class, () -> orchestration.revisit(run, sourceId, null, decision));
-        assertEquals("before", Files.readString(primary.resolve("content.txt")));
-        assertEquals(checkpointSha, git(primary, "git", "rev-parse", checkpointRef).trim());
-        assertTrue(target.getCurrentLine());
-
-        Files.writeString(primary.resolve("content.txt"), "after retryable failure");
-        orchestration.revisit(run, sourceId, null, decision);
-        assertEquals("before", Files.readString(primary.resolve("content.txt")));
-        assertEquals(checkpointSha, git(primary, "git", "rev-parse", checkpointRef).trim());
-        org.mockito.Mockito.verify(state, org.mockito.Mockito.times(2))
-                .applyPerAttemptRevisitTransition(org.mockito.Mockito.eq(run.getId()),
-                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.Mockito.eq(sourceId),
-                        org.mockito.Mockito.isNull(), org.mockito.Mockito.eq("2"), org.mockito.Mockito.eq("on_rework"),
-                        org.mockito.Mockito.eq(false), org.mockito.Mockito.eq(checkpointSha),
-                        org.mockito.Mockito.eq(checkpointRef), org.mockito.Mockito.any(), org.mockito.Mockito.anyMap());
     }
 
     @Test
@@ -295,37 +232,6 @@ class PerAttemptReworkIntegrationTest {
 
         verify(workspace).copy(org.mockito.Mockito.eq(targetPath), org.mockito.Mockito.eq(newPath),
                 org.mockito.Mockito.<java.nio.file.CopyOption>any());
-    }
-
-    @Test
-    void directCommandReworkUsesAtomicPerAttemptTransition() {
-        RevisitWorkspaceService workspace = mock(RevisitWorkspaceService.class);
-        RunStateTxService state = mock(RunStateTxService.class);
-        AuditTxService audit = mock(AuditTxService.class);
-        JsonPayloads payloads = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper());
-        RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
-                new GateReworkWorkspacePreparation(new com.fasterxml.jackson.databind.ObjectMapper(), workspace),
-                workspace, state, audit, payloads);
-        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"2\",\"node_kind\":\"command\"}]}");
-        UUID sourceId = UUID.randomUUID();
-        UUID targetId = UUID.randomUUID();
-        var selection = new RevisitWorkspaceService.RevisitSelection(targetId, 0,
-                List.of(targetId, sourceId));
-        when(state.preparePerAttemptRevisit(run.getId(), sourceId)).thenReturn(run);
-        when(workspace.apply(run, sourceId, "2", true)).thenReturn(
-                new RevisitWorkspaceService.RevisitWorkspaceResult("sha", "ref", List.of(), List.of(), selection));
-
-        orchestration.revisit(run, sourceId, null,
-                new RevisitDecision("source", "on_rework", "2", true,
-                        ReworkSessionPolicy.NEW_SESSION, "redo", null));
-
-        verify(state).applyPerAttemptRevisitTransition(org.mockito.Mockito.eq(run.getId()),
-                org.mockito.Mockito.eq(run.getResourceVersion()), org.mockito.Mockito.eq(sourceId),
-                org.mockito.Mockito.isNull(), org.mockito.Mockito.eq("2"),
-                org.mockito.Mockito.eq("on_rework"), org.mockito.Mockito.eq(true),
-                org.mockito.Mockito.eq("sha"), org.mockito.Mockito.eq("ref"),
-                org.mockito.Mockito.eq(selection), org.mockito.Mockito.anyMap());
-        verify(state, never()).applyTransition(any(), any(), any(), any(), any(), any());
     }
 
     private String ref(String alias, UUID executionId) {

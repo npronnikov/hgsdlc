@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkLocalEvidenceCleanup;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
+import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -56,6 +57,7 @@ class OwnedCleanupAdmissionPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
     @Autowired RunCleanupService cleanup;
+    @Autowired RunCleanupTxService cleanupTransactions;
     @Autowired BenchmarkDeletionService deletion;
     @MockBean BenchmarkLocalEvidenceCleanup localEvidenceCleanup;
     @TempDir Path temp;
@@ -63,6 +65,8 @@ class OwnedCleanupAdmissionPostgresTest {
 
     @BeforeEach
     void insertProject() {
+        // The disposable database must not contribute candidates or owner jobs from a prior scenario.
+        jdbc.execute("TRUNCATE runs, workspace_cleanup_jobs, run_purge_audit CASCADE");
         var teamId = UUID.randomUUID();
         var providerId = UUID.randomUUID();
         jdbc.update("INSERT INTO teams(id,name,status,created_at,updated_at) VALUES (?,?,'ACTIVE',now(),now())",
@@ -170,6 +174,183 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(pendingFor(firstOwner)).containsExactly(first);
         assertThat(pendingFor(secondOwner)).containsExactly(second);
         verifyNoInteractions(localEvidenceCleanup);
+    }
+
+    @Test
+    void purgeDeletesRunGraphAndFinalizesRetiredAdapter() throws Exception {
+        Path ownerRoot = temp.resolve("graph-owner");
+        String owner = insertWorker(ownerRoot.toString(), "UNREACHABLE");
+        UUID runId = UUID.randomUUID();
+        Path runPath = Files.createDirectories(ownerRoot.resolve("runs").resolve(runId.toString()));
+        Path marker = Files.writeString(runPath.resolve("owner-only.txt"), "keep until worker cleanup");
+        insertRun(runId, owner, runPath);
+        jdbc.update("UPDATE runs SET status='CRASHED' WHERE id=?", runId);
+
+        UUID reviewAttempt = insertAttempt(runId, "review", "human_approval");
+        UUID externalAttempt = insertAttempt(runId, "external", "external_gate");
+        UUID gateId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,assignee_role,payload_json,opened_at,closed_at)
+                VALUES (?,?,?,'review','HUMAN_APPROVAL','APPROVED','TEAM_MEMBER','{"human_approval_contract":"role_review_v1"}',now(),now())
+                """, gateId, runId, reviewAttempt);
+        jdbc.update("""
+                INSERT INTO audit_events(id,run_id,node_execution_id,gate_id,sequence_no,event_type,event_time,actor_type,actor_id)
+                VALUES (?,?,?,?,1,'gate_approved',now(),'SYSTEM','runtime')
+                """, UUID.randomUUID(), runId, reviewAttempt, gateId);
+        jdbc.update("""
+                INSERT INTO artifact_versions(id,run_id,node_id,node_execution_id,identity_key,artifact_key,path,scope,kind,created_at)
+                VALUES (?,?,'review',?,?,'report','report.md','RUN','PRODUCED',now())
+                """, UUID.randomUUID(), runId, reviewAttempt, reviewAttempt.toString());
+        jdbc.update("""
+                INSERT INTO run_repositories(id,run_id,alias,repo_url,target_branch,work_branch,created_at,updated_at)
+                VALUES (?,?,'main','file:///unused','main','work',now(),now())
+                """, UUID.randomUUID(), runId);
+
+        UUID user = UUID.randomUUID();
+        UUID conversation = UUID.randomUUID();
+        jdbc.update("INSERT INTO users(id,username,display_name,created_at) VALUES (?,?,'Cleanup test',now())",
+                user, "purge-chat-" + user);
+        jdbc.update("""
+                INSERT INTO assistant_conversations(id,owner_user_id,conversation_kind,created_at,updated_at,worker_id,bound_run_id)
+                VALUES (?,?,'GATE',now(),now(),?,?)
+                """, conversation, user, owner, runId);
+        jdbc.update("INSERT INTO gate_conversation_link(gate_id,conversation_id,created_at) VALUES (?,?,now())",
+                gateId, conversation);
+        jdbc.update("INSERT INTO assistant_chat_messages(id,conversation_id,role,content,created_at) VALUES (?,?,'agent','history',now())",
+                UUID.randomUUID(), conversation);
+
+        String adapterId = "jenkins@" + UUID.randomUUID().toString().replace("-", "");
+        jdbc.update("""
+                INSERT INTO external_adapter_config(id,project_id,provider_type,display_name,config_yaml,config_sha256,
+                    secret_ref,status,created_at,updated_at,deleted_at,secret_deleted_at)
+                VALUES (?,?,'jenkins','Retired','connection: {}','sha','retired-secret','DISABLED',now(),now(),now(),now())
+                """, adapterId, projectId);
+        UUID binding = UUID.randomUUID();
+        UUID external = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO run_external_gate_binding(id,run_id,node_id,adapter_id,config_yaml,config_sha256,binding_source,bound_at)
+                VALUES (?,?,'external',?,'connection: {}','sha','USER_SELECTED',now())
+                """, binding, runId, adapterId);
+        jdbc.update("""
+                INSERT INTO external_gate_execution(id,run_id,node_execution_id,node_id,binding_id,adapter_id,provider_type,
+                    completion_mode,status,deadline_at,started_at,updated_at)
+                VALUES (?,?,?,'external',?,?,'jenkins','POLLING','RESOLVED',now(),now(),now())
+                """, external, runId, externalAttempt, binding, adapterId);
+        jdbc.update("""
+                INSERT INTO external_gate_exchange(id,execution_id,sequence_no,direction,exchange_type,request_method,request_url,created_at)
+                VALUES (?,?,1,'OUTBOUND','poll','GET','https://example.test',now())
+                """, UUID.randomUUID(), external);
+        jdbc.update("INSERT INTO external_gate_callback(id,run_id,execution_id,status,created_at) VALUES (?,?,?,'success',now())",
+                UUID.randomUUID(), runId, external);
+
+        Instant before = Instant.parse("2026-01-02T00:00:00Z");
+        var preview = cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(before, true, "operator"));
+        assertThat(preview.candidateRunCount()).isOne();
+        assertThat(preview.workspaceDirectoryCount()).isOne();
+        assertThat(pendingFor(owner)).isEmpty();
+        assertThat(runExists(runId)).isTrue();
+        for (String table : List.of("node_executions", "gate_instances", "audit_events", "artifact_versions",
+                "run_repositories", "run_external_gate_binding", "external_gate_execution", "external_gate_callback")) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE run_id=?", Integer.class, runId))
+                    .as(table).isPositive();
+        }
+
+        assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(before, false, "operator"))).isEqualTo(preview);
+        assertThat(runExists(runId)).isFalse();
+        for (String table : List.of("node_executions", "gate_instances", "audit_events", "artifact_versions",
+                "run_repositories", "run_external_gate_binding", "external_gate_execution", "external_gate_callback")) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE run_id=?", Integer.class, runId))
+                    .as(table).isZero();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM external_gate_exchange WHERE execution_id=?", Integer.class, external)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM external_adapter_config WHERE id=?", Integer.class, adapterId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM gate_conversation_link WHERE gate_id=?", Integer.class, gateId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM assistant_conversations WHERE id=?", Boolean.class, conversation)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT content FROM assistant_chat_messages WHERE conversation_id=?", String.class, conversation))
+                .isEqualTo("history");
+        assertThat(pendingFor(owner)).containsExactlyInAnyOrder(
+                new CleanupJob(owner, "RUN", runId.toString(), runPath.toString()),
+                new CleanupJob(owner, "ASSISTANT_CONVERSATION", conversation.toString(),
+                        ownerRoot.resolve("assistant").resolve(conversation.toString()).toString()));
+        assertThat(marker).exists();
+    }
+
+    @Test
+    void previewAndPurgeUseStoredPathEvenWhenDirectoryMissing() {
+        Path root = temp.resolve("missing-owner");
+        String owner = insertWorker(root.toString(), "UNREACHABLE");
+        UUID runId = UUID.randomUUID();
+        Path missing = root.resolve("runs").resolve(runId.toString());
+        insertRun(runId, owner, missing);
+        Instant before = Instant.parse("2026-01-02T00:00:00Z");
+
+        var preview = cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(before, true, "operator"));
+        assertThat(preview.candidateRunCount()).isOne();
+        assertThat(preview.workspaceDirectoryCount()).isOne();
+        assertThat(pendingFor(owner)).isEmpty();
+        assertThat(runExists(runId)).isTrue();
+        assertThat(missing).doesNotExist();
+
+        assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(before, false, "operator"))).isEqualTo(preview);
+        assertThat(runExists(runId)).isFalse();
+        assertThat(pendingFor(owner)).containsExactly(new CleanupJob(owner, "RUN", runId.toString(), missing.toString()));
+        assertThat(missing).doesNotExist();
+    }
+
+    @Test
+    void purgeKeepsActiveAndRecoverableCrashedRuns() throws Exception {
+        Path root = temp.resolve("active-owner");
+        String owner = insertWorker(root.toString(), "UNREACHABLE");
+        UUID running = UUID.randomUUID();
+        UUID crashed = UUID.randomUUID();
+        Path runningPath = Files.createDirectories(root.resolve("runs").resolve(running.toString()));
+        Path crashedPath = Files.createDirectories(root.resolve("runs").resolve(crashed.toString()));
+        Path runningMarker = Files.writeString(runningPath.resolve("marker"), "active");
+        Path crashedMarker = Files.writeString(crashedPath.resolve("marker"), "recoverable");
+        insertRun(running, owner, runningPath);
+        insertRun(crashed, owner, crashedPath);
+        jdbc.update("UPDATE runs SET status='RUNNING' WHERE id=?", running);
+        jdbc.update("UPDATE runs SET status='CRASHED' WHERE id=?", crashed);
+
+        Instant cutoff = Instant.parse("2026-01-02T00:00:00Z");
+        var preview = cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, true, "operator"));
+        assertThat(preview.candidateRunCount()).isZero();
+        assertThat(preview.workspaceDirectoryCount()).isZero();
+        assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, false, "operator"))).isEqualTo(preview);
+        assertThat(runExists(running)).isTrue();
+        assertThat(runExists(crashed)).isTrue();
+        assertThat(pendingFor(owner)).isEmpty();
+        assertThat(runningMarker).hasContent("active");
+        assertThat(crashedMarker).hasContent("recoverable");
+    }
+
+    @Test
+    void purgeRechecksExternalGateRetryReservationUnderRunLock() {
+        Path root = temp.resolve("retry-owner");
+        String owner = insertWorker(root.toString(), "UNREACHABLE");
+        UUID runId = UUID.randomUUID();
+        Path path = root.resolve("runs").resolve(runId.toString());
+        insertRun(runId, owner, path);
+        jdbc.update("UPDATE runs SET status='FAILED' WHERE id=?", runId);
+        Instant cutoff = Instant.parse("2026-01-02T00:00:00Z");
+        assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, true, "operator")).candidateRunCount()).isOne();
+
+        jdbc.update("UPDATE runs SET external_gate_retry_reserved_at=now() WHERE id=?", runId);
+        assertThatThrownBy(() -> cleanupTransactions.purgeRunData(List.of(runId), List.of(), Instant.now(), false, "operator"))
+                .isInstanceOf(ConflictException.class);
+        assertThat(runExists(runId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT external_gate_retry_reserved_at IS NOT NULL FROM runs WHERE id=?", Boolean.class, runId)).isTrue();
+        assertThat(pendingFor(owner)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_purge_audit", Integer.class)).isZero();
+    }
+
+    private UUID insertAttempt(UUID runId, String nodeId, String nodeKind) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at,finished_at,current_line)
+                VALUES (?,?,?,?,1,'SUCCEEDED',now(),now(),true)
+                """, id, runId, nodeId, nodeKind);
+        return id;
     }
 
     private void insertRun(UUID runId, String workerId, Path path) {

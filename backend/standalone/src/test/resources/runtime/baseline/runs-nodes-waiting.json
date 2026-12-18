@@ -13,7 +13,7 @@
     "pre_attempt_created_at" : "<instant>",
     "pre_attempt_sha" : "<hex>",
     "requested_model" : null,
-    "resource_version" : 2,
+    "resource_version" : 1,
     "run_id" : "<uuid>",
     "started_at" : "<instant>",
     "status" : "succeeded",

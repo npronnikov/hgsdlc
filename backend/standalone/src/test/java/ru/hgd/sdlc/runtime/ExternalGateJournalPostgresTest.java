@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,108 +16,155 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.out.*;
 import ru.hgd.sdlc.application.externalgate.service.*;
+import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.externalgate.*;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackService.AcceptResult.*;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
 @Import(RuntimeIntegrationTestConfig.class)
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    @TempDir static Path volume;
     @DynamicPropertySource static void database(DynamicPropertyRegistry registry) {
+        WorkerSchemaTestDatabase.migrate(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        var source = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        WorkerSchemaTestDatabase.setQueuePollInterval(source, Duration.ofHours(1));
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("hgsdlc.worker.workspace-root", volume::toString);
     }
+
+    private static final String FLOW = """
+            {"failure_node_id":"failed","nodes":[
+                {"id":"gate","node_kind":"external_gate","on_success":{"transition":"done"},
+                    "on_timeout":{"transition":"failed"}},
+                {"id":"done","node_kind":"terminal"},
+                {"id":"failed","node_kind":"terminal"}
+            ]}
+            """;
+    private static final String ADAPTER_ID = "jenkins@race";
+    private static final String YAML = "connection:\n  baseUrl: https://jenkins.example.test\n  username: test\njob:\n  path: test\n";
+
     @Autowired ExternalGateCallbackService callbacks;
-    @Autowired ExternalGateTxService tx;
+    @Autowired ExternalGateExchangeJournal journal;
     @Autowired ExternalGateExecutionRepository executions;
     @Autowired RunExternalGateBindingRepository bindings;
     @Autowired ExternalAdapterConfigRepository adapters;
     @Autowired ExternalGateCallbackRepository callbackRows;
+    @Autowired OwnedExternalGateCallbackRepository ownedCallbacks;
+    @Autowired OwnedExternalGateCallbackResolver resolver;
+    @Autowired RunWorkerQueueRepository queue;
+    @Autowired WorkerRegistrationSession worker;
     @Autowired ExternalGateProperties properties;
+    @Autowired SecretStorePort secrets;
     @Autowired PlatformTransactionManager transactionManager;
     @SpyBean ExternalGateExchangeRepository exchanges;
-    @MockBean ExternalGateResolutionService resolution;
+    @MockBean RunWakeUseCase wake;
+    @MockBean ExternalHttpTransportPort transport;
+    private UUID projectId;
     private UUID runId;
     private UUID gateId;
-    private UUID bindingId;
     private String token;
 
     @BeforeEach void setupGate() {
         jdbcTemplate.execute("TRUNCATE flows, runs, external_adapter_config CASCADE");
         resetRuntimeData();
         properties.setMaxExchanges(100);
-        var project = createProject("https://example.test/repo.git");
+        projectId = createProject("https://example.test/repo.git").getId();
         var now = Instant.now();
-        runId = runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
-                .targetBranch("main").flowCanonicalName("gate@test").flowSnapshotJson("{}")
-                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS).publishMode(RunPublishMode.LOCAL)
-                .status(RunStatus.WAITING_EXTERNAL_GATE).currentNodeId("gate").featureRequest("test")
-                .createdBy("test").createdAt(now).gateMode(RunGateMode.REQUIRE_ALL_GATES).build()).getId();
         var issued = new ExternalGateCallbackTokenService().issue();
         token = "Bearer " + issued.plaintext();
-        String yaml = "connection:\n  baseUrl: https://jenkins.example.test\n  username: test\njob:\n  path: test\n";
-        adapters.save(ExternalAdapterConfigEntity.builder().id("jenkins@race").projectId(project.getId())
+        adapters.save(ExternalAdapterConfigEntity.builder().id(ADAPTER_ID).projectId(projectId)
                 .providerType("jenkins").displayName("Race").status(ExternalAdapterStatus.ACTIVE)
-                .completionMode(ExternalGateCompletionMode.CALLBACK).callbackTokenHash(issued.hash()).callbackTokenIssuedAt(now)
-                .configYaml(yaml).configSha256("x").secretRef("unused").createdAt(now).updatedAt(now).build());
-        bindingId = bindings.save(RunExternalGateBindingEntity.builder().id(UUID.randomUUID()).runId(runId)
-                .nodeId("gate").adapterId("jenkins@race").configYaml(yaml).configSha256("x")
-                .bindingSource("AUTO_SINGLE").boundAt(now).build()).getId();
-        gateId = newGate();
+                .completionMode(ExternalGateCompletionMode.CALLBACK).completionTimeoutSeconds(600)
+                .callbackTokenHash(issued.hash()).callbackTokenIssuedAt(now)
+                .configYaml(YAML).configSha256("x").secretRef(secrets.store("test-jenkins-secret".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .createdAt(now).updatedAt(now).build());
+        var gate = newGate("main");
+        runId = gate.runId();
+        gateId = gate.gateId();
+        clearInvocations(wake);
     }
 
-    private UUID newGate() {
-        return executions.save(ExternalGateExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
-                .nodeExecutionId(UUID.randomUUID()).nodeId("gate").bindingId(bindingId).adapterId("jenkins@race")
+    private GateFixture newGate(String branch) {
+        Instant now = Instant.now();
+        var run = persistOwnedRunFixture(RunEntity.builder().id(UUID.randomUUID()).projectId(projectId)
+                .targetBranch(branch).flowCanonicalName("gate@test").flowSnapshotJson(FLOW)
+                .checkpointMode("PER_ATTEMPT").aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL).status(RunStatus.WAITING_EXTERNAL_GATE)
+                .currentNodeId("gate").featureRequest("test").createdBy("test").createdAt(now)
+                .gateMode(RunGateMode.REQUIRE_ALL_GATES).build());
+        UUID binding = bindings.save(RunExternalGateBindingEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeId("gate").adapterId(ADAPTER_ID).configYaml(YAML).configSha256("x")
+                .completionMode(ExternalGateCompletionMode.CALLBACK).completionTimeoutSeconds(600)
+                .bindingSource("AUTO_SINGLE").boundAt(now).build()).getId();
+        UUID attempt = persistAttemptHistory(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeId("gate").nodeKind("external_gate").attemptNo(1).currentLine(true)
+                .status(NodeExecutionStatus.WAITING_EXTERNAL_GATE).startedAt(now).build()).getId();
+        UUID id = executions.save(ExternalGateExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeExecutionId(attempt).nodeId("gate").bindingId(binding).adapterId(ADAPTER_ID)
                 .providerType("jenkins").completionMode(ExternalGateCompletionMode.CALLBACK)
-                .status(ExternalGateExecutionStatus.WAITING).deadlineAt(Instant.now().plusSeconds(600))
-                .startedAt(Instant.now()).build()).getId();
+                .status(ExternalGateExecutionStatus.WAITING).deadlineAt(now.plusSeconds(600)).startedAt(now).build()).getId();
+        return new GateFixture(run.getId(), id);
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void concurrentDuplicateCallbacksHaveOneEventAndOneResolutionClaim(boolean generic) throws Exception {
-        var claims = new AtomicInteger();
+    void concurrentDuplicateCallbacksHaveOneEventAndOneDurableResult(boolean generic) throws Exception {
         doAnswer(call -> {
-            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
-            if (tx.claimForTerminal(call.getArgument(0), call.getArgument(3)).isPresent()) claims.incrementAndGet();
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertTrue(ownedCallbacks.findResult(gateId).isPresent());
             return null;
-        }).when(resolution).resolveTerminal(any(), any(), any(), any());
+        }).when(wake).wakeAfterCommit(runId);
         var start = new CyclicBarrier(2);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            Callable<Object> delivery = () -> { start.await(10, TimeUnit.SECONDS); return deliver("same", generic); };
+            Callable<ExternalGateCallbackService.Accepted> delivery = () -> {
+                start.await(10, TimeUnit.SECONDS);
+                return deliver("same", generic);
+            };
             var a = pool.submit(delivery);
             var b = pool.submit(delivery);
-            a.get(15, TimeUnit.SECONDS);
-            b.get(15, TimeUnit.SECONDS);
+            var results = List.of(a.get(15, TimeUnit.SECONDS).result(), b.get(15, TimeUnit.SECONDS).result());
+            assertTrue(results.containsAll(List.of(ACCEPTED, DUPLICATE)));
         }
-        var journal = exchanges.findByExecutionIdOrderBySequenceNo(gateId);
-        assertEquals(1, journal.size());
-        assertEquals(1, journal.getFirst().getDuplicateCount());
-        assertEquals(1, claims.get());
+        var entries = exchanges.findByExecutionIdOrderBySequenceNo(gateId);
+        assertEquals(1, entries.size());
+        assertEquals(1, entries.getFirst().getDuplicateCount());
+        assertEquals(entries.getFirst().getId(), executions.findById(gateId).orElseThrow().getTerminalExchangeId());
+        assertTrue(ownedCallbacks.findResult(gateId).isPresent());
+        verify(wake).wakeAfterCommit(runId);
         assertEquals(generic ? 1 : 0, jdbcTemplate.queryForObject(
                 "select count(*) from external_gate_callback where execution_id = ?", Integer.class, gateId));
     }
@@ -130,47 +178,63 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
                 tasks.add(pool.submit(() -> {
                     start.await(10, TimeUnit.SECONDS);
                     if (index % 2 == 0) deliver("event-" + index, true);
-                    else tx.appendExchange(outbound(gateId));
+                    else journal.appendExchange(outbound(gateId));
                     return null;
                 }));
             }
             for (var task : tasks) task.get(20, TimeUnit.SECONDS);
         }
-        var journal = exchanges.findByExecutionIdOrderBySequenceNo(gateId);
+        var entries = exchanges.findByExecutionIdOrderBySequenceNo(gateId);
         assertEquals(java.util.stream.IntStream.rangeClosed(1, 12).boxed().toList(),
-                journal.stream().map(ExternalGateExchangeEntity::getSequenceNo).toList());
-        verify(resolution, times(6)).resolveTerminal(eq(gateId), any(), any(), any());
+                entries.stream().map(ExternalGateExchangeEntity::getSequenceNo).toList());
+        assertEquals(1, entries.stream().filter(entry -> "TERMINAL".equals(entry.getObservation())).count());
+        assertEquals(6, jdbcTemplate.queryForObject("select count(*) from external_gate_callback where execution_id=?", Integer.class, gateId));
+        verify(wake).wakeAfterCommit(runId);
     }
 
     @Test void journalFailureRollsBackGenericCallbackAndRetryCanResolve() {
         doThrow(new IllegalStateException("injected exchange failure")).when(exchanges).save(any());
         assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class, () -> deliver("failed-write", true));
         assertTrue(callbackRows.findByExecutionIdAndDedupeKey(gateId, "failed-write").isEmpty());
-        verifyNoInteractions(resolution);
+        assertTrue(exchanges.findByExecutionIdOrderBySequenceNo(gateId).isEmpty());
+        assertTrue(ownedCallbacks.findResult(gateId).isEmpty());
+        verifyNoInteractions(wake);
         doCallRealMethod().when(exchanges).save(any());
-        deliver("failed-write", true);
-        verify(resolution).resolveTerminal(eq(gateId), any(), any(), any());
+        assertEquals(ACCEPTED, deliver("failed-write", true).result());
+        assertTrue(ownedCallbacks.findResult(gateId).isPresent());
+        verify(wake).wakeAfterCommit(runId);
     }
 
     @Test void replayAfterJournalCommitCanResolveWithoutInsertingAgain() {
-        doThrow(new IllegalStateException("process stopped after commit")).doNothing()
-                .when(resolution).resolveTerminal(any(), any(), any(), any());
-        assertThrows(IllegalStateException.class, () -> deliver("retry", true));
-        deliver("retry", true);
+        doThrow(new IllegalStateException("process stopped after commit")).when(wake).wakeAfterCommit(runId);
+        assertEquals(ACCEPTED, deliver("retry", true).result());
+        assertEquals(DUPLICATE, deliver("retry", true).result());
         assertEquals(1, exchanges.findByExecutionIdOrderBySequenceNo(gateId).size());
-        verify(resolution, times(2)).resolveTerminal(eq(gateId), any(), any(), any());
+        assertEquals(1, exchanges.findByExecutionIdOrderBySequenceNo(gateId).getFirst().getDuplicateCount());
+        verify(wake).wakeAfterCommit(runId);
+        var work = queue.findDispatchable(worker.identity(), runId).orElseThrow().fence();
+        resolver.apply(work);
+        resolver.apply(work);
+        assertEquals(ExternalGateExecutionStatus.RESOLVED, executions.findById(gateId).orElseThrow().getStatus());
+        assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals("done", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals(1L, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_resolved'", Long.class, runId));
     }
 
     @Test void retentionPreservesTerminalReferenceBeforeClaimAndDuringEvidence() {
         properties.setMaxExchanges(2);
-        tx.appendExchange(outbound(gateId));
-        deliver("terminal", true);
+        journal.appendExchange(outbound(gateId));
+        assertEquals(ACCEPTED, deliver("terminal", true).result());
         var terminal = exchanges.findDuplicate(gateId, ExternalGateExchangeDirection.INBOUND, "terminal").orElseThrow();
-        for (int i = 0; i < 5; i++) tx.appendExchange(outbound(gateId));
+        for (int i = 0; i < 5; i++) journal.appendExchange(outbound(gateId));
         assertTrue(exchanges.findById(terminal.getId()).isPresent());
-        assertTrue(tx.claimForTerminal(gateId, terminal.getId()).isPresent());
-        for (int i = 0; i < 5; i++) tx.appendExchange(outbound(gateId));
-        tx.completeResolved(gateId, "on_success", "{}", terminal.getId());
+        assertEquals(terminal.getId(), executions.findById(gateId).orElseThrow().getTerminalExchangeId());
+        // A replaced owner may find an accepted observation already claimed, before evidence preparation.
+        jdbcTemplate.update("UPDATE external_gate_execution SET status='RESOLVING' WHERE id=?", gateId);
+        for (int i = 0; i < 5; i++) journal.appendExchange(outbound(gateId));
+        assertTrue(exchanges.findById(terminal.getId()).isPresent());
+        resolver.apply(queue.findDispatchable(worker.identity(), runId).orElseThrow().fence());
+        assertEquals(ExternalGateExecutionStatus.RESOLVED, executions.findById(gateId).orElseThrow().getStatus());
         assertEquals(terminal.getId(), executions.findById(gateId).orElseThrow().getTerminalExchangeId());
         assertEquals(3, exchanges.findByExecutionIdOrderBySequenceNo(gateId).size());
     }
@@ -178,7 +242,7 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
     @Test void lockedGateDoesNotBlockAnotherGateAndDeadlineIsRecheckedAfterWaiting() throws Exception {
         var locked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var secondGate = newGate();
+        var secondGate = newGate("other");
         try (var pool = Executors.newFixedThreadPool(3)) {
             var holder = pool.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
                 var current = executions.findByIdForUpdate(gateId).orElseThrow();
@@ -190,7 +254,7 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
             }));
             assertTrue(locked.await(10, TimeUnit.SECONDS));
             var waiting = pool.submit(() -> deliver("late", true));
-            pool.submit(() -> tx.appendExchange(outbound(secondGate))).get(5, TimeUnit.SECONDS);
+            pool.submit(() -> journal.appendExchange(outbound(secondGate.gateId()))).get(5, TimeUnit.SECONDS);
             assertFalse(waiting.isDone());
             release.countDown();
             holder.get(10, TimeUnit.SECONDS);
@@ -198,20 +262,26 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals(410, ((ExternalGateCallbackService.CallbackRejectedException) error.getCause()).status());
         } finally { release.countDown(); }
         assertTrue(callbackRows.findByExecutionIdAndDedupeKey(gateId, "late").isEmpty());
-        assertTrue(tx.claimForTerminal(gateId, null).isEmpty());
-        verifyNoInteractions(resolution);
+        assertTrue(ownedCallbacks.findResult(gateId).isEmpty());
+        assertEquals("LATE", exchanges.findDuplicate(gateId, ExternalGateExchangeDirection.INBOUND, "late").orElseThrow().getObservation());
+        verifyNoInteractions(wake);
     }
 
-    @Test void deadlineBetweenJournalAndClaimPreventsTerminalResult() {
-        deliver("before-deadline", true);
+    @Test void acceptedResultSurvivesDeadlineAndAppliesOnce() {
+        assertEquals(ACCEPTED, deliver("before-deadline", true).result());
         var exchange = exchanges.findDuplicate(gateId, ExternalGateExchangeDirection.INBOUND, "before-deadline").orElseThrow();
         jdbcTemplate.update("update external_gate_execution set deadline_at = ? where id = ?",
                 java.sql.Timestamp.from(Instant.now().minusSeconds(1)), gateId);
-        assertTrue(tx.claimForTerminal(gateId, exchange.getId()).isEmpty());
-        assertEquals(ExternalGateExecutionStatus.WAITING, executions.findById(gateId).orElseThrow().getStatus());
+        var work = queue.findDispatchable(worker.identity(), runId).orElseThrow().fence();
+        resolver.apply(work);
+        resolver.apply(work);
+        assertEquals(ExternalGateExecutionStatus.RESOLVED, executions.findById(gateId).orElseThrow().getStatus());
+        assertEquals(exchange.getId(), executions.findById(gateId).orElseThrow().getTerminalExchangeId());
+        assertEquals("done", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals(1L, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_resolved'", Long.class, runId));
     }
 
-    private Object deliver(String event, boolean generic) {
+    private ExternalGateCallbackService.Accepted deliver(String event, boolean generic) {
         return generic ? callbacks.acceptGeneric(runId, gateId, token, event, "success", Map.of("tests", 5),
                 "{\"status\":\"success\"}") : callbacks.accept("jenkins", token, event,
                 "{\"gate_id\":\"" + gateId + "\",\"result\":\"SUCCESS\"}");
@@ -222,4 +292,6 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
                 "TRIGGER", null, "POST", "https://example.test", Map.of(), null, 200, Map.of(), null,
                 "ACCEPTED", null, 1L);
     }
+
+    private record GateFixture(UUID runId, UUID gateId) {}
 }

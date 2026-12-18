@@ -29,6 +29,8 @@ import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -161,6 +163,35 @@ class WorkerWorkspaceCleanupExecutorTest {
             verify(queue).recordError(eq(job), contains("canonical target"));
         }
         verify(queue, never()).complete(any());
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void uncheckedIoLeavesJobPendingAndCleansHealthyTarget() throws Exception {
+        UUID failedRun = UUID.randomUUID();
+        UUID healthyRun = UUID.randomUUID();
+        var failed = pending(Kind.RUN, failedRun.toString(), volume.resolve("runs").resolve(failedRun.toString()));
+        var healthy = pending(Kind.RUN, healthyRun.toString(), volume.resolve("runs").resolve(healthyRun.toString()));
+        when(queue.pending(eq(worker.workerId()), eq(null), anyInt())).thenReturn(List.of(failed, healthy));
+        var failedFile = write(failed.path().resolve("result.txt"));
+        write(healthy.path().resolve("result.txt"));
+        when(processes.stopCleanupProcesses(eq(failedRun), any()))
+                .thenThrow(new UncheckedIOException(new IOException("target I/O interrupted")))
+                .thenReturn(true);
+
+        executor.poll();
+
+        verify(queue).recordError(eq(failed), eq("Cleanup could not verify or remove the target (UncheckedIOException)"));
+        verify(queue, never()).complete(failed);
+        verify(queue).complete(healthy);
+        assertThat(failedFile).hasContent("keep");
+        assertThat(healthy.path()).doesNotExist();
+
+        when(queue.pending(eq(worker.workerId()), eq(null), anyInt())).thenReturn(List.of(failed));
+        executor.poll();
+
+        verify(queue).complete(failed);
+        assertThat(failed.path()).doesNotExist();
     }
 
     @Test

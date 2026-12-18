@@ -23,6 +23,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -34,7 +37,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 /** Exercises real command execution and the public discussion/decision API, without an AI adapter. */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
     @org.springframework.beans.factory.annotation.Autowired
@@ -92,6 +97,7 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
                 """ + yaml.substring(mutations);
         var published = createPublishedFlow(id, yaml, "produce");
         UUID runId = createRunViaApi(token, project.getId(), published.getCanonicalName(), "Refine JSON questionnaire");
+        wakeOwnedRun(runId);
         var run = waitForRunStatus(runId, Duration.ofSeconds(20), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(20),
                 gateKind.equals("human_input") ? GateStatus.AWAITING_INPUT : GateStatus.AWAITING_ASSIGNEE_DECISION);
@@ -103,7 +109,8 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
         reply(gate, excluded.path("id").asText(), "EXCLUDE_REPLY");
         String feedback = path + "\n" + original + "INCLUDE_ARTIFACT\nINCLUDE_REPLY";
         postJson("/api/gates/" + gate.getId() + "/request-rework", Map.of(
-                "expected_gate_version", gate.getResourceVersion(), "instruction", feedback,
+                "expected_gate_version", gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion(),
+                "expected_discussion_version", discussionVersion(gate.getId()), "instruction", feedback,
                 "review_comments_included", true, "keep_changes", true,
                 "session_policy", "new_session", "reviewed_artifact_version_ids", List.of()));
         GateInstanceEntity next = waitForNewGate(runId, gate.getId());
@@ -135,6 +142,7 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
         if (!templateEnabled) yaml = yaml.replace("${(step[\"review\"].rework_instruction)!\"\"}", "");
         var flow = createPublishedFlow(id, yaml, "produce");
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review generated document");
+        wakeOwnedRun(runId);
         var run = waitForRunStatus(runId, Duration.ofSeconds(20), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(20),
                 (gateKind.equals("human_input") && !projectOnly) ? GateStatus.AWAITING_INPUT : GateStatus.AWAITING_ASSIGNEE_DECISION);
@@ -184,15 +192,16 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
             context.put("selected_text", "project original");
             context.put("body", "INCLUDE_PROJECT");
             context.put("client_request_id", UUID.randomUUID().toString());
-            postJson("/api/runtime/gates/" + gate.getId() + "/review-comments", context);
+            contextComment(gate, context);
             context.put("body", "EXCLUDE_PROJECT");
             context.put("client_request_id", UUID.randomUUID().toString());
-            JsonNode excludedProject = postJson("/api/runtime/gates/" + gate.getId() + "/review-comments", context);
+            JsonNode excludedProject = contextComment(gate, context);
             reply(gate, excludedProject.path("id").asText(), "EXCLUDE_PROJECT_REPLY");
             feedback += "\nINCLUDE_PROJECT";
         }
         postJson("/api/gates/" + gate.getId() + "/request-rework", Map.of(
-                "expected_gate_version", gate.getResourceVersion(), "comment", "Selected feedback",
+                "expected_gate_version", gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion(),
+                "expected_discussion_version", discussionVersion(gate.getId()), "comment", "Selected feedback",
                 "instruction", feedback, "review_comments_included", true, "keep_changes", true,
                 "session_policy", "new_session", "reviewed_artifact_version_ids", List.of()));
         GateInstanceEntity second = waitForNewGate(runId, gate.getId());
@@ -234,11 +243,29 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
 
     private JsonNode artifactComment(GateInstanceEntity gate, String path, String content, String body) throws Exception {
         String selectedText = content.stripTrailing();
-        return postJson("/api/runtime/gates/" + gate.getId() + "/review-comments", Map.of(
+        return contextComment(gate, Map.of(
                 "artifact_context", Map.of("workspace_path", path, "content_sha256",
                         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)))),
                 "range", range(selectedText), "selected_text", selectedText,
                 "body", body, "client_request_id", UUID.randomUUID().toString()));
+    }
+
+    private JsonNode contextComment(GateInstanceEntity gate, Map<String, Object> context) throws Exception {
+        var body = new java.util.LinkedHashMap<>(context);
+        var confirmation = postJson("/api/runtime/gates/" + gate.getId() + "/review-comments/context", body);
+        String signature = confirmation.path("context_signature").asText();
+        Assertions.assertFalse(signature.isBlank());
+        body.put("context_signature", signature);
+        return postJson("/api/runtime/gates/" + gate.getId() + "/review-comments", body);
+    }
+
+    private String discussionVersion(UUID gateId) throws Exception {
+        var response = mockMvc.perform(get("/api/runtime/gates/{id}/review-comments", gateId)
+                        .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String version = response(response).path("discussion_version").asText();
+        Assertions.assertTrue(version.matches("[0-9a-f]{64}"));
+        return version;
     }
 
     private Map<String, Integer> range(String selected) {
@@ -255,7 +282,8 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
                 .header("Idempotency-Key", body instanceof Map<?, ?> map && map.containsKey("client_request_id")
                         ? map.get("client_request_id").toString() : UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+                .andExpect(path.startsWith("/api/gates/") ? status().isAccepted() : status().isOk())
+                .andReturn().getResponse().getContentAsString());
     }
 
     private JsonNode response(String json) throws Exception {
@@ -264,6 +292,7 @@ class RunArtifactFeedbackAcceptanceTest extends RuntimeIntegrationTestBase {
     }
 
     private GateInstanceEntity waitForNewGate(UUID runId, UUID old) throws Exception {
+        wakeOwnedRun(runId);
         Instant deadline = Instant.now().plusSeconds(20);
         while (Instant.now().isBefore(deadline)) {
             var next = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).stream()

@@ -9,9 +9,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RuntimeRoleReviewQueryTest extends GateReviewDecisionTestBase {
-    @Autowired RuntimeQueryService query;
+    @Autowired ru.hgd.sdlc.application.execution.port.in.GateReadUseCase query;
+    @Autowired RunReadQueryService runReads;
     @Autowired ru.hgd.sdlc.application.dashboard.OverviewService overview;
-    @Autowired ru.hgd.sdlc.application.execution.RunStateTxService state;
     @Autowired GateReviewQueryService reviewQuery;
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -68,7 +68,7 @@ class RuntimeRoleReviewQueryTest extends GateReviewDecisionTestBase {
         gate = savedGate();
         gate.setStatus(phase);
         gateInstanceRepository.save(gate);
-        state.cancelRun(run.getId(), "test");
+        stop();
         assertEquals(GateStatus.CANCELLED, savedGate().getStatus());
         assertTrue(query.findCurrentGate(run.getId()).isEmpty());
         assertTrue(query.findGateInbox(assignee).isEmpty());
@@ -102,12 +102,12 @@ class RuntimeRoleReviewQueryTest extends GateReviewDecisionTestBase {
             gate.setStatus(phase);
             gate = gateInstanceRepository.save(gate);
             assertEquals(gate.getId(), query.findCurrentGate(run.getId()).orElseThrow().getId());
-            assertEquals(phase, query.findCurrentGates(List.of(run.getId())).get(run.getId()).getStatus());
+            assertEquals(phase, runReads.findCurrentGates(List.of(run.getId())).get(run.getId()).getStatus());
         }
         gate.setStatus(GateStatus.APPROVED);
         gateInstanceRepository.save(gate);
         assertTrue(query.findCurrentGate(run.getId()).isEmpty());
-        assertTrue(query.findCurrentGates(List.of(run.getId())).isEmpty());
+        assertTrue(runReads.findCurrentGates(List.of(run.getId())).isEmpty());
     }
 
     @Test void inboxUsesExactCandidatesAndOwnedUnfinishedSlotsWithCurrentAccess() {

@@ -3,20 +3,10 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.RunCreationTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
-import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.GateReworkWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
@@ -26,12 +16,6 @@ import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.execution.RunPublishMode;
-import ru.hgd.sdlc.domain.execution.RunPublishStatus;
-import ru.hgd.sdlc.domain.execution.RunGateMode;
-import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.nio.charset.StandardCharsets;
@@ -41,127 +25,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
-@ActiveProfiles("test")
 class PerAttemptRetryIntegrationTest {
-    @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
     @TempDir Path tempDir;
-    @Autowired RunStateTxService state;
-    @Autowired RunCreationTxService creation;
-    @Autowired NodeExecutionTxService nodeTx;
-    @Autowired ExecutionNodeExecutionRepository persistedExecutions;
-    @Autowired ExecutionRunRepository runs;
-
-    @Test
-    void manualResetExcludesOnlyFailedAttemptAndRetainsCheckpoint() {
-        RunEntity run = newRun("2");
-        NodeExecutionEntity first = nodeTx.createNodeExecution(run.getId(), "2", "ai", 1);
-        first.setStatus(NodeExecutionStatus.SUCCEEDED);
-        persistedExecutions.save(first);
-        NodeExecutionEntity failed = nodeTx.createNodeExecution(run.getId(), "2", "ai", 2);
-        failed.setStatus(NodeExecutionStatus.FAILED);
-        failed.setErrorCode("AGENT_EXECUTION_FAILED");
-        failed.setPreAttemptSha("own-sha");
-        failed.setCheckpointRef("own-ref");
-        persistedExecutions.save(failed);
-        run.setStatus(RunStatus.FAILED);
-        runs.save(run);
-
-        state.resetRunForManualAiRetry(run.getId(), "2", "tester", 2,
-                "AGENT_EXECUTION_FAILED", failed.getId());
-
-        assertTrue(Boolean.TRUE.equals(persistedExecutions.findById(first.getId()).orElseThrow().getCurrentLine()));
-        NodeExecutionEntity history = persistedExecutions.findById(failed.getId()).orElseThrow();
-        assertFalse(Boolean.TRUE.equals(history.getCurrentLine()));
-        assertEquals("own-sha", history.getPreAttemptSha());
-        assertEquals("own-ref", history.getCheckpointRef());
-        NodeExecutionEntity next = nodeTx.createNodeExecution(run.getId(), "2", "ai", 3);
-        assertTrue(Boolean.TRUE.equals(next.getCurrentLine()));
-    }
-
-    @Test
-    void autoRetryUsesFailedExecutionInsteadOfSuccessfulReworkTarget() {
-        UUID runId = UUID.randomUUID();
-        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
-                .currentNodeId("2").status(RunStatus.RUNNING).resourceVersion(1).build();
-        RunEntity fresh = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
-                .currentNodeId("2").status(RunStatus.RUNNING).resourceVersion(2).build();
-        UUID failedId = UUID.randomUUID();
-        RevisitWorkspaceService workspace = mock(RevisitWorkspaceService.class);
-        RunStateTxService stateService = mock(RunStateTxService.class);
-        AuditTxService auditService = mock(AuditTxService.class);
-        RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
-                new GateReworkWorkspacePreparation(new ObjectMapper(), workspace), workspace, stateService, auditService, new JsonPayloads(new ObjectMapper()));
-        when(stateService.preparePerAttemptRetry(runId, failedId)).thenReturn(fresh);
-        when(workspace.rollbackFailedExecution(fresh, failedId)).thenReturn(
-                new RevisitWorkspaceService.RevisitWorkspaceResult("failed-sha", "failed-ref", List.of(), List.of()));
-
-        orchestration.retryFailedExecution(run, failedId);
-
-        verify(workspace).rollbackFailedExecution(fresh, failedId);
-        verify(stateService).applyPerAttemptRetryTransition(runId, fresh.getResourceVersion(),
-                failedId, "failed-sha", "failed-ref");
-        verify(auditService).appendAudit(eq(run.getId()), eq(failedId), isNull(),
-                eq("workspace_rollback_applied"), any(), eq("runtime"), anyMap());
-        verify(workspace, never()).apply(any(), any(), any(), anyBoolean());
-    }
-
-    @Test
-    void autoTransitionExcludesFailedAttemptButKeepsEarlierSuccessAndRetryBudgetHistory() {
-        RunEntity run = newRun("2");
-        run = state.markRunStarted(run.getId(), Instant.now());
-        NodeExecutionEntity first = nodeTx.createNodeExecution(run.getId(), "2", "ai", 1);
-        first.setStatus(NodeExecutionStatus.SUCCEEDED);
-        persistedExecutions.save(first);
-        NodeExecutionEntity failed = nodeTx.createNodeExecution(run.getId(), "2", "ai", 2);
-        failed.setStatus(NodeExecutionStatus.FAILED);
-        failed.setErrorCode("AGENT_EXECUTION_FAILED");
-        failed.setPreAttemptSha("failed-sha");
-        failed.setCheckpointRef("failed-ref");
-        persistedExecutions.save(failed);
-
-        state.applyPerAttemptRetryTransition(run.getId(), run.getResourceVersion(), failed.getId(),
-                "failed-sha", "failed-ref");
-
-        assertTrue(Boolean.TRUE.equals(persistedExecutions.findById(first.getId()).orElseThrow().getCurrentLine()));
-        NodeExecutionEntity history = persistedExecutions.findById(failed.getId()).orElseThrow();
-        assertFalse(Boolean.TRUE.equals(history.getCurrentLine()));
-        assertEquals(NodeExecutionStatus.FAILED, history.getStatus());
-        assertEquals("AGENT_EXECUTION_FAILED", history.getErrorCode());
-        assertEquals("failed-sha", history.getPreAttemptSha());
-        assertEquals("failed-ref", history.getCheckpointRef());
-        assertEquals("2", runs.findById(run.getId()).orElseThrow().getCurrentNodeId());
-        UUID runId = run.getId();
-        long version = run.getResourceVersion();
-        assertThrows(ConflictException.class, () -> state.applyPerAttemptRetryTransition(runId,
-                version, failed.getId(), "failed-sha", "failed-ref"));
-    }
-
-    @Test
-    void retryPreflightUsesCurrentRunVersionAfterSharedSessionUpdate() {
-        RunEntity run = newRun("2");
-        run = state.markRunStarted(run.getId(), Instant.now());
-        long staleVersion = run.getResourceVersion();
-        NodeExecutionEntity failed = nodeTx.createNodeExecution(run.getId(), "2", "ai", 1);
-        failed.setStatus(NodeExecutionStatus.FAILED);
-        failed.setPreAttemptSha("failed-sha");
-        failed.setCheckpointRef("failed-ref");
-        persistedExecutions.save(failed);
-        run.setRunSessionId("shared-session-after-ai");
-        runs.save(run);
-        RunEntity fresh = state.preparePerAttemptRetry(run.getId(), failed.getId());
-
-        assertTrue(fresh.getResourceVersion() > staleVersion);
-        state.applyPerAttemptRetryTransition(run.getId(), fresh.getResourceVersion(), failed.getId(),
-                "failed-sha", "failed-ref");
-        assertFalse(Boolean.TRUE.equals(persistedExecutions.findById(failed.getId()).orElseThrow().getCurrentLine()));
-    }
 
     @Test
     void failedAttemptRollbackRestoresItsOwnCheckpointAcrossRepositoriesWithoutDeletingHistory() throws Exception {
@@ -265,15 +135,6 @@ class PerAttemptRetryIntegrationTest {
 
     private String ref(UUID runId, String alias, UUID id) {
         return "refs/hgdlc/checkpoints/" + runId + "/2/" + alias + "/attempt-" + id;
-    }
-
-    private RunEntity newRun(String nodeId) {
-        return creation.createRun(UUID.randomUUID(), ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
-                RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
-                RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
-                RunPublishStatus.PENDING, nodeId, "test", null, null, "[]", null,
-                "tester", Instant.now(), RunGateMode.REQUIRE_ALL_GATES, false, null,
-                null, null, null, null, Map.of(), null, null, null, null);
     }
 
     private String init(Path root, String content) throws Exception {

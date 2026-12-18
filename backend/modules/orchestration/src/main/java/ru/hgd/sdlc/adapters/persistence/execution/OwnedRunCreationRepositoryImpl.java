@@ -1,17 +1,19 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.event.RunChangeKind;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -19,11 +21,17 @@ import java.util.Map;
 import java.util.UUID;
 
 @Repository
-@RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepository {
     private final NamedParameterJdbcTemplate jdbc;
     private final RunChangeRecorder changes;
+    private final RuntimePersistenceDialect dialect;
+
+    public OwnedRunCreationRepositoryImpl(NamedParameterJdbcTemplate jdbc, RunChangeRecorder changes) {
+        this.jdbc = jdbc;
+        this.changes = changes;
+        dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
+    }
 
     @Override
     public void insertRun(RunEntity run, String workerId) {
@@ -71,13 +79,22 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                 .addValue("contextManifest", run.getContextFileManifestJson())
                 .addValue("workspaceRoot", run.getWorkspaceRoot())
                 .addValue("scheduleId", run.getScheduleId())
-                .addValue("scheduledFor", run.getScheduledFor() == null ? null
-                        : LocalDateTime.ofInstant(run.getScheduledFor(), ZoneOffset.UTC))
+                .addValue("scheduledFor", scheduledFor(run.getScheduledFor()),
+                        dialect == RuntimePersistenceDialect.H2 ? Types.TIMESTAMP_WITH_TIMEZONE : Types.TIMESTAMP)
                 .addValue("createdBy", run.getCreatedBy())
                 .addValue("createdAt", Timestamp.from(run.getCreatedAt()))
                 .addValue("gateMode", run.getGateMode().name())
                 .addValue("debugMode", run.isDebugMode()));
         changes.record(run.getId(), RunChangeKind.CREATED);
+    }
+
+    private Object scheduledFor(Instant instant) {
+        if (instant == null) {
+            return null;
+        }
+        // H2 reads an Instant from TIMESTAMP in the session timezone; PostgreSQL uses UTC for the JPA mapping.
+        return dialect == RuntimePersistenceDialect.H2 ? instant.atOffset(ZoneOffset.UTC)
+                : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     @Override

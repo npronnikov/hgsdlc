@@ -40,6 +40,12 @@
         "review_base_head_shas" : {
           "main" : "<hex>"
         },
+        "review_head_shas" : {
+          "main" : "<hex>"
+        },
+        "review_tree_shas" : {
+          "main" : "<hex>"
+        },
         "reviewers" : [ ],
         "rework_discard_available" : true,
         "rework_keep_changes" : true,
@@ -86,7 +92,7 @@
       "target_branch" : "main",
       "work_branch" : "run/<uuid>"
     } ],
-    "resource_version" : 3,
+    "resource_version" : 5,
     "retryable_node_error_codes" : [ "NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED", "ACP_REQUEST_FAILED", "ACP_TIMEOUT", "NODE_SUMMARY_VALIDATION_FAILED", "MAX_LOOP_COUNT_EXCEEDED", "COMMAND_EXECUTION_FAILED" ],
     "run_id" : "<uuid>",
     "run_session_id" : null,
@@ -99,7 +105,7 @@
     "user_files" : [ ],
     "work_branch" : "run/<uuid>",
     "worker_id" : null,
-    "workspace_root" : "<path>/workspace/runs/<uuid>"
+    "workspace_root" : "<path>/runs/<uuid>"
   } ],
   "meta" : {
     "timestamp" : "<instant>"

@@ -57,7 +57,10 @@ public class OwnedRunCrashRecovery {
         if (run.getStatus() != RunStatus.CRASHED || run.getResourceVersion() != work.resourceVersion()) {
             return false;
         }
-        if (run.getClearedAt() != null || run.isDebugMode() || RunStartFailure.isNonRecoverable(run.getErrorCode())) {
+        if (run.isDebugMode()) {
+            throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
+        }
+        if (run.getClearedAt() != null || RunStartFailure.isNonRecoverable(run.getErrorCode())) {
             throw new ConflictException("Run is unavailable for crash recovery");
         }
         try (var writer = activities.enterWriter(work.runId())) {

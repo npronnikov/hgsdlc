@@ -1,14 +1,12 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,16 +18,27 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import org.springframework.test.web.servlet.MvcResult;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import org.springframework.http.MediaType;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -38,41 +47,38 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-class RunCodeEditorEndpointTest {
-
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @Autowired
-    private ExecutionRunRepository runRepository;
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
+class RunCodeEditorEndpointTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private RunRepositoryRepository runRepositoryRepository;
 
-    @TempDir
-    Path tempDir;
+    @Autowired private WorkerRegistrationSession worker;
+    @Autowired private ExecutionNodeExecutionRepository executions;
+    private UUID fixtureRunId;
+    private Path runRoot;
 
     private String authToken;
 
+    private UUID projectId;
+
     @BeforeEach
     void setUp() throws Exception {
-        String loginPayload = objectMapper.writeValueAsString(Map.of("username", "test", "password", "test"));
-        String response = mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(loginPayload))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        authToken = objectMapper.readTree(response).path("data").path("token").asText();
+        resetRuntimeData();
+        configureRuntime(tempDir, null);
+        projectId = createProject("file:///unused.git").getId();
+        authToken = loginAsTestUser();
+        fixtureRunId = UUID.randomUUID();
+        runRoot = RunWorkspaceRoot.resolve(worker.workspaceRoot(), fixtureRunId);
     }
 
     @Test
     void treeListsWorkspaceFilesAndAlwaysHidesGit() throws Exception {
-        String baseSha = initRepoWithChanges(repo("tree"));
-        RunEntity run = createRun(repo("tree"), baseSha);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRun(baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .param("path", "main")
@@ -99,13 +105,13 @@ class RunCodeEditorEndpointTest {
     @Test
     void treeShowsRunMetadataOutsideGitRepository() throws Exception {
         // Run metadata is a sibling of the repository, so repository ignore rules do not hide it.
-        Path repo = repo("hgsdlc-outside-git");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
         Path runScope = repo.getParent().resolve(".hgsdlc/nodes/demo-node/attempt-1");
         Files.createDirectories(runScope);
         Files.writeString(runScope.resolve("step-summary.json"), "{}\n",
                 StandardCharsets.UTF_8);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -120,13 +126,12 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void codeEditorUsesRunWorkspaceRootForContainerLayout() throws Exception {
-        Path runRoot = tempDir.resolve("container-layout");
         Path mainRepo = runRoot.resolve("main");
         String baseSha = initRepoWithChanges(mainRepo);
         Path artifact = runRoot.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json");
         Files.createDirectories(artifact.getParent());
         Files.writeString(artifact, "{\"ok\":true}\n", StandardCharsets.UTF_8);
-        RunEntity run = createRun(mainRepo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         MvcResult treeResult = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -157,11 +162,11 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void treeHidesGitignoredPath() throws Exception {
-        Path repo = repo("gitignore");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
         Files.writeString(repo.resolve(".gitignore"), "build.log\n", StandardCharsets.UTF_8);
         Files.writeString(repo.resolve("build.log"), "noise\n", StandardCharsets.UTF_8);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .param("path", "main")
@@ -178,25 +183,11 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void treeMarksProducedArtifactNode() throws Exception {
-        Path repo = repo("produced");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
-        RunEntity run = RunEntity.builder()
-                .id(UUID.randomUUID())
-                .projectId(UUID.randomUUID())
-                .targetBranch("main")
-                .workBranch("codex/test")
-                .flowCanonicalName("test-flow@1.0")
-                .flowSnapshotJson("""
-                        {"nodes":[{"id":"node-1","produced_artifacts":[{"scope":"project","path":"README.md"}]}]}""")
-                .status(RunStatus.RUNNING)
-                .currentNodeId("node-1")
-                .featureRequest("editor test")
-                .workspaceRoot(repo.getParent().toAbsolutePath().toString())
-                .createdBy("test")
-                .createdAt(Instant.now())
-                .build();
-        run = runRepository.save(run);
-        saveRunRepository(run, repo, baseSha);
+        RunEntity run = createRun(baseSha, RunStatus.RUNNING, """
+                {"nodes":[{"id":"node-1","node_kind":"command","produced_artifacts":[{"scope":"project","path":"README.md"}]}]}
+                """);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .param("path", "main")
@@ -215,7 +206,7 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void treeCollapsesSingleChildDirectoryChains() throws Exception {
-        Path repo = repo("collapse");
+        Path repo = repo();
         initRepoWithChanges(repo);
         // Single-child chain pkg/one/two/Leaf.java -> collapses to "pkg/one/two".
         Files.createDirectories(repo.resolve("pkg/one/two"));
@@ -224,7 +215,7 @@ class RunCodeEditorEndpointTest {
         Files.createDirectories(repo.resolve("multi/sub"));
         Files.writeString(repo.resolve("multi/A.java"), "class A {}\n", StandardCharsets.UTF_8);
         Files.writeString(repo.resolve("multi/sub/B.java"), "class B {}\n", StandardCharsets.UTF_8);
-        RunEntity run = createRun(repo, null);
+        RunEntity run = createRun(null);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .param("path", "main")
@@ -244,8 +235,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void changesAgainstRunBaseSha() throws Exception {
-        String baseSha = initRepoWithChanges(repo("changes"));
-        RunEntity run = createRun(repo("changes"), baseSha);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRun(baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -265,8 +256,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void fileDiffAgainstRunBaseSha() throws Exception {
-        String baseSha = initRepoWithChanges(repo("diff"));
-        RunEntity run = createRun(repo("diff"), baseSha);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/diff", run.getId())
                         .param("path", "main/README.md")
@@ -282,8 +273,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void fileContentWithDetectedLanguage() throws Exception {
-        String baseSha = initRepoWithChanges(repo("file"));
-        RunEntity run = createRun(repo("file"), baseSha);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
                         .param("path", "main/README.md")
@@ -297,13 +288,13 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void rawFileReturnsBytesWithGuessedContentType() throws Exception {
-        Path repo = repo("raw");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
         // 1x1 PNG (валидный минимальный PNG-файл).
         byte[] png = java.util.Base64.getDecoder().decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         Files.write(repo.resolve("logo.png"), png);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "main/logo.png")
@@ -318,11 +309,11 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void rawFileGuessesSvgContentType() throws Exception {
-        Path repo = repo("raw-svg");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
         Files.writeString(repo.resolve("diagram.svg"),
                 "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", StandardCharsets.UTF_8);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "main/diagram.svg")
@@ -333,9 +324,9 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void rawFileMissingReturns404() throws Exception {
-        Path repo = repo("raw-missing");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "main/does/not/exist.png")
@@ -345,9 +336,9 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void rawFilePathTraversalIsRejected() throws Exception {
-        Path repo = repo("raw-safety");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "../outside.png")
@@ -357,12 +348,12 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void rawFileTooLargeReturns400() throws Exception {
-        Path repo = repo("raw-toolarge");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
         // > MAX_CONTENT_BYTES (1_000_000)
         byte[] big = new byte[1_000_001];
         Files.write(repo.resolve("big.png"), big);
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "main/big.png")
@@ -372,10 +363,10 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void rawFileUnknownExtensionFallsBackToOctetStream() throws Exception {
-        Path repo = repo("raw-octet");
+        Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
         Files.write(repo.resolve("data.bin"), new byte[] { 1, 2, 3, 4 });
-        RunEntity run = createRun(repo, baseSha);
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "main/data.bin")
@@ -386,8 +377,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void fileReturnsSha256ContentHash() throws Exception {
-        String baseSha = initRepoWithChanges(repo("hash"));
-        RunEntity run = createRun(repo("hash"), baseSha);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRun(baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
                         .param("path", "main/README.md")
@@ -405,8 +396,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void pathTraversalIsRejected() throws Exception {
-        String baseSha = initRepoWithChanges(repo("safety"));
-        RunEntity run = createRun(repo("safety"), baseSha);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRun(baseSha);
 
         mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
                         .param("path", "../outside.txt")
@@ -416,9 +407,9 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void workspaceNotReadyReturnsEmptyChangesAndTree() throws Exception {
-        Path emptyDir = repo("not-ready");
+        Path emptyDir = repo();
         Files.createDirectories(emptyDir);
-        RunEntity run = createRun(emptyDir, null);
+        RunEntity run = createRunWithStatus(null, RunStatus.CREATED);
 
         mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -434,8 +425,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void fallsBackToHeadWhenBaseShaMissing() throws Exception {
-        initRepoWithChanges(repo("fallback"));
-        RunEntity run = createRun(repo("fallback"), null);
+        initRepoWithChanges(repo());
+        RunEntity run = createRun(null);
 
         mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -446,8 +437,8 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void saveWritesFileAndReturnsNewHash() throws Exception {
-        String baseSha = initRepoWithChanges(repo("save"));
-        RunEntity run = createRunWithStatus(repo("save"), baseSha, RunStatus.WAITING_GATE);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.WAITING_GATE);
 
         // Прочитать текущий hash README.md.
         MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
@@ -471,7 +462,7 @@ class RunCodeEditorEndpointTest {
 
         // Файл на диске действительно перезаписан.
         Assertions.assertEquals("line1\nline2\nEDITED\n",
-                Files.readString(repo("save").resolve("README.md"), StandardCharsets.UTF_8));
+                Files.readString(repo().resolve("README.md"), StandardCharsets.UTF_8));
         // Новый hash отличается от базового.
         String newHash = objectMapper.readTree(saved.getResponse().getContentAsString())
                 .path("data").path("hash").asText();
@@ -480,53 +471,53 @@ class RunCodeEditorEndpointTest {
 
     @Test
     void saveRejectsTerminalRunWith403() throws Exception {
-        String baseSha = initRepoWithChanges(repo("term"));
-        RunEntity run = createRunWithStatus(repo("term"), baseSha, RunStatus.COMPLETED);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.COMPLETED);
         String hash = currentHash(run.getId(), "README.md");
         putFile(run.getId(), "README.md", "x\n", hash).andExpect(status().isForbidden());
     }
 
     @Test
     void saveRejectsRunningRunWith409() throws Exception {
-        String baseSha = initRepoWithChanges(repo("busy"));
-        RunEntity run = createRunWithStatus(repo("busy"), baseSha, RunStatus.RUNNING);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.RUNNING);
         String hash = currentHash(run.getId(), "README.md");
         putFile(run.getId(), "README.md", "x\n", hash).andExpect(status().isConflict());
     }
 
     @Test
     void saveRejectsQueuedRunWith409() throws Exception {
-        String baseSha = initRepoWithChanges(repo("queued"));
-        RunEntity run = createRunWithStatus(repo("queued"), baseSha, RunStatus.QUEUED);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.QUEUED);
         String hash = currentHash(run.getId(), "README.md");
         putFile(run.getId(), "README.md", "x\n", hash).andExpect(status().isConflict());
     }
 
     @Test
     void saveRejectsStaleHashWith409() throws Exception {
-        String baseSha = initRepoWithChanges(repo("stale"));
-        RunEntity run = createRunWithStatus(repo("stale"), baseSha, RunStatus.WAITING_GATE);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.WAITING_GATE);
         putFile(run.getId(), "README.md", "x\n", "deadbeef").andExpect(status().isConflict());
     }
 
     @Test
     void saveRejectsPathTraversalWith400() throws Exception {
-        String baseSha = initRepoWithChanges(repo("trav"));
-        RunEntity run = createRunWithStatus(repo("trav"), baseSha, RunStatus.WAITING_GATE);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.WAITING_GATE);
         putFile(run.getId(), "../../etc/passwd", "x\n", "any").andExpect(status().isBadRequest());
     }
 
     @Test
     void saveRejectsMissingFileWith404() throws Exception {
-        String baseSha = initRepoWithChanges(repo("missing"));
-        RunEntity run = createRunWithStatus(repo("missing"), baseSha, RunStatus.WAITING_GATE);
+        String baseSha = initRepoWithChanges(repo());
+        RunEntity run = createRunWithStatus(baseSha, RunStatus.WAITING_GATE);
         putFile(run.getId(), "does/not/exist.txt", "x\n", "any").andExpect(status().isNotFound());
     }
 
     // --- helpers ---
 
-    private Path repo(String name) {
-        return tempDir.resolve(name).resolve("main");
+    private Path repo() {
+        return runRoot.resolve("main");
     }
 
     /** Initializes a git repo with a committed baseline, then applies working-tree changes. */
@@ -548,24 +539,47 @@ class RunCodeEditorEndpointTest {
         return baseSha;
     }
 
-    private RunEntity createRun(Path repositoryRoot, String baseHeadSha) {
-        RunEntity run = RunEntity.builder()
-                .id(UUID.randomUUID())
-                .projectId(UUID.randomUUID())
+    private RunEntity createRun(String baseHeadSha) {
+        return createRunWithStatus(baseHeadSha, RunStatus.RUNNING);
+    }
+
+    private RunEntity createRunWithStatus(String baseHeadSha, RunStatus status) {
+        String nodeKind = status == RunStatus.WAITING_GATE ? "human_input" : "command";
+        return createRun(baseHeadSha, status, """
+                {"nodes":[{"id":"node-1","node_kind":"%s"}]}
+                """.formatted(nodeKind));
+    }
+
+    private RunEntity createRun(String baseHeadSha, RunStatus status, String flowSnapshot) {
+        RunEntity run = persistOwnedRunFixture(RunEntity.builder()
+                .id(fixtureRunId)
+                .projectId(projectId)
                 .targetBranch("main")
                 .workBranch("codex/test")
                 .flowCanonicalName("test-flow@1.0")
-                .flowSnapshotJson("{}")
-                .status(RunStatus.RUNNING)
+                .flowSnapshotJson(flowSnapshot)
+                .checkpointMode("PER_ATTEMPT")
+                .status(status)
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
-                .workspaceRoot(repositoryRoot.getParent().toAbsolutePath().toString())
                 .createdBy("test")
                 .createdAt(Instant.now())
-                .build();
-        RunEntity saved = runRepository.save(run);
-        saveRunRepository(saved, repositoryRoot, baseHeadSha);
-        return saved;
+                .build());
+        saveRunRepository(run, baseHeadSha);
+        if (status == RunStatus.RUNNING) {
+            executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                    .nodeId("node-1").nodeKind("command").attemptNo(1).currentLine(true)
+                    .status(NodeExecutionStatus.RUNNING).startedAt(Instant.now()).build());
+        }
+        if (status == RunStatus.WAITING_GATE) {
+            var attempt = executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                    .nodeId("node-1").nodeKind("human_input").attemptNo(1).currentLine(true)
+                    .status(NodeExecutionStatus.WAITING_GATE).startedAt(Instant.now()).build());
+            gateInstanceRepository.save(GateInstanceEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                    .nodeId("node-1").nodeExecutionId(attempt.getId()).gateKind(GateKind.HUMAN_INPUT)
+                    .status(GateStatus.AWAITING_INPUT).payloadJson("{}").openedAt(Instant.now()).build());
+        }
+        return run;
     }
 
     private String runGit(Path workDir, String... args) throws IOException {
@@ -592,27 +606,7 @@ class RunCodeEditorEndpointTest {
         return output;
     }
 
-    private RunEntity createRunWithStatus(Path repositoryRoot, String baseHeadSha, RunStatus status) {
-        RunEntity run = RunEntity.builder()
-                .id(UUID.randomUUID())
-                .projectId(UUID.randomUUID())
-                .targetBranch("main")
-                .workBranch("codex/test")
-                .flowCanonicalName("test-flow@1.0")
-                .flowSnapshotJson("{}")
-                .status(status)
-                .currentNodeId("node-1")
-                .featureRequest("editor test")
-                .workspaceRoot(repositoryRoot.getParent().toAbsolutePath().toString())
-                .createdBy("test")
-                .createdAt(Instant.now())
-                .build();
-        RunEntity saved = runRepository.save(run);
-        saveRunRepository(saved, repositoryRoot, baseHeadSha);
-        return saved;
-    }
-
-    private void saveRunRepository(RunEntity run, Path workspaceRoot, String baseHeadSha) {
+    private void saveRunRepository(RunEntity run, String baseHeadSha) {
         runRepositoryRepository.saveAll(java.util.List.of(RunRepositoryEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(run.getId())

@@ -3,7 +3,6 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -11,7 +10,7 @@ import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
-import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.RoutedTakeover;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.auth.User;
@@ -47,8 +46,7 @@ class TakeoverLostReplyTest {
     void lostReplyReturnsOnlyTheCallersCommittedTransition(String action, String observation) throws Exception {
         var authorization = mock(AuthorizationService.class);
         var owner = mock(RunOwnerTakeover.class);
-        var commands = new RuntimeCommandService(null, null, null, null, null, null, null, authorization, null);
-        ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover", owner,
+        var commands = new RoutedTakeover(authorization, owner,
                 new TakeoverReplyRecovery(authorization, new JsonPayloads(json)));
         var caller = mock(User.class);
         when(caller.getUsername()).thenReturn(CALLER);

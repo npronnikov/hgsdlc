@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand.
 import ru.hgd.sdlc.application.execution.result.RunArtifactContext;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.util.Map;
@@ -36,6 +37,11 @@ public class GateReviewCommentContextSnapshot {
 
     public RunArtifactContext requireConfirmed(GateInstanceEntity gate, UUID actorId, CreateGateReviewCommentCommand command) {
         if (!hasSelection(command)) return null;
+        if (command.range() == null || command.selectedText() == null
+                || (command.artifactContext() == null && (command.repositoryAlias() == null || command.filePath() == null
+                    || command.diffSide() == null || command.baseSha() == null || command.headSha() == null))) {
+            throw new ValidationException("A complete file selection is required");
+        }
         String signature = command.contextSignature();
         Object snapshots = json.parseMap(gate.getPayloadJson()).get(PAYLOAD_KEY);
         if (signature == null || !signature.matches("[0-9a-f]{64}")

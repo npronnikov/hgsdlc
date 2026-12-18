@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -58,11 +59,16 @@ class OwnedCatalogMaterializationTest {
 
     private final SkillRepository skills = mock(SkillRepository.class);
     private final SubagentRepository subagents = mock(SubagentRepository.class);
+    private final WorkflowRepository flows = mock(WorkflowRepository.class);
+    private final FlowYamlParser parser = mock(FlowYamlParser.class);
+    private final CatalogOperationLeaseStore catalogLock = mock(CatalogOperationLeaseStore.class);
     private final SettingsService settings = mock(SettingsService.class);
     private final AgentPromptBuilder prompts = mock(AgentPromptBuilder.class);
     private final SkillPackageService packages = new SkillPackageService(CatalogTextLength.CODE_POINTS);
     private final DefaultWorkspaceAdapter workspace = new DefaultWorkspaceAdapter();
     private final JsonPayloads json = new JsonPayloads(new ObjectMapper().findAndRegisterModules());
+    private final CatalogExecutionSnapshots snapshots = new CatalogExecutionSnapshots(skills, subagents, flows,
+            packages, parser, json, mock(JdbcTemplate.class), catalogLock);
     private final CatalogContentResolver resolver = new CatalogContentResolver(packages, json);
     private final CodingAgentPort agent = new CodingAgentPort(
             skills, subagents, mock(AuditTxService.class), prompts, resolver, workspace) {
@@ -94,8 +100,12 @@ class OwnedCatalogMaterializationTest {
     }
 
     @Test
-    void writesAllDatabaseFilesAndExecutableBitsWithoutTheCatalogMirror() throws Exception {
-        agent.materializeWorkspace(request(true));
+    void capturesAndMaterializesExactResourcesAfterCatalogDeletion() throws Exception {
+        var request = request();
+        capture(request);
+        org.mockito.Mockito.reset(skills, subagents);
+
+        agent.materializeWorkspace(request);
 
         Path packageRoot = root.resolve(".codex/skills").resolve(SKILL);
         assertThat(Files.readString(packageRoot.resolve("SKILL.md"))).isEqualTo(INSTRUCTIONS);
@@ -104,44 +114,21 @@ class OwnedCatalogMaterializationTest {
         assertThat(Files.readString(packageRoot.resolve("templates/review.txt"))).isEqualTo("a template");
         assertThat(Files.isExecutable(packageRoot.resolve("templates/review.txt"))).isFalse();
         assertThat(Files.readString(root.resolve(".codex/agents/checker.toml"))).isEqualTo(DEFINITION);
-        verifyNoInteractions(settings);
-    }
-
-    @Test
-    void capturesAndMaterializesExactResourcesAfterCatalogDeletion() throws Exception {
-        var snapshotter = new CatalogExecutionSnapshots(skills, subagents, mock(WorkflowRepository.class),
-                packages, mock(FlowYamlParser.class), json, mock(JdbcTemplate.class), mock(CatalogOperationLeaseStore.class));
-        var request = request(true);
-        var flow = FlowModel.builder().codingAgent("codex").nodes(List.of(request.node())).build();
-        String snapshot = snapshotter.captureRun(null, flow, null);
-        request.run().setCatalogSnapshotJson(snapshot);
-        org.mockito.Mockito.reset(skills, subagents);
-
-        agent.materializeWorkspace(request);
-
-        assertThat(Files.readString(root.resolve(".codex/skills").resolve(SKILL).resolve("scripts/check.sh"))).isEqualTo(SCRIPT);
-        assertThat(Files.isExecutable(root.resolve(".codex/skills").resolve(SKILL).resolve("scripts/check.sh"))).isTrue();
-        assertThat(Files.readString(root.resolve(".codex/agents/checker.toml"))).isEqualTo(DEFINITION);
-        verifyNoInteractions(skills, subagents);
+        verifyNoInteractions(skills, subagents, settings);
     }
 
     @Test
     void deferredBenchmarkCandidateCapturesResourcesFromFrozenBenchmark() throws Exception {
-        var flows = mock(WorkflowRepository.class);
-        var parser = mock(FlowYamlParser.class);
-        var catalogLock = mock(CatalogOperationLeaseStore.class);
-        var snapshotter = new CatalogExecutionSnapshots(skills, subagents, flows, packages, parser, json,
-                mock(JdbcTemplate.class), catalogLock);
-        var request = request(true);
-        var model = FlowModel.builder().codingAgent("codex").nodes(List.of(request.node())).build();
+        var request = request();
+        var model = request.flowModel();
         var flow = FlowVersion.builder().id(UUID.randomUUID()).canonicalName("benchmark@1").codingAgent("codex")
                 .status(FlowStatus.PUBLISHED).flowYaml("id: benchmark\n").checksum(ChecksumUtil.sha256("id: benchmark\n")).build();
         when(flows.findFirstByCanonicalName(flow.getCanonicalName())).thenReturn(Optional.of(flow));
         when(parser.parse(flow.getFlowYaml())).thenReturn(model);
-        var frozen = snapshotter.read(snapshotter.captureBenchmark(flow, List.of(SKILL), List.of(SUBAGENT)));
+        var frozen = snapshots.read(snapshots.captureBenchmark(flow, List.of(SKILL), List.of(SUBAGENT)));
         org.mockito.Mockito.reset(skills, subagents, flows, catalogLock);
 
-        String candidateSnapshot = snapshotter.captureRun(frozen.benchmarkFlow(), model, frozen);
+        String candidateSnapshot = snapshots.captureRun(frozen.benchmarkFlow(), model, frozen);
         request.run().setCatalogSnapshotJson(candidateSnapshot);
         agent.materializeWorkspace(request);
 
@@ -150,38 +137,87 @@ class OwnedCatalogMaterializationTest {
     }
 
     @Test
-    void rejectsMissingOrIncompleteSkillPackageEvenWhenInlineMarkdownExists() {
+    void captureRejectsMissingOrIncompleteSkillPackageWithoutWorkspaceChanges() {
+        var request = request();
         when(skills.findBySkillVersionIdOrderByPathAsc(skill.getId())).thenReturn(List.of());
-        assertThatThrownBy(() -> agent.materializeWorkspace(request(true)))
-                .isInstanceOf(CodingAgentException.class).hasMessageContaining(SKILL);
+        assertThatThrownBy(() -> capture(request))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("checksum").hasMessageContaining(SKILL);
 
         when(skills.findBySkillVersionIdOrderByPathAsc(skill.getId()))
                 .thenReturn(List.of(savedFile("SKILL.md", INSTRUCTIONS, false)));
-        assertThatThrownBy(() -> agent.materializeWorkspace(request(true)))
-                .isInstanceOf(CodingAgentException.class).hasMessageContaining("checksum").hasMessageContaining(SKILL);
+        assertThatThrownBy(() -> capture(request))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("checksum").hasMessageContaining(SKILL);
+        assertThat(root.toFile().list()).isEmpty();
+        assertThat(request.run().getCatalogSnapshotJson()).isNull();
         verifyNoInteractions(settings);
     }
 
     @Test
+    void rejectsMissingOrIncompleteSkillPackageInFrozenSnapshotEvenWhenInlineMarkdownExists() {
+        var request = request();
+        var snapshot = capture(request);
+        var version = snapshot.skill(SKILL).version();
+        org.mockito.Mockito.reset(skills, subagents);
+
+        request.run().setCatalogSnapshotJson(json.toJson(new CatalogExecutionSnapshots.Snapshot(null,
+                Map.of(SKILL, new CatalogExecutionSnapshots.SkillPackage(version, List.of())), snapshot.subagents())));
+        assertThatThrownBy(() -> agent.materializeWorkspace(request))
+                .isInstanceOf(CodingAgentException.class).hasMessageContaining(SKILL);
+
+        request.run().setCatalogSnapshotJson(json.toJson(new CatalogExecutionSnapshots.Snapshot(null,
+                Map.of(SKILL, new CatalogExecutionSnapshots.SkillPackage(version,
+                        List.of(savedFile("SKILL.md", INSTRUCTIONS, false)))), snapshot.subagents())));
+        assertThatThrownBy(() -> agent.materializeWorkspace(request))
+                .isInstanceOf(CodingAgentException.class).hasMessageContaining("checksum").hasMessageContaining(SKILL);
+        assertThat(root.resolve(".codex/skills").resolve(SKILL)).doesNotExist();
+        verifyNoInteractions(skills, subagents, settings);
+    }
+
+    @Test
     void refusesToMaterializeThroughAnExistingSymlink() throws Exception {
+        var request = request();
+        capture(request);
         Path otherDirectory = Files.createDirectory(root.resolve("other"));
         Files.createSymbolicLink(root.resolve(".codex"), otherDirectory);
 
-        assertThatThrownBy(() -> agent.materializeWorkspace(request(true)))
+        assertThatThrownBy(() -> agent.materializeWorkspace(request))
                 .isInstanceOf(CodingAgentException.class).hasMessageContaining("symbolic link");
         assertThat(otherDirectory.toFile().list()).isEmpty();
     }
 
     @Test
-    void rejectsMissingOrChangedDatabaseSubagent() {
+    void captureRejectsMissingOrChangedDatabaseSubagentWithoutWorkspaceChanges() {
+        var request = request();
         subagent.setDefinitionContent(null);
-        assertThatThrownBy(() -> agent.materializeWorkspace(request(true)))
-                .isInstanceOf(CodingAgentException.class).hasMessageContaining(SUBAGENT);
+        assertThatThrownBy(() -> capture(request))
+                .isInstanceOf(ValidationException.class).hasMessageContaining(SUBAGENT);
 
         subagent.setDefinitionContent("changed");
-        assertThatThrownBy(() -> agent.materializeWorkspace(request(true)))
-                .isInstanceOf(CodingAgentException.class).hasMessageContaining("checksum").hasMessageContaining(SUBAGENT);
+        assertThatThrownBy(() -> capture(request))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("checksum").hasMessageContaining(SUBAGENT);
+        assertThat(root.toFile().list()).isEmpty();
+        assertThat(request.run().getCatalogSnapshotJson()).isNull();
         verifyNoInteractions(settings);
+    }
+
+    @Test
+    void rejectsMissingOrChangedSubagentInFrozenSnapshot() {
+        var request = request();
+        var snapshot = capture(request);
+        var saved = snapshot.subagent(SUBAGENT);
+        org.mockito.Mockito.reset(skills, subagents);
+
+        saved.setDefinitionContent(null);
+        request.run().setCatalogSnapshotJson(json.toJson(snapshot));
+        assertThatThrownBy(() -> agent.materializeWorkspace(request))
+                .isInstanceOf(CodingAgentException.class).hasMessageContaining(SUBAGENT);
+
+        saved.setDefinitionContent("changed");
+        request.run().setCatalogSnapshotJson(json.toJson(snapshot));
+        assertThatThrownBy(() -> agent.materializeWorkspace(request))
+                .isInstanceOf(CodingAgentException.class).hasMessageContaining("checksum").hasMessageContaining(SUBAGENT);
+        assertThat(root.resolve(".codex/agents/checker.toml")).doesNotExist();
+        verifyNoInteractions(skills, subagents, settings);
     }
 
     @Test
@@ -191,18 +227,32 @@ class OwnedCatalogMaterializationTest {
                 .definitionContent(DEFINITION).checksum(ChecksumUtil.sha256(DEFINITION)).build();
         when(subagents.findFirstByCanonicalName("checker@4.0")).thenReturn(Optional.of(otherVersion));
 
-        assertThatThrownBy(() -> agent.materializeWorkspace(request(true, List.of(SUBAGENT, "checker@4.0"))))
+        var request = request(List.of(SUBAGENT, "checker@4.0"));
+        capture(request);
+        assertThatThrownBy(() -> agent.materializeWorkspace(request))
                 .isInstanceOf(CodingAgentException.class).hasMessageContaining(SUBAGENT).hasMessageContaining("checker@4.0");
         verifyNoInteractions(settings);
     }
 
     @Test
-    void legacyMaterializationStillUsesInlineMarkdownWhenThereAreNoFiles() throws Exception {
+    void verifiedInlineOnlySkillIsCapturedAndMaterializedFromCurrentSnapshot() throws Exception {
+        skill.setChecksum(ChecksumUtil.sha256(INSTRUCTIONS));
         when(skills.findBySkillVersionIdOrderByPathAsc(skill.getId())).thenReturn(List.of());
-        agent.materializeWorkspace(request(false));
+        var request = request();
+        var snapshot = capture(request);
+        assertThat(snapshot.skill(SKILL).files()).singleElement().satisfies(file -> {
+            assertThat(file.getPath()).isEqualTo("SKILL.md");
+            assertThat(file.getTextContent()).isEqualTo(INSTRUCTIONS);
+            assertThat(file.isExecutable()).isFalse();
+        });
+        org.mockito.Mockito.reset(skills, subagents);
 
-        assertThat(Files.readString(root.resolve(".codex/skills").resolve(SKILL).resolve("SKILL.md")))
-                .isEqualTo(INSTRUCTIONS);
+        agent.materializeWorkspace(request);
+
+        Path instructions = root.resolve(".codex/skills").resolve(SKILL).resolve("SKILL.md");
+        assertThat(Files.readString(instructions)).isEqualTo(INSTRUCTIONS);
+        assertThat(Files.isExecutable(instructions)).isFalse();
+        verifyNoInteractions(skills, subagents);
     }
 
     @Test
@@ -242,16 +292,22 @@ class OwnedCatalogMaterializationTest {
                 .sizeBytes(content.getBytes(StandardCharsets.UTF_8).length).build();
     }
 
-    private CodingAgentPort.MaterializationRequest request(boolean owned) {
-        return request(owned, List.of(SUBAGENT));
+    private CatalogExecutionSnapshots.Snapshot capture(CodingAgentPort.MaterializationRequest request) {
+        String snapshot = snapshots.captureRun(null, request.flowModel(), null);
+        request.run().setCatalogSnapshotJson(snapshot);
+        return snapshots.read(snapshot);
     }
 
-    private CodingAgentPort.MaterializationRequest request(boolean owned, List<String> subagentRefs) {
+    private CodingAgentPort.MaterializationRequest request() {
+        return request(List.of(SUBAGENT));
+    }
+
+    private CodingAgentPort.MaterializationRequest request(List<String> subagentRefs) {
+        var node = NodeModel.builder().skillRefs(List.of(SKILL)).subagentRefs(subagentRefs).build();
         return new CodingAgentPort.MaterializationRequest(
                 RunEntity.builder().id(UUID.randomUUID()).build(),
-                FlowModel.builder().codingAgent("codex").build(),
-                NodeModel.builder().skillRefs(List.of(SKILL)).subagentRefs(subagentRefs).build(),
-                NodeExecutionEntity.builder().id(UUID.randomUUID()).build(),
-                List.of(), root, root, root.resolve("attempt"), List.of(), null, false, owned);
+                FlowModel.builder().codingAgent("codex").nodes(List.of(node)).build(),
+                node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build(),
+                List.of(), root, root, root.resolve("attempt"), List.of(), null, false, true);
     }
 }

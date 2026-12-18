@@ -8,7 +8,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
@@ -16,6 +18,7 @@ import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService
 import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
@@ -47,8 +50,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
 class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
     @MockBean private DebugFlowCompatibilityService compatibility;
     @MockBean private DebugContinuationOptionsService options;
@@ -68,7 +73,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
         Project project = createProject(remote.toUri().toString());
         var draft = createDraftFlow("debug-continuation-api", "nodes: []", "A");
         draftVersion = draft.getResourceVersion();
-        run = runRepository.save(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
+        run = persistOwnedRunFixture(RunEntity.builder().id(UUID.randomUUID()).projectId(project.getId())
                 .targetBranch("main").flowCanonicalName(draft.getCanonicalName()).flowSnapshotJson("{}")
                 .debugFlowBaselineJson("{}").checkpointMode("PER_ATTEMPT")
                 .launchSource(RunLaunchSource.FLOW_DEBUGGER).debugMode(true)
@@ -177,12 +182,17 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void legacyRetryAndRecoverRequireContinuationForDebugRun() throws Exception {
+    void retryAndRecoverRequireContinuationForDebugRun() throws Exception {
         for (String action : List.of("retry", "recover")) {
+            var stopped = runRepository.findById(run.getId()).orElseThrow();
+            var statusBefore = "retry".equals(action) ? RunStatus.FAILED : RunStatus.CRASHED;
+            stopped.setStatus(statusBefore);
+            runRepository.save(stopped);
             mockMvc.perform(post("/api/runs/{runId}/" + action, run.getId())
                             .header("Authorization", "Bearer " + adminToken))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error.message").value("DEBUG_CONTINUATION_REQUIRED"));
+            assertEquals(statusBefore, runRepository.findStatusById(run.getId()).orElseThrow());
         }
     }
 
@@ -232,11 +242,11 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void rejectedDispatchIsVisibleAfterReloadAndRetryUsesCommittedOperation() throws Exception {
+    void pendingOwnerDispatchIsVisibleAfterReloadAndRetryUsesCommittedOperation() throws Exception {
         UUID operationId = UUID.randomUUID();
         DebugContinuationEntity operation = DebugContinuationEntity.builder().id(operationId)
                 .runId(run.getId()).checkpointNodeExecutionId(UUID.randomUUID())
-                .status(DebugContinuationStatus.NEEDS_DISPATCH).failureCode("DISPATCH_REJECTED")
+                .status(DebugContinuationStatus.NEEDS_DISPATCH)
                 .frozenPayloadJson("secret: do-not-echo").build();
         when(continuations.current(eq(run.getId()), any())).thenReturn(operation);
         when(continuations.retryRestore(eq(run.getId()), eq(operationId), any(), eq("Bearer " + adminToken)))
@@ -246,7 +256,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("NEEDS_DISPATCH"))
-                .andExpect(jsonPath("$.data.error").value("DISPATCH_REJECTED"));
+                .andExpect(jsonPath("$.data.error").doesNotExist());
         mockMvc.perform(post("/api/runs/{runId}/debug-continuations/{operationId}/retry", run.getId(), operationId)
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())

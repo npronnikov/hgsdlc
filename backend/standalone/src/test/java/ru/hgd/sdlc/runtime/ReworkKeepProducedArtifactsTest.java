@@ -20,6 +20,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -32,7 +35,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
 
@@ -61,6 +66,7 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
         );
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Refine proposal");
+        wakeOwnedRun(runId);
         RunEntity waitingGate = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
@@ -76,8 +82,9 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
                                 "session_policy", "new_session",
                                 "reviewed_artifact_version_ids", List.of()
                         ))))
-                .andExpect(status().isOk());
+                .andExpect(status().isAccepted());
 
+        wakeOwnedRun(runId);
         waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
         GateInstanceEntity secondGate = waitForDifferentGate(runId, gate.getId(), Duration.ofSeconds(15));
         mockMvc.perform(post("/api/gates/{gateId}/approve", secondGate.getId())
@@ -89,8 +96,9 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
                                 "comment", "Looks good",
                                 "reviewed_artifact_version_ids", List.of()
                         ))))
-                .andExpect(status().isOk());
+                .andExpect(status().isAccepted());
 
+        wakeOwnedRun(runId);
         RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
 

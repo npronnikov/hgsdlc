@@ -15,6 +15,8 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.http.MediaType;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -30,6 +32,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
@@ -62,6 +65,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -69,6 +73,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -114,6 +119,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @SpyBean RunCreationPreparationService preparation;
     @MockBean RunWorkerAdapter workerTransport;
     @SpyBean ScheduledRunWake scheduledWake;
+    @SpyBean OwnedRunDispatcher ownedDispatcher;
 
     @BeforeEach
     void holdImmediateWakeForTransactionChecks() {
@@ -372,10 +378,144 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     void benchmarkDoesNotBlockOrdinaryRunButOrdinaryRunBlocksBenchmarkAndDebugSkipsCheck() {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
         createBenchmarkWithoutWake(command(schedule, "main", "benchmark", false));
-        createWithoutWake(command(schedule, "main", "run_console", false));
+        var ordinary = createWithoutWake(command(schedule, "main", "run_console", false));
+        assertEquals(RunStatus.CREATED, ordinary.getStatus());
+        assertFalse(ordinary.isDebugMode());
         assertThrows(ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class,
                 () -> createBenchmarkWithoutWake(command(schedule, "main", "benchmark", false)));
-        assertDoesNotThrow(() -> createWithoutWake(command(schedule, "main", "flow_debugger", true)));
+        var debug = createWithoutWake(command(schedule, "main", "flow_debugger", true));
+        assertTrue(debug.isDebugMode());
+        assertEquals(RunStatus.CREATED, debug.getStatus());
+    }
+
+    @Test
+    void ordinaryRunCanStartWhileDebugRunIsActive() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var debug = createWithoutWake(command(schedule, "main", "run_console", true));
+        assertTrue(debug.isDebugMode());
+        assertEquals(RunStatus.CREATED, debug.getStatus());
+        var ordinary = createWithoutWake(command(schedule, "main", "run_console", false));
+        assertEquals(RunStatus.CREATED, ordinary.getStatus());
+        assertFalse(ordinary.isDebugMode());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RunStatus.class, names = {"CREATED", "PUBLISH_FAILED"})
+    void branchConflictIdentifiesBlockingRunAndStatus(RunStatus blockingStatus) {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var command = command(schedule, "main", "run_console", false);
+        var blocker = createWithoutWake(command);
+        if (blockingStatus != RunStatus.CREATED) {
+            blocker.setStatus(blockingStatus);
+            runRepository.save(blocker);
+        }
+        var conflict = assertThrows(ConflictException.class, () -> createWithoutWake(command));
+        assertTrue(conflict.getMessage().contains("Cannot start run for target branch 'main'"));
+        assertTrue(conflict.getMessage().contains("blocking run " + blocker.getId()));
+        assertTrue(conflict.getMessage().contains("status " + blockingStatus.name().toLowerCase(java.util.Locale.ROOT)));
+        assertTrue(conflict.getMessage().contains("Retry publish or cancel the blocking run"));
+    }
+
+    @Test
+    void missingFlowRejectsAdmissionWithoutReceipt() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        String key = UUID.randomUUID().toString();
+        var result = submitRun(schedule.getProjectId(), "missing-flow@1.0", key, Map.of())
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("not_found"))
+                .andExpect(jsonPath("$.error.message").value("Flow not found: missing-flow@1.0"))
+                .andReturn();
+        assertInstanceOf(ru.hgd.sdlc.domain.shared.NotFoundException.class, result.getResolvedException());
+        assertRejectedAdmission(key, 0);
+    }
+
+    @Test
+    void duplicateRunningRunRejectsAdmissionBeforeAnotherReceipt() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var blocker = createWithoutWake(command(schedule, "main", "run_console", false));
+        blocker.setStatus(RunStatus.RUNNING);
+        runRepository.save(blocker);
+        String key = UUID.randomUUID().toString();
+        var result = submitRun(schedule.getProjectId(), schedule.getFlowCanonicalName(), key, Map.of())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("conflict"))
+                .andExpect(jsonPath("$.error.message").value(containsString("Cannot start run for target branch 'main'")))
+                .andExpect(jsonPath("$.error.message").value(containsString("blocking run " + blocker.getId())))
+                .andExpect(jsonPath("$.error.message").value(containsString("status running")))
+                .andReturn();
+        assertInstanceOf(ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class,
+                result.getResolvedException());
+        assertRejectedAdmission(key, 1);
+    }
+
+    @Test
+    void missingEnvironmentRequirementsRejectAdmissionWithoutPersistence() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var flow = createPublishedFlow("ctrl-env-required-flow", aiEnvFlowYaml("ctrl-env-required-flow"), "ai-step");
+        String key = UUID.randomUUID().toString();
+        var result = submitRun(schedule.getProjectId(), flow.getCanonicalName(), key, Map.of("ticket", "ABC-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")))
+                .andReturn();
+        assertInstanceOf(ValidationException.class, result.getResolvedException());
+        assertRejectedAdmission(key, 0);
+    }
+
+    private String aiEnvFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Env Flow
+                description: Controller test AI env flow
+                status: published
+                start_node_id: ai-step
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-step
+                    title: AI Step
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: |
+                      Use ticket ${env.ticket} and team ${env["team"]}.
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private ResultActions submitRun(UUID projectId, String flowName, String key, Map<String, Object> env) throws Exception {
+        awaitWorkerSettingsApplied(worker.identity().workerId());
+        return mockMvc.perform(post("/api/runs")
+                .header("Authorization", "Bearer " + loginFresh("admin", "admin"))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of(
+                        "project_id", projectId, "flow_canonical_name", flowName,
+                        "feature_request", "Verify rejected admission", "ai_session_mode", "isolated_attempt_sessions",
+                        "publish_mode", "local", "env", env))));
+    }
+
+    private void assertRejectedAdmission(String key, int existingRuns) {
+        assertEquals(existingRuns, jdbcTemplate.queryForObject("SELECT count(*) FROM runs", Integer.class));
+        assertEquals(existingRuns, jdbcTemplate.queryForObject("SELECT count(*) FROM run_repositories", Integer.class));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM run_input_files", Integer.class));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM idempotency_keys WHERE idempotency_key = ?",
+                Integer.class, key));
+        verifyNoInteractions(workerTransport);
     }
 
     @Test
@@ -526,6 +666,44 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     }
 
     @Test
+    void scheduledExecutorRejectionKeepsConsumedPendingAndDurableRun() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var now = Instant.now();
+        schedule.setQueueOnePending(true);
+        schedule.setNextFireAt(now.plusSeconds(1800));
+        schedulePort.save(schedule);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                calendar.setPendingFire(schedule.getId(), now.minusSeconds(30)));
+        var rejected = new java.util.concurrent.atomic.AtomicInteger();
+        var dispatcher = new OwnedRunDispatcher(worker.identity(), queue, () -> true,
+                task -> {
+                    rejected.incrementAndGet();
+                    throw new java.util.concurrent.RejectedExecutionException("Fixture executor rejected wake");
+                }, run -> fail("Rejected work must not advance"), stop -> fail("Stop was not requested"));
+        doAnswer(call -> dispatcher.wake(call.getArgument(0), call.getArgument(1)))
+                .when(ownedDispatcher).wake(eq(worker.identity()), any(UUID.class));
+
+        dispatchScheduleTick();
+
+        var updated = schedulePort.findById(schedule.getId()).orElseThrow();
+        UUID runId = updated.getLastRunId();
+        assertNotNull(runId);
+        assertEquals(1, rejected.get());
+        assertFalse(updated.isQueueOnePending());
+        assertNull(calendar.pendingFire(schedule.getId()));
+        assertEquals("created", updated.getLastRunStatus());
+        assertNull(updated.getLastLaunchErrorCode());
+        assertEquals(RunStatus.CREATED, runRepository.findStatusById(runId).orElseThrow());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM node_executions WHERE run_id=?",
+                Integer.class, runId));
+
+        wakeOwnedRun(runId);
+        waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id=?",
+                Integer.class, schedule.getId()));
+    }
+
+    @Test
     void workerSeesCommittedRunAndScheduleAndTriggerPreservesCronCursor() {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
         var read = new TransactionTemplate(transactionManager);
@@ -566,6 +744,21 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     }
 
     @Test
+    void committedCreatedRunCompletesWhenTheOwnerReceivesWake() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        UUID runId = createRunViaApi(loginFresh("admin", "admin"), schedule.getProjectId(),
+                schedule.getFlowCanonicalName(), "Execute committed Run on the owner");
+        assertEquals(RunStatus.CREATED, runRepository.findStatusById(runId).orElseThrow());
+        verify(workerTransport).wake(runId);
+
+        wakeOwnedRun(runId);
+        assertEquals(RunStatus.COMPLETED, waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED).getStatus());
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM node_executions WHERE run_id=? AND status='SUCCEEDED'
+                """, Integer.class, runId));
+    }
+
+    @Test
     void stopReturnsAcceptedAndWakesOnlyAfterItsFirstIntentCommits() throws Exception {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
         UUID runId = trigger(schedule.getId()).getLastRunId();
@@ -594,6 +787,10 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                 WHERE run_id = ? AND event_type = 'run_stop_requested' AND actor_id = 'admin' AND event_time IS NOT NULL
                 """, Integer.class, runId));
         assertEquals("stopping", schedulePort.findById(schedule.getId()).orElseThrow().getLastRunStatus());
+        wakeOwnedRun(runId);
+        assertEquals(RunStatus.CANCELLED, waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED).getStatus());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM node_executions WHERE run_id=?",
+                Integer.class, runId));
     }
 
     @ParameterizedTest

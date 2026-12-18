@@ -6,7 +6,16 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -29,32 +38,38 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
-@ActiveProfiles("test")
-class DebugContinuationTransactionGitIntegrationTest {
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
+class DebugContinuationTransactionGitIntegrationTest extends RuntimeIntegrationTestBase {
     @TempDir Path root;
     @Autowired ExecutionRunRepository runs;
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired ExecutionAuditEventRepository audits;
-    @Autowired NodeExecutionTxService nodeTx;
+    @Autowired RunWorkerQueueRepository queue;
+    @Autowired WorkerRegistrationSession worker;
     @Autowired DebugContinuationTxService tx;
 
     @Test
     void secondRepoFailureKeepsOldLineThenFrozenRetryCommitsSameRun() throws Exception {
+        resetRuntimeData();
         UUID runId = UUID.randomUUID();
         Path main = root.resolve("main");
         Path other = root.resolve("other");
         String mainSha = init(main);
         String otherSha = init(other);
-        RunEntity run = runs.save(RunEntity.builder().id(runId).projectId(UUID.randomUUID())
+        RunEntity run = persistOwnedRunFixture(RunEntity.builder().id(runId).projectId(createProject(initGitRemoteRepoOnce().toUri().toString()).getId())
                 .targetBranch("main").flowCanonicalName("flow").flowSnapshotJson("old snapshot")
                 .debugFlowBaselineJson("{}").checkpointMode("PER_ATTEMPT")
                 .launchSource(RunLaunchSource.FLOW_DEBUGGER).debugMode(true).workBranch("work")
                 .currentNodeId("C").featureRequest("test").status(RunStatus.RUNNING)
                 .createdBy("tester").createdAt(Instant.now()).publishStatus(RunPublishStatus.PENDING).build());
-        NodeExecutionEntity first = nodeTx.createNodeExecution(runId, "A", "ai", 1);
-        NodeExecutionEntity before = nodeTx.createNodeExecution(runId, "B", "ai", 1);
-        NodeExecutionEntity anchor = nodeTx.createNodeExecution(runId, "A", "ai", 2);
-        NodeExecutionEntity later = nodeTx.createNodeExecution(runId, "C", "command", 1);
+        NodeExecutionEntity first = attempt(runId, "A", "ai", 1);
+        NodeExecutionEntity before = attempt(runId, "B", "ai", 1);
+        NodeExecutionEntity anchor = attempt(runId, "A", "ai", 2);
+        NodeExecutionEntity later = attempt(runId, "C", "command", 1);
         String mainRef = ref(runId, anchor.getId(), "main");
         String otherRef = ref(runId, anchor.getId(), "other");
         git(main, "git", "update-ref", mainRef, mainSha);
@@ -103,20 +118,21 @@ class DebugContinuationTransactionGitIntegrationTest {
         String body = json.toJson(Map.of("expected_run_resource_version", version));
         String payload = json.toJson(Map.of("checkpoint", checkpoint, "snapshotJson", "new snapshot",
                 "requestBodyJson", body));
-        DebugContinuationEntity intent = tx.prepare(runId, "same-key", anchor.getId(), 4, version, payload);
-        tx.markRestoring(runId, intent.getId());
+        RunWork work = queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence();
+        DebugContinuationEntity intent = tx.prepare(work, RunStatus.FAILED, runId, "same-key", anchor.getId(), 4, version, payload);
+        tx.markRestoring(work, RunStatus.FAILED, runId, intent.getId());
 
         assertThrows(RuntimeException.class, () -> workspace.restoreCheckpoint(frozenRun, checkpoint));
-        tx.markNeedsRestore(runId, intent.getId());
+        tx.markNeedsRestore(work, RunStatus.FAILED, runId, intent.getId(), "RESTORE_FAILED");
         assertEquals(RunStatus.FAILED, runs.findById(runId).orElseThrow().getStatus());
         assertEquals("old snapshot", runs.findById(runId).orElseThrow().getFlowSnapshotJson());
         assertTrue(executions.findById(anchor.getId()).orElseThrow().getCurrentLine());
         assertEquals("before", Files.readString(main.resolve("content.txt")));
         assertEquals("dirty other", Files.readString(other.resolve("content.txt")));
 
-        tx.markRestoring(runId, intent.getId());
+        tx.markRestoring(work, RunStatus.FAILED, runId, intent.getId());
         workspace.restoreCheckpoint(frozenRun, checkpoint);
-        tx.commit(runId, intent.getId(), anchor.getId(), "tester");
+        tx.commit(work, RunStatus.FAILED, runId, intent.getId(), anchor.getId(), "tester");
 
         assertTrue(executions.findById(first.getId()).orElseThrow().getCurrentLine());
         assertTrue(executions.findById(before.getId()).orElseThrow().getCurrentLine());
@@ -124,8 +140,16 @@ class DebugContinuationTransactionGitIntegrationTest {
         assertFalse(executions.findById(later.getId()).orElseThrow().getCurrentLine());
         assertEquals("before", Files.readString(main.resolve("content.txt")));
         assertEquals("before", Files.readString(other.resolve("content.txt")));
-        assertEquals(RunStatus.RUNNING, runs.findById(runId).orElseThrow().getStatus());
+        assertEquals(RunStatus.QUEUED, runs.findById(runId).orElseThrow().getStatus());
+        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, tx.readOperation(runId, intent.getId()).getStatus());
         assertEquals("new snapshot", runs.findById(runId).orElseThrow().getFlowSnapshotJson());
+    }
+
+    private NodeExecutionEntity attempt(UUID runId, String node, String kind, int number) {
+        Instant startedAt = Instant.now();
+        return persistAttemptHistory(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(node).nodeKind(kind).attemptNo(number).status(NodeExecutionStatus.SUCCEEDED)
+                .currentLine(true).startedAt(startedAt).finishedAt(startedAt).build());
     }
 
     private String ref(UUID runId, UUID executionId, String alias) {

@@ -1,10 +1,11 @@
 {
   "data" : {
-    "completion_mode" : null,
+    "command_id" : "<uuid>",
     "gate_id" : "<uuid>",
     "next_run_status" : "queued",
-    "resource_version" : 2,
-    "status" : "approved",
+    "resource_version" : 1,
+    "run_id" : "<uuid>",
+    "status" : "awaiting_assignee_decision",
     "transition" : "on_approve"
   },
   "meta" : {

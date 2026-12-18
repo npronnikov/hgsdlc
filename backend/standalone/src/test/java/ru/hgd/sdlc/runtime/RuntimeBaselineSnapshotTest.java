@@ -17,6 +17,10 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -28,7 +32,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeSnapshotAssertions;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
     private String token;
@@ -69,6 +75,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
         String createResponse = readBody(createResult);
         UUID runId = UUID.fromString(parseJson(createResponse).path("data").path("run_id").asText());
 
+        wakeOwnedRun(runId);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_ASSIGNEE_DECISION);
 
@@ -121,9 +128,10 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
-                .andExpect(status().isOk())
+                .andExpect(status().isAccepted())
                 .andReturn());
 
+        wakeOwnedRun(runId);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
 
         String runCompleted = readBody(mockMvc.perform(get("/api/runs/{runId}", runId)
@@ -160,7 +168,9 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andReturn());
 
-        List<java.nio.file.Path> dynamicRoots = List.of(tempDir, suiteTempDir.resolve(getClass().getSimpleName()));
+        var worker = fixtureContext.getBean(WorkerRegistrationSession.class);
+        List<java.nio.file.Path> dynamicRoots = List.of(tempDir, suiteTempDir.resolve(getClass().getSimpleName()),
+                java.nio.file.Path.of(worker.workspaceRoot()));
         RuntimeSnapshotAssertions.assertJsonSnapshot(objectMapper, createResponse, "runtime/baseline/runs-create.json", dynamicRoots);
         RuntimeSnapshotAssertions.assertJsonSnapshot(objectMapper, runWaiting, "runtime/baseline/runs-get-waiting.json", dynamicRoots);
         RuntimeSnapshotAssertions.assertJsonSnapshot(objectMapper, runsListWaiting, "runtime/baseline/runs-list-waiting.json", dynamicRoots);

@@ -206,24 +206,32 @@ public class GateReviewService {
         var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         policy.requireMutationAccess(gate.getRunId(), actor);
         validateVote(command, actor);
-        return Optional.of(ownedAdmission.acceptReviewVote(gateId, command, actor,
+        var response = ownedAdmission.acceptReviewVote(gateId, command, actor,
                 () -> requireCurrentVoteAccess(gate, command, actor), locked -> {
                     var snapshot = decideGuarded(locked.gate(), locked.run(), command, actor, cycles::flush);
                     if (snapshot.cycle().status() == GateReviewCycleStatus.COMPLETED_UNANIMOUS) {
                         var accepted = ownedAdmission.queueReviewOutcome(locked, snapshot.cycle().id(), actor);
-                        return new OperationGateway.Response<>(202, new GateReviewVoteReceipt(null, accepted));
+                        return new OperationGateway.Response<>(202, new OwnedGateAdmission.ReviewVoteSnapshot(null, accepted));
                     }
-                    return new OperationGateway.Response<>(200, new GateReviewVoteReceipt(stateResults.project(snapshot), null));
-                }));
+                    var review = new OwnedGateAdmission.ReviewVoteSnapshot.ReviewState(snapshot);
+                    return new OperationGateway.Response<>(200, new OwnedGateAdmission.ReviewVoteSnapshot(review, null));
+                });
+        var receipt = response.body();
+        var result = receipt.review() == null ? new GateReviewVoteReceipt(null, receipt.accepted())
+                : new GateReviewVoteReceipt(stateResults.project(receipt.review().state()), null);
+        return Optional.of(new OperationGateway.Response<>(response.status(), result));
     }
 
     private void requireCurrentVoteAccess(GateInstanceEntity gate, SubmitGateReviewDecisionCommand command, User actor) {
         policy.requireMutationAccess(gate.getRunId(), actor);
-        var cycle = cycles.findByGateId(gate.getId()).orElseThrow(() -> new NotFoundException("Review cycle is missing"));
-        var slot = slots.findByCycleId(cycle.getId()).stream()
-                .filter(row -> row.getReviewerRole() == command.reviewerRole()).findFirst()
-                .orElseThrow(() -> new ValidationException("Reviewer role is not configured"));
-        policy.requireReviewer(gate.getRunId(), slot.getReviewerRole(), slot.getReviewerUserId(), actor);
+        var cycle = cycles.findByGateId(gate.getId());
+        // A missing cycle has no reviewer identity to check. The fresh command still checks its mode and phase.
+        if (cycle.isPresent()) {
+            var slot = slots.findByCycleId(cycle.orElseThrow().getId()).stream()
+                    .filter(row -> row.getReviewerRole() == command.reviewerRole()).findFirst()
+                    .orElseThrow(() -> new ValidationException("Reviewer role is not configured"));
+            policy.requireReviewerAccess(gate.getRunId(), slot.getReviewerRole(), slot.getReviewerUserId(), actor);
+        }
     }
 
     private GateReviewStateResult decideGuarded(UUID gateId, SubmitGateReviewDecisionCommand command,

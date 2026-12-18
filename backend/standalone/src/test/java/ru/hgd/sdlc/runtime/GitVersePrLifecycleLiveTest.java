@@ -24,6 +24,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -53,7 +56,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
  */
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 @EnabledIfEnvironmentVariable(named = "GITVERSE_E2E_TOKEN", matches = ".+")
 class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
@@ -86,14 +91,14 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
 
     @Test
     void closedPrMovesRunToPublishFailedAndRetryOpensFreshPr() throws Exception {
-        var flow = createPublishedFlow("gitverse-live-pr-flow", publicationGateFlowYaml("gitverse-live-pr-flow"), "review");
+        String marker = "live-e2e-" + UUID.randomUUID() + ".md";
+        var flow = createPublishedFlow("gitverse-live-pr-flow", livePublicationFlowYaml("gitverse-live-pr-flow", marker), "edit");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(),
                 "live gitverse e2e: awaiting-merge rejection " + UUID.randomUUID());
+        wakeOwnedRun(runId);
         RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(90), RunStatus.WAITING_GATE);
-
-        Path repositoryRoot = Path.of(waiting.getWorkspaceRoot()).resolve("main");
-        Files.writeString(repositoryRoot.resolve("live-e2e-" + System.currentTimeMillis() + ".md"), "live gitverse e2e\n");
+        Assertions.assertEquals("live gitverse e2e\n", Files.readString(Path.of(waiting.getWorkspaceRoot(), "main", marker)));
         approvePublicationGate(runId, token);
 
         RunEntity awaiting = waitForRunStatus(runId, Duration.ofSeconds(120),
@@ -127,6 +132,7 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+        wakeOwnedRun(runId);
         RunEntity reAwaiting = waitForRunStatus(runId, Duration.ofSeconds(120),
                 RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
         Assertions.assertEquals(RunStatus.AWAITING_MERGE, reAwaiting.getStatus(),
@@ -143,12 +149,14 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
     /** Проверка живого pr-states REST-эндпоинта (тот же fetch, что кормит UI). */
     @Test
     void prStatesEndpointReportsLiveGitVerseState() throws Exception {
+        String marker = "pr-states-probe-" + UUID.randomUUID() + ".md";
         var flow = createPublishedFlow("gitverse-live-pr-states-flow",
-                publicationGateFlowYaml("gitverse-live-pr-states-flow"), "review");
+                livePublicationFlowYaml("gitverse-live-pr-states-flow", marker), "edit");
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(),
                 "live gitverse e2e: pr-states " + UUID.randomUUID());
+        wakeOwnedRun(runId);
         RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(90), RunStatus.WAITING_GATE);
-        Files.writeString(Path.of(waiting.getWorkspaceRoot()).resolve("main/pr-states-probe.md"), "probe\n");
+        Assertions.assertEquals("live gitverse e2e\n", Files.readString(Path.of(waiting.getWorkspaceRoot(), "main", marker)));
         approvePublicationGate(runId, token);
         waitForRunStatus(runId, Duration.ofSeconds(120), RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
 
@@ -221,24 +229,20 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
         return saved;
     }
 
-    private String terminalOnlyFlowYaml(String flowId) {
-        return """
-                id: %s
-                version: "1.0"
-                canonical_name: %s@1.0
-                title: GitVerse Live Flow
-                description: Live gitverse terminal-only flow
-                status: published
-                start_node_id: complete
-                failure_node_id: complete
-                nodes:
-                  - id: complete
-                    title: Terminal
-                    type: terminal
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                """.formatted(flowId, flowId);
+    private String livePublicationFlowYaml(String flowId, String marker) {
+        return publicationGateFlowYaml(flowId).replace("start_node_id: review", "start_node_id: edit")
+                .replace("nodes:\n", """
+                        nodes:
+                          - id: edit
+                            title: Create reviewed file
+                            type: command
+                            execution_context: []
+                            instruction: echo 'live gitverse e2e' > %s
+                            produced_artifacts: []
+                            expected_mutations: []
+                            on_success:
+                              transition: review
+                        """.formatted(marker));
     }
 
     private void closePullRequestOnGitVerse(int prNumber) throws Exception {

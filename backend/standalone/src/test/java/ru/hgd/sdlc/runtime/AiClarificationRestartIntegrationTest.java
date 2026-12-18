@@ -1,51 +1,61 @@
 package ru.hgd.sdlc.runtime;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.config.BeanPostProcessor;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
-import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
-import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
-import org.springframework.scheduling.support.ScheduledMethodRunnable;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
-import ru.hgd.sdlc.application.execution.AuditTxService;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.util.AopTestUtils;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
-import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
-import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
+import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
+import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
+import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
-import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -61,14 +71,16 @@ import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -79,40 +91,72 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Import({RuntimeIntegrationTestConfig.class, AiClarificationRestartIntegrationTest.ClarificationTestConfig.class})
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import({RuntimeIntegrationTestConfig.class, AiClarificationRestartIntegrationTest.ClarificationTestConfig.class,
+        OwnedRunCreationPostgresTest.RequirementsConfig.class})
+@DirtiesContext
 class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
-    private static final String DATABASE =
-            "jdbc:h2:mem:clarification_restart_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
     private static final String SESSION_ID = "original-clarification-session";
 
-    @DynamicPropertySource
-    static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> DATABASE);
-    }
-
-    @Autowired RuntimeCommandService runtime;
     @Autowired ExecutionNodeExecutionRepository executions;
-    @Autowired AiClarificationGateService clarifications;
+    @SpyBean AiClarificationGateService clarifications;
     @Autowired AcpProcessLifecyclePort acpProcesses;
-    @Autowired ClarificationProbe originalProbe;
     @Autowired RunScopeSnapshotService runScopeSnapshots;
-    @SpyBean AuditTxService auditWrites;
+    @Autowired WorkerRegistryRepository registry;
+    @Autowired WorkerModelCatalogStore modelCatalog;
+    @Autowired RuntimeModelSelection modelSelection;
+    @Autowired OwnedRunAdmission.PlacementRequirements placementRequirements;
+    @Autowired RunWorkerQueueRepository queue;
+    @Autowired OwnedRunStartupRecovery startupRecovery;
+    @Autowired OwnedRunStopFinalizer stopFinalizer;
+    @Autowired OwnedRunWorkspacePreparation preparation;
+    @Autowired CheckpointService checkpoints;
+    @Autowired RunStepService steps;
+    @Autowired RunPublishService publish;
+    @Autowired RunResumePolicy resumePolicy;
     @SpyBean NodeExecutionTxService nodeWrites;
-    @SpyBean RunStateTxService runState;
+    @SpyBean RunNodeTransitionTxService transitions;
+    @MockBean RunWorkerAdapter workerTransport;
 
     private Project project;
     private User actor;
+    private String token;
+    private Identity owner;
+    private ClarificationProbe originalProbe;
+    private OwnedAcpAttemptStart starter;
+    private OwnedAcpClarification continuation;
 
     @BeforeEach
     void setUp() throws Exception {
         resetRuntimeData();
+        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id = ?", "clarification-owner");
         String remote = initGitRemoteRepoOnce().toUri().toString();
+        settingsService.updateAllowParallelRuns(true, "test");
         configureRuntime(tempDir.resolve("workspace"), remote);
         project = createProject(remote);
         actor = userRepository.findByUsername("admin").orElseThrow();
-        originalProbe.capacity = true;
-        originalProbe.script = ClarificationProbe::restartTurn;
+        token = loginAsAdmin();
+        owner = new Identity("clarification-owner", UUID.randomUUID());
+        assertTrue(registry.insertStarting(new Registration(owner, URI.create("http://clarification-owner:8080/internal"),
+                tempDir.resolve("worker-pvc").toString(), "compatible", 2)));
+        long revision = placementRequirements.current().settingsRevision();
+        assertTrue(registry.recordSettingsApplied(owner, revision, 2));
+        assertTrue(registry.markReady(owner, revision));
+        var selection = modelSelection.forAgent("codex");
+        var timeout = placementRequirements.current().heartbeatTimeout();
+        var lookup = modelCatalog.readOrRequest(selection);
+        if (lookup.snapshot().isEmpty()) {
+            var claim = modelCatalog.claim(selection, owner, timeout, lookup.checkId().orElseThrow()).orElseThrow();
+            assertTrue(modelCatalog.finish(claim, WorkerModelCatalogStore.Outcome.PUBLISH,
+                    List.of(new AcpModelInfo("stub-acp-model", "Stub ACP Model", "Integration fixture")), timeout));
+        }
+        reset(acpProcesses);
+        when(acpProcesses.hasCapacity(any())).thenReturn(true);
+        when(acpProcesses.reserveRunSlot(any())).thenReturn(true);
+        originalProbe = new ClarificationProbe();
+        starter = new OwnedAcpAttemptStart(originalProbe.acp, nodeWrites, preparation, checkpoints);
+        continuation = new OwnedAcpClarification(clarifications, queue, acpProcesses, originalProbe.acp);
     }
 
     @Test
@@ -126,7 +170,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         var outsider = createTeamUser("clarification-outsider", "outsider", TeamRole.QA, createTeam("other").getId());
         UUID runId = start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
         UUID claimedRunId = start(exactFlow.getCanonicalName(), RunStatus.WAITING_GATE);
-        originalProbe.capacity = false;
+        when(acpProcesses.hasCapacity(eq(runId))).thenReturn(false);
         var attempt = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst();
         assertNotNull(attempt.getCheckpointRef());
         assertNull(attempt.getStepSummaryJson());
@@ -147,8 +191,10 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertThrows(ConflictException.class, () -> clarifications.answer(first.getId(), first.getResourceVersion(),
                 key, objectMapper.readTree("{\"answer\":\"replace\"}"), actor));
 
-        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
+        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work(runId), starter, continuation));
         assertEquals(List.of(1), originalProbe.turns(runId));
+        verify(originalProbe.acp, times(2)).prepareNodeTurn(any());
+        verify(originalProbe.acp, times(2)).prompt(any());
         assertQueued(runRepository, runId, first.getId());
         assertEquals(GateStatus.SUBMITTED, gateInstanceRepository.findById(first.getId()).orElseThrow().getStatus());
         assertEquals("keep", clarifications.read(first.getId(), actor).filledForm().at("/fields/0/value").asText());
@@ -160,68 +206,57 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertThrows(ForbiddenException.class, () -> clarifications.answer(claimedGate.getId(),
                 claimedGate.getResourceVersion(), UUID.randomUUID(), answers, qa));
         var claimed = clarifications.answer(claimedGate.getId(), claimedGate.getResourceVersion(), UUID.randomUUID(), answers, actor);
-        assertTrue(clarifications.claim(claimedRunId, claimed.gateId(), 0).isPresent());
+        claim(claimedRunId, claimed.gateId());
+        RunWork interrupted = work(claimedRunId);
         assertEquals(RunStatus.RUNNING, runRepository.findById(claimedRunId).orElseThrow().getStatus());
 
-        UUID secondGateId;
-        try (var restarted = restart()) {
-            var probe = restarted.getBean(ClarificationProbe.class);
-            var freshRuns = restarted.getBean(ExecutionRunRepository.class);
-            assertQueued(freshRuns, runId, first.getId());
-            assertEquals(RunStatus.CRASHED, freshRuns.findById(claimedRunId).orElseThrow().getStatus());
-            assertTrue(probe.turns(claimedRunId).isEmpty());
-            assertTrue(probe.turns(runId).isEmpty());
-            probe.capacity = true;
-            retryQueuedRuns(restarted);
-            var waiting = freshRuns.findById(runId).orElseThrow();
-            assertEquals(RunStatus.WAITING_GATE, waiting.getStatus(), waiting.getErrorMessage());
-            assertEquals(List.of(2), probe.turns(runId));
-            var second = openGate(runId);
-            secondGateId = second.getId();
-            assertNotEquals(first.getId(), secondGateId);
-            assertEquals(attempt.getId(), second.getNodeExecutionId());
-            assertEquals(2, second.getClarificationTurn());
-            assertEquals(decision.decisionId(),
-                    clarifications.answer(first.getId(), first.getResourceVersion(), key, answers, actor).decisionId());
-            assertEquals(GateStatus.AWAITING_INPUT, openGate(runId).getStatus());
-        }
+        restartOwner();
+        assertQueued(runRepository, runId, first.getId());
+        assertEquals(RunStatus.CRASHED, runRepository.findById(claimedRunId).orElseThrow().getStatus());
+        assertFalse(steps.processOwnedExecutionStep(interrupted, starter, continuation));
+        assertEquals(List.of(1), originalProbe.turns(claimedRunId));
+        assertEquals(List.of(1), originalProbe.turns(runId));
+        when(acpProcesses.hasCapacity(eq(runId))).thenReturn(true);
+        drive(runId, RunStatus.WAITING_GATE);
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+        var secondGate = openGate(runId);
+        UUID secondGateId = secondGate.getId();
+        assertNotEquals(first.getId(), secondGateId);
+        assertEquals(attempt.getId(), secondGate.getNodeExecutionId());
+        assertEquals(2, secondGate.getClarificationTurn());
+        assertEquals(decision.decisionId(), clarifications.answer(first.getId(), first.getResourceVersion(), key, answers, actor).decisionId());
+        assertEquals(GateStatus.AWAITING_INPUT, openGate(runId).getStatus());
         Files.delete(attemptPath(runId, 1).resolve("step-summary.json"));
 
-        try (var restarted = restart()) {
-            var probe = restarted.getBean(ClarificationProbe.class);
-            var freshRuns = restarted.getBean(ExecutionRunRepository.class);
-            var freshGates = restarted.getBean(ExecutionClarificationUseCase.class);
-            var second = freshGates.read(secondGateId, actor);
-            assertTrue(second.canAnswer());
-            assertEquals("Who receives notification?", second.originalForm().at("/fields/0/label").asText());
-            freshGates.answer(secondGateId, second.gate().resourceVersion(), UUID.randomUUID(),
-                    objectMapper.readTree("{\"answer\":\"owner\"}"), actor);
-            assertQueued(freshRuns, runId, secondGateId);
-            probe.capacity = true;
-            retryQueuedRuns(restarted);
-            var terminal = freshRuns.findById(runId).orElseThrow();
-            assertEquals(RunStatus.COMPLETED, terminal.getStatus(), terminal.getErrorMessage());
-            var attempts = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work");
-            assertEquals(1, attempts.size());
-            var completed = attempts.getFirst();
-            assertEquals(attempt.getId(), completed.getId());
-            assertEquals(attempt.getCheckpointRef(), completed.getCheckpointRef());
-            assertEquals(SESSION_ID, completed.getAgentSessionId());
-            assertEquals(NodeExecutionStatus.SUCCEEDED, completed.getStatus());
-            var summary = objectMapper.readTree(completed.getStepSummaryJson());
-            assertEquals("done", summary.path("status").asText());
-            assertEquals("on_done", summary.path("route").asText());
-            assertFalse(summary.has("clarification"));
-            assertEquals(List.of(3), probe.turns(runId));
-            assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").size());
-            assertNull(terminal.getQueuedGateId());
-            assertNull(terminal.getQueuedAt());
-            assertNull(terminal.getQueuedReason());
-            assertEquals("keep owner", Files.readString(attemptPath(runId, 1).resolve("result.txt")));
-            assertEquals("keep", freshGates.read(first.getId(), actor).filledForm().at("/fields/0/value").asText());
-            assertEquals("owner", freshGates.read(secondGateId, actor).filledForm().at("/fields/0/value").asText());
-            assertTrue(freshGates.read(first.getId(), actor).originalForm().at("/fields/0/value").isNull());
-        }
+        restartOwner();
+        var second = clarifications.read(secondGateId, actor);
+        assertTrue(second.canAnswer());
+        assertEquals("Who receives notification?", second.originalForm().at("/fields/0/label").asText());
+        clarifications.answer(secondGateId, second.gate().resourceVersion(), UUID.randomUUID(),
+                objectMapper.readTree("{\"answer\":\"owner\"}"), actor);
+        assertQueued(runRepository, runId, secondGateId);
+        drive(runId, RunStatus.COMPLETED);
+        var terminal = runRepository.findById(runId).orElseThrow();
+        var attempts = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work");
+        assertEquals(1, attempts.size());
+        var completed = attempts.getFirst();
+        assertEquals(attempt.getId(), completed.getId());
+        assertEquals(attempt.getCheckpointRef(), completed.getCheckpointRef());
+        assertEquals(SESSION_ID, completed.getAgentSessionId());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, completed.getStatus());
+        var summary = objectMapper.readTree(completed.getStepSummaryJson());
+        assertEquals("done", summary.path("status").asText());
+        assertEquals("on_done", summary.path("route").asText());
+        assertFalse(summary.has("clarification"));
+        assertEquals(List.of(1, 2, 3), originalProbe.turns(runId));
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").size());
+        assertNull(terminal.getQueuedGateId());
+        assertNull(terminal.getQueuedAt());
+        assertNull(terminal.getQueuedReason());
+        assertEquals("keep owner", Files.readString(attemptPath(runId, 1).resolve("result.txt")));
+        assertEquals("keep", clarifications.read(first.getId(), actor).filledForm().at("/fields/0/value").asText());
+        assertEquals("owner", clarifications.read(secondGateId, actor).filledForm().at("/fields/0/value").asText());
+        assertTrue(clarifications.read(first.getId(), actor).originalForm().at("/fields/0/value").isNull());
     }
 
     @Test
@@ -235,15 +270,15 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                     on_approve: {transition: done}
                     on_rework: {transition: work}
                 """, "work");
-        List<AcpRuntimePort.NodeTurnRequest> requests = new CopyOnWriteArrayList<>();
+        List<ProbeTurn> requests = new ArrayList<>();
         originalProbe.script = (request, summary) -> {
             requests.add(request);
             if ("retry_continuation".equals(request.sessionLookup())) {
                 // The agent cannot restore the deleted artifact and leaves the workspace as is
                 return "cannot restore the deleted file";
             }
-            int attemptNo = request.execution().attemptNo();
-            int turnNo = request.clarificationTurn().turnNo();
+            int attemptNo = request.attemptNo();
+            int turnNo = request.turnNo();
             Path spec = summary.resolveSibling("clarification/spec.md");
             if (turnNo == 1) {
                 if (attemptNo == 2) {
@@ -264,15 +299,22 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
 
         UUID runId = start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
         var first = openGate(runId);
-        answerAndDispatch(runId, first);
+        answer(runId, first);
+        drive(runId, RunStatus.WAITING_GATE);
         var review = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_ASSIGNEE_DECISION);
         var reviewExecution = executions.findById(review.getNodeExecutionId()).orElseThrow();
         assertTrue(runScopeSnapshots.listRunScopeChanges(runRepository.findById(runId).orElseThrow(), reviewExecution)
                 .stream().map(RunScopeChangeEntry::path).anyMatch("nodes/work/attempt-1/clarification/spec.md"::equals));
 
-        runtime.requestRework(review.getId(), new ReworkGateCommand(review.getResourceVersion(), null,
-                "Revise the spec", true, "new_session", List.of()), UUID.randomUUID(), actor);
-
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", review.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "expected_gate_version", review.getResourceVersion(), "instruction", "Revise the spec",
+                                "keep_changes", true, "session_policy", "new_session", "reviewed_artifact_version_ids", List.of()))))
+                .andExpect(status().isAccepted());
+        drive(runId, RunStatus.WAITING_GATE);
         var second = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_INPUT);
         assertEquals(GateKind.AI_CLARIFICATION, second.getGateKind());
         assertNotEquals(first.getNodeExecutionId(), second.getNodeExecutionId());
@@ -282,7 +324,8 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals("Question for attempt 2", secondQuestion.originalForm().at("/fields/0/label").asText());
         assertEquals("Question for attempt 1", clarifications.read(first.getId(), actor).originalForm().at("/fields/0/label").asText());
 
-        answerAndDispatch(runId, second);
+        answer(runId, second);
+        drive(runId, RunStatus.FAILED);
         var failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.FAILED);
         assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
         assertTrue(failed.getErrorMessage().contains("clarification/spec.md"), failed.getErrorMessage());
@@ -292,9 +335,11 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         for (var turn : requests.subList(4, 6)) {
             assertEquals("retry_continuation", turn.sessionLookup());
             assertEquals(AcpSessionOperation.LOAD_SESSION, turn.sessionOperation());
-            assertTrue(turn.clarificationTurn().reply().contains("clarification/spec.md"));
+            assertTrue(turn.reply().contains("clarification/spec.md"));
         }
         assertEquals(2, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
+        verify(originalProbe.acp, times(4)).prepareNodeTurn(any());
+        verify(originalProbe.acp, times(6)).prompt(any());
     }
 
     @Test
@@ -302,7 +347,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("clarification-regenerate",
                 flowYaml("clarification-regenerate", "result.txt", "done").replace("enabled: true", "enabled: false"),
                 "work");
-        List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
+        List<ProbeTurn> turns = new ArrayList<>();
         originalProbe.script = (request, summary) -> {
             turns.add(request);
             if ("retry_continuation".equals(request.sessionLookup())) {
@@ -318,11 +363,13 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
 
         assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
         assertEquals(2, turns.size());
+        verify(originalProbe.acp, times(1)).prepareNodeTurn(any());
+        verify(originalProbe.acp, times(2)).prompt(any());
         assertEquals(AcpSessionOperation.NEW_SESSION, turns.get(0).sessionOperation());
         assertEquals(AcpSessionOperation.LOAD_SESSION, turns.get(1).sessionOperation());
-        assertEquals(turns.get(0).execution().id(), turns.get(1).execution().id());
-        assertEquals(2, turns.get(1).clarificationTurn().turnNo());
-        assertTrue(turns.get(1).clarificationTurn().reply().contains("result.txt"));
+        assertEquals(turns.get(0).executionId(), turns.get(1).executionId());
+        assertEquals(2, turns.get(1).turnNo());
+        assertTrue(turns.get(1).reply().contains("result.txt"));
         var work = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst();
         assertEquals(NodeExecutionStatus.SUCCEEDED, work.getStatus());
         // The summary of the first turn is kept: the regeneration turn does not repeat it
@@ -334,7 +381,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("summary-continuation",
                 flowYaml("summary-continuation", "result.txt", "done").replace("enabled: true", "enabled: false"),
                 "work");
-        List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
+        List<ProbeTurn> turns = new ArrayList<>();
         originalProbe.script = (request, summary) -> {
             turns.add(request);
             Files.writeString(summary.resolveSibling("result.txt"), "Finished");
@@ -349,8 +396,10 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
 
         assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
         assertEquals(2, turns.size());
+        verify(originalProbe.acp, times(1)).prepareNodeTurn(any());
+        verify(originalProbe.acp, times(2)).prompt(any());
         assertEquals(AcpSessionOperation.LOAD_SESSION, turns.get(1).sessionOperation());
-        assertTrue(turns.get(1).clarificationTurn().reply().contains("$.actions"));
+        assertTrue(turns.get(1).reply().contains("$.actions"));
         var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .map(ru.hgd.sdlc.domain.execution.AuditEventEntity::getEventType).toList();
         assertTrue(events.contains("ai_retry_continuation_requested"), events.toString());
@@ -404,133 +453,139 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void unexpectedAuditFailureAfterClaimFailsTheRunAndKeepsTheAnswer() throws Exception {
+    void rolledBackClarificationClaimRetainsTheAnswerAndDoesNotPrompt() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-audit-failure");
         var gate = openGate(runId);
-        UUID executionId = gate.getNodeExecutionId();
-        doThrow(new DataAccessResourceFailureException("Test audit write failure"))
-                .when(auditWrites).appendAudit(eq(runId), eq(executionId), isNull(), eq("agent_invocation_started"),
-                        eq(ActorType.SYSTEM), eq("runtime"), any());
+        answer(runId, gate);
+        var queued = work(runId);
+        var target = AopTestUtils.<AiClarificationGateService>getUltimateTargetObject(clarifications);
+        doAnswer(call -> {
+            assertTrue(((java.util.Optional<?>) call.callRealMethod()).isPresent());
+            throw new DataAccessResourceFailureException("Test clarification claim rollback");
+        }).when(target).claimOwned(eq(queued), eq(gate.getId()), any(), eq(SESSION_ID));
 
-        answerAndDispatch(runId, gate);
-
-        var failed = runRepository.findById(runId).orElseThrow();
-        assertEquals(RunStatus.FAILED, failed.getStatus());
-        assertEquals("CLARIFICATION_CONTINUATION_FAILED", failed.getErrorCode());
-        assertNull(failed.getQueuedGateId());
-        var attempt = executions.findById(executionId).orElseThrow();
-        assertEquals(NodeExecutionStatus.FAILED, attempt.getStatus());
-        assertEquals(failed.getErrorCode(), attempt.getErrorCode());
-        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
-                .filter(event -> event.getEventType().equals(AuditEvent.RUN_FAILED)).toList();
-        assertEquals(1, events.size());
-        assertEquals(executionId, events.getFirst().getNodeExecutionId());
-        assertEquals(gate.getId(), events.getFirst().getGateId());
-        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().status());
-        assertEquals("keep", clarifications.read(gate.getId(), actor).filledForm().at("/fields/0/value").asText());
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> steps.processOwnedExecutionStep(queued, starter, continuation));
+        assertQueued(runRepository, runId, gate.getId());
+        assertEquals(queued, work(runId));
+        assertEquals(NodeExecutionStatus.WAITING_GATE, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertSubmittedAnswer(gate);
         assertEquals(List.of(1), originalProbe.turns(runId));
-        verify(acpProcesses).stop(runId, "clarification continuation failed");
-        verify(acpProcesses).releaseRunSlot(runId);
+        verify(originalProbe.acp, times(1)).prompt(any());
+        doCallRealMethod().when(target).claimOwned(eq(queued), eq(gate.getId()), any(), eq(SESSION_ID));
+        drive(runId, RunStatus.COMPLETED);
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
     }
 
     @Test
     void cancellationTakesPrecedenceOverAnUnexpectedContinuationFailure() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-cancelled");
         var gate = openGate(runId);
-        doAnswer(invocation -> {
-            runtime.cancelRun(runId, actor);
-            throw new DataAccessResourceFailureException("Test audit write failure");
-        }).when(auditWrites).appendAudit(eq(runId), eq(gate.getNodeExecutionId()), isNull(), eq("agent_invocation_started"),
-                eq(ActorType.SYSTEM), eq("runtime"), any());
-
-        answerAndDispatch(runId, gate);
-
+        originalProbe.script = (turn, summary) -> {
+            assertEquals(2, turn.turnNo());
+            assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+            requestStop(runId);
+            throw new DataAccessResourceFailureException("Test continuation failure after Stop");
+        };
+        answer(runId, gate);
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> steps.processOwnedExecutionStep(work(runId), starter, continuation));
+        assertTrue(stopFinalizer.finishStop(work(runId)));
         assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.CANCELLED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
         assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
-        verify(acpProcesses).stop(runId, "run cancelled");
-        verify(acpProcesses, never()).stop(runId, "clarification continuation failed");
-        verify(acpProcesses).releaseRunSlot(runId);
+        assertSubmittedAnswer(gate);
     }
 
     @Test
-    void unexpectedTransitionFailurePreservesTheSuccessfulAttempt() throws Exception {
+    void rolledBackTransitionPreservesTheRunningAttemptForOwnerRecovery() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-transition-failure");
         var gate = openGate(runId);
-        doThrow(new DataAccessResourceFailureException("Test transition failure"))
-                .when(runState).applyTransition(eq(runId), eq(gate.getNodeExecutionId()), isNull(),
-                        eq("done"), eq("on_done"), isNull());
-
-        answerAndDispatch(runId, gate);
-
-        var failed = runRepository.findById(runId).orElseThrow();
-        assertEquals(RunStatus.FAILED, failed.getStatus());
-        assertEquals("CLARIFICATION_CONTINUATION_FAILED", failed.getErrorCode());
-        assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        var target = AopTestUtils.<RunNodeTransitionTxService>getUltimateTargetObject(transitions);
+        doAnswer(call -> {
+            assertTrue((boolean) call.callRealMethod());
+            throw new DataAccessResourceFailureException("Test completion transaction rollback");
+        }).when(target).completeOwnedNode(any(), eq("on_done"), any());
+        answer(runId, gate);
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> steps.processOwnedExecutionStep(work(runId), starter, continuation));
+        assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals("work", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals(NodeExecutionStatus.RUNNING, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertTrue(executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").isEmpty());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, "transition_applied"));
+        assertSubmittedAnswer(gate);
         assertEquals(List.of(1, 2), originalProbe.turns(runId));
-        verify(acpProcesses).releaseRunSlot(runId);
+        restartOwner();
+        assertEquals(RunStatus.CRASHED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertSubmittedAnswer(gate);
     }
 
     @Test
-    void nextNodeStartFailureAfterClarificationFailsTheRunAndPreservesTheAnswer() throws Exception {
+    void nextNodeStartRollbackPreservesTheSuccessfulAttemptAndAnswerForRetry() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-next-node-failure");
         var gate = openGate(runId);
-        doThrow(new DataAccessResourceFailureException("Test next-node creation failure"))
-                .when(nodeWrites).createNodeExecution(runId, "done", "terminal", 1);
+        answer(runId, gate);
+        assertTrue(steps.processOwnedExecutionStep(work(runId), starter, continuation));
+        var terminal = work(runId);
+        assertEquals("done", terminal.nodeId());
+        var target = AopTestUtils.<NodeExecutionTxService>getUltimateTargetObject(nodeWrites);
+        doAnswer(call -> {
+            assertTrue((boolean) call.callRealMethod());
+            throw new DataAccessResourceFailureException("Test next-node creation rollback");
+        }).when(target).recordOwnedTerminalStart(eq(terminal), any());
+        assertThrows(DataAccessResourceFailureException.class,
+                () -> steps.processOwnedExecutionStep(terminal, starter, continuation));
 
-        answerAndDispatch(runId, gate);
-
-        var failed = runRepository.findById(runId).orElseThrow();
-        assertEquals(RunStatus.FAILED, failed.getStatus());
-        assertEquals("NODE_EXECUTION_START_FAILED", failed.getErrorCode());
-        assertEquals("done", failed.getCurrentNodeId());
-        assertNull(failed.getQueuedGateId());
+        var queued = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.QUEUED, queued.getStatus());
+        assertEquals("done", queued.getCurrentNodeId());
+        assertNull(queued.getQueuedGateId());
+        assertEquals(terminal, work(runId));
         assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
         assertTrue(executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").isEmpty());
-        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
-                .filter(event -> event.getEventType().equals(AuditEvent.RUN_FAILED)).toList();
-        assertEquals(1, events.size());
-        assertEquals("done", objectMapper.readTree(events.getFirst().getPayloadJson()).path("node_id").asText());
-        assertNull(events.getFirst().getNodeExecutionId());
-        var answer = clarifications.read(gate.getId(), actor);
-        assertEquals(GateStatus.SUBMITTED, answer.gate().status());
-        assertEquals("keep", answer.filledForm().at("/fields/0/value").asText());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
+        assertSubmittedAnswer(gate);
         assertEquals(List.of(1, 2), originalProbe.turns(runId));
-        verify(acpProcesses).stop(runId, "node execution start failed");
-        verify(acpProcesses).releaseRunSlot(runId);
+        doCallRealMethod().when(target).recordOwnedTerminalStart(eq(terminal), any());
+        drive(runId, RunStatus.COMPLETED);
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").size());
     }
 
     @Test
-    void cancellationAfterTransitionTakesPrecedenceOverNextNodeStartFailure() throws Exception {
+    void cancellationAfterTransitionPreventsStaleNextNodeStart() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-next-node-cancelled");
         var gate = openGate(runId);
-        doAnswer(invocation -> {
-            runtime.cancelRun(runId, actor);
-            throw new DataAccessResourceFailureException("Test next-node creation failure");
-        }).when(nodeWrites).createNodeExecution(runId, "done", "terminal", 1);
-
-        answerAndDispatch(runId, gate);
-
+        answer(runId, gate);
+        assertTrue(steps.processOwnedExecutionStep(work(runId), starter, continuation));
+        var terminal = work(runId);
+        assertEquals("done", terminal.nodeId());
+        requestStop(runId);
+        assertFalse(steps.processOwnedExecutionStep(terminal, starter, continuation));
+        assertTrue(stopFinalizer.finishStop(work(runId)));
         assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertTrue(executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").isEmpty());
         assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
-        verify(acpProcesses, never()).stop(runId, "node execution start failed");
-        verify(acpProcesses).releaseRunSlot(runId);
+        assertSubmittedAnswer(gate);
     }
 
     @Test
-    void manualResumeDoesNotStartASecondWorkerDuringClarification() throws Exception {
+    void activeClarificationCannotBeDispatchedAgainByResume() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-active-worker");
         var gate = openGate(runId);
-        doAnswer(invocation -> {
-            assertEquals(RunStatus.RUNNING, runtime.resumeRun(runId).getStatus());
-            return invocation.callRealMethod();
-        }).when(auditWrites).appendAudit(eq(runId), eq(gate.getNodeExecutionId()), isNull(), eq("agent_invocation_started"),
-                eq(ActorType.SYSTEM), eq("runtime"), any());
-
-        answerAndDispatch(runId, gate);
-
-        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        var script = originalProbe.script;
+        originalProbe.script = (turn, summary) -> {
+            var active = work(runId);
+            assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+            resumePolicy.validateOwnedResume(active, actor);
+            assertTrue(queue.findDispatchable(owner, runId).isEmpty());
+            assertFalse(steps.processOwnedExecutionStep(active, starter, continuation));
+            return script.execute(turn, summary);
+        };
+        answer(runId, gate);
+        drive(runId, RunStatus.COMPLETED);
         assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
         assertEquals(List.of(1, 2), originalProbe.turns(runId));
     }
@@ -539,18 +594,24 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     void staleContinuationFailureCannotFinishTheRun() throws Exception {
         UUID runId = startWithOptionalClarification("clarification-stale-failure");
         var gate = openGate(runId);
-        clarifications.answer(gate.getId(), gate.getResourceVersion(), UUID.randomUUID(),
-                objectMapper.readTree("{\"answer\":\"keep\"}"), actor);
-        long epoch = runRepository.findById(runId).orElseThrow().getDebugContinuationEpoch();
-        assertTrue(clarifications.claim(runId, gate.getId(), epoch).isPresent());
-
-        assertFalse(runState.failClaimedClarification(runId, gate.getNodeExecutionId(), gate.getId(), epoch + 1));
-        assertFalse(runState.failClaimedClarification(runId, UUID.randomUUID(), gate.getId(), epoch));
-        assertFalse(runState.failNodeStart(runId, "work", epoch + 1));
-        assertFalse(runState.failNodeStart(runId, "done", epoch));
+        answer(runId, gate);
+        var queued = work(runId);
+        claim(runId, gate.getId());
+        var active = work(runId);
+        var staleFences = List.of(queued,
+                new RunWork(runId, owner.workerId(), owner.incarnationId(), active.resourceVersion() + 1, active.nodeId(), active.attemptId()),
+                new RunWork(runId, owner.workerId(), owner.incarnationId(), active.resourceVersion(), active.nodeId(), UUID.randomUUID()),
+                new RunWork(runId, owner.workerId(), owner.incarnationId(), active.resourceVersion(), "done", active.attemptId()),
+                new RunWork(runId, owner.workerId(), UUID.randomUUID(), active.resourceVersion(), active.nodeId(), active.attemptId()));
+        for (var stale : staleFences) {
+            assertFalse(transitions.recordOwnedNodeFailure(stale, "TEST_FAILURE", "Stale clarification failure",
+                    "node_execution_failed", Map.of()));
+        }
+        assertEquals(active, work(runId));
         assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.RUNNING, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
         assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
+        assertSubmittedAnswer(gate);
     }
 
     @Test
@@ -585,43 +646,14 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
                 .andExpect(status().isOk());
         assertQueued(runRepository, runId, gate.getId());
-        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
-        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        drive(runId, RunStatus.COMPLETED);
         assertEquals(List.of(1, 2), originalProbe.turns(runId));
-    }
-
-    @Test
-    void previouslyAcceptedBlankAnswerLeavesTheQueueWithoutCallingAcp() throws Exception {
-        UUID runId = startWithOptionalClarification("clarification-legacy-blank");
-        var gate = openGate(runId);
-        UUID requestId = UUID.randomUUID();
-        var decision = clarifications.answer(gate.getId(), gate.getResourceVersion(), requestId,
-                objectMapper.readTree("{\"answer\":\"keep\"}"), actor);
-        var submitted = gateInstanceRepository.findById(gate.getId()).orElseThrow();
-        var payload = (ObjectNode) objectMapper.readTree(submitted.getPayloadJson());
-        var legacyAnswers = payload.putObject("answers").putNull("answer");
-        ((ObjectNode) payload.at("/filled_form/fields/0")).putNull("value");
-        submitted.setPayloadJson(payload.toString());
-        gateInstanceRepository.save(submitted);
-
-        assertEquals(decision, clarifications.answer(gate.getId(), gate.getResourceVersion(), requestId, legacyAnswers, actor));
-        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
-
-        var failed = runRepository.findById(runId).orElseThrow();
-        assertEquals(RunStatus.FAILED, failed.getStatus());
-        assertNull(failed.getQueuedGateId());
-        var attempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
-        assertEquals(NodeExecutionStatus.FAILED, attempt.getStatus());
-        assertEquals("AI_CLARIFICATION_INVALID", attempt.getErrorCode());
-        assertEquals(List.of(1), originalProbe.turns(runId));
-        assertTrue(Files.exists(attemptPath(runId, 1).resolve("step-summary.json")));
-        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().status());
     }
 
     private UUID startWithOptionalClarification(String flowId) throws Exception {
         var flow = createPublishedFlow(flowId, flowYaml(flowId, "result.txt", "done"), "work");
         originalProbe.script = (request, summary) -> {
-            var turn = request.clarificationTurn();
+            var turn = request;
             if (turn.turnNo() == 1) {
                 Files.writeString(summary, clarificationSummary(1, "Who receives notification?")
                         .replace("\"required\":true", "\"required\":false"));
@@ -634,23 +666,72 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         return start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
     }
 
-    private UUID start(String flow, RunStatus expectedStatus) {
-        var run = runtime.createRun(new CreateRunCommand(project.getId(), "main", flow,
-                "Restart clarification", "run_console", "isolated_attempt_sessions", "local", "require_all_gates",
-                null, Map.of(), List.of(), true, null, null, List.of("main"), Map.of(), "main", Map.of(),
-                null, false, List.of(), List.of(), Map.of(), null), actor);
-        runtime.startRun(run.getId());
-        var started = runRepository.findById(run.getId()).orElseThrow();
-        assertEquals(expectedStatus, started.getStatus(), () -> executions
-                .findByRunIdOrderByStartedAtAsc(run.getId()).stream()
-                .map(execution -> execution.getErrorCode() + ": " + execution.getErrorMessage()).toList().toString());
-        return run.getId();
+    private UUID start(String flow, RunStatus expectedStatus) throws Exception {
+        UUID runId = createRunViaApi(token, project.getId(), flow, "Restart clarification",
+                "isolated_attempt_sessions", "require_all_gates");
+        assertTrue(preparation.prepare(work(runId)));
+        drive(runId, expectedStatus);
+        return runId;
     }
 
-    private void answerAndDispatch(UUID runId, GateInstanceEntity gate) throws Exception {
+    private RunWork work(UUID runId) {
+        return queue.findOwnedRun(owner, runId).orElseThrow().fence();
+    }
+
+    private void drive(UUID runId, RunStatus expectedStatus) {
+        for (int tick = 0; tick < 10; tick++) {
+            var run = runRepository.findById(runId).orElseThrow();
+            if (run.getStatus() == expectedStatus) return;
+            if (run.getStatus() == RunStatus.QUEUED) {
+                assertTrue(steps.processOwnedExecutionStep(work(runId), starter, continuation));
+            } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
+                publish.publishOwned(work(runId));
+            } else {
+                fail("Expected " + expectedStatus + " but observed " + run.getStatus() + ": " + run.getErrorMessage());
+            }
+        }
+        assertEquals(expectedStatus, runRepository.findById(runId).orElseThrow().getStatus());
+    }
+
+    private void answer(UUID runId, GateInstanceEntity gate) throws Exception {
         clarifications.answer(gate.getId(), gate.getResourceVersion(), UUID.randomUUID(),
                 objectMapper.readTree("{\"answer\":\"keep\"}"), actor);
-        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
+        assertQueued(runRepository, runId, gate.getId());
+    }
+
+    private void claim(UUID runId, UUID gateId) {
+        var pending = work(runId);
+        var reply = clarifications.readOwnedReply(pending, gateId).orElseThrow();
+        assertTrue(clarifications.claimOwned(pending, gateId, reply, SESSION_ID).isPresent());
+    }
+
+    private void restartOwner() {
+        var previous = registry.findByWorkerId(owner.workerId()).orElseThrow().registration();
+        var replacement = new Identity(owner.workerId(), UUID.randomUUID());
+        assertTrue(registry.replaceStarting(new Registration(replacement, previous.endpoint(), previous.workspaceRoot(),
+                previous.executionProfileKey(), previous.capacity()), owner.incarnationId()));
+        long revision = placementRequirements.current().settingsRevision();
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?",
+                revision, replacement.workerId());
+        assertTrue(startupRecovery.reconcileBeforeReady(replacement));
+        assertTrue(registry.markReady(replacement, revision));
+        owner = replacement;
+    }
+
+    private void requestStop(UUID runId) {
+        try {
+            mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isAccepted());
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
+        assertEquals(RunStatus.STOPPING, runRepository.findById(runId).orElseThrow().getStatus());
+    }
+
+    private void assertSubmittedAnswer(GateInstanceEntity gate) {
+        var answer = clarifications.read(gate.getId(), actor);
+        assertEquals(GateStatus.SUBMITTED, answer.gate().status());
+        assertEquals("keep", answer.filledForm().at("/fields/0/value").asText());
     }
 
     private Path attemptPath(UUID runId, int attemptNo) {
@@ -669,81 +750,61 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(gateId, run.getQueuedGateId());
     }
 
-    private static void retryQueuedRuns(ApplicationContext context) {
-        // Drive the registered retry after releasing capacity. The test executor runs the worker inline.
-        var scheduler = context.getBean(AcpCapacityScheduler.class);
-        var tasks = context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks();
-        var retries = tasks.stream().map(task -> task.getTask().getRunnable())
-                .filter(task -> task instanceof ScheduledMethodRunnable method
-                        && method.getTarget() == scheduler && method.getMethod().getName().equals("promoteOnTick"))
-                .toList();
-        assertEquals(1, retries.size(), "Expected exactly one scheduled AcpCapacityScheduler.promoteOnTick task");
-        retries.getFirst().run();
-    }
-
-    private static org.springframework.context.ConfigurableApplicationContext restart() {
-        return new SpringApplicationBuilder(HgdSdlcApplication.class, RuntimeIntegrationTestConfig.class,
-                ClarificationTestConfig.class).profiles("test").run("--spring.datasource.url=" + DATABASE,
-                "--server.port=0", "--spring.main.banner-mode=off");
-    }
-
     @TestConfiguration
     static class ClarificationTestConfig {
         @Bean
-        static ClarificationProbe clarificationProbe() {
-            return new ClarificationProbe();
-        }
-
-        @Bean
         @Primary
-        AcpProcessLifecyclePort controlledAcpCapacity(ClarificationProbe probe) {
-            var capacity = mock(AcpProcessLifecyclePort.class);
-            when(capacity.hasCapacity(any())).thenAnswer(call -> probe.capacity);
-            when(capacity.reserveRunSlot(any())).thenAnswer(call -> probe.capacity);
-            return capacity;
+        AcpProcessLifecyclePort controlledAcpCapacity() {
+            return mock(AcpProcessLifecyclePort.class);
         }
     }
 
-    static class ClarificationProbe implements BeanPostProcessor {
-        volatile boolean capacity;
-        volatile TurnScript script = ClarificationProbe::restartTurn;
-        private final List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
+    private record ProbeTurn(UUID runId, UUID executionId, int attemptNo, int turnNo,
+                             AcpSessionOperation sessionOperation, String sessionId, String sessionLookup,
+                             String reply, Path summary) {}
+
+    private static class ClarificationProbe {
+        private final AcpRuntimePort acp = mock(AcpRuntimePort.class);
+        private final List<ProbeTurn> turns = new ArrayList<>();
+        private TurnScript script = ClarificationProbe::restartTurn;
+
+        private ClarificationProbe() {
+            doCallRealMethod().when(acp).prompt(any());
+            when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
+                AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
+                var summary = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-" + request.execution().attemptNo())
+                        .resolve("step-summary.json");
+                var clarificationTurn = request.clarificationTurn();
+                return prepare(new ProbeTurn(request.run().id(), request.execution().id(), request.execution().attemptNo(),
+                        clarificationTurn == null ? 1 : clarificationTurn.turnNo(), request.sessionOperation(), request.sessionId(),
+                        request.sessionLookup(), clarificationTurn == null ? null : clarificationTurn.reply(), summary));
+            });
+        }
 
         List<Integer> turns(UUID runId) {
-            return turns.stream().filter(turn -> turn.run().id().equals(runId))
-                    .map(turn -> turn.clarificationTurn().turnNo()).toList();
+            return turns.stream().filter(turn -> turn.runId().equals(runId)).map(ProbeTurn::turnNo).toList();
         }
 
-        @Override
-        public Object postProcessAfterInitialization(Object bean, String name) {
-            if (!name.equals("stubAcpRuntimePort")) {
-                return bean;
-            }
-            var acp = spy((AcpRuntimePort) bean);
-            doAnswer(call -> {
-                AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
-                var attempt = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-" + request.execution().attemptNo());
-                var summary = attempt.resolve("step-summary.json");
-                if (!"retry_continuation".equals(request.sessionLookup())) {
-                    assertFalse(Files.exists(summary), "Every ACP turn must start with a clean step summary");
+        private AcpPreparedTurn prepare(ProbeTurn turn) {
+            return new AcpPreparedTurn(SESSION_ID, null, () -> {
+                try {
+                    if (!"retry_continuation".equals(turn.sessionLookup())) {
+                        assertFalse(Files.exists(turn.summary()), "Every ACP turn must start with a clean step summary");
+                    }
+                    String text = script.execute(turn, turn.summary());
+                    turns.add(turn);
+                    return new AcpTurnResult(SESSION_ID, null, "end_turn", text);
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
                 }
-                var turn = request.clarificationTurn();
-                if (turn != null) {
-                    turn.onSessionReady().accept(SESSION_ID);
-                }
-                String text = script.execute(request, summary);
-                turns.add(request);
-                return new AcpTurnResult(SESSION_ID, null, "end_turn", text);
-            }).when(acp).executeNodeTurn(any());
-            return acp;
+            }, () -> {}, () -> {}, followup -> prepare(new ProbeTurn(turn.runId(), turn.executionId(), turn.attemptNo(),
+                    followup.turnNo(), AcpSessionOperation.LOAD_SESSION, SESSION_ID, "retry_continuation", followup.reply(), turn.summary())));
         }
 
-        private static String restartTurn(AcpRuntimePort.NodeTurnRequest request, Path summary) throws IOException {
-            var turn = request.clarificationTurn();
-            assertNotNull(turn);
+        private static String restartTurn(ProbeTurn turn, Path summary) throws IOException {
             if (turn.turnNo() > 1) {
-                assertEquals(AcpSessionOperation.LOAD_SESSION, request.sessionOperation());
-                assertEquals(SESSION_ID, request.sessionId());
+                assertEquals(AcpSessionOperation.LOAD_SESSION, turn.sessionOperation());
+                assertEquals(SESSION_ID, turn.sessionId());
                 assertEquals(turn.turnNo() == 2 ? "keep" : "owner", turn.reply());
             }
             Path result = summary.resolveSibling("result.txt");
@@ -764,7 +825,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     private interface TurnScript {
-        String execute(AcpRuntimePort.NodeTurnRequest request, Path summary) throws IOException;
+        String execute(ProbeTurn turn, Path summary) throws IOException;
     }
 
     private static String clarificationSummary(int attemptNo, String question) {

@@ -3,10 +3,19 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 
 import java.sql.Timestamp;
@@ -18,8 +27,12 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
-@ActiveProfiles("test")
-class AuditReadSelectionTest {
+@AutoConfigureMockMvc
+@ActiveProfiles({"test", "test-v2"})
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@DirtiesContext
+@Import(RuntimeIntegrationTestConfig.class)
+class AuditReadSelectionTest extends RuntimeIntegrationTestBase {
     @Autowired private ExecutionAuditEventRepository audits;
     @Autowired private JdbcTemplate jdbc;
 
@@ -27,6 +40,14 @@ class AuditReadSelectionTest {
     void selectsOnlyMatchingEventsInSequenceOrderFromLargeRunHistory() {
         UUID run = UUID.randomUUID();
         UUID otherRun = UUID.randomUUID();
+        resetRuntimeData();
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        for (UUID runId : List.of(run, otherRun)) {
+            persistOwnedRunFixture(RunEntity.builder().id(runId).projectId(project.getId())
+                    .targetBranch("main").flowCanonicalName("audit-fixture@1").flowSnapshotJson("{}")
+                    .currentNodeId("second").featureRequest("persisted audit query").status(RunStatus.COMPLETED)
+                    .createdBy("test").createdAt(Instant.now()).build());
+        }
         UUID firstNode = UUID.randomUUID();
         UUID secondNode = UUID.randomUUID();
         UUID gate = UUID.randomUUID();
