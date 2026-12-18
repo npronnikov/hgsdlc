@@ -34,7 +34,8 @@ class DisabledScmProviderUsageTest {
     private final ScmApiClientRouter registry = new ScmApiClientRouter(List.of(
             new BitbucketScmApiClient(ScmProviderTestProperties.create())));
     private final CatalogDestinationChangeGuard catalogGuard = mock(CatalogDestinationChangeGuard.class);
-    private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry, projects, scmSettings, mock(SettingsWriteOperations.class), catalogGuard);
+    private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry,
+            new ScmProviderLifecycleAdapter(projects, scmSettings, mock(SettingsWriteOperations.class), catalogGuard));
 
     @Test
     void savedDisabledConnectionCannotBeResolvedForUse() {

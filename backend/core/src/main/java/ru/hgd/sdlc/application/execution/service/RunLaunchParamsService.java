@@ -6,7 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
@@ -42,7 +42,7 @@ public class RunLaunchParamsService {
     private final RunRepositoryRepository runRepositoryRepository;
     private final WebhookRepository webhookRepository;
     private final ProjectRepositoryQueries projectRepositoryRefRepository;
-    private final WorkflowRepository workflowRepository;
+    private final FlowVersionQueries workflowRepository;
     private final JsonPayloads jsonPayloads;
     private final CreateRunValidator createRunValidator;
     private final ObjectMapper objectMapper;

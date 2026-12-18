@@ -34,7 +34,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
-import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -84,7 +84,7 @@ public abstract class RuntimeIntegrationTestBase {
     protected ProjectRepository projectRepository;
 
     @Autowired
-    protected WorkflowJpaRepository flowVersionRepository;
+    protected WorkflowRepository flowVersionRepository;
 
     @Autowired
     protected ExecutionRunRepository runRepository;

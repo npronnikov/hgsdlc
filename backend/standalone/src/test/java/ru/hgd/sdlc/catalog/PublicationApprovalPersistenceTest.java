@@ -8,10 +8,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestPersistenceEntity;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
@@ -40,7 +41,7 @@ class PublicationApprovalPersistenceTest extends RuntimeIntegrationTestBase {
     private PublicationService publicationService;
 
     @Autowired
-    private SkillJpaRepository skillJpaRepository;
+    private SkillRepository skillJpaRepository;
 
     @Autowired
     private PublicationRequestJpaRepository publicationRequestJpaRepository;
@@ -84,7 +85,7 @@ class PublicationApprovalPersistenceTest extends RuntimeIntegrationTestBase {
     @Test
     void approveOrgScopeSkillPreservesApprovalWhenPublishFails() {
         SkillVersion skill = skillJpaRepository.save(orgScopeSkill("skill-org", "1.0"));
-        PublicationRequest request = publicationRequestJpaRepository.save(pendingRequest(skill.getSkillId(), skill.getVersion(), "alice"));
+        PublicationRequest request = publicationRequestJpaRepository.save(PublicationRequestPersistenceEntity.fromDomain(pendingRequest(skill.getSkillId(), skill.getVersion(), "alice"))).toDomain();
         User approver = approver("bob");
 
         ValidationException ex = Assertions.assertThrows(
@@ -96,7 +97,7 @@ class PublicationApprovalPersistenceTest extends RuntimeIntegrationTestBase {
 
         PublicationRequest persistedRequest = publicationRequestJpaRepository
                 .findByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion())
-                .orElseThrow();
+                .map(PublicationRequestPersistenceEntity::toDomain).orElseThrow();
         SkillVersion persistedSkill = skillJpaRepository
                 .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skill.getSkillId(), skill.getVersion())
                 .orElseThrow();

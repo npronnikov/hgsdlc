@@ -21,7 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -46,7 +46,7 @@ class FlowControllerTest {
     private UserRepository userRepository;
 
     @Autowired
-    private WorkflowJpaRepository workflowJpaRepository;
+    private WorkflowRepository workflowJpaRepository;
 
     @Autowired
     private SettingsService settingsService;
@@ -78,7 +78,7 @@ class FlowControllerTest {
                     type: terminal
                     execution_context: []
                 """;
-        long count = workflowJpaRepository.count();
+        long count = workflowJpaRepository.findAllByOrderBySavedAtDesc().size();
         mockMvc.perform(post("/api/flows/validate")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -98,7 +98,7 @@ class FlowControllerTest {
                     .andExpect(jsonPath("$.data.valid").value(false))
                     .andExpect(jsonPath("$.data.errors[0]").isString());
         }
-        org.junit.jupiter.api.Assertions.assertEquals(count, workflowJpaRepository.count());
+        org.junit.jupiter.api.Assertions.assertEquals(count, workflowJpaRepository.findAllByOrderBySavedAtDesc().size());
         mockMvc.perform(post("/api/flows/validate").header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest());
@@ -157,7 +157,6 @@ class FlowControllerTest {
         workflowJpaRepository.save(flowVersion(multirepoFlowId, true, runtimeAgent, null, FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
         workflowJpaRepository.save(flowVersion(envFlowId, false, runtimeAgent, "Use ${env.ticket}.", FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
         workflowJpaRepository.save(flowVersion(wrongAgentFlowId, false, wrongAgent, null, FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
-        workflowJpaRepository.flush();
 
         mockMvc.perform(get("/api/product-pipeline/flows")
                         .header("Authorization", "Bearer " + token))

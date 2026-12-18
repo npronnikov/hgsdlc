@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.externalgate.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
@@ -10,10 +10,10 @@ import java.nio.charset.StandardCharsets;
 
 @Service
 public class ExternalAdapterRuntimeAccess {
-    private final ExternalAdapterConfigRepository adapters;
+    private final ExternalAdapterRuntimeQueries adapters;
     private final SecretStorePort secrets;
 
-    public ExternalAdapterRuntimeAccess(ExternalAdapterConfigRepository adapters, SecretStorePort secrets) {
+    public ExternalAdapterRuntimeAccess(ExternalAdapterRuntimeQueries adapters, SecretStorePort secrets) {
         this.adapters = adapters;
         this.secrets = secrets;
     }

@@ -4,10 +4,10 @@ import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.exception.*;
 
 import lombok.RequiredArgsConstructor;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
 import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentVersionQueries;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -29,8 +29,8 @@ import java.util.*;
 
 @RequiredArgsConstructor
 public abstract class CodingAgentPort {
-    private final SkillRepository skillRepository;
-    private final SubagentRepository subagentRepository;
+    private final SkillVersionQueries skillRepository;
+    private final SubagentVersionQueries subagentRepository;
     private final AuditTxService auditTxService;
     private final AgentPromptBuilder agentPromptBuilder;
     private final CatalogContentResolver catalogContentResolver;

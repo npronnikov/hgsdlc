@@ -13,8 +13,8 @@ public class SettingsNormalizer {
     private static final String DEFAULT_CATALOG_PUBLISH_MODE = "pr";
     private static final String DEFAULT_CATALOG_SCM_PROVIDER = "github";
     private static final String DEFAULT_CATALOG_GITHUB_API_BASE_URL = "https://api.github.com";
-    public static final String DEFAULT_LOCAL_GIT_USERNAME = "hgsdlc";
-    public static final String DEFAULT_LOCAL_GIT_EMAIL = "hgsdlc@sdlc.com";
+    public static final String DEFAULT_LOCAL_GIT_USERNAME = ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader.DEFAULT_LOCAL_GIT_USERNAME;
+    public static final String DEFAULT_LOCAL_GIT_EMAIL = ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader.DEFAULT_LOCAL_GIT_EMAIL;
     private static final int DEFAULT_ACP_IDLE_TIMEOUT_SECONDS = 1800;
     private static final int DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS = 180;
     private static final int MIN_ACP_IDLE_TIMEOUT_SECONDS = 30;

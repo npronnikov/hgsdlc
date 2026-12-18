@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.externalgate.service;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
@@ -20,12 +20,12 @@ import java.util.stream.Collectors;
 
 @Service
 public class ExternalGateScheduleBindingService {
-    private final WorkflowRepository workflows;
+    private final FlowVersionQueries workflows;
     private final Optional<LegacyRunPreparation> contents;
     private final FlowYamlParser parser;
     private final ExternalGateBindingService bindingService;
 
-    public ExternalGateScheduleBindingService(WorkflowRepository workflows, Optional<LegacyRunPreparation> contents,
+    public ExternalGateScheduleBindingService(FlowVersionQueries workflows, Optional<LegacyRunPreparation> contents,
             FlowYamlParser parser, ExternalGateBindingService bindingService) {
         this.workflows = workflows;
         this.contents = contents;

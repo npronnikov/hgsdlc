@@ -7,7 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
@@ -49,7 +49,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private final JdbcTemplate jdbc;
     private final BenchmarkBasketService baskets;
     private final ExecutionRunRepository sourceRuns;
-    private final WorkflowRepository flows;
+    private final FlowVersionQueries flows;
     private final FlowYamlParser flowParser;
     private final MultirepoFlowPathService paths;
     private final ObjectMapper json;
@@ -66,7 +66,7 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     private CatalogExecutionSnapshots catalogSnapshots;
 
     public BenchmarkRunService(JdbcTemplate jdbc, BenchmarkBasketService baskets, ExecutionRunRepository sourceRuns,
-            WorkflowRepository flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
+            FlowVersionQueries flows, FlowYamlParser flowParser, MultirepoFlowPathService paths, ObjectMapper json,
             BenchmarkJudgeDefaults judgeDefaults, BenchmarkJudgeCatalog judgeCatalog,
             RunModelResolutionService modelResolution, AiInstructionEnvVarScanner envVarScanner,
             ExternalGateBindingService externalGateBindingService, ProjectTransactionQueries projects) {

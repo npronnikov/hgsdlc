@@ -3,12 +3,13 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.application.settings.port.out.CatalogScmProviderLookup;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.UUID;
 
 @Service
-public class CatalogScmProviderResolver {
+public class CatalogScmProviderResolver implements CatalogScmProviderLookup {
 
     private final RuntimeSettingsAssembler runtimeSettings;
     private final ScmProviderConfigReader providers;

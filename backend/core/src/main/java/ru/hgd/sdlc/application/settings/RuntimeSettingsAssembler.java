@@ -20,7 +20,7 @@ import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
-public class RuntimeSettingsAssembler {
+public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader {
 
     private final SystemSettingStore systemSettingStore;
     private final SettingsNormalizer normalizer;

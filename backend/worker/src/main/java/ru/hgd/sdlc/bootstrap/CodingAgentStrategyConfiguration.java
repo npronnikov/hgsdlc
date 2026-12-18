@@ -7,8 +7,8 @@ import ru.hgd.sdlc.adapters.plugin.agent.CodexCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.GigacodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.OpenCodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
+import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentVersionQueries;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
@@ -19,8 +19,8 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 public class CodingAgentStrategyConfiguration {
     @Bean
     public CodingAgentPort claudeCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
+            SkillVersionQueries skillRepository,
+            SubagentVersionQueries subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -38,8 +38,8 @@ public class CodingAgentStrategyConfiguration {
 
     @Bean
     public CodingAgentPort qwenCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
+            SkillVersionQueries skillRepository,
+            SubagentVersionQueries subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -57,8 +57,8 @@ public class CodingAgentStrategyConfiguration {
 
     @Bean
     public CodingAgentPort codexCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
+            SkillVersionQueries skillRepository,
+            SubagentVersionQueries subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -76,8 +76,8 @@ public class CodingAgentStrategyConfiguration {
 
     @Bean
     public CodingAgentPort gigacodeCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
+            SkillVersionQueries skillRepository,
+            SubagentVersionQueries subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -95,8 +95,8 @@ public class CodingAgentStrategyConfiguration {
 
     @Bean
     public CodingAgentPort openCodeCodingAgentPort(
-            SkillRepository skillRepository,
-            SubagentRepository subagentRepository,
+            SkillVersionQueries skillRepository,
+            SubagentVersionQueries subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,

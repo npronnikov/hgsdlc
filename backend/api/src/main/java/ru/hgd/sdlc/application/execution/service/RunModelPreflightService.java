@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
@@ -21,14 +21,14 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 public class RunModelPreflightService implements RunModelPreflightUseCase {
     private final AuthorizationService authorizationService;
-    private final WorkflowRepository workflowRepository;
+    private final FlowVersionQueries workflowRepository;
     private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
     private final RunModelResolutionService runModelResolutionService;
 
     public RunModelPreflightService(
             AuthorizationService authorizationService,
-            WorkflowRepository workflowRepository,
+            FlowVersionQueries workflowRepository,
             ObjectProvider<LegacyRunPreparation> legacyPreparation,
             FlowYamlParser flowYamlParser,
             RunModelResolutionService runModelResolutionService

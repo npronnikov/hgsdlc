@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.project.service;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
@@ -17,13 +17,13 @@ import java.util.Optional;
 
 @Service
 public class ProductOwnerFlowEligibility {
-    private final WorkflowRepository workflows;
+    private final FlowVersionQueries workflows;
     private final Optional<LegacyRunPreparation> legacy;
     private final FlowYamlParser parser;
     private final SettingsService settings;
     private final AiInstructionEnvVarScanner envScanner;
 
-    public ProductOwnerFlowEligibility(WorkflowRepository workflows, Optional<LegacyRunPreparation> legacy,
+    public ProductOwnerFlowEligibility(FlowVersionQueries workflows, Optional<LegacyRunPreparation> legacy,
             FlowYamlParser parser, SettingsService settings, AiInstructionEnvVarScanner envScanner) {
         this.workflows = workflows;
         this.legacy = legacy;

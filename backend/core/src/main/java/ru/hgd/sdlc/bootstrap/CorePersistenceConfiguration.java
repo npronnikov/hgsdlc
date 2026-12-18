@@ -11,7 +11,6 @@ import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.execution.CatalogOperationLeaseStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.ArtifactVersionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.NodeExecutionRepositoryImpl;
@@ -37,8 +36,6 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogReposito
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
@@ -52,24 +49,19 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
-import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
-import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 @Configuration(proxyBeanMethods = false)
 @EntityScan(basePackages = {"ru.hgd.sdlc.domain", "ru.hgd.sdlc.adapters.persistence.auth",
-        "ru.hgd.sdlc.adapters.persistence.team", "ru.hgd.sdlc.adapters.persistence.project"})
+        "ru.hgd.sdlc.adapters.persistence.team", "ru.hgd.sdlc.adapters.persistence.project",
+        "ru.hgd.sdlc.adapters.persistence.settings", "ru.hgd.sdlc.adapters.persistence.externalgate", "ru.hgd.sdlc.adapters.persistence.catalog",
+        "ru.hgd.sdlc.adapters.persistence.publication"})
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
-@Import({IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
+@Import({IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, CatalogRuntimePersistenceConfiguration.class, ScmPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class, ServerMetricPersistenceConfiguration.class,
         WorkerRegistryRepositoryImpl.class, RunEventPublicationConfiguration.class,
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
 public class CorePersistenceConfiguration {
-    @Bean
-    public CatalogOperationLeaseStore catalogOperationLeaseStore(JdbcTemplate jdbc) {
-        return new CatalogOperationLeaseStoreImpl(jdbc);
-    }
-
     @Bean
     public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {
         return new IdempotencyRepositoryImpl(idempotencyRepository, jdbc);
@@ -119,12 +111,7 @@ public class CorePersistenceConfiguration {
         return new GateInstanceRepositoryImpl(gateInstanceRepository);
     }
 
-    @Bean
-    public ScmProviderConfigRepository scmProviderConfigRepository(
-            ScmProviderConfigJpaRepository scmProviderConfigRepository
-    ) {
-        return new ScmProviderConfigRepositoryImpl(scmProviderConfigRepository);
-    }
+
 
     @Bean
     public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {

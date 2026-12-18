@@ -8,11 +8,12 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentJpaRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestPersistenceEntity;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
@@ -55,10 +56,10 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
     private MockMvc mockMvc;
 
     @Autowired
-    private SkillJpaRepository skillJpaRepository;
+    private SkillRepository skillJpaRepository;
 
     @Autowired
-    private SubagentJpaRepository subagentJpaRepository;
+    private SubagentRepository subagentJpaRepository;
 
     @Autowired
     private PublicationRequestJpaRepository publicationRequestJpaRepository;
@@ -79,7 +80,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
         String token = loginAsAdmin();
         SkillVersion skill = skillJpaRepository.save(skill("skill-approve-t1", "team"));
         PublicationRequest request = publicationRequestJpaRepository
-                .save(pendingRequest(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion()));
+                .save(PublicationRequestPersistenceEntity.fromDomain(pendingRequest(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion()))).toDomain();
 
         // Before the H1 fix this call was a 500 (ObjectOptimisticLockingFailureException).
         mockMvc.perform(post("/api/skills/{id}/versions/{v}/approve", skill.getSkillId(), skill.getVersion())
@@ -91,7 +92,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
                 .orElseThrow();
         PublicationRequest persistedRequest = publicationRequestJpaRepository
                 .findByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion())
-                .orElseThrow();
+                .map(PublicationRequestPersistenceEntity::toDomain).orElseThrow();
 
         Assertions.assertEquals(PublicationStatus.PUBLISHED, persistedRequest.getStatus());
         Assertions.assertEquals(PublicationStatus.PUBLISHED, persistedSkill.getPublicationStatus());
@@ -119,7 +120,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
         // organization scope -> real git pipeline -> deterministic failure (no scm_api_token)
         SkillVersion skill = skillJpaRepository.save(skill("skill-approve-f1", "organization"));
         PublicationRequest request = publicationRequestJpaRepository
-                .save(pendingRequest(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion()));
+                .save(PublicationRequestPersistenceEntity.fromDomain(pendingRequest(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion()))).toDomain();
 
         mockMvc.perform(post("/api/skills/{id}/versions/{v}/approve", skill.getSkillId(), skill.getVersion())
                         .header("Authorization", "Bearer " + token))
@@ -130,7 +131,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
                 .orElseThrow();
         PublicationRequest persistedRequest = publicationRequestJpaRepository
                 .findByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion())
-                .orElseThrow();
+                .map(PublicationRequestPersistenceEntity::toDomain).orElseThrow();
 
         // The pre-fix wedge was: request APPROVED (committed by approveRequest's REQUIRES_NEW)
         // while the entity stayed PENDING_APPROVAL forever with no job and no UI exit.
@@ -144,7 +145,7 @@ class CatalogApproveEndpointTest extends RuntimeIntegrationTestBase {
         String token = loginAsAdmin();
         SubagentVersion subagent = subagentJpaRepository.save(subagent("sub-approve-t1"));
         PublicationRequest request = publicationRequestJpaRepository
-                .save(pendingRequest(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion()));
+                .save(PublicationRequestPersistenceEntity.fromDomain(pendingRequest(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion()))).toDomain();
 
         mockMvc.perform(post("/api/subagents/{id}/versions/{v}/approve", subagent.getSubagentId(), subagent.getVersion())
                         .header("Authorization", "Bearer " + token))

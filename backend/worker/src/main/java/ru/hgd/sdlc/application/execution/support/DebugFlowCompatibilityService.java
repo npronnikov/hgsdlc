@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.FlowReferenceValidationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
@@ -27,14 +27,14 @@ import java.util.Objects;
 
 @Service
 public class DebugFlowCompatibilityService {
-    private final WorkflowRepository flows;
+    private final FlowVersionQueries flows;
     private final CatalogContentResolver content;
     private final FlowYamlParser parser;
     private final FlowReferenceValidationService references;
     private final AiInstructionEnvVarScanner envScanner;
     private final ObjectMapper json;
 
-    public DebugFlowCompatibilityService(WorkflowRepository flows, CatalogContentResolver content,
+    public DebugFlowCompatibilityService(FlowVersionQueries flows, CatalogContentResolver content,
             FlowYamlParser parser, FlowReferenceValidationService references,
             AiInstructionEnvVarScanner envScanner, ObjectMapper json) {
         this.flows = flows;

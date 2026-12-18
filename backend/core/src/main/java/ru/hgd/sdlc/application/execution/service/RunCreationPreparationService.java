@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -85,7 +85,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     private static final Logger log = LoggerFactory.getLogger(RunCreationPreparationService.class);
 
     private final ExecutionRunRepository runRepository;
-    private final WorkflowRepository flowVersionRepository;
+    private final FlowVersionQueries flowVersionRepository;
     private final RunCreationTxService runCreationTxService;
     private final AuditTxService auditTxService;
     private final FlowYamlParser flowYamlParser;

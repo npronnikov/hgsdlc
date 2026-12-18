@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.CatalogExecutionSnapshots;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
@@ -19,7 +19,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class BenchmarkJudgeResources {
-    private final SkillRepository skills;
+    private final SkillVersionQueries skills;
     private final BenchmarkJudgeCatalog catalog;
     private final CatalogContentResolver content;
 

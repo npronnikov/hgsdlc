@@ -556,7 +556,7 @@ class PublicationServiceTest {
             Assertions.assertEquals("https://example.test/team/catalog/pull/42", result.prUrl());
             Assertions.assertEquals("create_pr", job.getStep());
             var sequence = Mockito.inOrder(storedSettings, publicationRepository, scm);
-            sequence.verify(storedSettings).lockExecutionRevision();
+            sequence.verify(storedSettings).lockCatalogDestination();
             sequence.verify(publicationRepository).saveJob(job);
             sequence.verify(scm).createOrFindPullRequest(oldRepository, "main", "github", endpoint,
                     provider.getApiToken(), provider.getUsername(), job.getBranchName(),

@@ -52,7 +52,7 @@ class ExternalAdapterConfigCompletionTest {
     @Test
     void activeBindingPreventsModeChangeButAllowsTimingChanges() {
         var adapter = service.create(command(ExternalGateCompletionMode.POLLING));
-        when(bindings.existsByAdapterIdAndRunStatusIn(eq(adapter.getId()), any())).thenReturn(true);
+        when(bindings.existsByAdapterIdAndActiveRun(adapter.getId())).thenReturn(true);
         assertThatThrownBy(() -> service.update(adapter.getId(), new ExternalAdapterConfigService.UpdateCommand(
                 null, null, null, null, ExternalGateCompletionMode.CALLBACK, null)))
                 .isInstanceOf(ru.hgd.sdlc.domain.shared.ConflictException.class);

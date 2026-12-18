@@ -199,7 +199,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     void republishedFlowCannotChangeSnapshotAssigneeOrReviewers() throws Exception {
         var gate = newReviewGate("snapshot-republish");
         var run = runRepository.findById(gate.getRunId()).orElseThrow();
-        var published = flowVersionRepository.findAll().stream()
+        var published = flowVersionRepository.findAllByOrderBySavedAtDesc().stream()
                 .filter(flow -> flow.getCanonicalName().equals(run.getFlowCanonicalName())).findFirst().orElseThrow();
         published.setFlowYaml(published.getFlowYaml().replace("reviewers: [QA]", "assignee: DEV\n    reviewers: [SA]"));
         flowVersionRepository.save(published);

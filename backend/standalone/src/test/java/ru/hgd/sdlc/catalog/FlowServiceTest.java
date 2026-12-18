@@ -28,7 +28,6 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 
 import java.time.Instant;
 import java.util.List;
@@ -305,12 +304,8 @@ class FlowServiceTest {
                 .mcpRefs(List.of("github"))
                 .build());
         Mockito.when(mockFlowValidator.validateForPublish(Mockito.any())).thenReturn(List.of());
-        Mockito.when(mockMcpServerSettingsRepository.findByCanonicalName("github"))
-                .thenReturn(Optional.of(McpServerSettingEntity.builder()
-                        .id(UUID.randomUUID())
-                        .canonicalName("github")
-                        .enabled(false)
-                        .build()));
+        Mockito.when(mockMcpServerSettingsRepository.findGlobalEnabled("github"))
+                .thenReturn(Optional.of(false));
 
         Assertions.assertDoesNotThrow(() -> service.save(saveCommand("my-flow", "some-yaml", true)));
     }

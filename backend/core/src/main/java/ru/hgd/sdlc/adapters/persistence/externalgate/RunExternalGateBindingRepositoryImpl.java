@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.externalgate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -15,10 +16,10 @@ import java.util.UUID;
 @Transactional
 public class RunExternalGateBindingRepositoryImpl implements RunExternalGateBindingRepository {
     private final RunExternalGateBindingJpaRepository repository;
-    private final ExternalAdapterConfigJpaRepository adapters;
+    private final ExternalAdapterRuntimeQueries adapters;
 
     public RunExternalGateBindingRepositoryImpl(RunExternalGateBindingJpaRepository repository,
-            ExternalAdapterConfigJpaRepository adapters) {
+            ExternalAdapterRuntimeQueries adapters) {
         this.repository = repository;
         this.adapters = adapters;
     }
@@ -51,6 +52,11 @@ public class RunExternalGateBindingRepositoryImpl implements RunExternalGateBind
     @Override
     public boolean existsByAdapterIdAndRunStatusIn(String adapterId, List<RunStatus> statuses) {
         return repository.existsByAdapterIdAndRunStatusIn(adapterId, statuses);
+    }
+
+    @Override
+    public boolean existsByAdapterIdAndActiveRun(String adapterId) {
+        return repository.existsByAdapterIdAndRunStatusIn(adapterId, RunStatus.activeStatuses());
     }
 
     @Override

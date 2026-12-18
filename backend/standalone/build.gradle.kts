@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":event-stream"))
     implementation(project(":modules:scheduling"))
+    implementation(project(":modules:catalog:authoring"))
     implementation(project(":api"))
     implementation(project(":worker"))
 

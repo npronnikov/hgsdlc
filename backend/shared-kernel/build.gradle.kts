@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    api("org.springframework:spring-jdbc")
     api("jakarta.persistence:jakarta.persistence-api")
     api("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.1")

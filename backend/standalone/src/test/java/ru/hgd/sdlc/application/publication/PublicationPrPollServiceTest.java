@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
+import ru.hgd.sdlc.application.settings.CatalogPrSettingsAdapter;
 import ru.hgd.sdlc.application.settings.CatalogOperations;
 import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.Kind;
 import ru.hgd.sdlc.application.settings.TemporaryCatalogCheckout;
@@ -117,7 +118,7 @@ class PublicationPrPollServiceTest {
         when(scm.fetchPrState(pr, original.getApiToken(), "gitlab", original.getApiBaseUrl(), original.getUsername()))
                 .thenReturn(new PrState(true, true, "merged-sha", job.getBranchName(), "release", "saved-sha"));
 
-        new PublicationPrPollService(publications, resolver, settings, registry, scm, tx, operations, publicationService).pollPrMergeStatus();
+        new PublicationPrPollService(publications, resolver, new CatalogPrSettingsAdapter(settings), registry, scm, tx, operations, publicationService).pollPrMergeStatus();
 
         verify(tx).completePrMerge(request, job, "release", "merged-sha");
         verify(scm, never()).fetchPrState(any(), eq(replacement.getApiToken()), anyString(), anyString(), anyString());
@@ -181,7 +182,7 @@ class PublicationPrPollServiceTest {
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
 
         when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.of(mock(CatalogOperations.Lease.class)));
-        new PublicationPrPollService(publications, resolver, settings,
+        new PublicationPrPollService(publications, resolver, new CatalogPrSettingsAdapter(settings),
                 registry, scm,
                 new PublicationTxService(publications, skills, subagents, workflows, systemSettings, catalogProvider,
                         catalogPublications, operations), operations, publicationService).pollPrMergeStatus();
@@ -222,7 +223,7 @@ class PublicationPrPollServiceTest {
 
         var tx = new PublicationTxService(publications, mock(SkillRepository.class), mock(SubagentRepository.class),
                 mock(WorkflowRepository.class), systemSettings, catalogProvider, catalogPublications, operations);
-        new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class),
+        new PublicationPrPollService(publications, resolver, new CatalogPrSettingsAdapter(mock(SettingsRepository.class)),
                 registry, scm, tx, operations, publicationService).pollPrMergeStatus();
 
         assertEquals(PublicationStatus.PUBLISHING, request.getStatus());
@@ -257,7 +258,7 @@ class PublicationPrPollServiceTest {
         when(scm.fetchPrState(coordinates, "secret", "gitlab", provider.getApiBaseUrl(), null))
                 .thenReturn(new PrState(true, true, "different-merge-commit", "publish/item", "main", sourceCommit));
         when(operations.tryAcquire(Kind.POLL)).thenReturn(Optional.of(mock(CatalogOperations.Lease.class)));
-        new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class), registry, scm,
+        new PublicationPrPollService(publications, resolver, new CatalogPrSettingsAdapter(mock(SettingsRepository.class)), registry, scm,
                 tx, operations, publicationService).pollPrMergeStatus();
         if (expectedPublished) {
             verify(tx).completePrMerge(request, job, "main", "different-merge-commit");

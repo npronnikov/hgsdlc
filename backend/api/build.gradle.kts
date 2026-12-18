@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":event-stream"))
     implementation(project(":modules:scheduling"))
+    implementation(project(":modules:catalog:authoring"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     implementation("org.springframework.boot:spring-boot-starter-web")

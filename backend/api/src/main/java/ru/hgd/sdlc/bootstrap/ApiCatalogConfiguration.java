@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.publication.CatalogYamlWriter;
 import ru.hgd.sdlc.application.publication.PublicationPipeline;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.settings.CatalogGitCommands;
+import ru.hgd.sdlc.application.settings.CatalogPrSettingsAdapter;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.CatalogService;
 import ru.hgd.sdlc.application.settings.CatalogUpsertService;
@@ -21,7 +22,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 @ConditionalOnExpression("'${hgsdlc.application.role:standalone}' != 'worker'")
 @Import({CatalogService.class, CatalogUpsertService.class, CatalogValidationService.class,
         CatalogGitCommands.class, CatalogGitClient.class, CatalogYamlWriter.class,
-        CatalogScmProviderResolver.class, PublicationPipeline.class, PublicationPrPollService.class})
+        CatalogScmProviderResolver.class, PublicationPipeline.class, PublicationPrPollService.class, CatalogPrSettingsAdapter.class})
 public class ApiCatalogConfiguration {
     public ApiCatalogConfiguration(JobRegistry jobs) {
         if (jobs.legacyTimers()) {

@@ -136,8 +136,7 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
     @Test
     void activeRunPreventsDeletionAndKeepsSecret() {
         var adapter = service.create(command("active", "secret-one"));
-        when(bindingRepository.existsByAdapterIdAndRunStatusIn(
-                org.mockito.ArgumentMatchers.eq(adapter.getId()), org.mockito.ArgumentMatchers.anyList()))
+        when(bindingRepository.existsByAdapterIdAndActiveRun(adapter.getId()))
                 .thenReturn(true);
         assertThatThrownBy(() -> service.delete(adapter.getProjectId(), adapter.getId()))
                 .isInstanceOf(ConflictException.class);

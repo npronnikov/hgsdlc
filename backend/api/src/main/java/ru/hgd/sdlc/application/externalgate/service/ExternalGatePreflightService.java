@@ -2,12 +2,12 @@ package ru.hgd.sdlc.application.externalgate.service;
 
 import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -37,18 +37,18 @@ public class ExternalGatePreflightService {
     ) {
     }
 
-    private final WorkflowRepository flowVersionRepository;
+    private final FlowVersionQueries flowVersionRepository;
     private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
-    private final ExternalAdapterConfigRepository adapterConfigRepository;
+    private final ExternalAdapterRuntimeQueries adapterConfigRepository;
     private final AuthorizationService authorizationService;
     private final ExternalGateRequestParameterService requestParameters;
 
     public ExternalGatePreflightService(
-            WorkflowRepository flowVersionRepository,
+            FlowVersionQueries flowVersionRepository,
             ObjectProvider<LegacyRunPreparation> legacyPreparation,
             FlowYamlParser flowYamlParser,
-            ExternalAdapterConfigRepository adapterConfigRepository,
+            ExternalAdapterRuntimeQueries adapterConfigRepository,
             AuthorizationService authorizationService,
             ExternalGateRequestParameterService requestParameters
     ) {

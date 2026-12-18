@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.beans.factory.ObjectProvider;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.execution.port.out.LegacyRunPreparation;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
@@ -21,13 +21,13 @@ import java.util.UUID;
 
 public class RunMcpPreflightService implements RunMcpPreflightUseCase {
     private final AuthorizationService authorizationService;
-    private final WorkflowRepository workflowRepository;
+    private final FlowVersionQueries workflowRepository;
     private final ObjectProvider<LegacyRunPreparation> legacyPreparation;
     private final FlowYamlParser flowYamlParser;
     private final McpRunSnapshotService mcpRunSnapshotService;
 
     public RunMcpPreflightService(AuthorizationService authorizationService,
-            WorkflowRepository workflowRepository, ObjectProvider<LegacyRunPreparation> legacyPreparation,
+            FlowVersionQueries workflowRepository, ObjectProvider<LegacyRunPreparation> legacyPreparation,
             FlowYamlParser flowYamlParser, McpRunSnapshotService mcpRunSnapshotService) {
         this.authorizationService = authorizationService;
         this.workflowRepository = workflowRepository;

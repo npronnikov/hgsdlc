@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
@@ -19,7 +19,7 @@ import java.util.function.BooleanSupplier;
 @RequiredArgsConstructor
 public class ExternalGateRunPreparation {
     private final RunExternalGateBindingRepository bindings;
-    private final ExternalAdapterConfigRepository adapters;
+    private final ExternalAdapterRuntimeQueries adapters;
     private final ExternalGateProviderRegistry providers;
     private final RunRepositoryWorkspaceService workspaces;
     private final RunBranchSyncService branches;

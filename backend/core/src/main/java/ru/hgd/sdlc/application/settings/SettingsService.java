@@ -566,7 +566,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String localGitEmail,
             Instant updatedAt,
             String updatedBy
-    ) {
+    ) implements ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader.View {
     }
 
     public record PublishModeOption(

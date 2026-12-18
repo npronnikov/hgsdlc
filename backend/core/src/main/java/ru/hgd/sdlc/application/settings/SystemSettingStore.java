@@ -4,6 +4,8 @@ import org.springframework.stereotype.Component;
 
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.CatalogSettingsAccess;
+import java.util.UUID;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -14,7 +16,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Component
-public class SystemSettingStore implements ServerMetricSettings {
+public class SystemSettingStore implements ServerMetricSettings, CatalogSettingsAccess {
     public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
     public static final String EXECUTION_PROFILES_KEY = "_internal.execution_profiles";
 
@@ -437,6 +439,18 @@ public class SystemSettingStore implements ServerMetricSettings {
 
     public SystemSetting upsert(String key, String value, String actorId) {
         return writes.upsert(key, value, actorId);
+    }
+
+    @Override
+    public void lockCatalogDestination() {
+        lockExecutionRevision();
+    }
+
+    @Override
+    public Optional<UUID> catalogProviderId() {
+        return findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
+                .map(SystemSetting::getSettingValue).filter(value -> !value.isBlank())
+                .map(String::trim).map(UUID::fromString);
     }
 
     public SystemSetting lockExecutionRevision() {

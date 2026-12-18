@@ -14,7 +14,7 @@ import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateExchangeJournal.AppendExchangeRequest;
@@ -35,7 +35,7 @@ public class ExternalGateTerminalDecisionService {
     private final ExternalHttpTransportPort transport;
     private final ExternalGateExchangeJournal journal;
     private final RunExternalGateBindingRepository bindingRepository;
-    private final ExternalAdapterConfigRepository adapterConfigRepository;
+    private final ExternalAdapterRuntimeQueries adapterConfigRepository;
     private final SecretStorePort secretStore;
     private final ObjectMapper objectMapper;
     private final ExternalGateProperties properties;

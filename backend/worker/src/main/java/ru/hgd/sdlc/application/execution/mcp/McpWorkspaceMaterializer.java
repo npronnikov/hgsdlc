@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
@@ -29,19 +28,11 @@ public class McpWorkspaceMaterializer {
     private final Map<String, AgentMcpConfigRenderer> renderersByAgent;
     private final McpSecretValueResolver secretValueResolver;
 
-    @Autowired
-    public McpWorkspaceMaterializer(
-            ObjectMapper objectMapper,
-            List<AgentMcpConfigRenderer> renderers,
-            McpServerSecretRepository secretRepository
-    ) {
-        this(objectMapper, renderers, secretId -> secretRepository.findById(secretId).map(secret -> secret.getSecretValue()));
-    }
-
     public McpWorkspaceMaterializer(ObjectMapper objectMapper, List<AgentMcpConfigRenderer> renderers) {
         this(objectMapper, renderers, secretId -> Optional.empty());
     }
 
+    @Autowired
     public McpWorkspaceMaterializer(
             ObjectMapper objectMapper,
             List<AgentMcpConfigRenderer> renderers,

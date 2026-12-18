@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface RunExternalGateBindingRepository {
+public interface RunExternalGateBindingRepository extends ExternalAdapterUsageQueries {
     Optional<RunExternalGateBindingEntity> findById(UUID id);
 
     Optional<RunExternalGateBindingEntity> findByRunIdAndNodeId(UUID runId, String nodeId);
@@ -15,8 +15,6 @@ public interface RunExternalGateBindingRepository {
     List<RunExternalGateBindingEntity> findByRunId(UUID runId);
 
     RunExternalGateBindingEntity save(RunExternalGateBindingEntity entity);
-
-    boolean existsByAdapterId(String adapterId);
 
     boolean existsByAdapterIdAndRunStatusIn(String adapterId, List<RunStatus> statuses);
 

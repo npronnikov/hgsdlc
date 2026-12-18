@@ -2,8 +2,8 @@ package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
+import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentVersionQueries;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -17,8 +17,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class BenchmarkJudgeCatalog {
-    private final SkillRepository skills;
-    private final SubagentRepository subagents;
+    private final SkillVersionQueries skills;
+    private final SubagentVersionQueries subagents;
 
     public void validate(String codingAgent, List<String> skillRefs, List<String> subagentRefs) {
         for (String ref : skillRefs) skill(codingAgent, ref);

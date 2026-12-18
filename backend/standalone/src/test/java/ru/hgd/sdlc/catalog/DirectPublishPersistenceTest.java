@@ -8,7 +8,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
-import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -30,7 +30,7 @@ class DirectPublishPersistenceTest extends RuntimeIntegrationTestBase {
     private PublicationService publicationService;
 
     @Autowired
-    private WorkflowJpaRepository workflowJpaRepository;
+    private WorkflowRepository workflowJpaRepository;
 
     @BeforeEach
     void setUpTestData() {

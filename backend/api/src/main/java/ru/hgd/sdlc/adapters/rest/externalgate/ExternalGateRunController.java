@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
@@ -34,13 +34,13 @@ public class ExternalGateRunController {
     private final ExternalGateExecutionRepository executionRepository;
     private final ExternalGateExchangeRepository exchangeRepository;
     private final ExternalGateDispatchRetry dispatchRetry;
-    private final ExternalAdapterConfigRepository adapterConfigs;
+    private final ExternalAdapterRuntimeQueries adapterConfigs;
     private final AuthorizationService authorizationService;
     private final ObjectMapper objectMapper;
 
     public ExternalGateRunController(ExternalGateExecutionRepository executionRepository,
             ExternalGateExchangeRepository exchangeRepository, ExternalGateDispatchRetry dispatchRetry,
-            ExternalAdapterConfigRepository adapterConfigs, AuthorizationService authorizationService,
+            ExternalAdapterRuntimeQueries adapterConfigs, AuthorizationService authorizationService,
             ObjectMapper objectMapper) {
         this.executionRepository = executionRepository;
         this.exchangeRepository = exchangeRepository;

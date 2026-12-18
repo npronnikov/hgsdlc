@@ -4,10 +4,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
+import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -27,10 +27,10 @@ import java.util.*;
 
 /** Catalog content owned by an execution, independently of the current catalog. */
 @RequiredArgsConstructor
-public class CatalogExecutionSnapshots {
-    private final SkillRepository skills;
-    private final SubagentRepository subagents;
-    private final WorkflowRepository flows;
+public class CatalogExecutionSnapshots implements ru.hgd.sdlc.application.settings.port.out.CatalogRepairSnapshotGuard {
+    private final SkillVersionQueries skills;
+    private final SubagentVersionQueries subagents;
+    private final FlowVersionQueries flows;
     private final SkillPackageService packages;
     private final FlowYamlParser parser;
     private final JsonPayloads json;

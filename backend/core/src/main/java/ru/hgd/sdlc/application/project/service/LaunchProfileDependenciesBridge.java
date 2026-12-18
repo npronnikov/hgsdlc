@@ -1,8 +1,8 @@
 package ru.hgd.sdlc.application.project.service;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.LaunchProfileDependencies;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -17,12 +17,12 @@ import java.util.Optional;
 /** Control-plane composition of Catalog, Integration and Orchestration capabilities. */
 @Component
 public class LaunchProfileDependenciesBridge implements LaunchProfileDependencies {
-    private final WorkflowRepository workflows;
-    private final ExternalAdapterConfigRepository adapters;
+    private final FlowVersionQueries workflows;
+    private final ExternalAdapterRuntimeQueries adapters;
     private final ProductOwnerFlowEligibility eligibility;
     private final ExternalGateBindingService gates;
 
-    public LaunchProfileDependenciesBridge(WorkflowRepository workflows, ExternalAdapterConfigRepository adapters,
+    public LaunchProfileDependenciesBridge(FlowVersionQueries workflows, ExternalAdapterRuntimeQueries adapters,
                                            ProductOwnerFlowEligibility eligibility, ExternalGateBindingService gates) {
         this.workflows = workflows;
         this.adapters = adapters;

@@ -4,7 +4,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
@@ -27,13 +27,13 @@ import java.util.UUID;
 @Service
 public class ExternalGateBindingService {
 
-    private final ExternalAdapterConfigRepository configRepository;
+    private final ExternalAdapterRuntimeQueries configRepository;
     private final RunExternalGateBindingRepository bindingRepository;
     private final ExecutionRunRepository runRepository;
     private final ExternalGateRequestParameterService requestParameters;
 
     public ExternalGateBindingService(
-            ExternalAdapterConfigRepository configRepository,
+            ExternalAdapterRuntimeQueries configRepository,
             RunExternalGateBindingRepository bindingRepository,
             ExecutionRunRepository runRepository,
             ExternalGateRequestParameterService requestParameters
