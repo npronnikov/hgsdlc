@@ -165,9 +165,15 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
     }
 
+    private synchronized boolean isJudgeOwner(UUID runId) {
+        return judgeOwners.contains(runId);
+    }
+
     private void requireRunAdmission(UUID runId) {
         RunEntity run = runRepository.findById(runId).orElse(null);
-        if (run != null && run.getClearedAt() != null) {
+        // A pending Gate request can outlive both the Run row and its workspace cleanup job.
+        boolean deleted = run == null && processLauncher.managedWorker() != null && !isJudgeOwner(runId);
+        if (deleted || (run != null && run.getClearedAt() != null)) {
             throw new AcpRuntimeException("ACP_SESSION_MISSING", "Run workspace was cleared");
         }
         if (run != null && run.getStatus() != null && run.getStatus().isStoppingOrCancelled()) {
@@ -223,10 +229,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         Path workspaceRoot = null;
         try {
             workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
-            boolean openCodeJudge;
-            synchronized (this) {
-                openCodeJudge = judgeOwners.contains(runId) && "opencode".equals(TextUtil.normalize(codingAgent));
-            }
+            boolean openCodeJudge = "opencode".equals(TextUtil.normalize(codingAgent)) && isJudgeOwner(runId);
             started = openCodeJudge
                     ? processLauncher.startOpenCodeJudge(workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath)
                     : processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);

@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -61,13 +64,16 @@ class AcpCapacityAdmissionTest {
         return run;
     }
 
-    @Test
-    void admissionRechecksClearedWorkspaceAfterEnteringWriter() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void admissionRechecksClearedWorkspaceAfterEnteringWriter(boolean deleted) {
         var manager = manager();
         var stale = run(false);
         UUID id = stale.getId();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
         when(launcher.enterWriter(id)).thenAnswer(call -> {
-            records.put(id, RunEntity.builder().id(id).status(RunStatus.COMPLETED).clearedAt(Instant.now()).build());
+            if (deleted) records.remove(id);
+            else records.put(id, RunEntity.builder().id(id).status(RunStatus.COMPLETED).clearedAt(Instant.now()).build());
             return null;
         });
 
@@ -81,6 +87,7 @@ class AcpCapacityAdmissionTest {
     @Test
     void judgeRetainsReservationAcrossInternalProcessRestartUntilWorkerFinishes() {
         AcpProcessManager manager = manager();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
         UUID judge = UUID.randomUUID();
         manager.setBenchmarkJudgePending(true);
         assertTrue(manager.reserveBenchmarkSlot(judge));
