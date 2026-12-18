@@ -38,9 +38,6 @@ public class SchedulerReceiverConfiguration {
     @Bean(destroyMethod = "close")
     SchedulerInvocationExecutor schedulerInvocationExecutor(SchedulerInvocationJournal journal,
                                                            List<ScheduledJobHandler> handlers, Environment env) {
-        if (env.getProperty("hgsdlc.scheduler.legacy-timers", Boolean.class, false)) {
-            throw new IllegalStateException("Scheduler and legacy timers cannot be enabled together");
-        }
         return new SchedulerInvocationExecutor(journal, handlers,
                 env.getProperty("hgsdlc.scheduler.execution-lease", Duration.class, Duration.ofMinutes(1)),
                 env.getProperty("hgsdlc.scheduler.execution-heartbeat", Duration.class, Duration.ofSeconds(10)),

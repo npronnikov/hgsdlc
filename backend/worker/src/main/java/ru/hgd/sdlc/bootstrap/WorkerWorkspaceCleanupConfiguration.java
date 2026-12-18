@@ -16,7 +16,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
@@ -24,7 +23,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 @Import(WorkerWorkspaceCleanupController.class)
-@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 public class WorkerWorkspaceCleanupConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)

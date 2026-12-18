@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.assistant.service;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -25,7 +23,6 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class AssistantConversationOwnership implements AssistantConversationAccess {
     private final AssistantTurnHistory chats;
     private final AssistantConversationOwnerStore store;

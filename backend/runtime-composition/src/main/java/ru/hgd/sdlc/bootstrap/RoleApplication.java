@@ -17,7 +17,7 @@ final class RoleApplication {
         var application = new SpringApplication(source);
         // A routed command must read committed worker changes after the outbound HTTP request.
         application.setDefaultProperties(Map.of(ROLE_PROPERTY, expectedRole, "spring.jpa.open-in-view", "false",
-                "hgsdlc.scheduler.enabled", "true", "hgsdlc.scheduler.legacy-timers", "false"));
+                "hgsdlc.scheduler.enabled", "true"));
         application.addInitializers(context -> {
             var environment = context.getEnvironment();
             if (ApplicationRole.read(environment) != role) {

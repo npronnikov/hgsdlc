@@ -21,7 +21,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.io.IOException;
 import java.net.URI;
@@ -40,7 +39,6 @@ public class WorkerProcessConfiguration {
     private static final Set<WorkerWorkspaceLease> JVM_LEASES = ConcurrentHashMap.newKeySet();
 
     @Bean
-    @Conditional(WorkerExecutionMode.Managed.class)
     @DependsOnDatabaseInitialization
     WorkerProcessResources workerProcessResources(
             @Value("${hgsdlc.worker.id:}") String configuredWorkerId,
@@ -111,7 +109,6 @@ public class WorkerProcessConfiguration {
     }
 
     @Bean
-    @Conditional(WorkerExecutionMode.Managed.class)
     WorkerRegistrationSession workerRegistrationSession(WorkerProcessResources resources,
             @Value("${hgsdlc.worker.endpoint:}") URI configuredEndpoint,
             @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile,
@@ -130,13 +127,11 @@ public class WorkerProcessConfiguration {
     }
 
     @Bean
-    @Conditional(WorkerExecutionMode.Managed.class)
     WorkerRunProcesses workerRunProcesses(WorkerProcessResources resources) {
         return resources.processes();
     }
 
     @Bean
-    @Conditional(WorkerExecutionMode.Managed.class)
     RunActivityRegistry workerRunActivities(WorkerRunProcesses processes) {
         return processes.activities();
     }

@@ -60,7 +60,6 @@ class WorkerMetricSampleRepositoryImplTest {
         }
         UUID kept = UUID.randomUUID();
         insert(kept, current, 1.0);
-        assertThat(repository.deleteExpired(Instant.now(), 7, 3)).isZero();
         assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isEqualTo(3);
         assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isEqualTo(3);
         assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isEqualTo(2);

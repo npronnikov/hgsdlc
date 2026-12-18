@@ -3,13 +3,11 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationUseCase;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
@@ -25,7 +23,6 @@ import java.util.function.Consumer;
 public class WorkerGateConversationConfiguration {
     @Bean
     @ConditionalOnMissingBean(GateConversationUseCase.class)
-    @Conditional(WorkerExecutionMode.V2Schema.class)
     @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
     GateConversationUseCase workerGateConversation(GateAskService asks) {
         return new GateConversationUseCase() {

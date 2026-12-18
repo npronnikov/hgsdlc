@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.bootstrap.worker;
 
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -56,6 +58,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.RunTerminalService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
@@ -118,7 +121,8 @@ import ru.hgd.sdlc.bootstrap.WorkerModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
-import ru.hgd.sdlc.bootstrap.WorkerScheduleDispatchConfiguration;
+import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
+import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspaceFilesystemConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -134,7 +138,7 @@ import java.util.stream.Collectors;
         WorkerSystemJobs.class, ru.hgd.sdlc.bootstrap.scheduler.WorkerSchedulerConfiguration.class,
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
-        WorkerScheduleDispatchConfiguration.class,
+        RunCreationConfiguration.class, OwnedRunAdmissionConfiguration.class,
         WorkerBenchmarkExecutionConfiguration.class,
         WorkerMetricSamplingConfiguration.class,
         WorkerObservabilityConfiguration.class,
@@ -241,6 +245,11 @@ import java.util.stream.Collectors;
         ProducedArtifactPaths.class
 })
 public class WorkerModuleConfiguration {
+    @Bean
+    ApplicationListener<ApplicationReadyEvent> workerLaunchAdmission(RuntimeStartupAdmission admission) {
+        return event -> admission.applicationReady();
+    }
+
     @Bean
     ExecutionSettingsRevisions executionSettingsRevisions(WorkerSettingQueries settings) {
         return new ExecutionSettingsRevisions(settings);

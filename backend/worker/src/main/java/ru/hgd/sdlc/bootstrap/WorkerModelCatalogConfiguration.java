@@ -13,12 +13,11 @@ import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 @Import(WorkerModelCatalogController.class)
 public class WorkerModelCatalogConfiguration {
     @Bean

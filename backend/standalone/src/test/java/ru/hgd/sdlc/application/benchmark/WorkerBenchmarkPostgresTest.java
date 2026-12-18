@@ -11,7 +11,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
-import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.support.BenchmarkCandidateWorkspace;
@@ -437,7 +436,7 @@ class WorkerBenchmarkPostgresTest {
                 new BenchmarkJudgeResult("{}", null, "{\"verdict\":\"PASS\"}", null)));
 
         var json = new ObjectMapper();
-        var reports = new BenchmarkReportPublication(jdbc, json, new BenchmarkRunQueries(jdbc, json), transaction.getTransactionManager(),
+        var reports = new BenchmarkReportPublication(jdbc, json, new BenchmarkRunQueries(jdbc, json),
                 new BenchmarkJudgeDefaults(json));
         transaction.executeWithoutResult(status -> reports.compareIfChanged(created.id()));
         var report = reports.get(created.id());
@@ -1735,8 +1734,7 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private WorkerRegistryRepositoryImpl currentRegistry() {
-        return new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc), mock(WorkerSettingQueries.class),
-                new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+        return new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc), mock(WorkerSettingQueries.class));
     }
 
     private BenchmarkCaseOwnership ownership() {

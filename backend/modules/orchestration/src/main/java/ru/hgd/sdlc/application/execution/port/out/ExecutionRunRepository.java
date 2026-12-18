@@ -84,14 +84,6 @@ public interface ExecutionRunRepository {
 
     List<String> findDistinctRunCreators(UUID teamId, Boolean debugMode);
 
-    List<UUID> findOldestQueuedRunIds(String reason, int limit);
-
-    List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
-
-    List<RunEntity> findByExternalGateRetryReservedAtIsNotNull();
-
-    List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);
-
     List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -21,7 +20,6 @@ import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
-import ru.hgd.sdlc.application.execution.port.out.ScheduleLeadership;
 import ru.hgd.sdlc.application.execution.port.out.ScheduledRunPreparation;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -33,7 +31,6 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService;
-import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -83,24 +80,16 @@ public class RunScheduleService {
     private final CreateRunValidator createRunValidator;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
-    private final ClockPort clockPort;
     private final IdentityPort identityPort;
     private final ProjectTransactionQueries projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
-    private final org.springframework.transaction.support.TransactionTemplate finalization;
-    @Autowired
-    private RuntimeStartupAdmission startupAdmission;
-    @Autowired(required = false)
-    private OwnedRunScheduleState ownedCalendar;
-    @Autowired
-    private OperationGateway operations;
-    @Autowired
-    private IdempotencyService idempotency;
-    @Autowired
-    private IdempotencyRepository receipts;
-    @Autowired
-    private RunAccess authorization;
+    private final RuntimeStartupAdmission startupAdmission;
+    private final OwnedRunScheduleState ownedCalendar;
+    private final OperationGateway operations;
+    private final IdempotencyService idempotency;
+    private final IdempotencyRepository receipts;
+    private final RunAccess authorization;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -109,13 +98,17 @@ public class RunScheduleService {
             CreateRunValidator createRunValidator,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            ClockPort clockPort,
             IdentityPort identityPort,
             ProjectTransactionQueries projectRepository,
             ScmProviderUsageService scmProviderUsageService,
             ExternalGateScheduleBindingService externalGateBindings,
-            org.springframework.transaction.PlatformTransactionManager transactionManager,
-            RunWakeUseCase runWorkers
+            RunWakeUseCase runWorkers,
+            RuntimeStartupAdmission startupAdmission,
+            OwnedRunScheduleState ownedCalendar,
+            OperationGateway operations,
+            IdempotencyService idempotency,
+            IdempotencyRepository receipts,
+            RunAccess authorization
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
@@ -124,12 +117,16 @@ public class RunScheduleService {
         this.createRunValidator = createRunValidator;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
-        this.clockPort = clockPort;
         this.identityPort = identityPort;
         this.projectRepository = projectRepository;
         this.scmProviderUsageService = scmProviderUsageService;
         this.externalGateBindings = externalGateBindings;
-        this.finalization = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        this.startupAdmission = startupAdmission;
+        this.ownedCalendar = ownedCalendar;
+        this.operations = operations;
+        this.idempotency = idempotency;
+        this.receipts = receipts;
+        this.authorization = authorization;
     }
 
     @Transactional
@@ -138,7 +135,7 @@ public class RunScheduleService {
         String cronExpr = normalizeCron(command.cronExpr());
         ZoneId zoneId = parseZone(command.timezone());
         CronExpression cron = parseCron(cronExpr);
-        Instant now = scheduleClock();
+        Instant now = ownedCalendar.now();
         Instant nextFireAt = requireNextFire(cron, zoneId, now);
         String targetBranch = createRunValidator.normalizeBranch(command.targetBranch());
         String workBranch = normalizeWorkBranch(command.workBranch(), targetBranch);
@@ -202,7 +199,7 @@ public class RunScheduleService {
         ZoneId zoneId = parseZone(command.timezone());
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
-        Instant now = scheduleClock();
+        Instant now = ownedCalendar.now();
         Instant nextFireAt = requireNextFire(parseCron(cronExpr), zoneId, now);
         scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         schedule = scheduleRepository.findByIdForUpdate(scheduleId)
@@ -237,9 +234,7 @@ public class RunScheduleService {
         schedule.setLastLaunchErrorCode(null);
         schedule.setLastLaunchErrorMessage(null);
         schedule.setQueueOnePending(false);
-        if (ownedCalendar != null) {
-            ownedCalendar.setPendingFire(scheduleId, null);
-        }
+        ownedCalendar.setPendingFire(scheduleId, null);
         schedule.setNextFireAt(nextFireAt);
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
@@ -252,14 +247,14 @@ public class RunScheduleService {
             return schedule;
         }
         schedule.setStatus(RunScheduleStatus.PAUSED);
-        schedule.setUpdatedAt(scheduleClock());
+        schedule.setUpdatedAt(ownedCalendar.now());
         return scheduleRepository.save(schedule);
     }
 
     @Transactional
     public RunScheduleEntity resume(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
-        Instant now = scheduleClock();
+        Instant now = ownedCalendar.now();
         createRunValidator.validateCreateRunCommand(toCreateRunCommand(schedule, now));
         validateFieldLengths(schedule.getCronExpr(), schedule.getTimezone(), schedule.getFlowCanonicalName(),
                 schedule.getTargetBranch(), schedule.getWorkBranch(), schedule.getFlowRepositoryAlias());
@@ -283,28 +278,15 @@ public class RunScheduleService {
         scheduleRepository.deleteById(scheduleId);
     }
 
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
-    public RunScheduleEntity triggerNow(UUID scheduleId) {
-        return dispatchPrepared(scheduleId, clockPort.now(), true);
-    }
-
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
-    public RunScheduleEntity dispatchDueSchedule(UUID scheduleId, Instant now) {
-        return dispatchPrepared(scheduleId, now, false);
-    }
-
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunScheduleEntity triggerNow(UUID scheduleId, String clientKey, User actor) {
-        if (ownedCalendar == null) {
-            return triggerNow(scheduleId);
-        }
         String key = clientKey == null ? UUID.randomUUID().toString() : clientKey;
         validateLength("Idempotency-Key", key, 128);
         var request = new OperationGateway.Request<>(key, "run_schedule_trigger:" + actor.getId() + ":" + scheduleId,
                 idempotency.hashPayload(Map.of("scheduleId", scheduleId)), RunScheduleEntity.class);
 
         return operations.commandPrepared(request, () -> authorization.requireScheduleOperate(scheduleId, actor), () -> {
-            if (startupAdmission != null) startupAdmission.requireReady();
+            startupAdmission.requireReady();
             RunScheduleEntity snapshot = getSchedule(scheduleId);
             return prepareLaunch(snapshot, ownedCalendar.now(),
                     snapshot.getStatus() != RunScheduleStatus.ACTIVE);
@@ -331,24 +313,12 @@ public class RunScheduleService {
         }).body();
     }
 
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public void dispatchOwnedDueSchedule(UUID scheduleId, ScheduleLeadership leadership) {
-        dispatchCalendar(scheduleId, leadership, action -> finalization.execute(ignored -> action.get()),
-                runWorkers::wakeAfterCommit);
-    }
-
     public enum CalendarOutcome { CREATED, SKIPPED, FAILED, DEFERRED }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CalendarOutcome dispatchScheduledDueSchedule(UUID scheduleId, ScheduledJobHandler.Context invocation,
             ScheduledRunWake wake) {
-        return dispatchCalendar(scheduleId, null, invocation::transaction,
-                runId -> wake.wakeAfterCommit(invocation.task().invocationId(), runId));
-    }
-
-    private CalendarOutcome dispatchCalendar(UUID scheduleId, ScheduleLeadership leadership,
-            java.util.function.Function<Supplier<CalendarOutcome>, CalendarOutcome> commit, Consumer<UUID> wake) {
-        if (startupAdmission != null) startupAdmission.requireReady();
+        startupAdmission.requireReady();
         RunScheduleEntity snapshot = scheduleRepository.findById(scheduleId).orElse(null);
         if (snapshot == null || snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
             return CalendarOutcome.SKIPPED;
@@ -359,24 +329,20 @@ public class RunScheduleService {
             return CalendarOutcome.SKIPPED;
         }
         ScheduleLaunch launch = prepareLaunch(snapshot, fireAt, overlapBlocks(snapshot));
-        return commit.apply(() -> finalizeOwnedSchedule(launch, leadership, pending, fireAt, wake));
+        return invocation.transaction(() -> finalizeOwnedSchedule(launch, pending, fireAt,
+                runId -> wake.wakeAfterCommit(invocation.task().invocationId(), runId)));
     }
 
-    private CalendarOutcome finalizeOwnedSchedule(ScheduleLaunch launch, ScheduleLeadership leadership, Instant pending,
+    private CalendarOutcome finalizeOwnedSchedule(ScheduleLaunch launch, Instant pending,
             Instant fireAt, Consumer<UUID> wake) {
         RunScheduleEntity snapshot = launch.snapshot();
         if (projectRepository.lockById(snapshot.getProjectId()).isEmpty()) {
             return CalendarOutcome.SKIPPED;
         }
-        if (leadership != null) leadership.lockElection();
         var persistRun = launch.lockWorkerCandidates();
-        if (leadership != null && !leadership.lockCurrentLeader()) {
-            return CalendarOutcome.DEFERRED;
-        }
         UUID scheduleId = snapshot.getId();
         RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
         if (schedule == null || schedule.getStatus() != RunScheduleStatus.ACTIVE || !sameVersion(snapshot, schedule)
-                || (leadership != null && !leadership.isCurrentLeader())
                 || !Objects.equals(pending, ownedCalendar.pendingFire(scheduleId))) {
             return CalendarOutcome.SKIPPED;
         }
@@ -477,10 +443,6 @@ public class RunScheduleService {
         return pending == null || (window != null && window.isBefore(pending)) ? window : pending;
     }
 
-    private Instant scheduleClock() {
-        return ownedCalendar == null ? clockPort.now() : ownedCalendar.now();
-    }
-
     private static boolean isRetryableLaunchFailure(RuntimeException failure) {
         return failure instanceof RunWorkerUnavailableException || failure instanceof DataAccessException
                 || failure instanceof RunModelException model
@@ -493,82 +455,6 @@ public class RunScheduleService {
                                   boolean waitForOverlap) {
         Supplier<RunEntity> lockWorkerCandidates() {
             return creation == null ? null : creation.persistenceWithLockedWorkers();
-        }
-    }
-
-    private RunScheduleEntity dispatchPrepared(UUID scheduleId, Instant now, boolean trigger) {
-        if (startupAdmission != null) startupAdmission.requireReady();
-        RunScheduleEntity snapshot = getSchedule(scheduleId);
-        if (snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
-            if (trigger) { throw new ValidationException("Schedule is paused"); }
-            return snapshot;
-        }
-        boolean due = snapshot.getNextFireAt() == null || !snapshot.getNextFireAt().isAfter(now);
-        if (!trigger && !due && !snapshot.isQueueOnePending()) { return snapshot; }
-        Instant window = due ? (snapshot.getNextFireAt() == null ? now : snapshot.getNextFireAt()) : null;
-        PreparedRunCreation prepared = null;
-        RuntimeException preparationFailure = null;
-        boolean wait = !trigger && snapshot.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY
-                && (hasActiveRun(scheduleId) || (snapshot.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
-                && !runPreparation.canAcceptStart()));
-        if (!wait) {
-            try {
-                externalGateBindings.validateStored(snapshot.getProjectId(), snapshot.getFlowCanonicalName(),
-                        parseStringMapJson(snapshot.getExternalGateBindingsJson()));
-                prepared = runPreparation.prepareRun(toCreateRunCommand(snapshot,
-                        trigger || snapshot.isQueueOnePending() ? now : window), null);
-            } catch (RuntimeException ex) { preparationFailure = ex; }
-        }
-        final PreparedRunCreation creation = prepared;
-        final RuntimeException failure = preparationFailure;
-        try {
-            return finalization.execute(status -> {
-                projectRepository.lockById(snapshot.getProjectId());
-                var persistRun = creation == null ? null : creation.persistenceWithLockedWorkers();
-                RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
-                if (schedule == null) { return null; }
-                if (schedule.getResourceVersion() != snapshot.getResourceVersion()
-                        || schedule.getStatus() != RunScheduleStatus.ACTIVE) { return schedule; }
-                if (trigger) {
-                    launchAndMark(schedule, persistRun, failure, true);
-                    schedule.setUpdatedAt(now);
-                    return scheduleRepository.save(schedule);
-                }
-                boolean blocked = wait || (schedule.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY
-                        && hasActiveRun(scheduleId));
-                LaunchResult result = blocked ? LaunchResult.BLOCKED
-                        : launchAndMark(schedule, persistRun, failure,
-                                schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY);
-                boolean pending = schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
-                        && result == LaunchResult.BLOCKED;
-                boolean changed = pending != schedule.isQueueOnePending() || window != null
-                        || result != LaunchResult.BLOCKED;
-                schedule.setQueueOnePending(pending);
-                if (window != null) { consumeWindow(schedule, window, now); }
-                if (!changed) { return schedule; }
-                schedule.setUpdatedAt(now);
-                return scheduleRepository.save(schedule);
-            });
-        } catch (RuntimeException ex) {
-            // The owning transaction has ended. A separate transaction resolves an uncertain commit
-            // under the same project lock before recording a known, terminal creation failure.
-            return finalization.execute(status -> {
-                projectRepository.lockById(snapshot.getProjectId());
-                RunScheduleEntity current = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
-                if (creation != null && creation.runId() != null && runRepository.findById(creation.runId()).isPresent()) {
-                    log.error("schedule_finalize_failed_after_commit schedule_id={}", scheduleId, ex);
-                    return current;
-                }
-                if (current == null || current.getResourceVersion() != snapshot.getResourceVersion()
-                        || current.getStatus() != RunScheduleStatus.ACTIVE) { return current; }
-                markCreationFailed(current, ex);
-                if (!trigger) {
-                    current.setQueueOnePending(false);
-                    if (window != null) { consumeWindow(current, window, now); }
-                }
-                current.setUpdatedAt(now);
-                return scheduleRepository.save(current);
-            });
         }
     }
 

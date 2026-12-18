@@ -250,8 +250,7 @@ class WorkerSettingsPostgresTest {
         }).when(lifecycle).refreshSettings();
 
         try (var context = new AnnotationConfigApplicationContext()) {
-            TestPropertyValues.of("hgsdlc.application.role=worker", "hgsdlc.scheduler.enabled=false",
-                    "hgsdlc.scheduler.legacy-timers=false").applyTo(context);
+            TestPropertyValues.of("hgsdlc.application.role=worker", "hgsdlc.scheduler.enabled=false").applyTo(context);
             context.registerBean(TransactionalEventListenerFactory.class);
             context.registerBean(JobRegistry.class, () -> new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store,
@@ -334,8 +333,7 @@ class WorkerSettingsPostgresTest {
         var allowRetry = new CountDownLatch(1);
         var session = registerWorker("retry-system-timers", "/retry-system-timers");
         try (var worker = new AnnotationConfigApplicationContext()) {
-            TestPropertyValues.of("hgsdlc.application.role=worker", "hgsdlc.scheduler.enabled=false",
-                    "hgsdlc.scheduler.legacy-timers=false").applyTo(worker);
+            TestPropertyValues.of("hgsdlc.application.role=worker", "hgsdlc.scheduler.enabled=false").applyTo(worker);
             var applier = new WorkerSettingsApplier(revisions, session, registry, worker);
             var lifecycle = mock(WorkerRuntimeLifecycle.class);
             doAnswer(call -> {

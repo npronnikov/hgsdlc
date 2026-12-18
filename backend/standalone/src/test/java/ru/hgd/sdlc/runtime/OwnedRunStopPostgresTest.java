@@ -284,9 +284,23 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish,
                 tx -> tx.markPublishFailed(run, "push", "LATE_ERROR", "Late result")));
         assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish,
-                tx -> tx.markPublishCompleted(run, "publish_pr_group_merged", Map.of("repositories", 1))));
+                tx -> tx.markPublishCompleted(run)));
         assertEquals(RunPublishStatus.PENDING, runRepository.findById(run).orElseThrow().getPublishStatus());
         assertRunStillStopping(run, attempt, "SUCCEEDED");
+
+        UUID awaitingRun = UUID.randomUUID();
+        UUID awaitingAttempt = UUID.randomUUID();
+        insertRun(worker, awaitingRun, awaitingAttempt, RunStatus.AWAITING_MERGE, "SUCCEEDED");
+        setFixtureNodeKind(awaitingRun, awaitingAttempt, "terminal");
+        jdbcTemplate.update("UPDATE runs SET publish_mode='PR', publish_status='SUCCEEDED' WHERE id=?", awaitingRun);
+        var merge = queue.findOwnedAwaitingMerge(worker, null, 50).stream()
+                .filter(work -> work.runId().equals(awaitingRun)).findFirst().orElseThrow();
+        stops.requestStop(awaitingRun, null, locked -> {});
+
+        assertFalse(publishing.completeOwnedMerge(merge, 1));
+        assertFalse(publishing.rejectOwnedMerge(merge, List.of("main"), 1));
+        assertEquals(RunPublishStatus.SUCCEEDED, runRepository.findById(awaitingRun).orElseThrow().getPublishStatus());
+        assertRunStillStopping(awaitingRun, awaitingAttempt, "SUCCEEDED");
     }
 
     @Test

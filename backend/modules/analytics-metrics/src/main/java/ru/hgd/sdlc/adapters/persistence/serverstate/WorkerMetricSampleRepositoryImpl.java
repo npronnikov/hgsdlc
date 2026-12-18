@@ -29,7 +29,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricStore {
 
     private static final String WORKER_QUERY = """
             SELECT worker_id, incarnation_id, state, workspace_root, settings_applied_revision,
-                last_heartbeat_at, schedule_leader,
+                last_heartbeat_at,
                 CASE WHEN operator_shutdown_completed_at IS NOT NULL THEN 'STOPPED'
                      WHEN operator_shutdown_requested_at IS NOT NULL THEN 'STOPPING' END AS shutdown_state,
                 state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
@@ -42,7 +42,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricStore {
         return new Worker(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class), online,
                 ready && !online ? "UNREACHABLE" : state, row.getString("shutdown_state"), row.getString("workspace_root"),
                 row.getLong("settings_applied_revision"), row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
-                ready && online && row.getBoolean("schedule_leader"));
+                false);
     };
 
     private final JdbcTemplate jdbc;
@@ -148,14 +148,6 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricStore {
     private OffsetDateTime heartbeatCutoff() {
         var now = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
         return now.minus(bindings.heartbeatTimeout());
-    }
-
-    @Override
-    public int deleteExpired(Instant now, int retentionDays, int limit) {
-        if (!bindings.lockRetentionLeader()) {
-            return 0;
-        }
-        return deleteExpiredForScheduler(now, retentionDays, limit);
     }
 
     @Override

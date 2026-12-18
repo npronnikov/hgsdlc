@@ -25,6 +25,9 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 import java.nio.file.Path;
@@ -59,6 +62,7 @@ class WorkerAssistantRoleContextTest {
                         "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
                         "--spring.config.import=classpath:scm-defaults.properties",
                         "--hgsdlc.application.role=worker", "--hgsdlc.worker.endpoint=http://127.0.0.1:8080",
+                        "--hgsdlc.scheduler.enabled=true",
                         "--hgsdlc.worker.execution-profile-key=assistant-test", "--app.version=99.1.0",
                         "--runtime.external-gate.secret-store-encryption-key="
                                 + Base64.getEncoder().encodeToString(new byte[32]))) {
@@ -76,8 +80,15 @@ class WorkerAssistantRoleContextTest {
                     handler.getBeanType().getSimpleName().equals("WorkerCatalogRepairController"));
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
-                    .contains("pr-queue", "acp-process-sweep", "assistant-chat-expiry")
-                    .doesNotContain("api-key-cleanup");
+                    .containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample",
+                            "worker-heartbeat", "worker-run-queue", "acp-process-sweep",
+                            "acp-deferred-cleanup", "assistant-acp-session-sweep");
+            assertThat(context.getBean(WorkerSchedulerReceiver.class)).isNotNull();
+            assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                    .extracting(ScheduledJobHandler::job)
+                    .containsExactlyInAnyOrder(SchedulerJobName.PR_QUEUE, SchedulerJobName.BENCHMARK_DISPATCH,
+                            SchedulerJobName.BENCHMARK_EVIDENCE, SchedulerJobName.BENCHMARK_JUDGE,
+                            SchedulerJobName.WORKER_EXTERNAL_GATE_POLL);
             assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
             assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
             assertThat(context.getBean(WorkerTakeoverController.class)).isNotNull();

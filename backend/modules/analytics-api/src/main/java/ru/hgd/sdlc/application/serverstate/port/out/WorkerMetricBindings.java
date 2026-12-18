@@ -13,7 +13,6 @@ public interface WorkerMetricBindings {
     Duration heartbeatTimeout();
     /** Lock and verify the current owner. The transaction holds the registration until sample commit. */
     Optional<Instant> lockSampleOwner(Owner owner);
-    boolean lockRetentionLeader();
     String legacyHistoryOwner();
     Worker withRecovery(Worker worker);
 

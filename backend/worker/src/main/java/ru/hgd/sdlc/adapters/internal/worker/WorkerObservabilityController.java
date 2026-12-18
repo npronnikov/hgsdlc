@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.adapters.http.sse.AppLogEventStream;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
@@ -28,7 +26,6 @@ import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContra
 import static ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityHttpContract.WORKER_HEADER;
 
 @RestController
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerObservabilityController {
     private final AuthorizationService authorization;
     private final WorkerLiveObservability workers;

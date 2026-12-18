@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -60,7 +59,7 @@ class ServerMetricSamplerJobTest {
     }
 
     @Test
-    void rejectedIntervalChangeKeepsBothOldSettingsUntilTheSameUpdateSucceeds() {
+    void rejectedIntervalChangeKeepsOldCallbackUntilTheSameUpdateSucceeds() {
         ServerMetricSamplerService samplerService = Mockito.mock(ServerMetricSamplerService.class);
         ServerMetricSettings settings = Mockito.mock(ServerMetricSettings.class);
         TaskScheduler taskScheduler = Mockito.mock(TaskScheduler.class);
@@ -83,22 +82,22 @@ class ServerMetricSamplerJobTest {
         assertEquals("PT30S", job.effectiveSchedule());
         verify(original, never()).cancel(anyBoolean());
         originalCallback.getValue().run();
-        verify(samplerService).tick(7);
+        verify(samplerService).tick();
 
         job.reschedule();
         assertEquals("PT45S", job.effectiveSchedule());
         verify(original).cancel(false);
         originalCallback.getValue().run();
-        verify(samplerService).tick(7);
+        verify(samplerService).tick();
         var replacementCallbacks = ArgumentCaptor.forClass(Runnable.class);
         verify(taskScheduler, times(2)).scheduleAtFixedRate(replacementCallbacks.capture(), eq(Duration.ofSeconds(45)));
         replacementCallbacks.getValue().run();
-        verify(samplerService).tick(14);
+        verify(samplerService, times(2)).tick();
 
         job.stop();
         verify(replacement).cancel(false);
         replacementCallbacks.getValue().run();
-        verify(samplerService).tick(14);
+        verify(samplerService, times(2)).tick();
     }
 
     @Test
@@ -115,17 +114,17 @@ class ServerMetricSamplerJobTest {
         var callback = ArgumentCaptor.forClass(Runnable.class);
         verify(taskScheduler).scheduleAtFixedRate(callback.capture(), eq(Duration.ofSeconds(10)));
         callback.getValue().run();
-        verify(samplerService).tick(14);
+        verify(samplerService).tick();
 
         when(settings.readSchedule()).thenReturn(new Schedule(10, 30));
         job.reschedule();
         callback.getValue().run();
-        verify(samplerService).tick(30);
+        verify(samplerService, times(2)).tick();
 
         when(settings.readSchedule()).thenThrow(new ValidationException("broken metric settings"));
         job.reschedule();
         callback.getValue().run();
-        verify(samplerService, times(2)).tick(30);
+        verify(samplerService, times(3)).tick();
         verify(future, never()).cancel(anyBoolean());
         verify(taskScheduler).scheduleAtFixedRate(any(Runnable.class), any(Duration.class));
     }
@@ -149,10 +148,10 @@ class ServerMetricSamplerJobTest {
         var callback = ArgumentCaptor.forClass(Runnable.class);
         verify(taskScheduler).scheduleAtFixedRate(callback.capture(), eq(Duration.ofSeconds(10)));
         callback.getValue().run();
-        verify(samplerService).tick(7);
+        verify(samplerService).tick();
 
-        doThrow(new RuntimeException("sample boom")).when(samplerService).tick(anyInt());
+        doThrow(new RuntimeException("sample boom")).when(samplerService).tick();
         assertDoesNotThrow(callback.getValue()::run);
-        verify(samplerService, times(2)).tick(7);
+        verify(samplerService, times(2)).tick();
     }
 }

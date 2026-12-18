@@ -12,7 +12,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
@@ -203,8 +202,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         when(registration.acceptsWork()).thenReturn(true);
         var named = new NamedParameterJdbcTemplate(jdbc);
         var workerSettings = mock(WorkerSettingQueries.class);
-        registry = new WorkerRegistryRepositoryImpl(named, workerSettings,
-                new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+        registry = new WorkerRegistryRepositoryImpl(named, workerSettings);
         queue = new RunWorkerQueueRepositoryImpl(named, registry, workerSettings);
         ownership = new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, queue));
         sourceRuns = new BenchmarkSourceRunsService(runs, repositories);

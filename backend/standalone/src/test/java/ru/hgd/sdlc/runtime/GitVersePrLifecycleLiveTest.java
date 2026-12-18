@@ -28,7 +28,10 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -69,6 +72,12 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private RunPrStateService runPrStateService;
+    @Autowired
+    private WorkerRegistrationSession registration;
+    @Autowired
+    private RunWorkerQueueRepository queue;
+    @Autowired
+    private RunPrMergeTransitions transitions;
 
     private String token;
     private Project project;
@@ -113,12 +122,12 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(firstPrUrl.contains("/pulls/" + firstPrNumber), "stored pr_url must match the PR number");
 
         // 3. Живой статус: открытый PR не финализирует ран
-        runPrStateService.pollAwaitingMergeRuns();
+        runPrStateService.pollAwaitingMergeRuns(registration, queue, transitions);
         Assertions.assertEquals(RunStatus.AWAITING_MERGE, runRepository.findById(runId).orElseThrow().getStatus());
 
         // 4. Человек закрывает PR без мёрджа → ран обязан покинуть awaiting_merge
         closePullRequestOnGitVerse(firstPrNumber);
-        runPrStateService.pollAwaitingMergeRuns();
+        runPrStateService.pollAwaitingMergeRuns(registration, queue, transitions);
         RunEntity rejected = waitForRunStatus(runId, Duration.ofSeconds(30), RunStatus.PUBLISH_FAILED);
         Assertions.assertEquals("PR_CLOSED_WITHOUT_MERGE", rejected.getErrorCode(), rejected.getErrorMessage());
         Assertions.assertEquals("merge", rejected.getPublishErrorStep());

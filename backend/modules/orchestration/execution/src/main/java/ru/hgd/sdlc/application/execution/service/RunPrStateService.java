@@ -3,8 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -12,7 +10,6 @@ import ru.hgd.sdlc.application.execution.port.out.LocalRunPrStateReader;
 import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -31,8 +28,6 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -54,46 +49,13 @@ public class RunPrStateService implements LocalRunPrStateReader {
     private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
-    private final Optional<RunPrMergeTransitions> mergeTransitions;
 
-    private RunWorkerQueueRepository workerQueue;
-    private WorkerRegistrationSession registration;
-    private boolean standalone = true;
-
-    @Autowired
-    void configurePolling(RunWorkerQueueRepository workerQueue, Optional<WorkerRegistrationSession> registration,
-            @Value("${hgsdlc.application.role:standalone}") String role) {
-        this.workerQueue = workerQueue;
-        this.registration = registration.orElse(null);
-        this.standalone = "standalone".equalsIgnoreCase(role.trim());
-    }
-
-    public void pollAwaitingMergeRuns() {
-        if (registration != null) {
-            if (registration.canAccessOwnedWorkspace()) {
-                pollOwnedAwaitingMergeRuns(registration.identity(), requireMergeTransitions());
-            }
+    public void pollAwaitingMergeRuns(WorkerRegistrationSession registration, RunWorkerQueueRepository workerQueue,
+            RunPrMergeTransitions transitions) {
+        if (!registration.canAccessOwnedWorkspace()) {
             return;
         }
-        if (!standalone) {
-            return;
-        }
-        var transitions = requireMergeTransitions();
-        List<RunEntity> awaiting = runRepository.findByStatusInOrderByCreatedAtAsc(List.of(RunStatus.AWAITING_MERGE));
-        for (RunEntity run : awaiting) {
-            try {
-                finalizeIfAllPrsMerged(run.getId(), null, transitions);
-            } catch (Exception ex) {
-                log.warn("run_pr_state_poll_failed run_id={} error={}", run.getId(), ex.getMessage());
-            }
-        }
-    }
-
-    private RunPrMergeTransitions requireMergeTransitions() {
-        return mergeTransitions.orElseThrow(() -> new IllegalStateException("PR merge polling requires a transition service"));
-    }
-
-    private void pollOwnedAwaitingMergeRuns(Identity owner, RunPrMergeTransitions transitions) {
+        var owner = registration.identity();
         UUID after = null;
         List<RunWork> page;
         do {
@@ -106,7 +68,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 try {
                     var current = workerQueue.findOwnedRun(owner, work.runId()).orElse(null);
                     if (current != null && current.status() == RunStatus.AWAITING_MERGE && current.fence().equals(work)) {
-                        finalizeIfAllPrsMerged(work.runId(), work, transitions);
+                        finalizeIfAllPrsMerged(work, transitions);
                     }
                 } catch (SchedulerLeaseLostException stale) {
                     throw stale;
@@ -123,24 +85,16 @@ public class RunPrStateService implements LocalRunPrStateReader {
      * разваливает группу → ран уходит в PUBLISH_FAILED (PR_CLOSED_WITHOUT_MERGE, доступен
      * retry-publish — он не переиспользует закрытый PR). Группа из открытых PR просто ждёт,
      * недоступное состояние пропускает тик. Событие-причина и финальный статус идут одной
-     * транзакцией (markPublish* с cause) — при конкурентном cancel не пишется ни того,
+     * транзакцией с проверкой владельца — при конкурентном cancel не пишется ни того,
      * ни другого.
      */
-    void finalizeIfAllPrsMerged(RunEntity run) {
-        finalizeIfAllPrsMerged(run.getId(), null, requireMergeTransitions());
-    }
-
-    private void finalizeIfAllPrsMerged(UUID runId, RunWork work, RunPrMergeTransitions transitions) {
-        List<RunPrStateView> states = fetchPrStates(runId);
+    private void finalizeIfAllPrsMerged(RunWork work, RunPrMergeTransitions transitions) {
+        List<RunPrStateView> states = fetchPrStates(work.runId());
         if (states.isEmpty() || states.stream().anyMatch(RunPrStateView::unavailable)) {
             return;
         }
         if (states.stream().allMatch((state) -> Boolean.TRUE.equals(state.merged()))) {
-            if (work == null) {
-                transitions.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", states.size()));
-            } else {
-                transitions.completeOwnedMerge(work, states.size());
-            }
+            transitions.completeOwnedMerge(work, states.size());
             return;
         }
         List<String> rejectedAliases = states.stream()
@@ -148,11 +102,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 .map(RunPrStateView::alias)
                 .toList();
         if (!rejectedAliases.isEmpty()) {
-            if (work == null) {
-                transitions.markPublishPrRejected(runId, rejectedAliases, states.size());
-            } else {
-                transitions.rejectOwnedMerge(work, rejectedAliases, states.size());
-            }
+            transitions.rejectOwnedMerge(work, rejectedAliases, states.size());
         }
     }
 

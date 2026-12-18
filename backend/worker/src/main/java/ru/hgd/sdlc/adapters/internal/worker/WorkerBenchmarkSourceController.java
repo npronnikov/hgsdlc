@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -13,14 +12,12 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceInspector;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-@Conditional(WorkerExecutionMode.V2Schema.class)
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 public class WorkerBenchmarkSourceController {
     private final WorkerRunAccess access;

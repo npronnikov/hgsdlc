@@ -198,8 +198,7 @@ class WorkerRuntimeH2PersistenceTest {
 
     private static WorkerRegistryRepositoryImpl currentRegistry() {
         return new WorkerRegistryRepositoryImpl(NAMED,
-                org.mockito.Mockito.mock(WorkerSettingQueries.class),
-                new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+                org.mockito.Mockito.mock(WorkerSettingQueries.class));
     }
 
     private static UUID insertSchedule(Instant nextFire) {

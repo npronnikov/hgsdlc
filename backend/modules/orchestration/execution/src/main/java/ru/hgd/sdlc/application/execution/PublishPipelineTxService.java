@@ -400,9 +400,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
      * Retry-publish доступен сразу: RunPublishService не переиспользует закрытый без мёрджа PR
      * и откроет свежий по живой work-ветке.
      */
-    @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity markPublishPrRejected(UUID runId, List<String> rejectedAliases, int totalRepositories) {
+    private RunEntity markPublishPrRejected(UUID runId, List<String> rejectedAliases, int totalRepositories) {
         RunEntity run = lockRun(runId);
         // Строгий гард: метод зовёт только шедулер RunPrStateService для AWAITING_MERGE-рана;
         // любой другой статус (включая конкурентный cancel/complete) молчит — как CANCELLED-гард
@@ -478,9 +476,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
      * «сначала причина, потом завершение», и событие не теряется при сбое между коммитами.
      * CANCELLED-гард закрывает и событие, и завершение (конкурентный cancel из awaiting_merge).
      */
-    @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity markPublishCompleted(UUID runId, String causeEventType, Object causePayload) {
+    private RunEntity markPublishCompleted(UUID runId, String causeEventType, Object causePayload) {
         RunEntity run = lockRun(runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;

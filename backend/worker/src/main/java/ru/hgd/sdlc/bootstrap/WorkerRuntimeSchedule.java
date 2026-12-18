@@ -5,7 +5,6 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -47,12 +46,6 @@ public final class WorkerRuntimeSchedule {
                     wakeModelDiscovery.run();
                     dispatcher.poll(PAGE_SIZE);
                 });
-        return tasks;
-    }
-
-    static ScheduledTaskRegistrar createExternalGatePollTasks(JobRegistry jobs, Runnable poll) {
-        var tasks = new OwnedWorkerTimers(SystemJobs.WORKER_EXTERNAL_GATE_POLL.executor(), 1);
-        jobs.fixedDelay(tasks, SystemJobs.WORKER_EXTERNAL_GATE_POLL, ExternalGateProperties.POLL_INTERVAL, poll);
         return tasks;
     }
 

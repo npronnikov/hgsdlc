@@ -1425,3 +1425,12 @@
 - `BenchmarkLocalEvidenceCleanup` — прежнее физическое удаление evidence из application layer; current durable owner cleanup обязательна.
 - `ServerMetricSampleJpaRepository`, `ServerMetricSampleRepositoryImpl` — прежняя unscoped metric write/read реализация, заменена existing worker-scoped JDBC store. Hibernate mapping актуальной таблицы и мигрированная история остаются.
 - `RunPrStateService` ownerless PR scan и `OwnedExternalGatePolling.pollDue()` unbounded loop — entrypoints старых local/global timers; удалить со связанными legacy scheduler registrations на шаге 8, сохранив актуальные fenced PR merge, bounded poll и scheduler invocation semantics.
+
+## Состояние потребителей после шага 8
+
+- `WorkerExecutionMode`, test-marker и временные mode predicates удалены; `StandaloneRunConfiguration` сохраняет current role imports. Current schema marker contract `CUTOVER/SCHEMA/COMPATIBILITY` со значением `1` остался.
+- `WorkerScheduleDispatchConfiguration`, `WorkerScheduleLeadershipConfiguration`, `WorkerScheduleLeadership`, `ScheduleLeadership`, `WorkerBenchmarkReportConfiguration`, `WorkerBenchmarkReportTimer`, `BenchmarkReportLease` удалены. API/Standalone регистрируют актуальный db-scheduler, Worker исполняет адресованные задания и необходимые local timers. `SystemJobs`/JobRegistry содержат только local declarations; `legacy-timers` отсутствует в текущей конфигурации.
+- `RunScheduleService` и `RunScheduleDispatchJob` используют mandatory calendar state / operation gateway / scheduler fence; ownerless dispatch и leader-only queries удалены. Worker registry совместимый `scheduleLeader` projection возвращает false, текущая фиксация owner incarnation/heartbeat сохранена, DML `schedule_leader` снят.
+- `RunPrStateService` и `PublishPipelineTxService` используют текущие fenced merge operations; ownerless PR scan и obsolete repository candidates удалены. Current External Gate poll bounded по странице и времени; unbounded entrypoint удалён.
+- Сохранены неизменные production changelogs, текущие DB grants и compatibility данные. `RuntimeArchitectureTest` и JAR verifier содержат negative guards по фактически удалённым типам и ресурсам.
+- Фактические targeted tests и полная проверка фиксируются в [журнале](execution-journal.md); индивидуальные сценарии — в [реестре](test-scenario-registry.tsv).

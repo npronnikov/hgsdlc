@@ -1,15 +1,13 @@
 package ru.hgd.sdlc.runtime.application;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
-import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 
 import java.time.Instant;
 import java.util.List;
@@ -25,15 +23,15 @@ class RunScheduleDispatchJobTest {
 
     @Test
     void blockedFirstPageDoesNotStarveLaterCandidatesAndCursorSurvivesTickLimit() {
-        var repository = mock(ExecutionRunScheduleRepository.class);
         var service = mock(RunScheduleService.class);
         var calendar = mock(OwnedRunScheduleState.class);
         var invocation = mock(ScheduledJobHandler.Context.class);
         var wake = mock(ScheduledRunWake.class);
         when(calendar.now()).thenReturn(NOW);
         when(invocation.ownsLease()).thenReturn(true);
-        var job = new RunScheduleDispatchJob(repository, service, mock(ClockPort.class));
-        ReflectionTestUtils.setField(job, "ownedCalendar", calendar);
+        var admission = new RuntimeStartupAdmission();
+        admission.applicationReady();
+        var job = new RunScheduleDispatchJob(service, calendar, admission);
         var candidates = IntStream.rangeClosed(1, 260).mapToObj(i -> new UUID(0, i)).toList();
         when(calendar.dueIds(eq(NOW), any(), eq(50))).thenAnswer(call -> {
             UUID cursor = call.getArgument(1);
@@ -56,6 +54,5 @@ class RunScheduleDispatchJobTest {
         when(calendar.dueIds(eq(NOW), isNull(), eq(50))).thenReturn(List.of(candidates.get(5)));
         assertEquals(new SchedulerJobResult.Summary(1, 0, 1, 0), job.dispatchScheduled(invocation, wake).summary());
         verify(service, times(2)).dispatchScheduledDueSchedule(candidates.get(5), invocation, wake);
-        verifyNoInteractions(repository);
     }
 }

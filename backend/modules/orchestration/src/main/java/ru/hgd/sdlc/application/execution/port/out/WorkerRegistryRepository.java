@@ -157,16 +157,4 @@ public interface WorkerRegistryRepository extends WorkerIncarnationGuard, Worker
     /** Locks one candidate in the caller's transaction and confirms its eligibility after acquiring the lock. */
     boolean lockAssignableWorker(Identity candidate, String executionProfileKey, long settingsRevision, Duration timeout);
 
-    /** Elects a fresh READY worker under the transaction's schedule leadership lock. */
-    boolean electScheduleLeader(Identity identity, Duration timeout);
-
-    /** Locks the role and the current leader row before the caller locks the protected records. */
-    boolean lockScheduleLeader(Identity identity, Duration timeout);
-
-    /** Serializes election and calendar acceptance before taking any registry row locks. */
-    void lockScheduleLeadership();
-
-    /** Rechecks readiness and freshness using the database clock with those locks already held. */
-    boolean isCurrentScheduleLeader(Identity identity, Duration timeout);
-
 }

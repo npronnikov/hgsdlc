@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -40,34 +38,11 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     private final NamedParameterJdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;
     private final Supplier<Duration> heartbeatTimeout;
-    private final boolean legacyScheduleLeadership;
-
-    public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
-        this(jdbc, () -> WorkerScheduleTimers.DEFAULT_HEARTBEAT_STALE_AFTER, true);
-    }
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerSettingQueries settings) {
-        this(jdbc, () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findById), true);
-    }
-
-    @Autowired
-    public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerSettingQueries settings, Environment environment) {
-        this(jdbc, () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findById),
-                environment.getProperty("hgsdlc.scheduler.legacy-timers", Boolean.class,
-                        !environment.getProperty("hgsdlc.scheduler.enabled", Boolean.class, false)));
-    }
-
-    private WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc, Supplier<Duration> heartbeatTimeout,
-            boolean legacyScheduleLeadership) {
         this.jdbc = jdbc;
         dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
-        this.heartbeatTimeout = heartbeatTimeout;
-        this.legacyScheduleLeadership = legacyScheduleLeadership;
-    }
-
-    /** Runtime generation changes must not require permission to mutate obsolete calendar leadership. */
-    private String clearLegacyScheduleLeadership() {
-        return legacyScheduleLeadership ? ", schedule_leader = false" : "";
+        this.heartbeatTimeout = () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
     }
 
     @Override
@@ -106,11 +81,11 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                         THEN operator_shutdown_requested_at END,
                     operator_shutdown_requested_by = CASE WHEN operator_shutdown_completed_at IS NULL
                         THEN operator_shutdown_requested_by END,
-                    operator_shutdown_completed_at = NULL, platform_shutdown_started_at = NULL%s
+                    operator_shutdown_completed_at = NULL, platform_shutdown_started_at = NULL
                 WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
                     AND incarnation_id <> :incarnationId AND workspace_root = :workspaceRoot
                     AND workspace_binding_id IS NOT DISTINCT FROM :workspaceBindingId
-                """.formatted(clearLegacyScheduleLeadership()), parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
+                """, parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
     }
 
     @Override
@@ -177,31 +152,31 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     @Override
     public boolean quarantine(Identity identity) {
         return jdbc.update("""
-                UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0, settings_apply_json = :quarantineMarker%s
+                UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0, settings_apply_json = :quarantineMarker
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
-                """.formatted(clearLegacyScheduleLeadership()), parameters(identity)) == 1;
+                """, parameters(identity)) == 1;
     }
 
     @Override
     public boolean beginDrain(Identity identity) {
         return jdbc.update("""
                 UPDATE run_workers SET state = 'DRAINING',
-                    platform_shutdown_started_at = COALESCE(platform_shutdown_started_at, clock_timestamp())%s
+                    platform_shutdown_started_at = COALESCE(platform_shutdown_started_at, clock_timestamp())
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND state IN ('READY', 'DRAINING', 'UNREACHABLE') AND operator_shutdown_requested_at IS NULL
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                """.formatted(clearLegacyScheduleLeadership()), parameters(identity)) == 1;
+                """, parameters(identity)) == 1;
     }
 
     @Override
     public boolean beginOperatorDrain(Identity identity) {
         return jdbc.update("""
-                UPDATE run_workers SET state = 'DRAINING'%s
+                UPDATE run_workers SET state = 'DRAINING'
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND %s IN ('READY', 'DRAINING')
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                     AND operator_shutdown_completed_at IS NULL
-                """.formatted(clearLegacyScheduleLeadership(), effectiveState()),
+                """.formatted(effectiveState()),
                 parameters(identity).addValue("timeoutMillis", timeoutMillis(heartbeatTimeout.get()))) == 1;
     }
 
@@ -210,13 +185,13 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         int updated = jdbc.update("""
                 UPDATE run_workers
                 SET state = 'DRAINING',
-                    operator_shutdown_requested_at = clock_timestamp(), operator_shutdown_requested_by = :actorId%s
+                    operator_shutdown_requested_at = clock_timestamp(), operator_shutdown_requested_by = :actorId
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND state IN ('READY', 'DRAINING') AND operator_shutdown_requested_at IS NULL
                     AND platform_shutdown_started_at IS NULL
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                     AND last_heartbeat_at > %s
-                """.formatted(clearLegacyScheduleLeadership(), heartbeatCutoff("clock_timestamp()")),
+                """.formatted(heartbeatCutoff("clock_timestamp()")),
                 parameters(identity).addValue("actorId", actorId).addValue("timeoutMillis", timeoutMillis(freshness)));
         return updated == 1 || findOperatorShutdown(identity).isPresent();
     }
@@ -325,12 +300,12 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     @Override
     public boolean beginOperatorShutdown(Identity identity) {
         return jdbc.update("""
-                UPDATE run_workers SET state = 'DRAINING'%s
+                UPDATE run_workers SET state = 'DRAINING'
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND state IN ('STARTING', 'DRAINING')
                     AND operator_shutdown_requested_at IS NOT NULL AND operator_shutdown_completed_at IS NULL
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                """.formatted(clearLegacyScheduleLeadership()), parameters(identity)) == 1;
+                """, parameters(identity)) == 1;
     }
 
     @Override
@@ -351,11 +326,11 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     public boolean completeOperatorShutdown(Identity identity) {
         return jdbc.update("""
                 UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0,
-                    operator_shutdown_completed_at = clock_timestamp()%s
+                    operator_shutdown_completed_at = clock_timestamp()
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'DRAINING'
                     AND operator_shutdown_requested_at IS NOT NULL AND operator_shutdown_completed_at IS NULL
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                """.formatted(clearLegacyScheduleLeadership()), parameters(identity)) == 1;
+                """, parameters(identity)) == 1;
     }
 
     @Override
@@ -430,93 +405,6 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     @Override
-    public boolean electScheduleLeader(Identity identity, Duration timeout) {
-        if (!legacyScheduleLeadership) return false;
-        lockScheduleLeadership();
-        var lockedIds = lockWorkersInOrder();
-        if (lockedIds.isEmpty()) {
-            return false;
-        }
-        // Re-read time and eligibility after acquiring the registry locks.
-        var candidates = jdbc.query("""
-                SELECT worker_id, incarnation_id, schedule_leader FROM run_workers
-                WHERE worker_id IN (:lockedIds) AND state = 'READY'
-                    AND last_heartbeat_at > %s
-                ORDER BY schedule_leader DESC, worker_id
-                """.formatted(heartbeatCutoff("statement_timestamp()")),
-                Map.of("lockedIds", lockedIds, "timeoutMillis", timeoutMillis(timeout)), (row, index) ->
-                        new ScheduleCandidate(new Identity(row.getString("worker_id"),
-                                row.getObject("incarnation_id", UUID.class)), row.getBoolean("schedule_leader")));
-        if (candidates.stream().noneMatch(candidate -> candidate.identity().equals(identity))) {
-            return false;
-        }
-        var leader = candidates.getFirst();
-        if (!leader.incumbent()) {
-            jdbc.update("UPDATE run_workers SET schedule_leader = false WHERE schedule_leader", Map.of());
-            jdbc.update("""
-                    UPDATE run_workers SET schedule_leader = true
-                    WHERE worker_id = :workerId AND incarnation_id = :incarnationId
-                    """, parameters(leader.identity()));
-        }
-        return leader.identity().equals(identity);
-    }
-
-    @Override
-    public boolean lockScheduleLeader(Identity identity, Duration timeout) {
-        if (!legacyScheduleLeadership) return false;
-        lockScheduleLeadership();
-        return lockCurrentIncarnation(identity) && isCurrentScheduleLeader(identity, timeout);
-    }
-
-    @Override
-    public boolean isCurrentScheduleLeader(Identity identity, Duration timeout) {
-        if (!legacyScheduleLeadership) return false;
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM run_workers
-                    WHERE worker_id = :workerId AND incarnation_id = :incarnationId
-                        AND state = 'READY' AND schedule_leader
-                        AND last_heartbeat_at > %s)
-                """.formatted(heartbeatCutoff("clock_timestamp()")),
-                parameters(identity).addValue("timeoutMillis", timeoutMillis(timeout)), Boolean.class));
-    }
-
-    @Override
-    public void lockScheduleLeadership() {
-        if (!legacyScheduleLeadership) throw new IllegalStateException("Legacy schedule leadership is disabled");
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("Schedule leadership requires a transaction");
-        }
-        lockRegistry(jdbc, dialect, RegistryLock.SCHEDULE_LEADER);
-    }
-
-    enum RegistryLock {
-        SCHEDULE_LEADER(0x484753444C43534CL);
-
-        private final long postgresId;
-
-        RegistryLock(long postgresId) {
-            this.postgresId = postgresId;
-        }
-    }
-
-    static void lockRegistry(NamedParameterJdbcTemplate jdbc, RuntimePersistenceDialect dialect, RegistryLock lock) {
-        if (dialect == RuntimePersistenceDialect.H2) {
-            jdbc.queryForObject("SELECT lock_name FROM worker_runtime_locks WHERE lock_name = :name FOR UPDATE",
-                    Map.of("name", lock.name()), String.class);
-        } else {
-            jdbc.query("SELECT pg_advisory_xact_lock(:lockId)", Map.of("lockId", lock.postgresId), row -> {});
-        }
-    }
-
-    private List<String> lockWorkersInOrder() {
-        return jdbc.queryForList("""
-                SELECT worker_id FROM run_workers ORDER BY worker_id FOR UPDATE
-                """, Map.of(), String.class);
-    }
-
-    private record ScheduleCandidate(Identity identity, boolean incumbent) {}
-
-    @Override
     public List<Route> findReadyModelCatalogWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
         return jdbc.query("""
                 SELECT worker_id, incarnation_id, endpoint_uri FROM run_workers
@@ -548,7 +436,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     public Optional<Entry> findByWorkerId(String workerId) {
         return jdbc.query("""
                 SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key,
-                    capacity, %s AS state, last_heartbeat_at, settings_applied_revision, schedule_leader,
+                    capacity, %s AS state, last_heartbeat_at, settings_applied_revision,
                     settings_apply_json, workspace_binding_id
                 FROM run_workers WHERE worker_id = :workerId
                 """.formatted(effectiveState()), Map.of("workerId", workerId, "timeoutMillis", timeoutMillis(heartbeatTimeout.get())),
@@ -560,7 +448,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
             var state = State.valueOf(row.getString("state"));
             return new Entry(registration, state,
                     row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
-                    row.getLong("settings_applied_revision"), legacyScheduleLeadership && state == State.READY && row.getBoolean("schedule_leader"),
+                    row.getLong("settings_applied_revision"), false,
                     row.getString("settings_apply_json"));
         }).stream().findFirst();
     }

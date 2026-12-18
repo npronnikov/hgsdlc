@@ -31,7 +31,6 @@ import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRoleCandidates;
 import ru.hgd.sdlc.application.execution.support.ReviewDisplayNames;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
@@ -39,7 +38,7 @@ import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({ApiAuthConfiguration.PublicHttpRole.class, WorkerExecutionMode.V2Schema.class})
+@Conditional(ApiAuthConfiguration.PublicHttpRole.class)
 @Import({ApiReworkCheckpointConfiguration.class, GateCommandController.class, OwnedGateAdmission.class, GateCommandStateWriter.class, GateCommandStatusReader.class,
         GateReadQueries.class, AiClarificationAccessPolicy.class,
         AiClarificationController.class, AiClarificationGateService.class, AuditTxService.class,

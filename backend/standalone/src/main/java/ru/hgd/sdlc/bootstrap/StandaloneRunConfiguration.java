@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunControlService;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.bootstrap.api.ApiDebugContinuationConfiguration;
 import ru.hgd.sdlc.bootstrap.api.ApiGateConversationRoutesConfiguration;
 import ru.hgd.sdlc.domain.auth.User;
@@ -25,10 +24,9 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-@Conditional(WorkerExecutionMode.V2Schema.class)
 @Import({WorkerAssistantWorkspaceConfiguration.class, ApiGateConversationRoutesConfiguration.class,
         ApiDebugContinuationConfiguration.class, RoleRunScheduleConfiguration.class})
-class StandaloneV2RunConfiguration {
+class StandaloneRunConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "standalone", matchIfMissing = true)
     GateConversationActions localGateConversation(GateAskService asks) {

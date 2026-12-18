@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.util.Optional;
 
@@ -45,9 +44,7 @@ public class WorkerAssistantExecutionConfiguration {
     static final class LocalExecution implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            var environment = context.getEnvironment();
-            return ApplicationRole.read(environment) != ApplicationRole.API
-                    || !WorkerExecutionMode.from(environment).schemaV2();
+            return ApplicationRole.read(context.getEnvironment()) != ApplicationRole.API;
         }
     }
 }

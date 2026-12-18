@@ -19,7 +19,6 @@ import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 @Configuration(proxyBeanMethods = false)
@@ -39,7 +38,6 @@ public class WorkerBenchmarkReadConfiguration {
     }
 
     @Bean
-    @Conditional(WorkerExecutionMode.V2Schema.class)
     BenchmarkSourceWorkspace benchmarkSourceWorkspace(BenchmarkCaseOwnership ownership,
             WorkerRegistrationSession registration, RunWorkspacePaths paths,
             ProcessExecutionPort processes) {
@@ -49,9 +47,7 @@ public class WorkerBenchmarkReadConfiguration {
     static class LocalReads implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            var environment = context.getEnvironment();
-            return ApplicationRole.read(environment) != ApplicationRole.API
-                    || !WorkerExecutionMode.from(environment).schemaV2();
+            return ApplicationRole.read(context.getEnvironment()) != ApplicationRole.API;
         }
     }
 }

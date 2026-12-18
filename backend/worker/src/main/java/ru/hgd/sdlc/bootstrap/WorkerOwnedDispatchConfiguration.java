@@ -21,7 +21,6 @@ import ru.hgd.sdlc.application.execution.service.RunExecutionPool;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.util.concurrent.ArrayBlockingQueue;
@@ -31,7 +30,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 public class WorkerOwnedDispatchConfiguration {
     @Bean
     OwnedRunStepAction ownedRunStepAction(RunStepService steps, OwnedAcpAttemptStart acpStart,

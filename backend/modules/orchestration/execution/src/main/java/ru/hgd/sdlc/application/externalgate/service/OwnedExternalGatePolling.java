@@ -30,17 +30,10 @@ public final class OwnedExternalGatePolling {
     /** One bounded page per invocation. Resume at the following Run to avoid starvation of later IDs. */
     public void pollScheduled() {
         var start = scheduledCursor;
-        scheduledCursor = pollPage(start, true);
+        scheduledCursor = pollPage(start);
     }
 
-    public void pollDue() {
-        UUID after = null;
-        do {
-            after = pollPage(after, false);
-        } while (after != null);
-    }
-
-    private UUID pollPage(UUID after, boolean bounded) {
+    private UUID pollPage(UUID after) {
         long started = System.nanoTime();
         if (!session.acceptsWork() || !activities.admitsNewWork()) return null;
         var page = queue.findOwnedDueExternalGatePolls(session.identity(), after, PAGE_SIZE);
@@ -62,7 +55,7 @@ public final class OwnedExternalGatePolling {
                 log.warn("External Gate polling failed for Run {}", work.runId(), failure);
             }
             after = work.runId();
-            if (bounded && System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(20)) return after;
+            if (System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(20)) return after;
         }
         return page.size() < PAGE_SIZE ? null : after;
     }

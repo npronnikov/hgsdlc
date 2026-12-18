@@ -1,8 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
-import org.springframework.data.domain.Pageable;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
-import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -31,17 +29,11 @@ public interface ExecutionRunScheduleRepository {
 
     List<RunScheduleEntity> findByLastRunIdIn(Collection<UUID> runIds);
 
-    List<RunScheduleEntity> findDueActive(Instant now, Pageable pageable);
-
-    List<RunScheduleEntity> findDispatchCandidates(Instant now, UUID afterId, Pageable pageable);
-
     void delete(RunScheduleEntity schedule);
 
     void deleteById(UUID id);
 
     boolean existsById(UUID id);
-
-    List<RunScheduleEntity> findByStatusAndQueueOnePendingTrue(RunScheduleStatus status, Pageable pageable);
 
     int updateLastRunStatusIfLastRunMatches(UUID scheduleId, UUID runId, String lastRunStatus, Instant updatedAt);
 }

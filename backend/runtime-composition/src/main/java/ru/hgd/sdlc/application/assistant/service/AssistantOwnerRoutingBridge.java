@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.assistant.service;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerAddress;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity;
@@ -8,14 +7,12 @@ import ru.hgd.sdlc.application.assistant.port.in.AssistantDatabaseClock;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantOwnerRouting;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.AssistantExecutionOwnerAccess;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
 
 /** Adapts the Orchestration owner contract to Assistant's conversation ownership port. */
 @Component
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class AssistantOwnerRoutingBridge implements AssistantOwnerRouting {
     private final AssistantDatabaseClock clock;
     private final AssistantExecutionOwnerAccess access;

@@ -63,7 +63,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api",
-        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.legacy-timers=false",
+        "hgsdlc.scheduler.enabled=true",
         "hgsdlc.scheduler.jobs=run-schedule-dispatch",
         "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=3600000",
         "hgsdlc.worker.execution-profile-key=calendar-test"

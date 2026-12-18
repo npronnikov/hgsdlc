@@ -11,27 +11,15 @@ import java.util.UUID;
 
 @RequiredArgsConstructor
 public class ServerMetricSamplerService {
-    static final int PRUNE_CHUNK_SIZE = 5000;
-
     private final SystemMetricsPort systemMetricsPort;
     private final ServerMetricStore repository;
     private final ClockPort clockPort;
 
-    public void tick(int retentionDays) {
+    public void tick() {
         Instant now = clockPort.now();
         SystemMetricsPort.SystemMetrics metrics = systemMetricsPort.read();
         repository.save(new MetricSample(UUID.randomUUID(), now, metrics.cpuPercent(),
                 metrics.memUsedBytes(), metrics.memTotalBytes()));
     }
 
-    public void pruneWorkerSamples(int retentionDays) {
-        prune(clockPort.now(), retentionDays);
-    }
-
-    private void prune(Instant now, int retentionDays) {
-        int deleted;
-        do {
-            deleted = repository.deleteExpired(now, retentionDays, PRUNE_CHUNK_SIZE);
-        } while (deleted == PRUNE_CHUNK_SIZE);
-    }
 }

@@ -10,7 +10,6 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimeStatusPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.RunExecutionPool;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.service.WorkerObservabilityProbe;
@@ -19,7 +18,7 @@ import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 public class WorkerObservabilityConfiguration {
     @Bean
     LocalWorkerObservability localWorkerObservability(WorkerRegistrationSession registration,

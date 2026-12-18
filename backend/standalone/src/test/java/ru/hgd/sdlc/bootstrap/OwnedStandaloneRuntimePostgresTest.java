@@ -154,7 +154,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
                         "/api/benchmark/runs/{id}/cases/{caseId}/cancel",
                         "/api/benchmark/runs/{id}/cases/{caseId}/judge/retry",
                         "/api/benchmark/runs/{id}/recommendations/{recommendationId}/decisions");
-        assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).isEmpty();
+        assertThat(context.containsBean("workerBenchmarkReportTimer")).isFalse();
         assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                 .filteredOn(handler -> handler.job() == SchedulerJobName.BENCHMARK_REPORT)
                 .hasSize(1);

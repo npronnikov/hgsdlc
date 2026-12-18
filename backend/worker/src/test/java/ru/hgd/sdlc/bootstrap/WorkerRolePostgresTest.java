@@ -24,7 +24,6 @@ import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
-import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
@@ -45,7 +44,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
@@ -146,7 +144,7 @@ class WorkerRolePostgresTest {
             assertThat(owner.registration().identity()).isEqualTo(session.identity());
             assertThat(owner.settingsAppliedRevision()).isNotNull();
             assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
-            assertThat(context.getBeansOfType(WorkerScheduleLeadership.class)).isEmpty();
+            assertThat(context.containsBean("workerScheduleLeadership")).isFalse();
             assertThat(context.getBean(WorkerSchedulerReceiver.class)).isNotNull();
             assertThat(context.getBean(SchedulerInvocationExecutor.class)).isNotNull();
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
@@ -159,7 +157,7 @@ class WorkerRolePostgresTest {
             assertThat(context.getBeansOfType(SettingsWriteOperations.class)).isEmpty();
             assertThat(context.getBeansOfType(WebhookUseCase.class)).isEmpty();
             assertThat(context.getBeansOfType(RunWebhookSelection.class)).hasSize(1);
-            context.getBean(ServerMetricSamplerService.class).tick(7);
+            context.getBean(ServerMetricSamplerService.class).tick();
             assertThat(context.getBean(JdbcTemplate.class).queryForObject(
                     "SELECT count(*) FROM worker_metric_samples WHERE incarnation_id = ?", Long.class,
                     session.identity().incarnationId())).isPositive();
@@ -299,7 +297,7 @@ class WorkerRolePostgresTest {
                  "verdict":"PASS","summary":"Improved","findings":[]}
                 """);
 
-        assertThat(context.getBeansOfType(WorkerBenchmarkReportTimer.class)).isEmpty();
+        assertThat(context.containsBean("workerBenchmarkReportTimer")).isFalse();
         assertThat(context.getBeansOfType(BenchmarkReportPublication.class)).isEmpty();
         assertThat(context.getBeansOfType(BenchmarkReportQueries.class)).hasSize(1);
         assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
@@ -310,11 +308,10 @@ class WorkerRolePostgresTest {
         var controlJdbc = new JdbcTemplate(controlDataSource);
         var controlJournal = new JdbcSchedulerInvocationJournal(controlJdbc, controlTransactions,
                 new SchedulerWorkerAdmissionAdapter(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(controlDataSource),
-                        org.mockito.Mockito.mock(WorkerSettingQueries.class),
-                        new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"))));
+                        org.mockito.Mockito.mock(WorkerSettingQueries.class))));
         var json = new ObjectMapper();
         var publication = new BenchmarkReportPublication(controlJdbc, json, new BenchmarkRunQueries(controlJdbc, json),
-                controlTransactions, new BenchmarkJudgeDefaults(json));
+                new BenchmarkJudgeDefaults(json));
         var reportHandler = new ScheduledJobHandler() {
             @Override public SchedulerJobName job() { return SchedulerJobName.BENCHMARK_REPORT; }
             @Override public SchedulerJobResult execute(Context invocation) {

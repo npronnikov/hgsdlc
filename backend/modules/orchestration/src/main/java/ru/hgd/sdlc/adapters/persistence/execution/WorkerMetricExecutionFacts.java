@@ -62,7 +62,7 @@ public class WorkerMetricExecutionFacts {
                                     .collect(Collectors.toUnmodifiableSet()) : Set.of());
             return new Worker(worker.workerId(), worker.incarnationId(), worker.online(), worker.state(),
                     worker.shutdownState(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
-                    worker.lastHeartbeatAt(), worker.scheduleLeader(), recoveryProblem, confirmations);
+                    worker.lastHeartbeatAt(), false, recoveryProblem, confirmations);
         }).orElse(worker);
     }
 }

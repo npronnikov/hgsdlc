@@ -34,7 +34,7 @@ class ServerMetricSamplerServiceTest {
         when(clockPort.now()).thenReturn(now);
         when(systemMetricsPort.read()).thenReturn(new SystemMetricsPort.SystemMetrics(null, 7_000L, 16_000L));
 
-        service().tick(7);
+        service().tick();
 
         ArgumentCaptor<MetricSample> saved = ArgumentCaptor.forClass(MetricSample.class);
         verify(repository).save(saved.capture());
@@ -42,17 +42,16 @@ class ServerMetricSamplerServiceTest {
         assertNull(saved.getValue().cpuPercent());
         assertEquals(7_000L, saved.getValue().memUsedBytes());
         assertEquals(16_000L, saved.getValue().memTotalBytes());
-        verify(repository, never()).deleteExpired(any(), anyInt(), anyInt());
         verify(repository, never()).deleteExpiredForScheduler(any(), anyInt(), anyInt());
     }
 
     @Test
-    void tickSavesSampleWithoutPruningInWorkerScopedStore() {
+    void tickSavesSampleWithoutPruning() {
         Instant now = Instant.parse("2026-08-20T12:00:00Z");
         when(clockPort.now()).thenReturn(now);
         when(systemMetricsPort.read()).thenReturn(new SystemMetricsPort.SystemMetrics(42.5, 7_000L, 16_000L));
 
-        service().tick(7);
+        service().tick();
 
         ArgumentCaptor<MetricSample> saved = ArgumentCaptor.forClass(MetricSample.class);
         verify(repository).save(saved.capture());
@@ -60,7 +59,6 @@ class ServerMetricSamplerServiceTest {
         assertEquals(42.5, saved.getValue().cpuPercent());
         assertEquals(7_000L, saved.getValue().memUsedBytes());
         assertEquals(16_000L, saved.getValue().memTotalBytes());
-        verify(repository, never()).deleteExpired(any(), anyInt(), anyInt());
         verify(repository, never()).deleteExpiredForScheduler(any(), anyInt(), anyInt());
     }
 }

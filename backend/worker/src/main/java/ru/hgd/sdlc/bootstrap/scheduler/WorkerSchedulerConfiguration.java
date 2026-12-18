@@ -2,18 +2,18 @@ package ru.hgd.sdlc.bootstrap.scheduler;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
+import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGatePolling;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
@@ -26,7 +26,6 @@ import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional(WorkerExecutionMode.V2Schema.class)
 @ConditionalOnExpression("'${hgsdlc.application.role:standalone}' != 'api' && ${hgsdlc.scheduler.enabled:false}")
 public class WorkerSchedulerConfiguration {
     @Bean
@@ -38,8 +37,10 @@ public class WorkerSchedulerConfiguration {
 
     @Bean
     ScheduledJobHandler workerPrQueue(WorkerRegistrationSession session, RunActivityRegistry activities,
-            WorkerRegistryRepository registry, RunPrStateService service) {
-        return handler(SchedulerJobName.PR_QUEUE, session, activities, registry, service::pollAwaitingMergeRuns);
+            WorkerRegistryRepository registry, RunPrStateService service, RunWorkerQueueRepository queue,
+            RunPrMergeTransitions transitions) {
+        return handler(SchedulerJobName.PR_QUEUE, session, activities, registry,
+                () -> service.pollAwaitingMergeRuns(session, queue, transitions));
     }
 
     @Bean

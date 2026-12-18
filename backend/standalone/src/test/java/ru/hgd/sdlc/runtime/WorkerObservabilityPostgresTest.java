@@ -80,8 +80,7 @@ class WorkerObservabilityPostgresTest {
         var dataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(dataSource);
         registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource),
-                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class),
-                new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class));
         transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
         WorkerSchemaTestDatabase.migrate(dataSource);
     }
@@ -555,7 +554,6 @@ class WorkerObservabilityPostgresTest {
             @Override public Optional<Instant> lockSampleOwner(Owner owner) {
                 return new WorkerMetricOwnerFence(jdbc).lockReadyOrDraining(owner, TIMEOUT);
             }
-            @Override public boolean lockRetentionLeader() { return false; }
             @Override public String legacyHistoryOwner() { return WorkerRegistryRepository.LEGACY_HISTORY_OWNER; }
             @Override public Worker withRecovery(Worker value) { return value; }
         });

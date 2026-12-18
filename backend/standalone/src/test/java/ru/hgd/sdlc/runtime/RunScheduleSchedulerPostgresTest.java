@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
@@ -59,7 +58,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=calendar-scheduler-test",
         "hgsdlc.scheduler.enabled=true",
-        "hgsdlc.scheduler.legacy-timers=false",
         "hgsdlc.scheduler.jobs=run-schedule-dispatch",
         "hgsdlc.scheduler.polling-interval=100ms",
         "runtime.scheduler.run-schedules.dispatch-interval-ms=200",
@@ -94,7 +92,7 @@ class RunScheduleSchedulerPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void controlPlaneKeepsDueWindowUntilReadyWorkerAndReplaysTerminalInvocation() throws Exception {
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
-        assertThat(context.getBeansOfType(WorkerScheduleLeadership.class)).isEmpty();
+        assertThat(context.containsBean("workerScheduleLeadership")).isFalse();
         assertThat(context.getBean(JobRegistry.class).registrations()).noneMatch(registration ->
                 registration.job().name().equals("run-schedule-dispatch"));
         String repo = initGitRemoteRepoOnce().toUri().toString();

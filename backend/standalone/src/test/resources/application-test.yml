@@ -57,6 +57,5 @@ logging:
 hgsdlc:
   scheduler:
     enabled: false
-    legacy-timers: false
   acp:
     termination-grace: 300ms

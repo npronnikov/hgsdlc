@@ -28,7 +28,6 @@ catalog:
 hgsdlc:
   scheduler:
     enabled: true
-    legacy-timers: false
   worker:
     execution-profile-key: e2e
     workspace-root: ${HGSDLC_E2E_WORKSPACE_ROOT}

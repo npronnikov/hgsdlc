@@ -7,7 +7,4 @@ import ru.hgd.sdlc.domain.auth.User;
 public interface ScheduledRunPreparation {
     PreparedRunCreation prepareRun(CreateRunCommand command, User actor);
 
-    default boolean canAcceptStart() {
-        return true;
-    }
 }

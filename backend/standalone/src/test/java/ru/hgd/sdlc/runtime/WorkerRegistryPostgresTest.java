@@ -84,8 +84,7 @@ class WorkerRegistryPostgresTest {
 
     private static WorkerRegistryRepositoryImpl currentRegistry(NamedParameterJdbcTemplate jdbc) {
         return new WorkerRegistryRepositoryImpl(jdbc,
-                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class),
-                new org.springframework.mock.env.MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+                org.mockito.Mockito.mock(ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries.class));
     }
 
     @AfterEach

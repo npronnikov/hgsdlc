@@ -6,9 +6,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -31,7 +31,6 @@ import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -96,7 +95,7 @@ class RunPrStateServiceTest {
     }
 
     @Test
-    void finalizeIfAllPrsMergedCompletesRun() throws Exception {
+    void ownerPollCompletesRunWhenAllNonSkippedPrsMerged() throws Exception {
         UUID runId = UUID.randomUUID();
         RunRepositoryEntity first = repository(runId, "api", 7);
         RunRepositoryEntity second = repository(runId, "web", 9);
@@ -108,19 +107,14 @@ class RunPrStateServiceTest {
                         ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(new PrState(true, true, "sha"));
 
-        fx.service.finalizeIfAllPrsMerged(fx.run);
+        fx.poll();
 
-        // причина и завершение — одним вызовом: appendPublishAuditEvent отдельно не зовётся
-        Mockito.verify(fx.publishPipelineTxService).markPublishCompleted(
-                ArgumentMatchers.eq(runId),
-                ArgumentMatchers.eq("publish_pr_group_merged"),
-                ArgumentMatchers.eq(Map.of("repositories", 2)));
-        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
-                .appendPublishAuditEvent(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+        Mockito.verify(fx.transitions).completeOwnedMerge(fx.work, 2);
+        Mockito.verifyNoMoreInteractions(fx.transitions);
     }
 
     @Test
-    void finalizeRejectsRunWhenAnyPrIsClosedWithoutMerge() throws Exception {
+    void ownerPollRejectsRunWhenAnyPrIsClosedWithoutMerge() throws Exception {
         UUID runId = UUID.randomUUID();
         RunRepositoryEntity first = repository(runId, "api", 7);
         RunRepositoryEntity second = repository(runId, "web", 9);
@@ -130,80 +124,72 @@ class RunPrStateServiceTest {
         Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
                 .thenReturn(new PrState(false, true, null));
 
-        fx.service.finalizeIfAllPrsMerged(fx.run);
+        fx.poll();
 
-        Mockito.verify(fx.publishPipelineTxService).markPublishPrRejected(runId, List.of("web"), 2);
-        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
-                .markPublishCompleted(ArgumentMatchers.any(UUID.class));
-        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
-                .markPublishCompleted(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+        Mockito.verify(fx.transitions).rejectOwnedMerge(fx.work, List.of("web"), 2);
+        Mockito.verifyNoMoreInteractions(fx.transitions);
     }
 
     @Test
-    void finalizeKeepsRunWaitingWhileAllPrsOpen() throws Exception {
+    void ownerPollKeepsRunWaitingWhileAllPrsOpen() throws Exception {
         UUID runId = UUID.randomUUID();
         RunRepositoryEntity repository = repository(runId, "api", 7);
         Fixture fx = fixture(runId, List.of(repository));
         Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
                 .thenReturn(new PrState(false, false, null));
 
-        fx.service.finalizeIfAllPrsMerged(fx.run);
+        fx.poll();
 
-        Mockito.verifyNoInteractions(fx.publishPipelineTxService);
+        Mockito.verifyNoInteractions(fx.transitions);
     }
 
     @Test
-    void finalizeDoesNotCompleteWhenStateUnavailable() {
+    void ownerPollDoesNotCompleteWhenStateUnavailable() {
         UUID runId = UUID.randomUUID();
         RunRepositoryEntity repository = repository(runId, "api", 7);
         Fixture fx = fixture(runId, List.of(repository), false);
 
-        fx.service.finalizeIfAllPrsMerged(fx.run);
+        fx.poll();
 
-        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
-                .markPublishCompleted(ArgumentMatchers.any(UUID.class));
-        Mockito.verify(fx.publishPipelineTxService, Mockito.never())
-                .markPublishCompleted(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+        Mockito.verifyNoInteractions(fx.scmPrService, fx.transitions);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void workerPollOnlyFetchesScmForItsCurrentMergeWork(boolean current) throws Exception {
         UUID runId = UUID.randomUUID();
-        var owner = new Identity("worker-1", UUID.randomUUID());
-        var work = new RunWork(runId, owner.workerId(), owner.incarnationId(), 1, null, null);
-        var queue = Mockito.mock(RunWorkerQueueRepository.class);
-        var registration = Mockito.mock(WorkerRegistrationSession.class);
         Fixture fx = fixture(runId, List.of(repository(runId, "api", 7)));
-        Mockito.when(registration.identity()).thenReturn(owner);
-        Mockito.when(registration.canAccessOwnedWorkspace()).thenReturn(true);
-        Mockito.when(queue.findOwnedAwaitingMerge(ArgumentMatchers.eq(owner), ArgumentMatchers.isNull(),
-                ArgumentMatchers.anyInt())).thenReturn(List.of(work));
-        var latest = current ? work : new RunWork(runId, owner.workerId(), owner.incarnationId(), 2, null, null);
-        Mockito.when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(
+        var owner = fx.registration.identity();
+        var work = fx.work;
+        var latest = current ? work : new RunWork(runId, owner.workerId(), owner.incarnationId(), 2, work.nodeId(), work.attemptId());
+        Mockito.when(fx.queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(
                 new RunWorkerQueueRepository.OwnedRun(latest, RunStatus.AWAITING_MERGE)));
         var coordinates = new PrCoordinates("owner", "api", 7);
         Mockito.when(fx.scmPrService.fetchPrState(coordinates, "token", "gitverse", "https://api", "user"))
                 .thenReturn(new PrState(true, true, "sha"));
-        fx.service.configurePolling(queue, Optional.of(registration), "worker");
 
-        fx.service.pollAwaitingMergeRuns();
+        fx.poll();
 
         if (current) {
             Mockito.verify(fx.scmPrService).fetchPrState(coordinates, "token", "gitverse", "https://api", "user");
-            Mockito.verify(fx.publishPipelineTxService).completeOwnedMerge(work, 1);
+            Mockito.verify(fx.transitions).completeOwnedMerge(work, 1);
         } else {
-            Mockito.verifyNoInteractions(fx.scmPrService, fx.publishPipelineTxService);
+            Mockito.verifyNoInteractions(fx.scmPrService, fx.transitions);
         }
-        Mockito.verifyNoMoreInteractions(fx.publishPipelineTxService);
+        Mockito.verifyNoMoreInteractions(fx.transitions);
     }
 
     private record Fixture(
-            RunEntity run,
             RunPrStateService service,
             ScmPrService scmPrService,
-            PublishPipelineTxService publishPipelineTxService
+            RunPrMergeTransitions transitions,
+            RunWorkerQueueRepository queue,
+            WorkerRegistrationSession registration,
+            RunWork work
     ) {
+        void poll() {
+            service.pollAwaitingMergeRuns(registration, queue, transitions);
+        }
     }
 
     /** Сетка моков: проект со SCM-провайдером gitverse (или без него, если withProvider=false). */
@@ -235,7 +221,16 @@ class RunPrStateServiceTest {
         ScmProviderConfigReader scmProviderConfigReader = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
-        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        RunPrMergeTransitions transitions = Mockito.mock(RunPrMergeTransitions.class);
+        RunWorkerQueueRepository queue = Mockito.mock(RunWorkerQueueRepository.class);
+        WorkerRegistrationSession registration = Mockito.mock(WorkerRegistrationSession.class);
+        var owner = new Identity("worker-1", UUID.randomUUID());
+        var work = new RunWork(runId, owner.workerId(), owner.incarnationId(), 1, run.getCurrentNodeId(), null);
+        Mockito.when(registration.identity()).thenReturn(owner);
+        Mockito.when(registration.canAccessOwnedWorkspace()).thenReturn(true);
+        Mockito.when(queue.findOwnedAwaitingMerge(owner, null, 50)).thenReturn(List.of(work));
+        Mockito.when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(
+                new RunWorkerQueueRepository.OwnedRun(work, RunStatus.AWAITING_MERGE)));
 
         Project project = Project.builder()
                 .id(projectId)
@@ -276,10 +271,9 @@ class RunPrStateServiceTest {
                 projectRepository,
                 scmProviderConfigReader,
                 scmProviderRegistry,
-                scmPrService,
-                Optional.of(publishPipelineTxService)
+                scmPrService
         );
-        return new Fixture(run, service, scmPrService, publishPipelineTxService);
+        return new Fixture(service, scmPrService, transitions, queue, registration, work);
     }
 
     private RunRepositoryEntity repository(UUID runId, String alias, int prNumber) {

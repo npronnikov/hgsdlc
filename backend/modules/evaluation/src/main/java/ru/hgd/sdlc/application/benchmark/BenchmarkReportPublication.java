@@ -5,12 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -28,43 +25,17 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final BenchmarkRunQueries runs;
-    private final PlatformTransactionManager transactionManager;
 
     public BenchmarkReportPublication(JdbcTemplate jdbc, ObjectMapper json, BenchmarkRunQueries runs,
-            PlatformTransactionManager transactionManager, BenchmarkJudgeDefaults judgeDefaults) {
+            BenchmarkJudgeDefaults judgeDefaults) {
         super(jdbc, json, runs, judgeDefaults);
         this.jdbc = jdbc;
         this.json = json;
         this.runs = runs;
-        this.transactionManager = transactionManager;
     }
 
     record RecommendationChoice(String flow, String reason) {}
     private record PreviousComparison(String evaluationIdsJson, UUID recommendationId, String recommendedFlow) {}
-
-    void compareCompletedWithoutLeader() {
-        compareCompletedRuns(null);
-    }
-
-    public void compareCompletedAsLeader(BenchmarkReportLease leadership) {
-        compareCompletedRuns(Objects.requireNonNull(leadership));
-    }
-
-    private void compareCompletedRuns(BenchmarkReportLease leadership) {
-        List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED'",
-                (rs, row) -> rs.getObject(1, UUID.class));
-        for (UUID id : completed) {
-            try {
-                if (leadership == null) {
-                    new TransactionTemplate(transactionManager).executeWithoutResult(ignored -> compareIfChanged(id));
-                } else {
-                    compareIfLeader(id, leadership);
-                }
-            } catch (Exception ex) {
-                log.error("benchmark_comparison_failed run_id={}", id, ex);
-            }
-        }
-    }
 
     @FunctionalInterface
     public interface PublicationFence {
@@ -89,7 +60,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
             try {
                 if (fence.commit(() -> {
                     try {
-                        return compareIfChanged(id, null);
+                        return compareCurrentReport(id);
                     } catch (RuntimeException problem) {
                         throw new ReportFailure(problem);
                     }
@@ -106,22 +77,12 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         return new PublicationSummary(completed.size(), created, skipped, failed);
     }
 
-    void compareIfLeader(UUID runId, BenchmarkReportLease leadership) {
-        var transaction = new TransactionTemplate(transactionManager);
-        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        transaction.executeWithoutResult(ignored -> {
-            if (leadership.lockCurrentLeader()) {
-                compareIfChanged(runId, leadership);
-            }
-        });
-    }
-
     @Transactional
     public void compareIfChanged(UUID runId) {
-        compareIfChanged(runId, null);
+        compareCurrentReport(runId);
     }
 
-    private boolean compareIfChanged(UUID runId, BenchmarkReportLease leadership) {
+    private boolean compareCurrentReport(UUID runId) {
         // Serialize version allocation with other publishers and benchmark run status changes.
         List<String> statuses = jdbc.query("SELECT status FROM benchmark_runs WHERE id=? FOR UPDATE",
                 (rs, row) -> rs.getString(1), runId);
@@ -170,10 +131,6 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
         int version = jdbc.queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM benchmark_comparison_snapshots WHERE benchmark_run_id=?",
                 Integer.class, runId);
         UUID snapshotId = UUID.randomUUID();
-        // A report may have waited for a concurrent Judge retry. Check the heartbeat again before writing.
-        if (leadership != null && !leadership.isCurrentLeader()) {
-            return false;
-        }
         jdbc.update("INSERT INTO benchmark_comparison_snapshots(id, benchmark_run_id, version_no, schema_hash, evaluation_ids_json, summary_json, created_at) VALUES(?,?,?,?,?,?,?)",
                 snapshotId, runId, version, schemaHash, idsJson, encode(summary), Timestamp.from(Instant.now()));
         if (comparable > 0) {
@@ -181,12 +138,11 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
                     UUID.randomUUID(), runId, snapshotId, choice.flow(), choice.reason(), Timestamp.from(Instant.now()));
         }
         UUID benchmarkId = run.benchmarkId();
-        UUID incarnationId = leadership == null ? null : leadership.incarnationId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                log.info("benchmark_comparison_published benchmark_id={} run_id={} snapshot_id={} version_no={} incarnation_id={}",
-                        benchmarkId, runId, snapshotId, version, incarnationId);
+                log.info("benchmark_comparison_published benchmark_id={} run_id={} snapshot_id={} version_no={}",
+                        benchmarkId, runId, snapshotId, version);
             }
         });
         return true;

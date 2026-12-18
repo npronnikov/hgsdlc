@@ -4,7 +4,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.annotation.Order;
@@ -22,7 +21,6 @@ import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
@@ -30,7 +28,6 @@ public class WorkerWakeConfiguration {
     private static final String LOOPBACK = "127.0.0.1";
 
     @Bean
-    @Conditional(WorkerExecutionMode.Managed.class)
     RouterFunction<ServerResponse> workerWakeRoute(OwnedRunDispatcher dispatcher, AuthorizationViews authorization,
             @Value("${hgsdlc.worker.local-wake-enabled:false}") boolean localWake) {
         return new WorkerWakeEndpoint(dispatcher, authorization, localWake).routes();
@@ -38,7 +35,6 @@ public class WorkerWakeConfiguration {
 
     @Bean
     @Order(1)
-    @Conditional(WorkerExecutionMode.Managed.class)
     @ConditionalOnProperty(name = "hgsdlc.worker.local-wake-enabled", havingValue = "true")
     SecurityFilterChain localWorkerWakeSecurity(HttpSecurity http, JsonAuthErrorHandler errors,
             @Value("${server.address:}") String address,

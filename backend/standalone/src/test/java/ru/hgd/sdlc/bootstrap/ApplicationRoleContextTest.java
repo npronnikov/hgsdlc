@@ -7,6 +7,9 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.type.classreading.SimpleMetadataReaderFactory;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.mock.env.MockEnvironment;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
+import ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
@@ -21,6 +24,10 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.net.URI;
@@ -114,6 +121,29 @@ class ApplicationRoleContextTest {
         for (Class<?> service : services) {
             assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
                     .as(service.getSimpleName()).isFalse();
+        }
+    }
+
+    @Test
+    void scannerPreservesPhysicalRoleIsolationAndExplicitSchedulerRegistration() throws Exception {
+        var filter = new ApplicationRoleComponentFilter();
+        var readers = new SimpleMetadataReaderFactory();
+        var localServices = List.of(AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
+                GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
+                DebugContinuationService.class);
+        var schedule = readers.getMetadataReader(RunScheduleDispatchJob.class.getName());
+
+        for (String role : List.of("api", "worker", "standalone")) {
+            for (String schedulerEnabled : List.of("true", "false")) {
+                filter.setEnvironment(new MockEnvironment()
+                        .withProperty("hgsdlc.application.role", role)
+                        .withProperty("hgsdlc.scheduler.enabled", schedulerEnabled));
+                assertThat(filter.match(schedule, readers)).as("schedule handler in %s", role).isTrue();
+                for (Class<?> service : localServices) {
+                    assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
+                            .as("%s in %s", service.getSimpleName(), role).isEqualTo("api".equals(role));
+                }
+            }
         }
     }
 

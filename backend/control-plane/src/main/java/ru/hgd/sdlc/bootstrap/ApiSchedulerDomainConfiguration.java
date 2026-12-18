@@ -7,7 +7,6 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantChats;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
@@ -71,8 +70,8 @@ public class ApiSchedulerDomainConfiguration {
 
     @Bean
     ScheduledJobHandler scheduledBenchmarkReport(JdbcTemplate jdbc, ObjectMapper json, BenchmarkRunQueries runs,
-            PlatformTransactionManager transactions, BenchmarkJudgeDefaults defaults) {
-        var publication = new BenchmarkReportPublication(jdbc, json, runs, transactions, defaults);
+            BenchmarkJudgeDefaults defaults) {
+        var publication = new BenchmarkReportPublication(jdbc, json, runs, defaults);
         return new Handler(SchedulerJobName.BENCHMARK_REPORT, invocation -> {
             var summary = publication.publishFenced(operation -> invocation.transaction(operation::getAsBoolean));
             return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(summary.processed(), summary.created(),

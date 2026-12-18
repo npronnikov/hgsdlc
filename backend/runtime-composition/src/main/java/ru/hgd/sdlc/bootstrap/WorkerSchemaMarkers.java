@@ -15,20 +15,16 @@ final class WorkerSchemaMarkers {
     }
 
     static boolean schemaComplete(DataSource dataSource) {
-        return markerKeys(dataSource, true).containsAll(List.of(CUTOVER, SCHEMA, COMPATIBILITY));
+        return markerKeys(dataSource).containsAll(List.of(CUTOVER, SCHEMA, COMPATIBILITY));
     }
 
-    static boolean migrationStarted(DataSource dataSource) {
-        return !markerKeys(dataSource, false).isEmpty();
-    }
-
-    private static List<String> markerKeys(DataSource dataSource, boolean completedOnly) {
+    private static List<String> markerKeys(DataSource dataSource) {
         var jdbc = new JdbcTemplate(dataSource);
         try {
             return jdbc.queryForList("""
                     SELECT setting_key FROM system_settings
-                    WHERE setting_key IN (?, ?, ?) AND (? = FALSE OR setting_value = '1')
-                    """, String.class, CUTOVER, SCHEMA, COMPATIBILITY, completedOnly);
+                    WHERE setting_key IN (?, ?, ?) AND setting_value = '1'
+                    """, String.class, CUTOVER, SCHEMA, COMPATIBILITY);
         } catch (BadSqlGrammarException ex) {
             String state = ex.getSQLException().getSQLState();
             // The first migration can be invoked on a database without any application tables.

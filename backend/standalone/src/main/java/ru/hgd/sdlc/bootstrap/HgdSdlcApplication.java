@@ -141,7 +141,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class, ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class,
         WorkerGateContextConfiguration.class, WorkerRuntimeTimersConfiguration.class, LocalGateReviewCommentContext.class,
-        WorkerWorkspaceFilesystemConfiguration.class, StandaloneV2RunConfiguration.class,
+        WorkerWorkspaceFilesystemConfiguration.class, StandaloneRunConfiguration.class,
         ApiRunCreationConfiguration.class, ApiRunPreflightConfiguration.class,
         ApiRunReadConfiguration.class, ApiRunWorkspaceConfiguration.class,
         ApiServerStateConfiguration.class,
@@ -154,8 +154,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 public class HgdSdlcApplication {
     public static void main(String[] args) {
         var application = new SpringApplication(HgdSdlcApplication.class);
-        application.setDefaultProperties(java.util.Map.of("hgsdlc.scheduler.enabled", "true",
-                "hgsdlc.scheduler.legacy-timers", "false"));
+        application.setDefaultProperties(java.util.Map.of("hgsdlc.scheduler.enabled", "true"));
         application.run(args);
     }
 }

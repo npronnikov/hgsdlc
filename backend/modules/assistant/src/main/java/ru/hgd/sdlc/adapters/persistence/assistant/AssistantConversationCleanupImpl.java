@@ -1,13 +1,11 @@
 package ru.hgd.sdlc.adapters.persistence.assistant;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantCleanupQueue;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.nio.file.Path;
@@ -19,7 +17,6 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class AssistantConversationCleanupImpl implements AssistantConversationCleanup {
     private static final String DEAD_SESSION = """
             (c.auth_session_id IS NOT NULL AND NOT EXISTS (

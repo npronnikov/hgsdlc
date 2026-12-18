@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
@@ -17,13 +16,11 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.Owned
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerTakeoverActions;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional(WorkerExecutionMode.V2Schema.class)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "standalone", matchIfMissing = true)
 @Import(WorkerTakeoverConfiguration.class)
 class StandaloneTakeoverConfiguration {

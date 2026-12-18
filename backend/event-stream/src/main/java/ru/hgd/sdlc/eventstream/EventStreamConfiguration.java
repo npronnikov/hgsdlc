@@ -46,12 +46,6 @@ public class EventStreamConfiguration {
         if ("api".equals(role) && "PostgreSQL".equals(product)) {
             return Mode.CLUSTER;
         }
-        // Existing isolated API-role context/HTTP fixtures deliberately use H2 in one JVM.
-        // This marker is only present on the test classpath, never in the supplied role JARs.
-        if ("api".equals(role) && "H2".equals(product)
-                && EventStreamConfiguration.class.getClassLoader().getResource("worker-execution-test-fixtures") != null) {
-            return Mode.LOCAL;
-        }
         throw new IllegalStateException("Unsupported event stream database for application role " + role + ": " + product);
     }
 

@@ -12,11 +12,15 @@ import ru.hgd.sdlc.application.execution.port.out.ScheduledRunPreparation;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
+import ru.hgd.sdlc.application.idempotency.IdempotencyService;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
-import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -58,9 +62,7 @@ class RunScheduleServiceTest {
         Mockito.when(bindingService.resolve(Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenReturn(Map.of());
         JsonPayloads jsonPayloads = new JsonPayloads(new ObjectMapper());
-        ClockPort clockPort = Mockito.mock(ClockPort.class);
         IdentityPort identityPort = Mockito.mock(IdentityPort.class);
-        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-05-29T10:15:30Z"));
         Mockito.when(identityPort.resolveActorId(Mockito.any())).thenReturn("test-user");
         Mockito.when(createRunValidator.normalizeBranch(Mockito.any())).thenReturn("main");
         Mockito.when(createRunValidator.resolvePublishMode(Mockito.any())).thenReturn(RunPublishMode.PR);
@@ -75,15 +77,18 @@ class RunScheduleServiceTest {
                 createRunValidator,
                 jsonPayloads,
                 new ObjectMapper(),
-                clockPort,
                 identityPort,
                 projectRepository,
                 scmProviderUsageService,
                 bindingService,
-                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
-                Mockito.mock(RunWakeUseCase.class)
+                Mockito.mock(RunWakeUseCase.class),
+                new RuntimeStartupAdmission(),
+                calendar,
+                Mockito.mock(OperationGateway.class),
+                Mockito.mock(IdempotencyService.class),
+                Mockito.mock(IdempotencyRepository.class),
+                Mockito.mock(RunAccess.class)
         );
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "ownedCalendar", calendar);
     }
 
     private RunScheduleEntity dueSchedule(RunScheduleOverlapStrategy strategy) {

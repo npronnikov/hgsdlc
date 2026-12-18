@@ -44,11 +44,105 @@ APP_RESOURCES = {
     "application.yml", "application-local.yml", "application-prod.yml",
     "build-info/application-build.properties", "release-notes/app-release-notes.md",
 }
-TEST_RESOURCES = {"application-e2e.yml", "application-test.yml", "worker-execution-test-fixtures"}
+TEST_RESOURCES = {
+    "application-e2e.yml", "application-test.yml", "worker-execution-test-fixtures",
+    "db/changelog/test-legacy-runtime-schema.yaml",
+    "db/changelog/test-legacy-schema.yaml",
+    "db/changelog/test-worker-execution-v2-schema.yaml",
+    "db/changelog/test-worker-model-catalog-schema.sql",
+    "db/changelog/test-worker-model-catalog-schema.yaml",
+    "db/changelog/test-worker-preserved-history-schema.yaml",
+}
 TEST_CLASSES = {
     "AcpCapacityScheduler", "E2eStubCodingAgentSeed", "StubAcpRuntimeAdapter",
     "StubCodingAgentModelCatalogAdapter", "LegacyRunStepService", "LegacyRuntimeController",
     "HistoricalWorkspacePreparationConfiguration", "HistoricalBenchmarkConfiguration",
+}
+
+RETIRED_RUNTIME_TYPES = {
+    "AcpCapacityScheduler",
+    "AcpCodingAgentModelCatalogAdapter",
+    "AiNodeExecutionService$LegacyTransitions",
+    "AiNodeExecutor",
+    "BenchmarkDispatcher",
+    "BenchmarkEvidenceCleanupService",
+    "BenchmarkEvidenceService",
+    "BenchmarkJudgeService",
+    "BenchmarkLocalEvidenceCleanup",
+    "BenchmarkReportController",
+    "BenchmarkReportLease",
+    "BenchmarkReportService",
+    "BenchmarkRunController",
+    "CalendarWorkerFixture",
+    "CleanupWorkspacesCommand",
+    "CommandNodeExecutionService",
+    "CommandNodeExecutor",
+    "ExecutionApproveUseCase",
+    "ExecutionCommandUseCase",
+    "ExecutionFindUseCase",
+    "ExecutionInputUseCase",
+    "ExecutionListUseCase",
+    "ExecutionQueryUseCase",
+    "ExecutionReworkUseCase",
+    "ExecutionStartUseCase",
+    "ExternalGateDispatchWorker",
+    "ExternalGateNodeExecutor",
+    "ExternalGatePollingWorker",
+    "ExternalGateResolutionService",
+    "ExternalGateTxService",
+    "GateDecisionService",
+    "GateReviewFinalizationService",
+    "GateTransitionService",
+    "HistoricalBenchmarkConfiguration",
+    "HistoricalRunContinuationConfiguration",
+    "HistoricalWorkspacePreparationConfiguration",
+    "HumanApprovalNodeExecutor",
+    "HumanInputNodeExecutor",
+    "JobRegistry$Step",
+    "LegacyExternalGateCallbackConfiguration",
+    "LegacyExternalGateCallbackResolution",
+    "LegacyRunCreationWorkspace",
+    "LegacyRunPreparation",
+    "LegacyRunPreparationAdapter",
+    "LegacyRunStepService",
+    "LegacyRunWorkspaceCleanup",
+    "LegacyRuntimeController",
+    "LegacyRuntimeMonitoring",
+    "LocalRunWorkerAdapter",
+    "LocalRunWorkspaceCleanup",
+    "NodeExecutionRouter",
+    "NodeExecutorPort",
+    "PluginAdaptersConfig",
+    "RevisitOrchestrationService",
+    "RunCreator",
+    "RunCreatorViews",
+    "RunGateOrchestrationService",
+    "RunGitRepositoryOperations",
+    "RunLifecycleService",
+    "RunStartRestartProcess",
+    "RunStateTxService",
+    "RunWorkspaceCleanupService",
+    "RuntimeCommandService",
+    "RuntimeQueryService",
+    "RuntimeRecoveryInitializer",
+    "RuntimeRestMapper",
+    "ScheduleLeadership",
+    "ServerMetricSampleJpaRepository",
+    "ServerMetricSampleRepositoryImpl",
+    "StandaloneV2RunConfiguration",
+    "SystemJobs$Cron",
+    "SystemJobs$LegacyTimers",
+    "TerminalNodeExecutor",
+    "WorkerBenchmarkReportConfiguration",
+    "WorkerBenchmarkReportReadsConfiguration$NoLegacyTimers",
+    "WorkerBenchmarkReportTimer",
+    "WorkerExecutionMode",
+    "WorkerRegistryRepositoryImpl$RegistryLock",
+    "WorkerRegistryRepositoryImpl$ScheduleCandidate",
+    "WorkerScheduleDispatchConfiguration",
+    "WorkerScheduleLeadership",
+    "WorkerScheduleLeadershipConfiguration",
+    "WorkspaceService",
 }
 
 
@@ -67,6 +161,12 @@ def verify_no_fixtures(path, files):
                     if name.rsplit("/", 1)[-1].removesuffix(".class").split("$", 1)[0] in TEST_CLASSES
                     or name.startswith(PACKAGE + "adapters/plugin/executor/"))
     require(not fixtures, f"{path}: test fixtures {sorted(fixtures)}")
+    retired = set()
+    for name in project_classes(files):
+        class_name = name.rsplit("/", 1)[-1].removesuffix(".class")
+        if any(class_name == kind or class_name.startswith(kind + "$") for kind in RETIRED_RUNTIME_TYPES):
+            retired.add(name)
+    require(not retired, f"{path}: retired execution types {sorted(retired)}")
 
 
 def inspect(path, launcher, title, spa=False):

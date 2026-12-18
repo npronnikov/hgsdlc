@@ -1,11 +1,9 @@
 package ru.hgd.sdlc.adapters.persistence.assistant;
 
-import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.time.Instant;
@@ -15,7 +13,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class AssistantConversationOwnerStoreImpl implements AssistantConversationOwnerStore {
     private static final String FIND = """
             SELECT worker_id, bound_run_id FROM assistant_conversations

@@ -170,7 +170,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         }
         String key = Base64.getEncoder().encodeToString(new byte[32]);
         try (var worker = startLocalOwner(workerId, root, volume, false, "worker",
-                "--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.legacy-timers=false",
+                "--hgsdlc.scheduler.enabled=true",
                 "--hgsdlc.scheduler.internal-port=" + internalPort, "--hgsdlc.scheduler.transport-key=" + key)) {
             var target = SchedulerTarget.worker(workerId, worker.identity().incarnationId());
             var journal = new JdbcSchedulerInvocationJournal(jdbcTemplate,
@@ -271,7 +271,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         try (var worker = startLocalOwner(workerId, root, volume, false, "worker",
                 "--spring.datasource.username=hgsdlc_worker", "--spring.datasource.password=" + password,
                 "--hgsdlc.worker.operator-recovery-enabled=true", "--hgsdlc.scheduler.enabled=true",
-                "--hgsdlc.scheduler.legacy-timers=false", "--hgsdlc.scheduler.internal-port=" + internalPort,
+                "--hgsdlc.scheduler.internal-port=" + internalPort,
                 "--hgsdlc.scheduler.transport-key=" + schedulerKey)) {
             var owner = worker.identity();
             assertThat(worker.context().getBeansOfType(AuthCommandUseCase.class)).isEmpty();
@@ -283,11 +283,13 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     .isPresent();
             assertThat(jdbcTemplate.queryForMap("SELECT last_used_at FROM api_keys WHERE id=?", apiKey.key().getId())
                     .get("last_used_at")).isNull();
-            assertThat(worker.context().getBean(WorkerRegistryRepository.class).isCurrentScheduleLeader(owner, Duration.ofMinutes(1))).isFalse();
+            var registration = worker.context().getBean(WorkerRegistryRepository.class).findByWorkerId(workerId).orElseThrow();
+            assertThat(registration.registration().identity()).isEqualTo(owner);
+            assertThat(registration.scheduleLeader()).isFalse();
             assertThat(worker.context().getBean(JdbcTemplate.class).queryForObject("SELECT current_user", String.class))
                     .isEqualTo("hgsdlc_worker");
             assertThat(worker.context().getBean(JobRegistry.class).registrations())
-                    .extracting(registration -> registration.job().name()).doesNotContain("run-schedule-dispatch",
+                    .extracting(jobRegistration -> jobRegistration.job().name()).doesNotContain("run-schedule-dispatch",
                             "benchmark-judge", "assistant-chat-expiry", "worker-metric-prune", "catalog-pr-queue");
             worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
             UUID run = launch(token, project.getId(), flow.getCanonicalName());

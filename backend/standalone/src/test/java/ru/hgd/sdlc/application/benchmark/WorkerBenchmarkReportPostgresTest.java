@@ -18,7 +18,6 @@ import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJourna
 import ru.hgd.sdlc.application.scheduling.*;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration;
-import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -230,13 +229,13 @@ class WorkerBenchmarkReportPostgresTest {
 
     private JdbcSchedulerInvocationJournal journal() {
         var registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource),
-                mock(WorkerSettingQueries.class), new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+                mock(WorkerSettingQueries.class));
         return new JdbcSchedulerInvocationJournal(jdbc, manager, new SchedulerWorkerAdmissionAdapter(registry));
     }
 
     private ScheduledJobHandler reportHandler() {
         return ReflectionTestUtils.invokeMethod(new ApiSchedulerDomainConfiguration(), "scheduledBenchmarkReport",
-                jdbc, json, new BenchmarkRunQueries(jdbc, json), manager, new BenchmarkJudgeDefaults(json));
+                jdbc, json, new BenchmarkRunQueries(jdbc, json), new BenchmarkJudgeDefaults(json));
     }
 
     private SchedulerTaskData scheduledReport(JdbcSchedulerInvocationJournal journal) {
@@ -516,7 +515,7 @@ class WorkerBenchmarkReportPostgresTest {
     }
 
     private BenchmarkReportPublication reports() {
-        return new BenchmarkReportPublication(jdbc, json, new BenchmarkRunQueries(jdbc, json), manager,
+        return new BenchmarkReportPublication(jdbc, json, new BenchmarkRunQueries(jdbc, json),
                 new BenchmarkJudgeDefaults(json));
     }
 }

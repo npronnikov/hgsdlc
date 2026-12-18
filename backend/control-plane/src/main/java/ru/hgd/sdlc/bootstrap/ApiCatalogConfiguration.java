@@ -14,8 +14,6 @@ import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.CatalogService;
 import ru.hgd.sdlc.application.settings.CatalogUpsertService;
 import ru.hgd.sdlc.application.settings.CatalogValidationService;
-import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -24,9 +22,4 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
         CatalogGitCommands.class, CatalogGitClient.class, CatalogYamlWriter.class,
         CatalogScmProviderResolver.class, PublicationPipeline.class, PublicationPrPollService.class, CatalogPrSettingsAdapter.class})
 public class ApiCatalogConfiguration {
-    public ApiCatalogConfiguration(JobRegistry jobs) {
-        if (jobs.legacyTimers()) {
-            jobs.fixedDelay(SystemJobs.CATALOG_PR_QUEUE, PublicationPrPollService.class, job -> job::pollPrMergeStatus);
-        }
-    }
 }

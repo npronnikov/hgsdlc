@@ -16,8 +16,6 @@ public interface ServerMetricStore {
 
     ServerMetricHistory findHistory(String workerId, Instant from, Instant to, int limit);
 
-    int deleteExpired(Instant now, int retentionDays, int limit);
-
     /** Called only in the Control Plane scheduler's fenced retention transaction. */
     int deleteExpiredForScheduler(Instant now, int retentionDays, int limit);
 

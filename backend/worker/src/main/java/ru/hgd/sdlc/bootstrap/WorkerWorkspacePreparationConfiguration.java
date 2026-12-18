@@ -23,7 +23,6 @@ import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
@@ -31,7 +30,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 @Import({OwnedRunWorkspaceTxService.class, RunUserFileService.class})
 public class WorkerWorkspacePreparationConfiguration {
     @Bean

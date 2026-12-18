@@ -36,11 +36,6 @@ public class WorkerMetricBindingsConfiguration {
 
             @Override public Optional<Instant> lockSampleOwner(Owner owner) { return facts.lockSampleOwner(owner); }
 
-            @Override public boolean lockRetentionLeader() {
-                var owner = owners.getIfAvailable();
-                return owner != null && owner.lockRetentionLeader();
-            }
-
             @Override public String legacyHistoryOwner() { return facts.legacyHistoryOwner(); }
 
             @Override public Worker withRecovery(Worker worker) {

@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.internal.worker;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Selection;
 import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 import java.io.IOException;
@@ -26,7 +24,6 @@ import java.util.UUID;
 
 @Component
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
-@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerModelCatalogClient implements WorkerModelCatalogRefresh {
     private final WorkerRegistrationQueries registry;
     private final WorkerSettingQueries settings;

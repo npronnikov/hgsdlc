@@ -9,13 +9,11 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
 import org.springframework.scheduling.config.TaskSchedulerRouter;
-import org.springframework.scheduling.support.CronTrigger;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs.Job;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
 import java.time.Duration;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,58 +41,12 @@ public final class JobRegistry implements AutoCloseable {
         scheduler.setBeanFactory(context.getBeanFactory());
     }
 
-    public boolean legacyTimers() {
-        return SystemJobs.legacyTimers(context.getEnvironment());
-    }
-
-    public <T> void cron(SystemJobs.Cron definition, Class<T> target, Function<T, Runnable> handler) {
-        var job = definition.job();
-        defer(job, target, handler, invocation -> {
-            var trigger = new CronTrigger(definition.expression());
-            var zone = new AtomicReference<ZoneId>();
-            return () -> activate(job, () -> Timing.cron(trigger.getExpression(), zone.get()),
-                    scheduler.schedule(invocation, triggerContext -> {
-                        zone.set(triggerContext.getClock().getZone());
-                        return trigger.nextExecution(triggerContext);
-                    }));
-        });
-    }
-
     public <T> void fixedDelay(SystemJobs.FixedDelay definition, Class<T> target, Function<T, Runnable> handler) {
         defer(definition.job(), target, handler, invocation -> prepareFixedDelay(definition, invocation));
     }
 
     public synchronized void fixedDelay(SystemJobs.FixedDelay definition, Runnable handler) {
         addSpringJob(definition.job(), () -> prepareFixedDelay(definition, monitorSpringJob(definition.job(), handler)));
-    }
-
-    public synchronized void fixedDelay(SystemJobs.FixedDelay definition, Step<?>... steps) {
-        var job = definition.job();
-        addSpringJob(job, () -> {
-            var invocations = new ArrayList<Runnable>();
-            for (var step : steps) {
-                var invocation = step.resolve(context);
-                if (invocation != null) {
-                    invocations.add(() -> {
-                        try {
-                            invocation.run();
-                        } catch (RuntimeException failure) {
-                            log.warn("system_job_step_failed name={} target={}", job.name(),
-                                    step.target().getSimpleName(), failure);
-                        }
-                    });
-                }
-            }
-            return invocations.isEmpty() ? () -> {} : prepareFixedDelay(definition,
-                    monitorSpringJob(job, () -> invocations.forEach(Runnable::run)));
-        });
-    }
-
-    public record Step<T>(Class<T> target, Function<T, Runnable> handler) {
-        private Runnable resolve(ConfigurableApplicationContext context) {
-            var bean = context.getBeanProvider(target).getIfAvailable();
-            return bean == null ? null : handler.apply(bean);
-        }
     }
 
     private synchronized <T> void defer(Job job, Class<T> target, Function<T, Runnable> handler,
@@ -119,11 +71,6 @@ public final class JobRegistry implements AutoCloseable {
         var initialDelay = definition.resolveInitialDelay(environment);
         return () -> activate(definition.job(), () -> Timing.fixedDelay(interval, initialDelay),
                 scheduler.scheduleWithFixedDelay(invocation, scheduler.getClock().instant().plus(initialDelay), interval));
-    }
-
-    public void fixedDelay(ScheduledTaskRegistrar registrar, Job job, Duration delay, Runnable handler) {
-        track(job, () -> Timing.fixedDelay(delay, null));
-        registrar.addFixedDelayTask(monitor(job, handler), delay);
     }
 
     public void completionDelay(ScheduledTaskRegistrar registrar, Job job, Supplier<Duration> interval, Runnable handler) {

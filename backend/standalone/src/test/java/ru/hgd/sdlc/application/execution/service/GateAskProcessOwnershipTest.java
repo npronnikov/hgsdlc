@@ -216,7 +216,7 @@ class GateAskProcessOwnershipTest {
     }
 
     private GateConversationActions currentLocalConversation() throws Exception {
-        var configuration = BeanUtils.instantiateClass(Class.forName("ru.hgd.sdlc.bootstrap.StandaloneV2RunConfiguration"));
+        var configuration = BeanUtils.instantiateClass(Class.forName("ru.hgd.sdlc.bootstrap.StandaloneRunConfiguration"));
         return ReflectionTestUtils.invokeMethod(configuration, "localGateConversation", gateAsk);
     }
 

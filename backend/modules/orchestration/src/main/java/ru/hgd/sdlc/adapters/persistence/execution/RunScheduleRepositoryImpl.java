@@ -1,10 +1,8 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
-import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -75,20 +73,6 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     }
 
     @Override
-    public List<RunScheduleEntity> findDueActive(Instant now, Pageable pageable) {
-        return repository.findByStatusAndNextFireAtLessThanEqualOrderByNextFireAtAsc(
-                RunScheduleStatus.ACTIVE,
-                now,
-                pageable
-        );
-    }
-
-    @Override
-    public List<RunScheduleEntity> findDispatchCandidates(Instant now, UUID afterId, Pageable pageable) {
-        return repository.findDispatchCandidates(now, afterId, pageable);
-    }
-
-    @Override
     public void delete(RunScheduleEntity schedule) {
         repository.delete(schedule);
     }
@@ -101,11 +85,6 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     @Override
     public boolean existsById(UUID id) {
         return repository.existsById(id);
-    }
-
-    @Override
-    public List<RunScheduleEntity> findByStatusAndQueueOnePendingTrue(RunScheduleStatus status, Pageable pageable) {
-        return repository.findByStatusAndQueueOnePendingTrueOrderByUpdatedAtAsc(status, pageable);
     }
 
     @Override

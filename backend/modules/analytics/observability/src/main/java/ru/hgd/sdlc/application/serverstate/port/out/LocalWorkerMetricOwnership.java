@@ -4,6 +4,4 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 
 public interface LocalWorkerMetricOwnership {
     Identity identity();
-
-    boolean lockRetentionLeader();
 }

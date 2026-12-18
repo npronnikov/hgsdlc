@@ -3,6 +3,7 @@ package ru.hgd.sdlc.runtime;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -19,6 +20,10 @@ import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
+
+import java.util.Arrays;
+import java.util.Set;
 
 class RuntimeArchitectureTest {
     private static final JavaClasses RUNTIME_CLASSES = new ClassFileImporter()
@@ -34,6 +39,110 @@ class RuntimeArchitectureTest {
             .importPackages(
                     "ru.hgd.sdlc.application.assistant",
                     "ru.hgd.sdlc.application.execution");
+
+    @Test
+    void retiredExecutionTypesAndFixtureMarkerAreAbsent() {
+        Set<String> retired = Set.of(
+                "AcpCapacityScheduler",
+                "AcpCodingAgentModelCatalogAdapter",
+                "AiNodeExecutionService$LegacyTransitions",
+                "AiNodeExecutor",
+                "BenchmarkDispatcher",
+                "BenchmarkEvidenceCleanupService",
+                "BenchmarkEvidenceService",
+                "BenchmarkJudgeService",
+                "BenchmarkLocalEvidenceCleanup",
+                "BenchmarkReportController",
+                "BenchmarkReportLease",
+                "BenchmarkReportService",
+                "BenchmarkRunController",
+                "CalendarWorkerFixture",
+                "CleanupWorkspacesCommand",
+                "CommandNodeExecutionService",
+                "CommandNodeExecutor",
+                "ExecutionApproveUseCase",
+                "ExecutionCommandUseCase",
+                "ExecutionFindUseCase",
+                "ExecutionInputUseCase",
+                "ExecutionListUseCase",
+                "ExecutionQueryUseCase",
+                "ExecutionReworkUseCase",
+                "ExecutionStartUseCase",
+                "ExternalGateDispatchWorker",
+                "ExternalGateNodeExecutor",
+                "ExternalGatePollingWorker",
+                "ExternalGateResolutionService",
+                "ExternalGateTxService",
+                "GateDecisionService",
+                "GateReviewFinalizationService",
+                "GateTransitionService",
+                "HistoricalBenchmarkConfiguration",
+                "HistoricalRunContinuationConfiguration",
+                "HistoricalWorkspacePreparationConfiguration",
+                "HumanApprovalNodeExecutor",
+                "HumanInputNodeExecutor",
+                "JobRegistry$Step",
+                "LegacyExternalGateCallbackConfiguration",
+                "LegacyExternalGateCallbackResolution",
+                "LegacyRunCreationWorkspace",
+                "LegacyRunPreparation",
+                "LegacyRunPreparationAdapter",
+                "LegacyRunStepService",
+                "LegacyRunWorkspaceCleanup",
+                "LegacyRuntimeController",
+                "LegacyRuntimeMonitoring",
+                "LocalRunWorkerAdapter",
+                "LocalRunWorkspaceCleanup",
+                "NodeExecutionRouter",
+                "NodeExecutorPort",
+                "PluginAdaptersConfig",
+                "RevisitOrchestrationService",
+                "RunCreator",
+                "RunCreatorViews",
+                "RunGateOrchestrationService",
+                "RunGitRepositoryOperations",
+                "RunLifecycleService",
+                "RunStartRestartProcess",
+                "RunStateTxService",
+                "RunWorkspaceCleanupService",
+                "RuntimeCommandService",
+                "RuntimeQueryService",
+                "RuntimeRecoveryInitializer",
+                "RuntimeRestMapper",
+                "ScheduleLeadership",
+                "ServerMetricSampleJpaRepository",
+                "ServerMetricSampleRepositoryImpl",
+                "StandaloneV2RunConfiguration",
+                "SystemJobs$Cron",
+                "SystemJobs$LegacyTimers",
+                "TerminalNodeExecutor",
+                "WorkerBenchmarkReportConfiguration",
+                "WorkerBenchmarkReportReadsConfiguration$NoLegacyTimers",
+                "WorkerBenchmarkReportTimer",
+                "WorkerExecutionMode",
+                "WorkerRegistryRepositoryImpl$RegistryLock",
+                "WorkerRegistryRepositoryImpl$ScheduleCandidate",
+                "WorkerScheduleDispatchConfiguration",
+                "WorkerScheduleLeadership",
+                "WorkerScheduleLeadershipConfiguration",
+                "WorkspaceService");
+        var remaining = RUNTIME_CLASSES.stream().map(JavaClass::getName).filter(name -> {
+            String className = name.substring(name.lastIndexOf('.') + 1);
+            return retired.stream().anyMatch(type -> className.equals(type) || className.startsWith(type + "$"));
+        }).toList();
+        assertTrue(remaining.isEmpty(), "Retired execution classes: " + remaining);
+        assertNull(RuntimeArchitectureTest.class.getClassLoader().getResource("worker-execution-test-fixtures"));
+    }
+
+    @Test
+    void legacyTimerRegistrationsAreAbsentFromSystemJobs() {
+        Set<String> retired = Set.of("ASSISTANT_CHAT_EXPIRY", "RUN_SCHEDULE_DISPATCH", "PR_QUEUE",
+                "CATALOG_PR_QUEUE", "BENCHMARK_DISPATCH", "BENCHMARK_EVIDENCE", "BENCHMARK_JUDGE",
+                "WORKER_METRIC_PRUNE", "WORKER_EXTERNAL_GATE_POLL");
+        var remaining = Arrays.stream(SystemJobs.class.getDeclaredFields())
+                .map(java.lang.reflect.Field::getName).filter(retired::contains).toList();
+        assertTrue(remaining.isEmpty(), "Retired timer registrations: " + remaining);
+    }
 
     @Test
     void systemJobsUseProgrammaticRegistrations() {

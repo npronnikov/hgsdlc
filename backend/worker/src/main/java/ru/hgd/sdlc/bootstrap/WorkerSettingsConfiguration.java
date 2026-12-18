@@ -15,7 +15,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunRecovery;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
@@ -24,7 +23,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 
 import java.util.Map;
 
-@Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 public class WorkerSettingsConfiguration {
     @Bean
     WorkerShutdownWork workerShutdownWork(RunWorkerQueueRepository queue, OwnedRunStopService stops,

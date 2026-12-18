@@ -74,16 +74,16 @@ class WorkerSettingsPollingTest {
         var originalSample = new CountDownLatch(1);
         var updatedSample = new CountDownLatch(1);
         var cleanupFired = new CountDownLatch(2);
-        doAnswer(call -> {
-            originalSample.countDown();
-            return null;
-        }).when(sampler).tick(7);
-        doAnswer(call -> {
-            updatedSample.countDown();
-            return null;
-        }).when(sampler).tick(14);
-
         try (var context = new AnnotationConfigApplicationContext()) {
+            doAnswer(call -> {
+                var interval = context.getBean(ServerMetricSamplerJob.class).activeInterval();
+                if (Duration.ofSeconds(5).equals(interval)) {
+                    updatedSample.countDown();
+                } else if (Duration.ofSeconds(10).equals(interval)) {
+                    originalSample.countDown();
+                }
+                return null;
+            }).when(sampler).tick();
             context.registerBean(ThreadPoolTaskScheduler.class);
             context.registerBean(ServerMetricSamplerJob.class, () -> new ServerMetricSamplerJob(sampler, store,
                     context.getBean(ThreadPoolTaskScheduler.class), () -> true));

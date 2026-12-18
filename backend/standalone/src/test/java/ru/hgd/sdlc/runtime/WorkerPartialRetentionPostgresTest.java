@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
-import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -93,8 +92,7 @@ class WorkerPartialRetentionPostgresTest {
         jdbc = new JdbcTemplate(source);
         transactions = new JdbcTransactionManager(source);
         registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(source),
-                org.mockito.Mockito.mock(WorkerSettingQueries.class),
-                new MockEnvironment().withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+                org.mockito.Mockito.mock(WorkerSettingQueries.class));
         WorkerSchemaTestDatabase.migrate(source);
     }
 

@@ -4,15 +4,12 @@ import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.boot.sql.init.dependency.DatabaseInitializationDependencyConfigurer;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import javax.sql.DataSource;
 import java.util.Locale;
@@ -29,35 +26,18 @@ class WorkerSchemaRuntimeConfiguration {
                     || contexts.contains("worker-v2-cutover")) {
                 throw new IllegalStateException("Use the normal application startup to migrate the cluster schema");
             }
-            if (WorkerExecutionMode.from(environment).schemaV2()
-                    && environment.getProperty("spring.liquibase.drop-first", Boolean.class, false)) {
+            if (environment.getProperty("spring.liquibase.drop-first", Boolean.class, false)) {
                 throw new IllegalStateException("spring.liquibase.drop-first is unsupported for worker execution v2 startup");
             }
         };
     }
 
     @Bean
-    @Conditional(WorkerExecutionMode.PreviousSchema.class)
-    static BeanPostProcessor legacyDatabaseAdmission() {
-        return new BeanPostProcessor() {
-            @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) {
-                if (bean instanceof DataSource dataSource && WorkerSchemaMarkers.migrationStarted(dataSource)) {
-                    throw new IllegalStateException("Cluster schema migration has started. Start the current release to complete it.");
-                }
-                return bean;
-            }
-        };
-    }
-
-    @Bean
-    @Conditional(WorkerExecutionMode.V2Schema.class)
     WorkerSchemaAdmission workerSchemaAdmission(DataSource dataSource) {
         return new WorkerSchemaAdmission(dataSource);
     }
 
     @Bean
-    @Conditional(WorkerExecutionMode.V2Schema.class)
     HibernatePropertiesCustomizer workerMetricsTableName() {
         var names = new CamelCaseToUnderscoresNamingStrategy() {
             @Override

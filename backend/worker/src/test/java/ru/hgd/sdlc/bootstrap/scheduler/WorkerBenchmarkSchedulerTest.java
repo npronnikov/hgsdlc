@@ -6,6 +6,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
+import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -112,13 +114,16 @@ class WorkerBenchmarkSchedulerTest {
     @Test
     void prQueueFailureDoesNotPreventTheNextInvocation() {
         var runs = mock(RunPrStateService.class);
-        doThrow(new IllegalStateException("PR poll failure")).doNothing().when(runs).pollAwaitingMergeRuns();
-        var handler = configuration.workerPrQueue(session, activities, registry, runs);
+        var queue = mock(RunWorkerQueueRepository.class);
+        var transitions = mock(RunPrMergeTransitions.class);
+        doThrow(new IllegalStateException("PR poll failure")).doNothing().when(runs)
+                .pollAwaitingMergeRuns(session, queue, transitions);
+        var handler = configuration.workerPrQueue(session, activities, registry, runs, queue, transitions);
         assertEquals(SchedulerJobName.PR_QUEUE, handler.job());
 
         assertThrows(IllegalStateException.class, () -> handler.execute(context));
         handler.execute(context);
 
-        verify(runs, times(2)).pollAwaitingMergeRuns();
+        verify(runs, times(2)).pollAwaitingMergeRuns(session, queue, transitions);
     }
 }

@@ -24,14 +24,13 @@ import ru.hgd.sdlc.application.execution.support.BenchmarkCandidateWorkspace;
 import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewInstructionBuilder;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
-@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
+@Conditional(RuntimeRole.class)
 @Import({BenchmarkJudgeCatalog.class, BenchmarkJudgeExecution.class, WorkerBenchmarkJudgeOperations.class, BenchmarkJudgeResources.class, BenchmarkWorkDispatcher.class,
         OwnedBenchmarkJudgeRepository.class, OwnedBenchmarkJudge.class, OwnedBenchmarkEvidenceRepository.class, WorkerBenchmarkEvidenceCollector.class, OwnedBenchmarkEvidenceService.class,
         OwnedBenchmarkCheckout.class, OwnedBenchmarkDispatchRepository.class, OwnedBenchmarkDispatcher.class,
         BenchmarkCandidateWorkspace.class, BenchmarkJudgeAcpTurn.class,
-        BenchmarkJudgeDefaults.class, WorkerBenchmarkReportReadsConfiguration.class, WorkerBenchmarkReportConfiguration.class,
+        BenchmarkJudgeDefaults.class, WorkerBenchmarkReportReadsConfiguration.class,
         BenchmarkGateOwnership.class, OwnedBenchmarkGateDispatch.class, OwnedGateAdmission.class,
         GateReworkInstructionService.class, GateReviewInstructionBuilder.class, GateReviewDiscussionSnapshot.class})
 public class WorkerBenchmarkRuntimeConfiguration {

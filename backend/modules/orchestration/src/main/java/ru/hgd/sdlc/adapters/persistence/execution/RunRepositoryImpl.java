@@ -99,10 +99,6 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         repository.flush();
     }
     @Override
-    public List<RunEntity> findByExternalGateRetryReservedAtIsNotNull() {
-        return repository.findByExternalGateRetryReservedAtIsNotNull();
-    }
-    @Override
     public List<RunCleanupCandidate> findAllCleanupCandidates() {
         return repository.findAllCleanupCandidates();
     }
@@ -186,21 +182,6 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         ).stream()
                 .findFirst()
                 .map(run -> new BlockingRun(run.getId(), run.getStatus(), run.getTargetBranch()));
-    }
-
-    @Override
-    public List<UUID> findOldestQueuedRunIds(String reason, int limit) {
-        return repository.findOldestQueuedRunIds(reason, PageRequest.of(0, limit));
-    }
-
-    @Override
-    public List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses) {
-        return repository.findByStatusInOrderByCreatedAtAsc(statuses);
-    }
-
-    @Override
-    public List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses) {
-        return repository.findByAcpProcessStatusInAndAcpProcessPidIsNotNull(statuses);
     }
 
     @Override

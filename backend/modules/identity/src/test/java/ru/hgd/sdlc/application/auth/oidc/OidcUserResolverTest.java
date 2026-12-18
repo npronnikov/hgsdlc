@@ -86,8 +86,7 @@ class OidcUserResolverTest {
     void productionWorkerAuthenticatesOnlyLinkedIdentityEvenWhenJitEnabled() {
         properties.getOidc().getJitProvision().setEnabled(true);
         var worker = new OidcUserResolver(userRepository, identityLinkRepository, properties,
-                new MockEnvironment().withProperty("hgsdlc.application.role", "worker")
-                        .withProperty("hgsdlc.scheduler.legacy-timers", "false"));
+                new MockEnvironment().withProperty("hgsdlc.application.role", "worker"));
         var token = jwt(Map.of("iss", ISSUER, "sub", "12205385", "groups", java.util.List.of("ADMIN")));
         when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.empty());
         assertNull(worker.resolve(token));

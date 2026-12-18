@@ -175,20 +175,6 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             Pageable pageable
     );
 
-    @Query("""
-            select r.id
-            from RunEntity r
-            where r.status = ru.hgd.sdlc.domain.execution.RunStatus.QUEUED
-              and r.clearedAt is null
-              and coalesce(r.queuedReason, 'acp_capacity') = :reason
-            order by case when r.launchSource = ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK then 1 else 0 end, r.createdAt asc, r.id asc
-            """)
-    List<UUID> findOldestQueuedRunIds(@Param("reason") String reason, Pageable pageable);
-
-    List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
-
-    List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);
-
     List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
@@ -287,8 +273,6 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     );
 
     Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
-
-    List<RunEntity> findByExternalGateRetryReservedAtIsNotNull();
 
     @Modifying
     @Query("delete from RunEntity r where r.id in :runIds")

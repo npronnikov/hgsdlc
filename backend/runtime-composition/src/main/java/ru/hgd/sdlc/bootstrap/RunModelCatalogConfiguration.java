@@ -5,7 +5,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,7 +15,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
-import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
@@ -25,7 +23,6 @@ import java.time.Duration;
 
 @Import({RunModelResolutionService.class, RunModelCatalogConfiguration.SharedCatalog.class})
 public class RunModelCatalogConfiguration {
-    @Conditional(WorkerExecutionMode.V2Schema.class)
     static class SharedCatalog {
         @Bean
         RuntimeModelSelection runtimeModelSelection(AgentWorkspaceSettings agents, WorkerSettingQueries settings,

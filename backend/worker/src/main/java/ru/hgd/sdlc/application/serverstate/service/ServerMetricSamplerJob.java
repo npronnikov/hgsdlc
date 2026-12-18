@@ -22,7 +22,7 @@ public class ServerMetricSamplerJob {
     private final ServerMetricSettings settings;
     private final TaskScheduler taskScheduler;
     private final BooleanSupplier settingsPollingEnabled;
-    private final ReplaceableJobSchedule<Duration, Integer> schedule = new ReplaceableJobSchedule<>(this::tick, true);
+    private final ReplaceableJobSchedule<Duration, Integer> schedule = new ReplaceableJobSchedule<>(ignored -> tick(), true);
 
     public ServerMetricSamplerJob(ServerMetricSamplerService samplerService, ServerMetricSettings settings,
             TaskScheduler taskScheduler) {
@@ -86,23 +86,12 @@ public class ServerMetricSamplerJob {
         schedule.close();
     }
 
-    private void tick(int retentionDays) {
+    private void tick() {
         try {
-            samplerService.tick(retentionDays);
+            samplerService.tick();
         } catch (RuntimeException ex) {
             log.warn("server_metric_sample_failed", ex);
         }
     }
 
-    public void pruneWorkerSamples() {
-        var retentionDays = schedule.activeValue();
-        if (retentionDays == null) {
-            return;
-        }
-        try {
-            samplerService.pruneWorkerSamples(retentionDays);
-        } catch (RuntimeException ex) {
-            log.warn("worker_metric_retention_failed", ex);
-        }
-    }
 }
