@@ -89,7 +89,6 @@ import ru.hgd.sdlc.bootstrap.McpRendererConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.RoleRunScheduleConfiguration;
 import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
-import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 
 import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
 
@@ -122,7 +121,7 @@ import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitialize
         ApiExternalGateCallbackConfiguration.class, ApiExternalAdapterConfiguration.class,
         ApiDebugContinuationConfiguration.class, ApiGateConversationRoutesConfiguration.class, ApiTakeoverConfiguration.class,
         ApiServerStateConfiguration.class, ApiRuntimeSettingsConfiguration.class,
-        WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class, WebhookController.class,
+        WorkerHttpProtocolConfiguration.class, ApiObservabilityConfiguration.class, WebhookController.class,
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, ApiRunPurgeConfiguration.class, WorkerFailureSnapshotClient.class,

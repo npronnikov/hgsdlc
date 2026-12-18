@@ -31,6 +31,7 @@ EVENT_STREAM_IMPLEMENTATION = {
 }
 WORKER_IMPLEMENTATION = {
     "adapters/plugin/shared/DefaultWorkspaceAdapter.class",
+    "adapters/internal/worker/WorkerObservabilityController.class",
     "adapters/plugin/shared/WorkerRunProcesses.class",
     "adapters/plugin/agent/acp/AcpProcessManager.class",
     "adapters/plugin/agent/acp/AcpProcessSweeper.class",
@@ -168,8 +169,9 @@ notifications_name = f"notifications-{version}.jar"
 analytics_api_name = f"analytics-api-{version}.jar"
 analytics_name = f"analytics-{version}.jar"
 analytics_metrics_name = f"analytics-metrics-{version}.jar"
+analytics_observability_name = f"analytics-observability-{version}.jar"
 shared_domain_libraries = {database_schema_name, shared_kernel_name, notifications_api_name, notifications_name, analytics_api_name,
-                           analytics_metrics_name, scheduler_receiver_name, orchestration_name, orchestration_api_name, configuration_name, http_streaming_name, runtime_settings_name}
+                           analytics_metrics_name, analytics_observability_name, scheduler_receiver_name, orchestration_name, orchestration_api_name, configuration_name, http_streaming_name, runtime_settings_name}
 scheduler_dependency = "db-scheduler-17.0.0.jar"
 identity_name = f"identity-{version}.jar"
 projects_name = f"projects-{version}.jar"
@@ -224,6 +226,7 @@ require(PACKAGE + "adapters/persistence/settings/SystemSettingPersistenceEntity.
 require(PACKAGE + "domain/webhook/OutboundHookEntity.class" in standalone_libraries[notifications_name], "notifications: OutboundHookEntity")
 require(PACKAGE + "application/webhook/port/in/NotificationDispatch.class" in standalone_libraries[notifications_api_name], "notifications API: dispatch")
 require(PACKAGE + "application/analytics/TeamAnalyticsService.class" in standalone_libraries[analytics_name], "analytics: team analytics")
+require(PACKAGE + "application/serverstate/service/WorkerLiveObservability.class" in standalone_libraries[analytics_observability_name], "analytics observability: live worker state")
 require(PACKAGE + "domain/serverstate/ServerMetricSampleEntity.class" in standalone_libraries[analytics_metrics_name], "analytics metrics: sample entity")
 require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes, "api: RuntimeController")
 require(PACKAGE + "application/settings/CatalogService.class" in authoring_classes, "catalog-authoring: catalog import")

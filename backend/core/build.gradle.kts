@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    api(project(":modules:analytics:observability"))
     api(project(":modules:evaluation:workflow"))
     api(project(":modules:runtime-settings"))
     api(project(":modules:http-streaming"))

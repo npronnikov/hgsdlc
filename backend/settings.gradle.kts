@@ -8,3 +8,4 @@ include(":modules:configuration", ":modules:orchestration-api", ":modules:orches
 include(":modules:http-streaming")
 include(":modules:runtime-settings")
 include(":modules:evaluation:workflow")
+include(":modules:analytics:observability")

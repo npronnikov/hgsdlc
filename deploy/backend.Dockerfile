@@ -34,6 +34,7 @@ COPY backend/shared-kernel/build.gradle.kts ./shared-kernel/
 COPY backend/modules/notifications-api/build.gradle.kts ./modules/notifications-api/
 COPY backend/modules/notifications/build.gradle.kts ./modules/notifications/
 COPY backend/modules/analytics-api/build.gradle.kts ./modules/analytics-api/
+COPY backend/modules/analytics/observability/build.gradle.kts ./modules/analytics/observability/
 COPY backend/modules/analytics/build.gradle.kts ./modules/analytics/
 COPY backend/modules/analytics-metrics/build.gradle.kts ./modules/analytics-metrics/
 COPY backend/app-resources ./app-resources
@@ -63,6 +64,7 @@ COPY backend/shared-kernel/src ./shared-kernel/src
 COPY backend/modules/notifications-api/src ./modules/notifications-api/src
 COPY backend/modules/notifications/src ./modules/notifications/src
 COPY backend/modules/analytics-api/src ./modules/analytics-api/src
+COPY backend/modules/analytics/observability/src ./modules/analytics/observability/src
 COPY backend/modules/analytics/src ./modules/analytics/src
 COPY backend/modules/analytics-metrics/src ./modules/analytics-metrics/src
 
