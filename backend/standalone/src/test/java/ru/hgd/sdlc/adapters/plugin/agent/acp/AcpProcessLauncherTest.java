@@ -11,6 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
+import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -22,7 +23,9 @@ import ru.hgd.sdlc.support.AcpShellFixture;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -100,20 +103,106 @@ class AcpProcessLauncherTest {
     }
 
     @Test
-    void codexRunRejectsExternalHomeLinkBeforeCopyingAuth() throws Exception {
+    void codexRunsShareOnlyTheOriginalAuthFile() throws Exception {
+        Path source = Files.createDirectory(tempDir.resolve("worker profile"));
+        Path auth = Files.writeString(source.resolve("auth.json"), "{}");
+        Files.writeString(source.resolve("config.toml"), "model = \"fixture\"");
+        var launcher = peer("codex", "printf '%s' \"$CODEX_HOME\" > profile", Map.of("CODEX_HOME", source.toString()));
+        Path runA = tempDir.resolve("run-a");
+        Path runB = tempDir.resolve("run-b");
+        UUID idA = UUID.randomUUID();
+        launcher.stop(launcher.start("codex", runA, idA, List.of(), Map.of(), (Path) null));
+        launcher.stop(launcher.start("codex", runB, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        for (Path run : List.of(runA, runB)) {
+            Path profile = run.resolve(".codex-home");
+            Assertions.assertEquals(profile.toString(), Files.readString(run.resolve("profile")));
+            Assertions.assertTrue(Files.isSymbolicLink(profile.resolve("auth.json")));
+            Assertions.assertEquals(auth, Files.readSymbolicLink(profile.resolve("auth.json")));
+            Assertions.assertTrue(Files.isSameFile(auth, profile.resolve("auth.json")));
+            Assertions.assertFalse(Files.exists(profile.resolve("config.toml")));
+        }
+
+        String refreshed = "{\"fixture\":\"refreshed\"}";
+        Path replacement = Files.writeString(source.resolve("replacement"), refreshed);
+        Files.move(replacement, auth, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        Assertions.assertEquals(refreshed, Files.readString(runB.resolve(".codex-home/auth.json")));
+        launcher.stop(launcher.start("codex", runA, idA, List.of(), Map.of(), (Path) null));
+        Assertions.assertTrue(Files.isSameFile(auth, runA.resolve(".codex-home/auth.json")));
+        Assertions.assertTrue(FileSystemUtils.deleteRecursively(runA));
+        Assertions.assertEquals(refreshed, Files.readString(auth));
+        Assertions.assertTrue(Files.isSameFile(auth, runB.resolve(".codex-home/auth.json")));
+
+        Path chat = tempDir.resolve("chat");
+        launcher.stop(launcher.start("codex", chat, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5)));
+        Path copy = chat.resolve(".codex-home/auth.json");
+        Assertions.assertEquals(refreshed, Files.readString(copy));
+        Assertions.assertFalse(Files.isSymbolicLink(copy));
+        Assertions.assertFalse(Files.isSameFile(auth, copy));
+    }
+
+    @Test
+    void codexRunWithoutAuthFileKeepsEnvironmentAndDoesNotCreateDanglingLink() throws Exception {
+        Path workspace = tempDir.resolve("run");
+        var launcher = peer("codex", "[[ \"$OPENAI_API_KEY\" == fixture-key ]] && printf '%s' \"$MCP_SETTING\" > env",
+                Map.of("CODEX_HOME", tempDir.resolve("empty").toString(), "OPENAI_API_KEY", "fixture-key"));
+        launcher.stop(launcher.start("codex", workspace, UUID.randomUUID(), List.of(),
+                Map.of("MCP_SETTING", "fixture-mcp"), (Path) null));
+        Assertions.assertFalse(Files.exists(workspace.resolve(".codex-home/auth.json"), LinkOption.NOFOLLOW_LINKS));
+        Assertions.assertEquals("fixture-mcp", Files.readString(workspace.resolve("env")));
+    }
+
+    @Test
+    void codexRunRejectsExternalHomeLinkBeforePreparingAuth() throws Exception {
         Path workspace = Files.createDirectory(tempDir.resolve("run"));
         Path source = Files.createDirectory(tempDir.resolve("codex"));
         Files.writeString(source.resolve("auth.json"), "{}");
         Path external = Files.createDirectory(tempDir.resolve("external"));
         Files.createSymbolicLink(workspace.resolve(".codex-home"), external);
-        var launcher = peer("codex", "true");
+        var launcher = peer("codex", "true", Map.of("CODEX_HOME", source.toString()));
         var error = Assertions.assertThrows(AcpRuntimeException.class, () -> {
-            var started = launcher.start("codex", workspace, UUID.randomUUID(), List.of(),
-                    Map.of("CODEX_HOME", source.toString()), (Path) null);
+            var started = launcher.start("codex", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
             launcher.stop(started);
         });
         Assertions.assertEquals("ACP_PROCESS_START_FAILED", error.getErrorCode());
         Assertions.assertFalse(Files.exists(external.resolve("auth.json")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"file", "foreign", "dangling", "inside"})
+    void codexRunRejectsUnexpectedAuthFile(String kind) throws Exception {
+        Path workspace = tempDir.resolve("run");
+        Path target = Files.createDirectories(workspace.resolve(".codex-home")).resolve("auth.json");
+        Path source = kind.equals("inside")
+                ? Files.createSymbolicLink(tempDir.resolve("alias"), Files.createDirectory(workspace.resolve("inside")))
+                : Files.createDirectory(tempDir.resolve("codex"));
+        Path auth = Files.writeString(source.resolve("auth.json"), "{}");
+        switch (kind) {
+            case "file" -> Files.writeString(target, "unexpected");
+            case "foreign" -> Files.createSymbolicLink(target, Files.writeString(tempDir.resolve("other"), "{}"));
+            case "dangling" -> {
+                Files.createSymbolicLink(target, auth);
+                Files.delete(auth);
+            }
+        }
+        var launcher = peer("codex", "true", Map.of("CODEX_HOME", source.toString()));
+        var error = Assertions.assertThrows(AcpRuntimeException.class, () ->
+                launcher.stop(launcher.start("codex", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null)));
+        Assertions.assertEquals("ACP_PROCESS_START_FAILED", error.getErrorCode());
+        Assertions.assertFalse(Files.exists(tempDir.resolve("peer/pid.txt")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"codex,HOME", "codex,CODEX_HOME", "claude,CLAUDE_CONFIG_DIR",
+            "claude,CLAUDE_SECURESTORAGE_CONFIG_DIR", "qwen,QWEN_HOME", "gigacode,GIGACODE_HOME"})
+    void runRejectsProfileOverridesFromMcp(String agent, String key) throws Exception {
+        var launcher = peer(agent, "true", Map.of("CODEX_HOME", tempDir.resolve("codex").toString()));
+        String override = tempDir.resolve("private-fixture").toString();
+        var error = Assertions.assertThrows(AcpRuntimeException.class, () ->
+                launcher.stop(launcher.start(agent, tempDir.resolve("run"), UUID.randomUUID(), List.of(),
+                        Map.of(key, override), (Path) null)));
+        Assertions.assertEquals("ACP_PROCESS_START_FAILED", error.getErrorCode());
+        Assertions.assertFalse(error.getMessage().contains("private-fixture"));
+        Assertions.assertFalse(Files.exists(tempDir.resolve("peer/pid.txt")));
     }
 
     @ParameterizedTest
@@ -154,9 +243,9 @@ class AcpProcessLauncherTest {
         Path projectSettings = Files.writeString(project.resolve("settings.json"), """
                 {"env":{"ANTHROPIC_BASE_URL":"https://project.invalid"}}
                 """);
-        var launcher = peer("claude", "printf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$CLAUDE_SECURESTORAGE_CONFIG_DIR\" > dirs");
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(),
-                Map.of("CLAUDE_CONFIG_DIR", source.toString()), (Path) null);
+        var launcher = peer("claude", "printf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$CLAUDE_SECURESTORAGE_CONFIG_DIR\" > dirs",
+                Map.of("CLAUDE_CONFIG_DIR", source.toString()));
+        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
         try {
             var connection = started.connection();
             String id = connection.newSession(workspace, Duration.ofSeconds(5)).sessionId();
@@ -193,6 +282,43 @@ class AcpProcessLauncherTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"true,''", "false,explicit-storage"})
+    void claudeProjectKeysWinOnNewAndLoad(boolean emptyEnv, String secureStorage) throws Exception {
+        var json = new ObjectMapper();
+        Path home = Files.createDirectory(tempDir.resolve("worker"));
+        var user = json.createObjectNode().put("model", "user-model").put("apiKeyHelper", "user-helper");
+        if (emptyEnv) {
+            user.putObject("env");
+        }
+        Files.writeString(home.resolve("settings.json"), user.toString());
+        Path workspace = tempDir.resolve("run");
+        Path project = Files.createDirectories(workspace.resolve(".claude"));
+        Path settings = Files.writeString(project.resolve("settings.json"), "{\"model\":\"project\"}");
+        Files.writeString(project.resolve("settings.local.json"), "{\"apiKeyHelper\":\"local-helper\"}");
+        var launcher = peer("claude", "printf '%s' \"${CLAUDE_SECURESTORAGE_CONFIG_DIR-unset}\" > storage",
+                Map.of("CLAUDE_CONFIG_DIR", home.toString(), "CLAUDE_SECURESTORAGE_CONFIG_DIR", secureStorage));
+        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        try {
+            var connection = started.connection();
+            String id = connection.newSession(workspace, Duration.ofSeconds(5)).sessionId();
+            Files.writeString(settings, "{}");
+            connection.loadSession(workspace, id, Duration.ofSeconds(5));
+
+            var requests = Files.readAllLines(tempDir.resolve("peer/requests.jsonl"));
+            String pointer = "/params/_meta/claudeCode/options/settings";
+            var created = json.readTree(requests.get(1)).at(pointer);
+            var loaded = json.readTree(requests.get(2)).at(pointer);
+            Assertions.assertFalse(created.has("model"));
+            Assertions.assertFalse(created.has("apiKeyHelper"));
+            Assertions.assertEquals("user-model", loaded.path("model").asText());
+            Assertions.assertFalse(loaded.has("apiKeyHelper"));
+            Assertions.assertEquals(secureStorage, Files.readString(workspace.resolve("storage")));
+        } finally {
+            launcher.stop(started);
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"", " \t\r\n"})
     void blankClaudeSettingsAreTreatedAsEmptyObjects(String blank) throws Exception {
         Path home = Files.createDirectories(tempDir.resolve("home/.claude"));
@@ -203,9 +329,8 @@ class AcpProcessLauncherTest {
         Path workspace = tempDir.resolve("run");
         Path project = Files.createDirectories(workspace.resolve(".claude"));
         Path projectSettings = Files.writeString(project.resolve("settings.json"), blank);
-        var launcher = peer("claude", "true");
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(),
-                Map.of("CLAUDE_CONFIG_DIR", home.toString()), (Path) null);
+        var launcher = peer("claude", "true", Map.of("CLAUDE_CONFIG_DIR", home.toString()));
+        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
         try {
             var connection = started.connection();
             String id = connection.newSession(workspace, Duration.ofSeconds(5)).sessionId();
@@ -229,9 +354,8 @@ class AcpProcessLauncherTest {
         Path home = Files.createDirectories(tempDir.resolve("home/.claude"));
         Files.writeString(home.resolve("settings.json"), "{\"env\":{\"TOKEN\":invalidSecretValue}}");
         Path workspace = tempDir.resolve("run");
-        var launcher = peer("claude", "true");
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(),
-                Map.of("CLAUDE_CONFIG_DIR", home.toString()), (Path) null);
+        var launcher = peer("claude", "true", Map.of("CLAUDE_CONFIG_DIR", home.toString()));
+        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
         try {
             var failure = Assertions.assertThrows(AcpRuntimeException.class, () ->
                     started.connection().newSession(workspace, Duration.ofSeconds(5)));
@@ -260,10 +384,21 @@ class AcpProcessLauncherTest {
     }
 
     private AcpProcessLauncher peer(String agent, String setup) throws Exception {
+        return peer(agent, setup, Map.of());
+    }
+
+    private AcpProcessLauncher peer(String agent, String setup, Map<String, String> workerEnv) throws Exception {
         SettingsService settings = Mockito.mock(SettingsService.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand(agent))
                 .thenReturn(setup + "; " + AcpShellFixture.command(tempDir.resolve("peer"), "prompt-ok"));
-        return new AcpProcessLauncher(settings, new ObjectMapper());
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
+        Mockito.doAnswer(call -> {
+            var builder = (ProcessBuilder) call.callRealMethod();
+            builder.environment().remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+            builder.environment().putAll(workerEnv);
+            return builder;
+        }).when(launcher).newProcessBuilder(Mockito.anyString());
+        return launcher;
     }
 
     @Test

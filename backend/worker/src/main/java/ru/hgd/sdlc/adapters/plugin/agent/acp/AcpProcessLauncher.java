@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -127,15 +128,15 @@ public class AcpProcessLauncher {
         Instant startedAt = null;
         try {
             Files.createDirectories(workspaceRoot);
-            ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
+            ProcessBuilder builder = newProcessBuilder(command);
             builder.directory(workspaceRoot.toFile());
-            if (environment != null) {
-                builder.environment().putAll(environment);
-            }
-            configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
+            Map<String, String> overrides = new HashMap<>(environment == null ? Map.of() : environment);
+            // Resolve profiles against the worker environment before applying MCP overrides.
             Supplier<Map<String, Object>> sessionMeta = run
-                    ? configureRunStorage(builder.environment(), codingAgent, workspaceRoot.toAbsolutePath().normalize())
+                    ? configureRunStorage(builder.environment(), overrides, codingAgent, workspaceRoot.toAbsolutePath().normalize())
                     : null;
+            builder.environment().putAll(overrides);
+            configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot, run);
             ProcessShells.configureBashEnvironment(builder);
             process = workerProcesses == null
                     ? builder.start()
@@ -170,10 +171,19 @@ public class AcpProcessLauncher {
         }
     }
 
+    ProcessBuilder newProcessBuilder(String command) {
+        return new ProcessBuilder(ProcessShells.bashCommand(command));
+    }
+
     void configureProcessEnvironment(ProcessBuilder builder, UUID contextId, String codingAgent, Path workspaceRoot) {
+        configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot, false);
+    }
+
+    private void configureProcessEnvironment(ProcessBuilder builder, UUID contextId, String codingAgent, Path workspaceRoot,
+            boolean run) {
         builder.environment().put("HGSDLC_ACP_RUN_ID", contextId.toString());
         builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
-        if ("codex".equals(TextUtil.normalize(codingAgent))) {
+        if (!run && "codex".equals(TextUtil.normalize(codingAgent))) {
             Path codexHome = workspaceRoot.resolve(".codex-home");
             if (Files.isSymbolicLink(codexHome)) {
                 throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Codex home must not be a symbolic link");
@@ -183,9 +193,30 @@ public class AcpProcessLauncher {
         }
     }
 
-    private Supplier<Map<String, Object>> configureRunStorage(Map<String, String> env, String codingAgent, Path root) throws IOException {
+    private void rejectProfileOverrides(String agent, Map<String, String> environment) {
+        List<String> protectedKeys = switch (agent) {
+            case "codex" -> List.of("CODEX_HOME");
+            case "claude" -> List.of("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR");
+            case "qwen" -> List.of("QWEN_HOME");
+            case "gigacode" -> List.of("GIGACODE_HOME");
+            default -> List.of();
+        };
+        for (String key : environment.keySet()) {
+            if ("HOME".equalsIgnoreCase(key) || protectedKeys.stream().anyMatch(key::equalsIgnoreCase)) {
+                throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Cannot override worker profile paths");
+            }
+        }
+    }
+
+    private Supplier<Map<String, Object>> configureRunStorage(Map<String, String> worker, Map<String, String> env,
+            String codingAgent, Path root) throws IOException {
         String agent = TextUtil.normalize(codingAgent);
+        rejectProfileOverrides(agent, env);
         switch (agent) {
+            case "codex" -> {
+                linkRunCodexAuth(sourceCodexHome(worker), root);
+                env.put("CODEX_HOME", root.resolve(".codex-home").toString());
+            }
             case "qwen", "gigacode" -> {
                 Path runtime = storageDirectory(root, "." + agent, "runtime");
                 env.put("QWEN_RUNTIME_DIR", runtime.toString());
@@ -194,11 +225,11 @@ public class AcpProcessLauncher {
                 }
             }
             case "claude" -> {
-                String original = env.getOrDefault("CLAUDE_CONFIG_DIR", "");
+                String original = worker.getOrDefault("CLAUDE_CONFIG_DIR", "");
                 Path source = original.isBlank()
-                        ? Path.of(env.getOrDefault("HOME", System.getProperty("user.home")), ".claude")
+                        ? Path.of(worker.getOrDefault("HOME", System.getProperty("user.home")), ".claude")
                         : Path.of(original);
-                env.putIfAbsent("CLAUDE_SECURESTORAGE_CONFIG_DIR", original);
+                env.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", worker.getOrDefault("CLAUDE_SECURESTORAGE_CONFIG_DIR", original));
                 env.put("CLAUDE_CONFIG_DIR", storageDirectory(root, ".claude-profile").toString());
                 Path settings = root.resolve(source).resolve("settings.json").normalize();
                 return () -> claudeSessionMeta(settings, root);
@@ -218,12 +249,19 @@ public class AcpProcessLauncher {
         ObjectNode user = readClaudeSettings(source, "user");
         if (user.get("env") instanceof ObjectNode env) {
             env.remove(List.of("CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME"));
-            // ACP settings outrank the project files. Leave their values to Claude, including local overrides.
-            for (String file : List.of("settings.json", "settings.local.json")) {
-                Path project = root.resolve(".claude").resolve(file);
-                if (Files.isRegularFile(project)) {
-                    readClaudeSettings(project, "project").path("env").fieldNames().forEachRemaining(env::remove);
-                }
+        }
+        // ACP settings outrank the project files. Leave their values to Claude, including local overrides.
+        for (String file : List.of("settings.json", "settings.local.json")) {
+            Path project = root.resolve(".claude").resolve(file);
+            if (!Files.isRegularFile(project)) {
+                continue;
+            }
+            ObjectNode settings = readClaudeSettings(project, "project");
+            if (user.get("env") instanceof ObjectNode env) {
+                settings.path("env").fieldNames().forEachRemaining(env::remove);
+            }
+            for (String key : List.of("model", "apiKeyHelper")) {
+                if (settings.has(key)) user.remove(key);
             }
         }
         return Map.of("claudeCode", Map.of("options", Map.of("settings", user)));
@@ -438,6 +476,24 @@ public class AcpProcessLauncher {
 
     private String shellQuote(String value) {
         return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
+    }
+
+    private void linkRunCodexAuth(Path sourceHome, Path runRoot) throws IOException {
+        Path source = sourceHome.resolve("auth.json").normalize();
+        Path target = storageDirectory(runRoot, ".codex-home").resolve("auth.json");
+        if (Files.notExists(source, LinkOption.NOFOLLOW_LINKS) && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!source.isAbsolute() || source.startsWith(runRoot) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+                || source.toRealPath().startsWith(runRoot.toRealPath())) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Invalid Codex auth source");
+        }
+        if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+            Files.createSymbolicLink(target, source);
+        } else if (!Files.isSymbolicLink(target) || !Files.readSymbolicLink(target).equals(source)
+                || !Files.isSameFile(target, source)) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unexpected Codex auth link");
+        }
     }
 
     private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {

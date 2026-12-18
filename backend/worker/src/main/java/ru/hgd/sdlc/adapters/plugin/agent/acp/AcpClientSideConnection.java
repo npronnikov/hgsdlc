@@ -420,22 +420,15 @@ public class AcpClientSideConnection implements AutoCloseable {
         Path path = Path.of(rawPath == null ? "" : rawPath).toAbsolutePath().normalize();
         TurnScope scope = activeTurn.get();
         List<Path> readOnlyRoots = scope == null ? List.of() : scope.readOnlyRoots();
-        if (!readOnlyRoots.isEmpty()) {
-            Path resolved = resolvedPath(path);
-            boolean inReadOnlyRoot = readOnlyRoots.stream().anyMatch(resolved::startsWith);
-            if (inReadOnlyRoot) {
-                if (write) throw new AcpRuntimeException("ACP_WRITE_DENIED", "Benchmark input workspaces are read-only");
-                return resolved;
-            }
-            // Do not let an input symlink grant access beyond the explicitly permitted roots.
-            if (!resolved.startsWith(resolvedPath(workspaceRoot))) {
-                throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes permitted workspaces");
-            }
+        Path resolved = resolvedPath(path);
+        if (readOnlyRoots.stream().anyMatch(resolved::startsWith)) {
+            if (write) throw new AcpRuntimeException("ACP_WRITE_DENIED", "Benchmark input workspaces are read-only");
+            return resolved;
         }
-        if (!path.startsWith(workspaceRoot)) {
+        if (!path.startsWith(workspaceRoot) || !resolved.startsWith(resolvedPath(workspaceRoot))) {
             throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes run workspace");
         }
-        return path;
+        return resolved;
     }
 
     private static Path resolvedPath(Path path) {

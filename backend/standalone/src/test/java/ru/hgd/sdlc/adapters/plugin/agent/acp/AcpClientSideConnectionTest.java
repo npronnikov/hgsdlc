@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -351,6 +353,37 @@ class AcpClientSideConnectionTest {
         process.assertNoFailure();
         assertEquals("reference", process.writeResponses().get(0).path("result").path("content").asText());
         org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(1).has("error"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "fs/read_text_file,.codex-home/auth.json",
+            "fs/write_text_file,.codex-home/auth.json",
+            "fs/read_text_file,alias",
+            "fs/write_text_file,alias",
+            "fs/write_text_file,external/new/nested.txt"
+    })
+    void ordinaryRunDeniesFileAccessThroughExternalLinks(String method, String path) throws Exception {
+        Path run = workspaceRoot.resolve("run");
+        Path source = Files.createDirectory(workspaceRoot.resolve("source"));
+        Path auth = Files.writeString(source.resolve("auth.json"), "fixture-only");
+        Path home = Files.createDirectories(run.resolve(".codex-home"));
+        Files.createSymbolicLink(home.resolve("auth.json"), auth);
+        Files.createSymbolicLink(run.resolve("alias"), home.resolve("auth.json"));
+        Files.createSymbolicLink(run.resolve("external"), source);
+        var process = new TurnPolicyWriteRequestProcess(objectMapper, run.resolve(path), method);
+        try (var connection = new AcpClientSideConnection(process, run, objectMapper)) {
+            connection.prompt("session-1", "ai", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        assertEquals(2, process.writeResponses().size());
+        for (var response : process.writeResponses()) {
+            assertEquals(-32603, response.at("/error/code").asInt());
+            assertFalse(response.toString().contains("fixture-only"));
+        }
+        assertEquals("fixture-only", Files.readString(auth));
+        assertFalse(Files.exists(source.resolve("new")));
     }
 
     @Test
