@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
-import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.CodingAgentSettings;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
@@ -25,7 +25,7 @@ import java.time.Duration;
 public class RunModelCatalogConfiguration {
     static class SharedCatalog {
         @Bean
-        RuntimeModelSelection runtimeModelSelection(AgentWorkspaceSettings agents, WorkerSettingQueries settings,
+        RuntimeModelSelection runtimeModelSelection(CodingAgentSettings agents, WorkerSettingQueries settings,
                 @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile) {
             return new RuntimeModelSelection(agents, settings, executionProfile);
         }

@@ -3,6 +3,7 @@ package ru.hgd.sdlc.bootstrap.api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.actuate.beans.BeansEndpoint;
@@ -10,6 +11,7 @@ import org.springframework.boot.actuate.web.mappings.servlet.DispatcherServletsM
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.ApplicationContext;
+import org.springframework.data.repository.core.support.RepositoryFactoryInformation;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -445,6 +447,14 @@ class ApiModuleContextTest {
         assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
         assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
+        assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
+        var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
+        assertThat(entities).hasSize(51);
+        assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
+        assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+                .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
+                .doesNotHaveDuplicates();
         var loader = ApiApplication.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/WorkerRegistrationSession.class")).isNull();
         assertThat(loader.getResource("ru/hgd/sdlc/application/scheduling/WorkerSchedulerReceiver.class")).isNull();
@@ -478,6 +488,8 @@ class ApiModuleContextTest {
                     + mapper.writeValueAsString(new BeansEndpoint(context).beans()));
             System.out.println("COMPOSITION " + mode + " ROUTES "
                     + mapper.writeValueAsString(new DispatcherServletsMappingDescriptionProvider().describeMappings(context)));
+            System.out.println("COMPOSITION " + mode + " ENTITIES "
+                    + mapper.writeValueAsString(entities.stream().map(entity -> entity.getJavaType().getName()).sorted().toList()));
         }
     }
 

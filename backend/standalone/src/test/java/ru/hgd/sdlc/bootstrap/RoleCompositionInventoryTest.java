@@ -11,6 +11,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.ResolvableType;
+import org.springframework.data.repository.core.support.RepositoryFactoryInformation;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
@@ -59,6 +60,7 @@ import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.scheduler.SchedulerEngine;
 
+import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -129,8 +131,13 @@ class RoleCompositionInventoryTest {
                     ApplicationListener.class, ApplicationReadyEvent.class))).containsExactly("runtimeLaunchAdmission");
             var admissionDefinition = context.getBeanFactory().getBeanDefinition("runtimeLaunchAdmission");
             assertThat(context.getType(admissionDefinition.getFactoryBeanName())).isEqualTo(RuntimeStartupConfiguration.class);
-            assertThat(context.getBeansOfType(EntityManagerFactory.class)).hasSize(1);
-            assertThat(context.getBeansOfType(PlatformTransactionManager.class)).hasSize(1);
+            assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
+            assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
+            assertThat(context.getBean(EntityManagerFactory.class).getMetamodel().getEntities()).hasSize(51);
+            assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
+            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+                    .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
+                    .doesNotHaveDuplicates();
             assertThat(context.getBeansOfType(FailureSnapshotRepository.class)).containsOnlyKeys("failureSnapshotRepository");
             assertThat(context.getBeansOfType(JobRegistry.class)).hasSize(1);
             String annotationProcessor = TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME;

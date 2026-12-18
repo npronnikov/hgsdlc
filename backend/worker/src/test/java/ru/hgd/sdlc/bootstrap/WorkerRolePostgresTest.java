@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManagerFactory;
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -13,6 +14,7 @@ import org.springframework.boot.web.servlet.context.ServletWebServerApplicationC
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.data.repository.core.support.RepositoryFactoryInformation;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -70,6 +72,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
+import javax.sql.DataSource;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -155,6 +158,14 @@ class WorkerRolePostgresTest {
             assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
             assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
             assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+            assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
+            assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
+            var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
+            assertThat(entities).hasSize(51);
+            assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
+            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+                    .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
+                    .doesNotHaveDuplicates();
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
@@ -191,6 +202,8 @@ class WorkerRolePostgresTest {
                         + mapper.writeValueAsString(new BeansEndpoint(context).beans()));
                 System.out.println("COMPOSITION worker-postgres,scheduler=true ROUTES "
                         + mapper.writeValueAsString(new DispatcherServletsMappingDescriptionProvider().describeMappings(context)));
+                System.out.println("COMPOSITION worker-postgres,scheduler=true ENTITIES "
+                        + mapper.writeValueAsString(entities.stream().map(entity -> entity.getJavaType().getName()).sorted().toList()));
             }
             verifyBenchmarkWorkerRouting(context, session, controlJdbc);
         }

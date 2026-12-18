@@ -5,9 +5,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerMetricExecutionFacts;
-import ru.hgd.sdlc.application.serverstate.port.out.ExecutionSettingsRevisionQuery;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerMetricOwnership;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerMetricBindings;
+import ru.hgd.sdlc.bootstrap.WorkerMetricExecutionConfiguration;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 
 import java.time.Duration;
@@ -15,13 +15,8 @@ import java.time.Instant;
 import java.util.Optional;
 
 /** Composes execution-owner facts with analytics and the role's local worker. */
-@Import(WorkerMetricExecutionFacts.class)
+@Import(WorkerMetricExecutionConfiguration.class)
 public class WorkerMetricBindingsConfiguration {
-    @Bean
-    ExecutionSettingsRevisionQuery executionSettingsRevisionQuery(WorkerMetricExecutionFacts facts) {
-        return facts::readRevision;
-    }
-
     @Bean
     WorkerMetricBindings workerMetricBindings(WorkerMetricExecutionFacts facts,
             ObjectProvider<LocalWorkerMetricOwnership> owners,

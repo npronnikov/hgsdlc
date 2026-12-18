@@ -25,6 +25,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationJpaRepository
 import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotOperationJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.GateChatStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateReviewCommentRepositoryImpl;
@@ -41,6 +42,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkspaceCleanupQueueImpl;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
@@ -59,7 +61,8 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 
 @Configuration(proxyBeanMethods = false)
 @Import({WorkerRegistryRepositoryImpl.class, WorkerOwnerAdmissionService.class, RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class,
-        GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class})
+        GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class,
+        WorkspaceCleanupQueueImpl.class, GateChatStoreImpl.class})
 public class OrchestrationPersistenceConfiguration {
     @Bean
     public BenchmarkSourceRuns benchmarkSourceRuns(ExecutionRunRepository runs, RunRepositoryRepository repositories) {

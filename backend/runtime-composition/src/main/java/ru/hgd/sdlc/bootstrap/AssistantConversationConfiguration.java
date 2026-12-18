@@ -11,17 +11,13 @@ import ru.hgd.sdlc.adapters.persistence.events.PostgresTransactionalNotification
 import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.service.LocalAssistantEventPublisher;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatProperties;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
-import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
 import ru.hgd.sdlc.application.assistant.service.AssistantOwnerRoutingBridge;
-import ru.hgd.sdlc.application.execution.service.AssistantExecutionOwnerAccess;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantLocalEventSink;
-import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.bootstrap.assistant.AssistantOwnedConversationConfiguration;
 
 @Configuration(proxyBeanMethods = false)
-@Import({AssistantChatProperties.class, AssistantChatService.class, AssistantConversationOwnership.class, AssistantExecutionOwnerAccess.class, AssistantOwnerRoutingBridge.class,
-        AssistantProposalService.class})
+@Import({AssistantOwnedConversationConfiguration.class, AssistantExecutionOwnerConfiguration.class,
+        AssistantOwnerRoutingBridge.class})
 public class AssistantConversationConfiguration {
     @Bean
     AssistantEventPublisher assistantEventPublisher(JdbcTemplate jdbc, Environment environment,

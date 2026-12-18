@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -9,8 +10,10 @@ import org.springframework.boot.actuate.beans.BeansEndpoint;
 import org.springframework.boot.actuate.web.mappings.servlet.DispatcherServletsMappingDescriptionProvider;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.data.repository.core.support.RepositoryFactoryInformation;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
@@ -51,6 +54,7 @@ import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
+import javax.sql.DataSource;
 import java.nio.file.Path;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -131,6 +135,14 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBeansOfType(ExecutionSettingsSnapshotReader.class)).hasSize(1);
             assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
             assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+            assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
+            assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
+            var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
+            assertThat(entities).hasSize(51);
+            assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
+            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+                    .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
+                    .doesNotHaveDuplicates();
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
             assertThat(context.getClassLoader().getResource("ru/hgd/sdlc/scheduler/SchedulerEngine.class")).isNull();
@@ -189,6 +201,8 @@ class WorkerAssistantRoleContextTest {
                         + mapper.writeValueAsString(new BeansEndpoint(context).beans()));
                 System.out.println("COMPOSITION " + mode + " ROUTES "
                         + mapper.writeValueAsString(new DispatcherServletsMappingDescriptionProvider().describeMappings(context)));
+                System.out.println("COMPOSITION " + mode + " ENTITIES "
+                        + mapper.writeValueAsString(entities.stream().map(entity -> entity.getJavaType().getName()).sorted().toList()));
             }
         }
     }
