@@ -122,11 +122,17 @@ class OpenCodeSessionCleanupTest {
         verify(connection, times(3)).deleteSession(eq("two"), any());
     }
 
-    @Test
-    void unconfirmedExitKeepsSlotAndTemporaryDirectoryUntilReaped() throws Exception {
-        when(connection.listSessions(any(), isNull(), any())).thenReturn(page(null));
-        doThrow(new AcpProcessLauncher.ManagedStopUnconfirmed(started,
-                new AcpRuntimeException("ACP_TIMEOUT", "pending"))).when(launcher).stop(started);
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unconfirmedExitKeepsSlotAndTemporaryDirectoryUntilReaped(boolean duringStart) throws Exception {
+        var pending = new AcpProcessLauncher.ManagedStopUnconfirmed(started,
+                new AcpRuntimeException("ACP_TIMEOUT", "pending"));
+        if (duringStart) {
+            when(launcher.startOpenCodeCleanup(any(), any(), eq("digest"), any())).thenThrow(pending);
+        } else {
+            when(connection.listSessions(any(), isNull(), any())).thenReturn(page(null));
+            doThrow(pending).when(launcher).stop(started);
+        }
         assertThatThrownBy(() -> cleanup.clean(root, "digest", () -> true)).isInstanceOf(IOException.class);
         var directory = ArgumentCaptor.forClass(Path.class);
         verify(launcher).startOpenCodeCleanup(directory.capture(), any(), eq("digest"), any());

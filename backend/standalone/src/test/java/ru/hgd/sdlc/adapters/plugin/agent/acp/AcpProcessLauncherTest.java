@@ -406,15 +406,20 @@ class AcpProcessLauncherTest {
                 "HGSDLC_OPENCODE_RUN_DB", "false", "OPENAI_API_KEY", "synthetic");
         var launcher = peer("opencode", setup, profile);
         var started = launcher.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
-        launcher.stop(started);
-        Assertions.assertEquals(profile.get("OPENCODE_DB"), Files.readString(root.resolve("database")));
         Path marker;
-        try (var entries = Files.newDirectoryStream(root, ".opencode-shared-*")) {
-            marker = entries.iterator().next();
+        try (var markers = Files.newDirectoryStream(root, ".opencode-shared-*")) {
+            marker = markers.iterator().next();
+            Assertions.assertThrows(AcpRuntimeException.class,
+                    () -> started.connection().newSession(root, Duration.ofSeconds(2)));
+        } finally {
+            launcher.stop(started);
         }
+        Assertions.assertEquals(profile.get("OPENCODE_DB"), Files.readString(root.resolve("database")));
         Assertions.assertEquals(0, Files.size(marker));
         Assertions.assertFalse(Files.exists(root.resolve(".opencode-run")));
-        Assertions.assertEquals(1, Files.readAllLines(tempDir.resolve("peer/requests.jsonl")).size());
+        var requests = Files.readAllLines(tempDir.resolve("peer/requests.jsonl"));
+        Assertions.assertEquals(2, requests.size());
+        Assertions.assertTrue(requests.get(1).contains("session/new"));
 
         var switched = peer("opencode", setup, Map.of("OPENCODE_DB", profile.get("OPENCODE_DB"),
                 "HGSDLC_OPENCODE_RUN_DB", "true"));
@@ -479,7 +484,8 @@ class AcpProcessLauncherTest {
     private AcpProcessLauncher peer(String agent, String setup, Map<String, String> workerEnv) throws Exception {
         SettingsService settings = Mockito.mock(SettingsService.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand(agent))
-                .thenReturn(setup + "; " + AcpShellFixture.command(tempDir.resolve("peer"), "opencode".equals(agent) ? "opencode" : "prompt-ok"));
+                .thenReturn(setup + "; " + AcpShellFixture.command(tempDir.resolve("peer"),
+                        "opencode".equals(agent) ? "opencode-lost-new" : "prompt-ok"));
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
         Mockito.doAnswer(call -> {
             var builder = (ProcessBuilder) call.callRealMethod();

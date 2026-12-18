@@ -53,7 +53,7 @@ public final class AcpShellFixture {
                                 sleep 1
                                 exit 0
                                 ;;
-                            opencode) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"OpenCode"},"agentCapabilities":{"sessionCapabilities":{"list":{},"delete":{}}}}}' ;;
+                            opencode|opencode-lost-new) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"OpenCode"},"agentCapabilities":{"sessionCapabilities":{"list":{},"delete":{}}}}}' ;;
                             silent) : ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
                         esac
@@ -61,6 +61,7 @@ public final class AcpShellFixture {
                         case %s in
                             session-error) printf '%%s\\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"fixture session failure"}}' ;;
                             session-silent) : ;;
+                            opencode-lost-new) exit 0 ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-session","models":{"availableModels":[{"modelId":"fixture-model","name":"Fixture","description":"local peer"}],"currentModelId":"fixture-model"}}}' ;;
                         esac
                     elif [[ %s == prompt-ok ]]; then
