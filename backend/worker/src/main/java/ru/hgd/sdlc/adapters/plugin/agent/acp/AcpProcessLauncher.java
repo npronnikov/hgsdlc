@@ -112,6 +112,13 @@ public class AcpProcessLauncher {
         }
     }
 
+    // A Final Judge has no Run row whose retention pass could consume an OpenCode marker.
+    StartedAcpProcess startOpenCodeJudge(Path workspaceRoot, UUID contextId, List<String> additionalCliArgs,
+            Map<String, String> environment, Path stderrDumpPath) {
+        return launch("opencode", workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
+                DEFAULT_HANDSHAKE_TIMEOUT, false);
+    }
+
     StartedAcpProcess startOpenCodeCleanup(Path temp, UUID id, String expectedDigest, Duration timeout) {
         try (var writer = enterWriter(id)) {
             return startAdmitted("opencode", temp, id, List.of(), Map.of(), null, timeout, false, expectedDigest);

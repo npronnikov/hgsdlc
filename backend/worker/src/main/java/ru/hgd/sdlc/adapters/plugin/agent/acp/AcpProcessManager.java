@@ -166,8 +166,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private void requireRunAdmission(UUID runId) {
-        var status = runRepository.findById(runId).map(RunEntity::getStatus).orElse(null);
-        if (status != null && status.isStoppingOrCancelled()) {
+        RunEntity run = runRepository.findById(runId).orElse(null);
+        if (run != null && run.getClearedAt() != null) {
+            throw new AcpRuntimeException("ACP_SESSION_MISSING", "Run workspace was cleared");
+        }
+        if (run != null && run.getStatus() != null && run.getStatus().isStoppingOrCancelled()) {
             throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
         }
         if (shuttingDown) {
@@ -220,7 +223,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         Path workspaceRoot = null;
         try {
             workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
-            started = processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
+            boolean openCodeJudge;
+            synchronized (this) {
+                openCodeJudge = judgeOwners.contains(runId) && "opencode".equals(TextUtil.normalize(codingAgent));
+            }
+            started = openCodeJudge
+                    ? processLauncher.startOpenCodeJudge(workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath)
+                    : processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
             candidate = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, started);
             requireRunAdmission(runId);
             writeProcessMarker(candidate);

@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -192,6 +193,7 @@ public class RunGitReviewCore {
             );
         }
 
+        visibleWorkingTreePath(run, repository, sanitizedPath);
         String ref = ((WorkingTreeBase) base).ref();
         CommandResult diffResult = runGitQuery(
                 run,
@@ -564,10 +566,19 @@ public class RunGitReviewCore {
     /** Size/binary metadata for a blob at a specific revision, without its content. */
     public record RevisionBlob(boolean exists, long size, boolean binary) {}
 
+    private Path visibleWorkingTreePath(RunEntity run, RunRepositoryWorkspace repository, String path) {
+        Path resolved = repository.root().resolve(path).normalize();
+        if (!resolved.startsWith(repository.root())
+                || RunCodePathVisibility.isHiddenTarget(workspacePort, runWorkspacePaths.resolveRunWorkspaceRoot(run), resolved)) {
+            throw new NotFoundException("File not found: " + path);
+        }
+        return resolved;
+    }
+
     private String readCurrentFileContent(RunEntity run, RunRepositoryWorkspace repository, String path) {
-        Path projectRoot = repository.root();
-        Path resolved = projectRoot.resolve(path).normalize();
-        if (!resolved.startsWith(projectRoot) || !workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+        // A link may have changed while Git was running.
+        Path resolved = visibleWorkingTreePath(run, repository, path);
+        if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             return "";
         }
         try {

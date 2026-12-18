@@ -1,14 +1,19 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -18,6 +23,7 @@ import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 /**
  * Unit tests for {@link RunGitReviewCore#listChanges}: (a) {@code .hgsdlc} paths are no longer
@@ -53,6 +59,35 @@ class RunGitReviewCoreTest {
                 .workspaceRoot("/tmp/runtime-review-" + runId)
                 .flowSnapshotJson("{\"nodes\":[{\"id\":\"review-node\"}]}")
                 .build();
+    }
+
+    @Test
+    void workingTreeDiffRejectsLinksToSharedAuthAndPrivateHistory(@TempDir Path temp) throws Exception {
+        var git = Mockito.mock(ProcessExecutionPort.class);
+        var paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), Mockito.mock(WorkspaceFs.class));
+        var core = new RunGitReviewCore(gitProperties(30), paths, git, new DefaultWorkspaceAdapter(),
+                new ObjectMapper(), Mockito.mock(ProducedArtifactPaths.class));
+        var run = newRun();
+        Path root = Files.createDirectory(temp.resolve("run"));
+        run.setWorkspaceRoot(root.toString());
+        Path project = Files.createDirectory(paths.resolveProjectRoot(run));
+        Path auth = Files.createFile(temp.resolve("auth.json"));
+        Path home = Files.createDirectory(root.resolve(".codex-home"));
+        Files.createSymbolicLink(home.resolve("auth.json"), auth);
+        Files.createSymbolicLink(project.resolve("alias"), home.resolve("auth.json"));
+        Files.createSymbolicLink(project.resolve("history"), Files.createFile(home.resolve("history.jsonl")));
+        var working = new RunGitReviewCore.WorkingTreeBase("HEAD");
+
+        for (String path : List.of("alias", "history")) {
+            assertThatThrownBy(() -> core.buildFileDiff(run, working, path)).isInstanceOf(NotFoundException.class);
+        }
+        Mockito.verifyNoInteractions(git);
+
+        Mockito.when(git.execute(Mockito.any())).thenReturn(
+                new ProcessExecutionPort.ProcessExecutionResult(0, "from git", "", "out", "err"));
+        var range = new RunGitReviewCore.RangeBase("base", "head");
+        assertThat(core.buildFileDiff(run, range, "alias").modifiedContent()).isEqualTo("from git");
+        assertThat(core.buildFileDiff(run, working, "deleted").modifiedContent()).isEmpty();
     }
 
     @Test

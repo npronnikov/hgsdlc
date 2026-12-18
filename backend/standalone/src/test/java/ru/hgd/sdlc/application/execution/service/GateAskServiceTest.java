@@ -186,7 +186,28 @@ class GateAskServiceTest {
         Assertions.assertEquals("model", modelState.currentModelId());
         Assertions.assertEquals(List.of("session-1"),
                 modelState.availableSessions().stream().map(option -> option.sessionId()).toList());
-        Mockito.verifyNoInteractions(fixture.acpProcesses(), fixture.acpRuntimePort());
+
+        fixture.run().setClearedAt(Instant.now());
+        var cleared = fixture.service().getChatModelState(gateId);
+        Assertions.assertTrue(cleared.availableSessions().isEmpty());
+        Assertions.assertEquals("model", cleared.currentModelId());
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.service().getChatModelState(gateId, "session-1"));
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.service().ask(gateId, "Question", null, null, "session-1"));
+        Mockito.verifyNoInteractions(fixture.acpProcesses(), fixture.acpRuntimePort(), fixture.workspacePort());
+    }
+
+    @Test
+    void clearedRunRejectsImplicitGateSessionBeforeWritingPrompt() {
+        UUID gateId = UUID.randomUUID();
+        var fixture = fixture(gateId, UUID.randomUUID(), UUID.randomUUID());
+        fixture.run().setClearedAt(Instant.now());
+        fixture.gateExecution().setAgentSessionId("session-1");
+
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.service().ask(gateId, "Question", null));
+        Mockito.verifyNoInteractions(fixture.acpProcesses(), fixture.acpRuntimePort(), fixture.workspacePort());
     }
 
     @Test

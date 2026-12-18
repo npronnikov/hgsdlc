@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.*;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -57,6 +59,23 @@ class AcpCapacityAdmissionTest {
                 .launchSource(benchmark ? RunLaunchSource.BENCHMARK : RunLaunchSource.RUN_CONSOLE).build();
         records.put(run.getId(), run);
         return run;
+    }
+
+    @Test
+    void admissionRechecksClearedWorkspaceAfterEnteringWriter() {
+        var manager = manager();
+        var stale = run(false);
+        UUID id = stale.getId();
+        when(launcher.enterWriter(id)).thenAnswer(call -> {
+            records.put(id, RunEntity.builder().id(id).status(RunStatus.COMPLETED).clearedAt(Instant.now()).build());
+            return null;
+        });
+
+        var error = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(stale, "opencode"));
+
+        assertEquals("ACP_SESSION_MISSING", error.getErrorCode());
+        verifyNoInteractions(paths);
+        assertEquals(0, manager.liveCount());
     }
 
     @Test

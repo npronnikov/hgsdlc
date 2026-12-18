@@ -214,6 +214,37 @@ class AcpProcessManagerTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void openCodeCreatesRunStorageForBenchmarkCandidatesOnly() throws Exception {
+        var settings = Mockito.mock(SettingsService.class);
+        var paths = Mockito.mock(RunWorkspacePaths.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var manager = new AcpProcessManager(settings, paths, runs, new ObjectMapper());
+        var fixture = tempDir.resolve("peer");
+        Mockito.when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("opencode"))
+                .thenReturn(AcpShellFixture.command(fixture, "opencode"));
+        for (boolean judge : List.of(true, false)) {
+            UUID id = UUID.randomUUID();
+            var run = RunEntity.builder().id(id).launchSource(RunLaunchSource.BENCHMARK).build();
+            Path root = tempDir.resolve(id.toString());
+            Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(root);
+            if (judge) Assertions.assertTrue(manager.reserveBenchmarkSlot(id));
+            else Mockito.when(runs.findById(id)).thenReturn(Optional.of(run));
+            try {
+                manager.ensureRunProcess(run, "opencode");
+                try (var storage = Files.newDirectoryStream(root, ".opencode-*")) {
+                    Assertions.assertEquals(!judge, storage.iterator().hasNext());
+                }
+            } finally {
+                if (judge) manager.releaseBenchmarkSlot(id);
+                else manager.stop(id, "test finished");
+                AcpShellFixture.cleanup(fixture);
+            }
+        }
+    }
+
+    @Test
     void transientModelProbeUsesSharedCapacityAndPublishesRelease() {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
