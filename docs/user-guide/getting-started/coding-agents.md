@@ -60,7 +60,7 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node /opt/gigacode/cli.js "$@"' > /usr/local
 должны поддерживать `qwen/status/session/tasks` v1; Claude bridge — версию не ниже
 0.59.0; Codex bridge — не ниже 2.6.0. OpenCode должен объявлять capability
 `opencode/child-session-updates`: одних метаданных дочерних сессий недостаточно.
-Для общего профиля OpenCode также нужны `sessionCapabilities.list` и `sessionCapabilities.delete` в ответе ACP `initialize`. Создание, загрузка и удаление сессий проверены на OpenCode 2.2.5 и 2.6.4 с локальным тестовым провайдером.
+Для общего профиля OpenCode также нужны `sessionCapabilities.list` и `sessionCapabilities.delete` в ответе ACP `initialize`.
 Несовместимая интеграция возвращает `ACP_COMPLETION_UNSUPPORTED` до отправки задачи.
 В журнале приёмки есть реальные прогоны Qwen 0.21.1 и Codex CLI 0.146.0 с `codex-acp` 2.6.0. Для каждого нового образа проверьте фактически запущенный CLI, ACP `initialize`, preflight модели и тестовый Run. Claude Code, GigaCode и OpenCode имеют протокольные тесты. Их выбранные поставки требуют прогона с реальной моделью. [Контракт ACP runtime](../../spec/execution/acp_runtime.md#ai-completion-acp-v1)
 
@@ -73,6 +73,8 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node /opt/gigacode/cli.js "$@"' > /usr/local
 Сохраняйте workspace Run и исходный профиль worker на постоянном томе по тем же абсолютным путям после замены контейнера. Для Qwen, GigaCode, Claude и Codex платформа задаёт отдельные каталоги истории в Run. Команды запуска менять не требуется. Для Codex с файловой авторизацией проверьте, что CLI сохраняет ссылку при обновлении `auth.json`. Для Claude проверьте поддержку `CLAUDE_SECURESTORAGE_CONFIG_DIR` установленной версией CLI.
 
 Для OpenCode с OAuth оставьте стандартный `opencode acp` и постоянный каталог данных OpenCode. Если задаёте `OPENCODE_DB`, используйте абсолютный путь к файлу. На worker, где все провайдеры работают исключительно с ключами из окружения, можно включить отдельную БД на Run. [Режимы хранения и очистка](../reference/runtime-settings.md#сессии-кодинговых-агентов)
+
+С локальным тестовым провайдером проверено восстановление сессий после перезапуска на Qwen 0.20.1 и 0.26.4, Claude Code 2.1.337 и 2.1.341 (ACP 0.116.0 и 0.117.0), Codex 0.172.0 (`codex-acp` 2.12.1) и OpenCode 2.2.5 и 2.6.4. Для OpenCode проверено также удаление сессий из общей БД. Обновление OAuth у провайдера и конкретную поставку GigaCode проверьте в своей среде.
 
 Для проверки создайте сессию, зафиксируйте её внешний ID и абсолютный cwd, штатно замените исполняющий процесс или контейнер и запросите прежнюю сессию через `session/load`, если поставка ACP поддерживает этот вызов. Чат Assistant может ответить по истории из PostgreSQL и после создания новой ACP-сессии. Проверяйте внешний ID отдельно. [Подготовка локальных профилей](../../superpowers/plans/2026-12-11-local-deployment-profiles.md)
 
