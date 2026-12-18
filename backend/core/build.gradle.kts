@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    api(project(":modules:configuration"))
+    api(project(":modules:orchestration"))
     api(project(":shared-kernel"))
     api(project(":modules:scheduling:receiver"))
     api(project(":modules:identity"))

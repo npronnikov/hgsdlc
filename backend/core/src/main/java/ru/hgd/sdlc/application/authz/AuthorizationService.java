@@ -38,7 +38,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Service("authorizationService")
-public class AuthorizationService implements AuthorizeUseCase, ProjectAccess, AssistantTurnAuthorization {
+public class AuthorizationService implements ru.hgd.sdlc.application.authz.port.in.RunAccess, AssistantTurnAuthorization {
     private final ProjectQueries projectRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionAuditEventRepository auditEventRepository;

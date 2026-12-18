@@ -7,7 +7,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.util.Locale;
 
 @Component
-public class SettingsNormalizer {
+public class SettingsNormalizer implements PromptLanguagePolicy {
 
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final String DEFAULT_CATALOG_PUBLISH_MODE = "pr";

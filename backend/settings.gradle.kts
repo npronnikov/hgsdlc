@@ -4,3 +4,4 @@ include(":modules:notifications-api", ":modules:notifications", ":modules:analyt
 include(":modules:evaluation")
 include(":modules:assistant")
 include(":modules:orchestration:execution")
+include(":modules:configuration", ":modules:orchestration-api", ":modules:orchestration")

@@ -132,6 +132,9 @@ version, standalone_classes, standalone_libraries = inspect(
     standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
 core_name = f"core-{version}.jar"
 execution_name = f"execution-{version}.jar"
+orchestration_name = f"orchestration-{version}.jar"
+orchestration_api_name = f"orchestration-api-{version}.jar"
+configuration_name = f"configuration-{version}.jar"
 api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
 event_stream_name = f"event-stream-{version}.jar"
@@ -144,7 +147,7 @@ analytics_api_name = f"analytics-api-{version}.jar"
 analytics_name = f"analytics-{version}.jar"
 analytics_metrics_name = f"analytics-metrics-{version}.jar"
 shared_domain_libraries = {shared_kernel_name, notifications_api_name, notifications_name, analytics_api_name,
-                           analytics_metrics_name, scheduler_receiver_name}
+                           analytics_metrics_name, scheduler_receiver_name, orchestration_name, orchestration_api_name, configuration_name}
 scheduler_dependency = "db-scheduler-17.0.0.jar"
 identity_name = f"identity-{version}.jar"
 projects_name = f"projects-{version}.jar"
@@ -187,7 +190,9 @@ require(PACKAGE + "application/assistant/service/AssistantTurnExecution.class" i
 require(PACKAGE + "domain/project/Project.class" in projects_classes, "projects: Project")
 require(PACKAGE + "domain/shared/ValidationException.class" in shared_kernel_classes, "shared-kernel: ValidationException")
 require(PACKAGE + "domain/auth/User.class" in identity_classes, "identity: User")
-require(PACKAGE + "domain/execution/RunEntity.class" in core_classes, "core: RunEntity")
+require(PACKAGE + "domain/execution/RunEntity.class" in standalone_libraries[orchestration_name], "orchestration: RunEntity")
+require(PACKAGE + "application/execution/event/RunChangedEvent.class" in standalone_libraries[orchestration_api_name], "orchestration API: RunChangedEvent")
+require(PACKAGE + "adapters/persistence/settings/SystemSettingPersistenceEntity.class" in standalone_libraries[configuration_name], "configuration: system settings storage")
 require(PACKAGE + "domain/webhook/OutboundHookEntity.class" in standalone_libraries[notifications_name], "notifications: OutboundHookEntity")
 require(PACKAGE + "application/webhook/port/in/NotificationDispatch.class" in standalone_libraries[notifications_api_name], "notifications API: dispatch")
 require(PACKAGE + "application/analytics/TeamAnalyticsService.class" in standalone_libraries[analytics_name], "analytics: team analytics")

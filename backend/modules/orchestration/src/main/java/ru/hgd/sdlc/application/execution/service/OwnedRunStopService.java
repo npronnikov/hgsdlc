@@ -1,0 +1,108 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
+import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunStopReason;
+
+import java.util.Locale;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/** Durable Stop for the owned runtime, enabled with the rest of worker execution v2. */
+@RequiredArgsConstructor
+public class OwnedRunStopService {
+    private static final Logger log = LoggerFactory.getLogger(OwnedRunStopService.class);
+
+    private final ExecutionRunRepository runs;
+    private final ExecutionRunScheduleRepository schedules;
+    private final RunAccess authorization;
+    private final IdentityPort identities;
+    private final ExecutionAuditEventRepository audits;
+    private final JsonPayloads json;
+    private final ClockPort clock;
+    private final RunWakeUseCase workers;
+    private final WorkerRegistryRepository registry;
+    private final RunWorkerQueueRepository queue;
+
+    @Transactional
+    public RunEntity requestStop(UUID runId, User user, Consumer<RunEntity> validate) {
+        var run = RunStatusChangeLock.lock(runs, schedules, runId);
+        if (user != null) {
+            authorization.requireRunOperate(runId, user);
+        }
+        switch (run.getStatus()) {
+            case STOPPING, COMPLETED, FAILED, CANCELLED -> {
+                return run;
+            }
+            default -> { }
+        }
+        validate.accept(run);
+        recordStopRequested(run, user == null ? ActorType.SYSTEM : ActorType.HUMAN,
+                identities.resolveActorId(user), null);
+        workers.wakeAfterCommit(runId);
+        return run;
+    }
+
+    @Transactional
+    public void requestOperatorStop(Identity owner, UUID runId, String actorId) {
+        if (!registry.lockOperatorShutdown(owner)) {
+            return;
+        }
+        var run = RunStatusChangeLock.lock(runs, schedules, runId);
+        if (queue.findOwner(runId).filter(owner.workerId()::equals).isEmpty() || !run.getStatus().isActive()
+                || run.getStatus().isStoppingOrCancelled()) {
+            return;
+        }
+        recordStopRequested(run, ActorType.HUMAN, actorId, RunStopReason.WORKER_OPERATOR_SHUTDOWN);
+    }
+
+    private void recordStopRequested(RunEntity run, ActorType actorType, String actorId, RunStopReason reason) {
+        RunStatus previous = run.getStatus();
+        run.setStatus(RunStatus.STOPPING);
+        if (reason != null) {
+            run.setErrorCode(reason.name());
+            run.setErrorMessage(reason.message());
+        }
+        runs.save(run);
+        RunScheduleStatus.updateLastRunStatus(schedules, run, clock);
+        var details = json.mapOf("from_status", previous.name().toLowerCase(Locale.ROOT));
+        if (reason != null) {
+            details.put("reason", reason.name());
+        }
+        var event = audits.save(AuditEventEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(run.getId())
+                .eventType(AuditEvent.RUN_STOP_REQUESTED)
+                .eventTime(clock.now())
+                .actorType(actorType)
+                .actorId(actorId)
+                .payloadJson(json.toJson(details))
+                .build());
+        log.info("runtime_event seq={} run_id={} event_type={} actor_type={} actor_id={} "
+                        + "node_execution_id={} gate_id={} payload={}",
+                event.getSequenceNo(), event.getRunId(), event.getEventType(),
+                event.getActorType().name().toLowerCase(Locale.ROOT), event.getActorId(),
+                event.getNodeExecutionId(), event.getGateId(), event.getPayloadJson());
+    }
+}
