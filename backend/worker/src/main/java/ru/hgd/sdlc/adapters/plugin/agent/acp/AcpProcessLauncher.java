@@ -43,7 +43,7 @@ public class AcpProcessLauncher {
     private static final Duration PROCESS_TERMINATION_WAIT = Duration.ofSeconds(2);
     private static final Duration MANAGED_PROCESS_TERMINATION_WAIT = Duration.ofSeconds(10);
     // Run path: same handshake cap as the assistant path (AssistantAcpSessionStore) — a hung agent must not block a run forever.
-    private static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
+    static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
 
     private final AcpProcessSettings settings;
     private final ObjectMapper objectMapper;
@@ -67,62 +67,28 @@ public class AcpProcessLauncher {
         this.workerProcesses = workerProcesses;
     }
 
-    public StartedAcpProcess start(
-            String codingAgent,
-            Path workspaceRoot,
-            UUID contextId,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
-            Path stderrDumpPath
-    ) {
-        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath, DEFAULT_HANDSHAKE_TIMEOUT);
+    public StartedAcpProcess startRun(String agent, Path root, UUID id, List<String> args,
+            Map<String, String> env, Path stderr) {
+        return startRun(agent, root, id, args, env, stderr, DEFAULT_HANDSHAKE_TIMEOUT);
     }
 
-    public StartedAcpProcess start(
-            String codingAgent,
-            Path workspaceRoot,
-            UUID contextId,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
-            Duration initializationTimeout
-    ) {
-        return launch(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null,
-                initializationTimeout, false);
+    StartedAcpProcess startRun(String agent, Path root, UUID id, List<String> args,
+            Map<String, String> env, Path stderr, Duration timeout) {
+        return launch(agent, root, id, args, env, stderr, timeout, true, null);
     }
 
-    public StartedAcpProcess start(
-            String codingAgent,
-            Path workspaceRoot,
-            UUID contextId,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
-            Path stderrDumpPath,
-            Duration initializationTimeout
-    ) {
-        return launch(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
-                initializationTimeout, true);
+    public StartedAcpProcess startTransient(String agent, Path root, UUID id, List<String> args,
+            Map<String, String> env, Duration timeout) {
+        return startTransient(agent, root, id, args, env, null, timeout);
     }
 
-    private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
-            List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout, boolean run) {
-        try (var writer = enterWriter(contextId)) {
-            return startAdmitted(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
-                    initializationTimeout, run, null);
-        }
-    }
-
-    // A Final Judge has no Run row whose retention pass could consume an OpenCode marker.
-    StartedAcpProcess startOpenCodeJudge(Path workspaceRoot, UUID contextId, List<String> additionalCliArgs,
-            Map<String, String> environment, Path stderrDumpPath) {
-        return launch("opencode", workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
-                DEFAULT_HANDSHAKE_TIMEOUT, false);
+    StartedAcpProcess startTransient(String agent, Path root, UUID id, List<String> args,
+            Map<String, String> env, Path stderr, Duration timeout) {
+        return launch(agent, root, id, args, env, stderr, timeout, false, null);
     }
 
     StartedAcpProcess startOpenCodeCleanup(Path temp, UUID id, String expectedDigest, Duration timeout) {
-        try (var writer = enterWriter(id)) {
-            return startAdmitted("opencode", temp, id, List.of(), Map.of(), null, timeout, false, expectedDigest);
-        }
+        return launch("opencode", temp, id, List.of(), Map.of(), null, timeout, false, expectedDigest);
     }
 
     RunActivityRegistry.Permit enterWriter(UUID contextId) {
@@ -130,6 +96,15 @@ public class AcpProcessLauncher {
             return workerProcesses == null ? null : workerProcesses.activities().enterWriter(contextId);
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             throw new AcpRuntimeException("RUN_CANCELLED", stopped.getMessage());
+        }
+    }
+
+    private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
+            List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
+            Duration initializationTimeout, boolean run, String expectedDigest) {
+        try (var writer = enterWriter(contextId)) {
+            return startAdmitted(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
+                    initializationTimeout, run, expectedDigest);
         }
     }
 
@@ -174,10 +149,7 @@ public class AcpProcessLauncher {
                 connection.initialize(initializationTimeout);
                 if (marker != null) {
                     connection.requireOpenCodeSessionCleanup();
-                    if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) Files.createFile(marker);
-                    if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) != 0) {
-                        throw new IOException("Invalid OpenCode marker");
-                    }
+                    OpenCodeRunMarker.confirm(marker);
                 }
             } catch (RuntimeException failure) {
                 throw new InitializationFailure(failure);

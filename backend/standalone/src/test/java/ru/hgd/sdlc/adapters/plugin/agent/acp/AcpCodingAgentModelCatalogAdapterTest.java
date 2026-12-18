@@ -46,7 +46,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
     @Test
     void workerProbePreservesTheStageOfAnAcpInitializationFailure() {
         var launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.anyList(),
+        Mockito.when(launcher.startTransient(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.anyList(),
                         Mockito.anyMap(), Mockito.any(Duration.class)))
                 .thenThrow(new AcpProcessLauncher.InitializationFailure(
                         new AcpRuntimeException("ACP_CALL_FAILED", "handshake rejected")));
@@ -99,7 +99,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 UnsupportedOperationException.class,
                 () -> second.add(new AcpModelInfo("model-b", "Model B", null))
         );
-        Mockito.verify(launcher, Mockito.times(1)).start(
+        Mockito.verify(launcher, Mockito.times(1)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -129,7 +129,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertEquals("model-a", adapter.loadModels("codex").getFirst().modelId());
         ticker.addAndGet(Duration.ofDays(1).toNanos());
         Assertions.assertEquals("model-b", adapter.loadModels("codex").getFirst().modelId());
-        Mockito.verify(launcher, Mockito.times(2)).start(
+        Mockito.verify(launcher, Mockito.times(2)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -162,7 +162,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Optional<List<AcpModelInfo>> refreshed = adapter.refreshModelsIfDue("codex");
 
         Assertions.assertTrue(refreshed.isEmpty());
-        Mockito.verify(launcher, Mockito.times(1)).start(
+        Mockito.verify(launcher, Mockito.times(1)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -198,7 +198,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertEquals("model-b", refreshed.getFirst().modelId());
         Assertions.assertEquals("model-b", adapter.loadModels("codex").getFirst().modelId());
         Assertions.assertTrue(adapter.refreshModelsIfDue("codex").isEmpty());
-        Mockito.verify(launcher, Mockito.times(2)).start(
+        Mockito.verify(launcher, Mockito.times(2)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -215,7 +215,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
                 .thenReturn(sessionWithModel("model-a"));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -249,7 +249,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertEquals("CODING_AGENT_MODEL_CATALOG_UNAVAILABLE", exception.getErrorCode());
         Assertions.assertEquals("model-a", adapter.loadModels("codex").getFirst().modelId());
         Assertions.assertTrue(adapter.refreshModelsIfDue("codex").isEmpty());
-        Mockito.verify(launcher, Mockito.times(2)).start(
+        Mockito.verify(launcher, Mockito.times(2)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -291,7 +291,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertTrue(refreshed.isEmpty());
         Assertions.assertEquals("model-a", adapter.loadModels("codex").getFirst().modelId());
         Assertions.assertTrue(adapter.refreshModelsIfDue("codex").isEmpty());
-        Mockito.verify(launcher, Mockito.times(2)).start(
+        Mockito.verify(launcher, Mockito.times(2)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -317,7 +317,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                     return sessionWithModel("model-b");
                 });
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -353,7 +353,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
 
         Assertions.assertTrue(second.isEmpty());
         Assertions.assertEquals("model-b", first.get(1, TimeUnit.SECONDS).orElseThrow().getFirst().modelId());
-        Mockito.verify(launcher, Mockito.times(2)).start(
+        Mockito.verify(launcher, Mockito.times(2)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -382,7 +382,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Mockito.when(freshConnection.newSession(Mockito.any(), Mockito.any(Duration.class)))
                 .thenReturn(sessionWithModel("fresh-model"));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -423,7 +423,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         );
         Assertions.assertEquals("fresh-model", adapter.loadModels("codex").getFirst().modelId());
         Assertions.assertEquals("fresh-model", adapter.loadModels("codex").getFirst().modelId());
-        Mockito.verify(launcher, Mockito.times(3)).start(
+        Mockito.verify(launcher, Mockito.times(3)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -448,7 +448,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Mockito.when(freshConnection.newSession(Mockito.any(), Mockito.any(Duration.class)))
                 .thenReturn(sessionWithModel("fresh-model"));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -480,7 +480,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
 
         Assertions.assertEquals("stale-model", stale.get(1, TimeUnit.SECONDS).getFirst().modelId());
         Assertions.assertEquals("fresh-model", adapter.loadModels("codex").getFirst().modelId());
-        Mockito.verify(launcher, Mockito.times(2)).start(
+        Mockito.verify(launcher, Mockito.times(2)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -511,7 +511,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -560,7 +560,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
 
         var order = Mockito.inOrder(workspaceBootstrap, launcher);
         order.verify(workspaceBootstrap).materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class));
-        order.verify(launcher).start(
+        order.verify(launcher).startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(Path.class),
                 Mockito.any(UUID.class),
@@ -590,7 +590,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 connection
         );
         CountDownLatch concurrentStarts = new CountDownLatch(2);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -613,7 +613,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
 
         Assertions.assertEquals(List.of("model-a"), first.join().stream().map(AcpModelInfo::modelId).toList());
         Assertions.assertEquals(List.of("model-a"), second.join().stream().map(AcpModelInfo::modelId).toList());
-        Mockito.verify(launcher, Mockito.times(1)).start(
+        Mockito.verify(launcher, Mockito.times(1)).startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -632,7 +632,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         CountDownLatch probeEntered = new CountDownLatch(1);
         CountDownLatch failProbe = new CountDownLatch(1);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -681,7 +681,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -731,7 +731,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         );
 
         Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", exception.getErrorCode());
-        Mockito.verify(launcher, Mockito.never()).start(
+        Mockito.verify(launcher, Mockito.never()).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -827,7 +827,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -849,7 +849,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
 
         org.mockito.ArgumentCaptor<Duration> initializeTimeout = org.mockito.ArgumentCaptor.forClass(Duration.class);
         org.mockito.ArgumentCaptor<Duration> sessionTimeout = org.mockito.ArgumentCaptor.forClass(Duration.class);
-        Mockito.verify(launcher).start(
+        Mockito.verify(launcher).startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -877,7 +877,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -891,7 +891,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 processManager,
                 tempDir
         );
-        Logger logger = (Logger) LoggerFactory.getLogger(AcpAgentModelProbe.class);
+        Logger logger = (Logger) LoggerFactory.getLogger(TransientAcpProcess.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
@@ -923,7 +923,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Mockito.when(processManager.acquireTransientSlot()).thenReturn(slot);
         var started = new AcpProcessLauncher.StartedAcpProcess("codex-acp", Mockito.mock(Process.class), connection);
         var workspace = org.mockito.ArgumentCaptor.forClass(Path.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"), workspace.capture(), Mockito.any(UUID.class), Mockito.eq(List.of()),
                 Mockito.eq(Map.of()), Mockito.any(Duration.class))).thenReturn(started);
         Mockito.when(launcher.hasManagedGroup(started.process())).thenReturn(true);
@@ -940,7 +940,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
 
     private AcpProcessLauncher launcherReturning(AcpClientSideConnection connection) {
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),

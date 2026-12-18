@@ -103,7 +103,7 @@ class ManagedWorkerExecutionTest {
             var another = groups.spawn(new ProcessExecutionRequest(anotherId, List.of("/bin/sleep", "120"),
                     volume, 120, null, null, true));
             try {
-                var started = launcher.start("qwen", volume, UUID.randomUUID(), List.of(), Map.of(),
+                var started = launcher.startTransient("qwen", volume, UUID.randomUUID(), List.of(), Map.of(),
                         Duration.ofSeconds(5));
                 try {
                     assertEquals(2, tickets.readAll().size());
@@ -272,7 +272,7 @@ class ManagedWorkerExecutionTest {
                 var settings = mock(SettingsService.class);
                 when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn("/bin/true");
                 var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), groups);
-                assertThrows(AcpRuntimeException.class, () -> launcher.start("qwen", lateAcp, run,
+                assertThrows(AcpRuntimeException.class, () -> launcher.startTransient("qwen", lateAcp, run,
                         List.of(), Map.of(), Duration.ofSeconds(1)));
                 assertFalse(Files.exists(lateAcp));
                 assertEquals(List.of(sibling), tickets.readAll().stream().map(LaunchTicket::runId).toList());

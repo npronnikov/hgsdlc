@@ -91,14 +91,14 @@ class AcpProcessLauncherTest {
         Path stderrDump = tempDir.resolve("agent.stderr.log");
         UUID contextId = UUID.randomUUID();
         AcpProcessLauncher.StartedAcpProcess started = Mockito.mock(AcpProcessLauncher.StartedAcpProcess.class);
-        Mockito.doReturn(started).when(launcher).start(
+        Mockito.doReturn(started).when(launcher).startRun(
                 "claude", workspace, contextId, List.of(), Map.of(), stderrDump, Duration.ofSeconds(240));
 
         Assertions.assertSame(
                 started,
-                launcher.start("claude", workspace, contextId, List.of(), Map.of(), stderrDump));
+                launcher.startRun("claude", workspace, contextId, List.of(), Map.of(), stderrDump));
 
-        Mockito.verify(launcher).start(
+        Mockito.verify(launcher).startRun(
                 "claude", workspace, contextId, List.of(), Map.of(), stderrDump, Duration.ofSeconds(240));
     }
 
@@ -117,8 +117,8 @@ class AcpProcessLauncherTest {
         Path runA = tempDir.resolve("run-a");
         Path runB = tempDir.resolve("run-b");
         UUID idA = UUID.randomUUID();
-        launcher.stop(launcher.start("codex", runA, idA, List.of(), Map.of(), (Path) null));
-        launcher.stop(launcher.start("codex", runB, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        launcher.stop(launcher.startRun("codex", runA, idA, List.of(), Map.of(), null));
+        launcher.stop(launcher.startRun("codex", runB, UUID.randomUUID(), List.of(), Map.of(), null));
         for (Path run : List.of(runA, runB)) {
             Path profile = run.resolve(".codex-home");
             Assertions.assertEquals(profile.toString(), Files.readString(run.resolve("profile")));
@@ -132,14 +132,14 @@ class AcpProcessLauncherTest {
         Path replacement = Files.writeString(source.resolve("replacement"), refreshed);
         Files.move(replacement, credential, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         Assertions.assertEquals(refreshed, Files.readString(runB.resolve(".codex-home/auth.json")));
-        launcher.stop(launcher.start("codex", runA, idA, List.of(), Map.of(), (Path) null));
+        launcher.stop(launcher.startRun("codex", runA, idA, List.of(), Map.of(), null));
         Assertions.assertTrue(Files.isSameFile(auth, runA.resolve(".codex-home/auth.json")));
         Assertions.assertTrue(FileSystemUtils.deleteRecursively(runA));
         Assertions.assertEquals(refreshed, Files.readString(auth));
         Assertions.assertTrue(Files.isSameFile(auth, runB.resolve(".codex-home/auth.json")));
 
         Path chat = tempDir.resolve("chat");
-        launcher.stop(launcher.start("codex", chat, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5)));
+        launcher.stop(launcher.startTransient("codex", chat, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5)));
         Path copy = chat.resolve(".codex-home/auth.json");
         Assertions.assertEquals(refreshed, Files.readString(copy));
         Assertions.assertFalse(Files.isSymbolicLink(copy));
@@ -151,8 +151,8 @@ class AcpProcessLauncherTest {
         Path workspace = tempDir.resolve("run");
         var launcher = peer("codex", "[[ \"$OPENAI_API_KEY\" == fixture-key ]] && printf '%s' \"$MCP_SETTING\" > env",
                 Map.of("CODEX_HOME", tempDir.resolve("empty").toString(), "OPENAI_API_KEY", "fixture-key"));
-        launcher.stop(launcher.start("codex", workspace, UUID.randomUUID(), List.of(),
-                Map.of("MCP_SETTING", "fixture-mcp"), (Path) null));
+        launcher.stop(launcher.startRun("codex", workspace, UUID.randomUUID(), List.of(),
+                Map.of("MCP_SETTING", "fixture-mcp"), null));
         Assertions.assertFalse(Files.exists(workspace.resolve(".codex-home/auth.json"), LinkOption.NOFOLLOW_LINKS));
         Assertions.assertEquals("fixture-mcp", Files.readString(workspace.resolve("env")));
     }
@@ -166,7 +166,7 @@ class AcpProcessLauncherTest {
         Files.createSymbolicLink(workspace.resolve(".codex-home"), external);
         var launcher = peer("codex", "true", Map.of("CODEX_HOME", source.toString()));
         var error = Assertions.assertThrows(AcpRuntimeException.class, () -> {
-            var started = launcher.start("codex", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+            var started = launcher.startRun("codex", workspace, UUID.randomUUID(), List.of(), Map.of(), null);
             launcher.stop(started);
         });
         Assertions.assertEquals("ACP_PROCESS_START_FAILED", error.getErrorCode());
@@ -192,7 +192,7 @@ class AcpProcessLauncherTest {
         }
         var launcher = peer("codex", "true", Map.of("CODEX_HOME", source.toString()));
         var error = Assertions.assertThrows(AcpRuntimeException.class, () ->
-                launcher.stop(launcher.start("codex", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null)));
+                launcher.stop(launcher.startRun("codex", workspace, UUID.randomUUID(), List.of(), Map.of(), null)));
         Assertions.assertEquals("ACP_PROCESS_START_FAILED", error.getErrorCode());
         Assertions.assertFalse(Files.exists(tempDir.resolve("peer/pid.txt")));
     }
@@ -202,7 +202,7 @@ class AcpProcessLauncherTest {
     void posixRunKeepsUnrelatedCaseSensitiveMcpVariables() throws Exception {
         Path root = tempDir.resolve("run");
         var launcher = peer("qwen", "printf '%s' \"$home\" > value");
-        launcher.stop(launcher.start("qwen", root, UUID.randomUUID(), List.of(), Map.of("home", "unrelated"), (Path) null));
+        launcher.stop(launcher.startRun("qwen", root, UUID.randomUUID(), List.of(), Map.of("home", "unrelated"), null));
         Assertions.assertEquals("unrelated", Files.readString(root.resolve("value")));
     }
 
@@ -213,8 +213,8 @@ class AcpProcessLauncherTest {
         var launcher = peer(agent, "true", Map.of("CODEX_HOME", tempDir.resolve("codex").toString()));
         String override = tempDir.resolve("private-fixture").toString();
         var error = Assertions.assertThrows(AcpRuntimeException.class, () ->
-                launcher.stop(launcher.start(agent, tempDir.resolve("run"), UUID.randomUUID(), List.of(),
-                        Map.of(key, override), (Path) null)));
+                launcher.stop(launcher.startRun(agent, tempDir.resolve("run"), UUID.randomUUID(), List.of(),
+                        Map.of(key, override), null)));
         Assertions.assertEquals("ACP_PROCESS_START_FAILED", error.getErrorCode());
         Assertions.assertFalse(error.getMessage().contains("private-fixture"));
         Assertions.assertFalse(Files.exists(tempDir.resolve("peer/pid.txt")));
@@ -229,8 +229,8 @@ class AcpProcessLauncherTest {
     void runSetsStorageOnTheAgentProcess(String agent, String variable, String relativePath) throws Exception {
         Path workspace = tempDir.resolve("run workspace");
         var launcher = peer(agent, "printf '%s' \"$" + variable + "\" > runtime-dir");
-        var started = launcher.start(agent, workspace, UUID.randomUUID(), List.of(),
-                Map.of(variable, "shared"), (Path) null);
+        var started = launcher.startRun(agent, workspace, UUID.randomUUID(), List.of(),
+                Map.of(variable, "shared"), null);
         try {
             Assertions.assertEquals(workspace.resolve(relativePath).toString(), Files.readString(workspace.resolve("runtime-dir")));
         } finally {
@@ -260,7 +260,7 @@ class AcpProcessLauncherTest {
                 """);
         var launcher = peer("claude", "printf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$CLAUDE_SECURESTORAGE_CONFIG_DIR\" > dirs",
                 Map.of("CLAUDE_CONFIG_DIR", source.toString()));
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        var started = launcher.startRun("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), null);
         try {
             var connection = started.connection();
             String id = connection.newSession(workspace, Duration.ofSeconds(5)).sessionId();
@@ -312,7 +312,7 @@ class AcpProcessLauncherTest {
         Files.writeString(project.resolve("settings.local.json"), "{\"apiKeyHelper\":\"local-helper\"}");
         var launcher = peer("claude", "printf '%s' \"${CLAUDE_SECURESTORAGE_CONFIG_DIR-unset}\" > storage",
                 Map.of("CLAUDE_CONFIG_DIR", home.toString(), "CLAUDE_SECURESTORAGE_CONFIG_DIR", secureStorage));
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        var started = launcher.startRun("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), null);
         try {
             var connection = started.connection();
             String id = connection.newSession(workspace, Duration.ofSeconds(5)).sessionId();
@@ -345,7 +345,7 @@ class AcpProcessLauncherTest {
         Path project = Files.createDirectories(workspace.resolve(".claude"));
         Path projectSettings = Files.writeString(project.resolve("settings.json"), blank);
         var launcher = peer("claude", "true", Map.of("CLAUDE_CONFIG_DIR", home.toString()));
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        var started = launcher.startRun("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), null);
         try {
             var connection = started.connection();
             String id = connection.newSession(workspace, Duration.ofSeconds(5)).sessionId();
@@ -370,7 +370,7 @@ class AcpProcessLauncherTest {
         Files.writeString(home.resolve("settings.json"), "{\"env\":{\"TOKEN\":invalidSecretValue}}");
         Path workspace = tempDir.resolve("run");
         var launcher = peer("claude", "true", Map.of("CLAUDE_CONFIG_DIR", home.toString()));
-        var started = launcher.start("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        var started = launcher.startRun("claude", workspace, UUID.randomUUID(), List.of(), Map.of(), null);
         try {
             var failure = Assertions.assertThrows(AcpRuntimeException.class, () ->
                     started.connection().newSession(workspace, Duration.ofSeconds(5)));
@@ -386,7 +386,7 @@ class AcpProcessLauncherTest {
     void transientClaudeProcessKeepsItsOwnProfile() throws Exception {
         Path workspace = tempDir.resolve("probe");
         var launcher = peer("claude", "printf '%s' \"$CLAUDE_CONFIG_DIR\" > profile");
-        var process = launcher.start("claude", workspace, UUID.randomUUID(), List.of(),
+        var process = launcher.startTransient("claude", workspace, UUID.randomUUID(), List.of(),
                 Map.of("CLAUDE_CONFIG_DIR", "configured-profile"), Duration.ofSeconds(5));
         try {
             Assertions.assertEquals("configured-profile", Files.readString(workspace.resolve("profile")));
@@ -405,7 +405,7 @@ class AcpProcessLauncherTest {
         var profile = Map.of("OPENCODE_DB", tempDir.resolve("shared.db").toString(),
                 "HGSDLC_OPENCODE_RUN_DB", "false", "OPENAI_API_KEY", "synthetic");
         var launcher = peer("opencode", setup, profile);
-        var started = launcher.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null);
+        var started = launcher.startRun("opencode", root, UUID.randomUUID(), List.of(), Map.of(), null);
         Path marker;
         try (var markers = Files.newDirectoryStream(root, ".opencode-shared-*")) {
             marker = markers.iterator().next();
@@ -423,19 +423,19 @@ class AcpProcessLauncherTest {
 
         var switched = peer("opencode", setup, Map.of("OPENCODE_DB", profile.get("OPENCODE_DB"),
                 "HGSDLC_OPENCODE_RUN_DB", "true"));
-        switched.stop(switched.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        switched.stop(switched.startRun("opencode", root, UUID.randomUUID(), List.of(), Map.of(), null));
         var changed = peer("opencode", setup, Map.of("OPENCODE_DB", tempDir.resolve("another.db").toString()));
-        Assertions.assertThrows(AcpRuntimeException.class, () -> changed.start(
-                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> changed.startRun(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), null));
         Assertions.assertThrows(AcpRuntimeException.class, () -> changed.startOpenCodeCleanup(
                 tempDir.resolve("neutral"), UUID.randomUUID(), marker.getFileName().toString().substring(".opencode-shared-".length()),
                 Duration.ofSeconds(2)));
-        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start("opencode", root,
-                UUID.randomUUID(), List.of(), Map.of("OPENCODE_DB", "injected"), (Path) null));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun("opencode", root,
+                UUID.randomUUID(), List.of(), Map.of("OPENCODE_DB", "injected"), null));
         Files.delete(marker);
         Files.createSymbolicLink(marker, Files.createFile(tempDir.resolve("other")));
-        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
-                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), null));
     }
 
     @Test
@@ -445,19 +445,19 @@ class AcpProcessLauncherTest {
         for (String local : List.of("true", "false")) {
             var launcher = peer("opencode", "printf '%s' \"$OPENCODE_DB\" > database",
                     Map.of("HGSDLC_OPENCODE_RUN_DB", local, "OPENCODE_DB", ""));
-            launcher.stop(launcher.start("opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+            launcher.stop(launcher.startRun("opencode", root, UUID.randomUUID(), List.of(), Map.of(), null));
             Assertions.assertEquals(database.toString(), Files.readString(root.resolve("database")));
             try (var entries = Files.newDirectoryStream(root, ".opencode-shared-*")) {
                 Assertions.assertFalse(entries.iterator().hasNext());
             }
         }
         var conflict = peer("opencode", "true", Map.of("OPENCODE_DB", tempDir.resolve("global").toString()));
-        Assertions.assertThrows(AcpRuntimeException.class, () -> conflict.start(
-                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> conflict.startRun(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), null));
         Files.createSymbolicLink(Path.of(database + "-wal"), tempDir.resolve("external"));
         var launcher = peer("opencode", "true", Map.of("OPENCODE_DB", ""));
-        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
-                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun(
+                "opencode", root, UUID.randomUUID(), List.of(), Map.of(), null));
     }
 
     @Test
@@ -465,13 +465,13 @@ class AcpProcessLauncherTest {
         var launcher = peer("opencode", "true", Map.of("HGSDLC_OPENCODE_RUN_DB", "false", "OPENCODE_DB", ""));
         var script = tempDir.resolve("peer/agent.sh");
         Files.writeString(script, Files.readString(script).replace("\"delete\":{}", "\"delete\":false"));
-        var error = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
-                "opencode", tempDir.resolve("run"), UUID.randomUUID(), List.of(), Map.of(), (Path) null));
+        var error = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun(
+                "opencode", tempDir.resolve("run"), UUID.randomUUID(), List.of(), Map.of(), null));
         Assertions.assertEquals("ACP_COMPLETION_UNSUPPORTED", error.getErrorCode());
         AcpShellFixture.assertStopped(tempDir.resolve("peer"));
         Assertions.assertEquals(1, Files.readAllLines(tempDir.resolve("peer/requests.jsonl")).size());
         var transientRoot = tempDir.resolve("transient");
-        launcher.stop(launcher.start("opencode", transientRoot, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5)));
+        launcher.stop(launcher.startTransient("opencode", transientRoot, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5)));
         try (var markers = Files.newDirectoryStream(transientRoot, ".opencode-shared-*")) {
             Assertions.assertFalse(markers.iterator().hasNext());
         }
@@ -506,7 +506,7 @@ class AcpProcessLauncherTest {
         AcpProcessLauncher launcher = new AcpProcessLauncher(settings, new ObjectMapper());
         Path stderrDump = tempDir.resolve("agent.stderr.log");
         try {
-            AcpRuntimeException ex = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
+            AcpRuntimeException ex = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun(
                     "claude", tempDir.resolve("workspace"), UUID.randomUUID(), List.of(), Map.of(),
                     stderrDump, Duration.ofMillis(500)));
             Assertions.assertEquals("ACP_TIMEOUT", ex.getErrorCode());
@@ -530,7 +530,7 @@ class AcpProcessLauncherTest {
 
         AcpRuntimeException ex = Assertions.assertThrows(
                 AcpRuntimeException.class,
-                () -> launcher.start(
+                () -> launcher.startRun(
                         "claude", workspace, UUID.randomUUID(), List.of(), Map.of(), stderrDump, Duration.ofMillis(500)));
 
         Assertions.assertEquals("ACP_TIMEOUT", ex.getErrorCode());
@@ -543,7 +543,7 @@ class AcpProcessLauncherTest {
     @Timeout(10)
     void managedStopConfirmsExitBeforeClosingTransport(boolean closeConnectionDirectly) throws Exception {
         try (var peer = managedPeer("ready")) {
-            var started = peer.launcher.start("claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2));
+            var started = peer.launcher.startTransient("claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2));
             if (closeConnectionDirectly) {
                 started.connection().close();
             } else {
@@ -562,7 +562,7 @@ class AcpProcessLauncherTest {
     void managedFailedInitializeConfirmsExitBeforeClosingTransportAndCapturesStderr() throws Exception {
         try (var peer = managedPeer("initialize-error")) {
             Path stderrDump = tempDir.resolve("managed.stderr.log");
-            var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> peer.launcher.start(
+            var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> peer.launcher.startRun(
                     "claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), stderrDump, Duration.ofSeconds(2)));
 
             Assertions.assertEquals("ACP_REQUEST_FAILED", failure.getErrorCode());
@@ -586,7 +586,7 @@ class AcpProcessLauncherTest {
                 }
                 throw new IOException("missing exit proof");
             }).when(peer.owner).stopAndConfirm(Mockito.eq(peer.process), Mockito.any());
-            var started = peer.launcher.start("claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2));
+            var started = peer.launcher.startTransient("claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2));
             var failure = Assertions.assertThrows(AcpProcessLauncher.ManagedStopUnconfirmed.class,
                     () -> peer.launcher.stop(started));
             var cleanupCount = new java.util.concurrent.atomic.AtomicInteger();
@@ -620,7 +620,7 @@ class AcpProcessLauncherTest {
                         .stopAndConfirm(Mockito.eq(peer.process), Mockito.any());
             }
 
-            var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> peer.launcher.start(
+            var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> peer.launcher.startTransient(
                     "claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2)));
 
             Mockito.verify(peer.owner).stopAndConfirm(peer.process, Duration.ofSeconds(10));

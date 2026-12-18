@@ -1,16 +1,13 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
-import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /** Shared OpenCode profiles contain credentials as well as sessions. Only the CLI may mutate them. */
@@ -25,27 +22,12 @@ public final class OpenCodeSessionCleanup {
 
     public void clean(Path runRoot, String expectedDigest, BooleanSupplier admitted) throws IOException {
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-        try {
-            checkAdmission(admitted);
-            UUID slot = manager.acquireTransientSlot();
-            Path temp = null;
-            boolean deferred = false;
-            try {
-                temp = Files.createTempDirectory("hgsdlc-opencode-cleanup-");
-                var process = launcher.startOpenCodeCleanup(temp, slot, expectedDigest, remaining(deadline));
-                try {
-                    deleteSessions(process.connection(), runRoot, deadline, admitted);
-                } finally {
-                    launcher.stop(process);
-                }
-            } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
-                Path workspace = temp;
-                deferred = true;
-                launcher.deferCleanup(pending.started(), () -> release(slot, workspace));
-                throw pending;
-            } finally {
-                if (!deferred) release(slot, temp);
-            }
+        checkAdmission(admitted);
+        try (var process = new TransientAcpProcess(launcher, manager, Path.of(System.getProperty("java.io.tmpdir")),
+                "hgsdlc-opencode-cleanup-")) {
+            var started = process.start(slot -> launcher.startOpenCodeCleanup(process.workspace, slot,
+                    expectedDigest, remaining(deadline)));
+            deleteSessions(started.connection(), runRoot, deadline, admitted);
         } catch (RuntimeException failure) {
             // RPC errors and CLI diagnostics may contain credentials.
             throw new IOException("OpenCode session cleanup unavailable");
@@ -68,11 +50,6 @@ public final class OpenCodeSessionCleanup {
             throw new IOException("OpenCode sessions remain");
         }
         checkAdmission(admitted);
-    }
-
-    private void release(UUID slot, Path temp) {
-        manager.releaseTransientSlot(slot);
-        if (temp != null) FileSystemUtils.deleteRecursively(temp.toFile());
     }
 
     private static Set<String> sessions(AcpClientSideConnection connection, Path root, long deadline) throws IOException {
@@ -105,9 +82,11 @@ public final class OpenCodeSessionCleanup {
         if (!admitted.getAsBoolean()) throw new IOException("Worker lost cleanup admission");
     }
 
-    private static Duration remaining(long deadline) throws IOException {
+    private static Duration remaining(long deadline) {
         long nanos = deadline - System.nanoTime();
-        if (nanos <= 0 || Thread.currentThread().isInterrupted()) throw new IOException("OpenCode cleanup interrupted");
+        if (nanos <= 0 || Thread.currentThread().isInterrupted()) {
+            throw new AcpRuntimeException("ACP_TIMEOUT", "OpenCode cleanup interrupted");
+        }
         return Duration.ofNanos(nanos);
     }
 }

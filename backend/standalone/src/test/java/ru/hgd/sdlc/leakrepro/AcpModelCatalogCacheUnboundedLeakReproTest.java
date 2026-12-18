@@ -107,7 +107,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
         Map<String, Object> cache = modelNamesCacheOf(adapter);
         Assertions.assertEquals(1, cache.size(), "варианты регистра/нормализации сходятся в один ключ");
         Assertions.assertTrue(cache.containsKey("qwen"), "ключ кэша — нормализованное имя агента (qwen)");
-        Mockito.verify(launcher, Mockito.times(1)).start(
+        Mockito.verify(launcher, Mockito.times(1)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -148,7 +148,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
         Assertions.assertEquals(cap, cache.size(), "кэш насыщается ровно до лимита");
         Assertions.assertFalse(cache.containsKey("probe_1"), "самые старые ключи вытеснены LRU");
         Assertions.assertTrue(cache.containsKey("probe_" + DISTINCT_KEYS), "свежие ключи остаются");
-        Mockito.verify(launcher, Mockito.times(DISTINCT_KEYS)).start(
+        Mockito.verify(launcher, Mockito.times(DISTINCT_KEYS)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -177,7 +177,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
 
         // Ленивый TTL сохранён: повторный запрос того же ключа перепробивает его и перезакэширует.
         Assertions.assertEquals("canned-model", adapter.loadModels("probe-" + cap).getFirst().modelId());
-        Mockito.verify(launcher, Mockito.times(startsAfterWarmup + 1)).start(
+        Mockito.verify(launcher, Mockito.times(startsAfterWarmup + 1)).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
@@ -204,7 +204,7 @@ class AcpModelCatalogCacheUnboundedLeakReproTest {
                         )
                 ));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),

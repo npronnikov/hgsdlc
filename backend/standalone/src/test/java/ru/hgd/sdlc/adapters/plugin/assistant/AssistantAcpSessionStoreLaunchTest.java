@@ -85,7 +85,7 @@ class AssistantAcpSessionStoreLaunchTest {
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
         Process process = mock(Process.class);
         Duration timeout = Duration.ofSeconds(handshakeSeconds);
-        when(launcher.start(eq("codex"), any(), any(), eq(List.of()), eq(Map.of()), eq(timeout)))
+        when(launcher.startTransient(eq("codex"), any(), any(), eq(List.of()), eq(Map.of()), eq(timeout)))
                 .thenReturn(new AcpProcessLauncher.StartedAcpProcess("fixture", process, connection));
         when(connection.newSession(any(), eq(timeout)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("returned-session", null));

@@ -582,7 +582,7 @@ class AcpProcessManagerTest {
         org.junit.jupiter.api.Assertions.assertSame(error,
                 org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
                         () -> manager.ensureRunProcess(run, "qwen")));
-        Mockito.verify(launcher, Mockito.never()).start(Mockito.any(), Mockito.any(), Mockito.any(),
+        Mockito.verify(launcher, Mockito.never()).startRun(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(Path.class));
     }
 
@@ -604,7 +604,7 @@ class AcpProcessManagerTest {
                 new ru.hgd.sdlc.application.execution.exception.AcpRuntimeException(
                         "ACP_COMPLETION_STOP_UNCONFIRMED", "missing exit proof"));
         Mockito.when(workspaces.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startRun(
                 Mockito.eq("qwen"), Mockito.eq(tempDir), Mockito.eq(run.getId()), Mockito.any(), Mockito.any(),
                 Mockito.nullable(Path.class))).thenThrow(unconfirmed);
         Mockito.when(launcher.hasManagedGroup(process)).thenReturn(true);

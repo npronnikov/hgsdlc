@@ -40,7 +40,7 @@ class AcpCapacityAdmissionTest {
         when(settings.getAcpCapacityLimits()).thenAnswer(call -> limits.get());
         when(runs.findById(any())).thenAnswer(call -> Optional.ofNullable(records.get(call.getArgument(0))));
         when(paths.resolveRunWorkspaceRoot(any())).thenAnswer(call -> root.resolve(((RunEntity) call.getArgument(0)).getId().toString()));
-        when(launcher.start(anyString(), any(Path.class), any(UUID.class), anyList(), anyMap(), nullable(Path.class)))
+        when(launcher.startRun(anyString(), any(Path.class), any(UUID.class), anyList(), anyMap(), nullable(Path.class)))
                 .thenAnswer(call -> {
                     Process process = mock(Process.class);
                     AtomicBoolean state = new AtomicBoolean(true);

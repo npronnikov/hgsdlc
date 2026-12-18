@@ -405,7 +405,7 @@ public class AssistantAcpSessionStore {
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
             UUID contextId = ownedWorkspace ? conversationActivityId(UUID.fromString(key)) : UUID.randomUUID();
-            started = processLauncher.start(
+            started = processLauncher.startTransient(
                     agent, workspace, contextId, List.of(), Map.of(), handshakeTimeout);
             process = started.process();
             connection = started.connection();

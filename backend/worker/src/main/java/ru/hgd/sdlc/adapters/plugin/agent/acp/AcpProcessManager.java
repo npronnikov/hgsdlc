@@ -231,8 +231,9 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
             boolean openCodeJudge = "opencode".equals(TextUtil.normalize(codingAgent)) && isJudgeOwner(runId);
             started = openCodeJudge
-                    ? processLauncher.startOpenCodeJudge(workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath)
-                    : processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
+                    ? processLauncher.startTransient(codingAgent, workspaceRoot, runId, additionalCliArgs, environment,
+                            stderrDumpPath, AcpProcessLauncher.DEFAULT_HANDSHAKE_TIMEOUT)
+                    : processLauncher.startRun(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
             candidate = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, started);
             requireRunAdmission(runId);
             writeProcessMarker(candidate);

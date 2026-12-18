@@ -118,9 +118,9 @@ class GateAskProcessOwnershipTest {
         var adapter = new AcpRuntimeAdapter(processes, settings, mapper);
         var continuationProcess = stubProcess(continuation, attempt.getAgentSessionId());
         var chatProcess = stubProcess(chat, OLD_SESSION);
-        when(launcher.start(eq("claude"), eq(workspace), eq(run.getId()), eq(MCP_ARGS), anyMap(), nullable(Path.class)))
+        when(launcher.startRun(eq("claude"), eq(workspace), eq(run.getId()), eq(MCP_ARGS), anyMap(), nullable(Path.class)))
                 .thenReturn(continuationProcess);
-        when(launcher.start(eq("claude"), eq(workspace), eq(run.getId()), eq(List.of()), anyMap(), nullable(Path.class)))
+        when(launcher.startRun(eq("claude"), eq(workspace), eq(run.getId()), eq(List.of()), anyMap(), nullable(Path.class)))
                 .thenReturn(chatProcess, continuationProcess);
         var users = mock(UserRepository.class);
         var owner = mock(User.class);
