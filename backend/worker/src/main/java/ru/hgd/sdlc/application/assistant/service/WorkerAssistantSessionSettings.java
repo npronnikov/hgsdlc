@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
@@ -8,6 +9,7 @@ import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 public class WorkerAssistantSessionSettings implements AssistantSessionSettings {
     private final AgentWorkspaceSettings agents;
     private final WorkerSettingQueries settings;

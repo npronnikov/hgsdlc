@@ -4,11 +4,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerWorkspaceCleanupController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
@@ -22,7 +20,6 @@ import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 
-@Import(WorkerWorkspaceCleanupController.class)
 @Conditional(RuntimeRole.class)
 public class WorkerWorkspaceCleanupConfiguration {
     @Bean

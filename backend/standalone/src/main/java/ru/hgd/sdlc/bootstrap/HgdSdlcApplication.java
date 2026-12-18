@@ -47,7 +47,6 @@ import ru.hgd.sdlc.application.auth.RoleCatalogService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationReceipts;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
-import ru.hgd.sdlc.application.execution.service.LocalGateReviewCommentContext;
 import ru.hgd.sdlc.application.execution.service.NodeLogService;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
@@ -148,7 +147,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
         OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
         RunModelCatalogConfiguration.class,
         ApiAuthConfiguration.class, ApiGateCommandConfiguration.class, ApiTakeoverConfiguration.class,
-        WorkerGateContextConfiguration.class, WorkerRuntimeTimersConfiguration.class, LocalGateReviewCommentContext.class,
+        WorkerGateContextConfiguration.class, WorkerRuntimeTimersConfiguration.class,
         WorkerWorkspaceFilesystemConfiguration.class, StandaloneRunConfiguration.class,
         ApiRunCreationConfiguration.class, ApiRunPreflightConfiguration.class,
         ApiRunReadConfiguration.class, ApiRunWorkspaceConfiguration.class,

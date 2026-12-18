@@ -4,8 +4,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpAgentModelProbe;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
@@ -18,7 +16,6 @@ import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
-@Import(WorkerModelCatalogController.class)
 public class WorkerModelCatalogConfiguration {
     @Bean
     WorkerModelDiscovery workerModelDiscovery(WorkerRegistrationSession session, WorkerSettingQueries settings,

@@ -5,6 +5,11 @@ import ru.hgd.sdlc.adapters.plugin.assistant.RunSkillMaterializerAdapter;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
+import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 
 @Import({
         WorkerPromptConfiguration.class,
@@ -13,7 +18,12 @@ import ru.hgd.sdlc.application.execution.CatalogContentResolver;
         CatalogContentResolver.class,
         SkillPackageService.class,
         PageSkillResolver.class,
-        RunSkillMaterializerAdapter.class
+        RunSkillMaterializerAdapter.class,
+        InstructionTemplateRenderer.class,
+        RepositoryRulesBootstrapSection.class,
+        SettingsNormalizer.class,
+        AgentTemplateLoader.class,
+        AgentWorkspaceSettings.class
 })
 public class WorkerAgentStrategyConfiguration {
 }

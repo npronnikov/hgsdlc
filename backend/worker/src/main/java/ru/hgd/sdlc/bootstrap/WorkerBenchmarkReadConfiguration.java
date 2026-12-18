@@ -5,10 +5,7 @@ import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
 import org.springframework.core.type.AnnotatedTypeMetadata;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkJudgeLogController;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkSourceController;
 import ru.hgd.sdlc.application.benchmark.BenchmarkCaseOwnership;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogFiles;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogLookup;
@@ -23,7 +20,6 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(WorkerBenchmarkReadConfiguration.LocalReads.class)
-@Import({WorkerBenchmarkSourceController.class, WorkerBenchmarkJudgeLogController.class})
 public class WorkerBenchmarkReadConfiguration {
     @Bean
     BenchmarkJudgeLogFiles benchmarkJudgeLogFiles(BenchmarkJudgeLogLookup lookup,

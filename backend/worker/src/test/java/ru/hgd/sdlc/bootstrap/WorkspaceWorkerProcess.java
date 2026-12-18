@@ -8,6 +8,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
@@ -35,6 +39,8 @@ import java.util.UUID;
 @EnableAutoConfiguration
 @Import({
         RuntimeCompositionConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerHttpProtocolConfiguration.class,
+        WorkerRunAccess.class, WorkerRunWorkspaceReadController.class, WorkerRunWorkspaceWriteController.class,
+        WorkerRunOwnerDataController.class,
         ProcessExecutionConfiguration.class, WorkspaceFs.class, RunWorkspacePaths.class, RunGitReviewCore.class,
         GitOperationProperties.class, ProjectWorkspacePathResolver.class, ProducedArtifactPaths.class,
         RunRepositoryWorkspaceService.class

@@ -75,7 +75,8 @@ class WorkerAssistantStreamHttpTest {
             context.registerBean(AuthorizationService.class, () -> mock(AuthorizationService.class));
             context.registerBean(AssistantNdjson.class, () -> new AssistantNdjson(mapper));
             new AnnotatedBeanDefinitionReader(context)
-                    .register(MvcConfiguration.class, WorkerAssistantExecutionConfiguration.class);
+                    .register(MvcConfiguration.class, WorkerAssistantExecutionConfiguration.class,
+                            WorkerAssistantConversationController.class);
             context.refresh();
             var mvc = MockMvcBuilders.webAppContextSetup(context).build();
             SecurityContextHolder.getContext().setAuthentication(

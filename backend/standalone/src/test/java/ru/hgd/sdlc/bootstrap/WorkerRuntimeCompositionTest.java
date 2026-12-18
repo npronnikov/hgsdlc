@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.context.support.GenericApplicationContext;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -185,7 +186,6 @@ class WorkerRuntimeCompositionTest {
             when(platform.stopAndConfirm(eq(previous), any())).thenReturn(new ExitEvidence(true, ""));
             var processes = new WorkerRunProcesses(lease, volumeId, identity, new ManagedProcessController(tickets, platform));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume.toRealPath(), lease, processes);
-            var wiring = new WorkerRuntimeConfiguration();
             var session = new WorkerProcessConfiguration().workerRegistrationSession(
                     resources, ENDPOINT, PROFILE, registry, new MockEnvironment());
             var lifecycle = new WorkerSettingsConfiguration().workerRuntimeLifecycle(
@@ -207,10 +207,14 @@ class WorkerRuntimeCompositionTest {
                     callbacks);
             var dispatcher = dispatchWiring.createDispatcher(session, queue, tasks::add, null, () -> 8, processes,
                     stages, acp, stops, controls, activities);
+            var dispatcherBeans = new StaticListableBeanFactory();
+            var wake = new WorkerWakeConfiguration().localOwnedRunWakeAdapter(
+                    dispatcherBeans.getBeanProvider(OwnedRunDispatcher.class));
+            dispatcherBeans.addBean("ownedRunDispatcher", dispatcher);
             var created = dispatch(identity, queue, Stage.CREATED);
 
             lifecycle.run(null);
-            dispatcher.wake(created.runId());
+            wake.wake(created.runId());
             assertThat(tasks).isEmpty();
             assertThat(tickets.readAll()).isEmpty();
             verify(startupRecovery, never()).reconcileBeforeReady(any());
@@ -228,7 +232,7 @@ class WorkerRuntimeCompositionTest {
             var publishing = dispatch(identity, queue, Stage.WAITING_PUBLISH);
             var callback = dispatch(identity, queue, Stage.WAITING_EXTERNAL_GATE);
             for (RunWork work : new RunWork[] {created, queued, publishing, callback}) {
-                dispatcher.wake(work.runId());
+                wake.wake(work.runId());
                 tasks.remove().run();
             }
             verify(workspace).prepare(created);
@@ -239,7 +243,7 @@ class WorkerRuntimeCompositionTest {
             var stopping = dispatch(identity, queue, Stage.STOPPING);
             when(queue.findOwnedRun(identity, stopping.runId())).thenReturn(Optional.of(
                     new RunWorkerQueueRepository.OwnedRun(stopping, ru.hgd.sdlc.domain.execution.RunStatus.STOPPING)));
-            dispatcher.wake(stopping.runId());
+            wake.wake(stopping.runId());
             await().atMost(2, TimeUnit.SECONDS).untilAsserted(() -> verify(stops).finishStop(stopping));
             assertThatThrownBy(() -> processes.activities().enterWriter(stopping.runId()))
                     .isInstanceOf(IllegalStateException.class);

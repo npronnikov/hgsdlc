@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -35,7 +35,7 @@ public class WorkerMetricSamplingConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean(ServerMetricSettings.class)
+    @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
     ServerMetricSettings workerMetricSettings(OperationalSettingsReader settings) {
         return settings::readMetricSchedule;
     }

@@ -24,11 +24,15 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.WorkerAssistantSessionSettings;
 import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
@@ -38,6 +42,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
@@ -93,6 +98,12 @@ class WorkerAssistantRoleContextTest {
                                 + Base64.getEncoder().encodeToString(new byte[32]))) {
             assertThat(context.getBean(AssistantTurnHistory.class)).isInstanceOf(AssistantChatService.class);
             assertThat(context.getBean(AssistantAcpPort.class)).isInstanceOf(AssistantAcpAdapter.class);
+            assertThat(context.getBeansOfType(AssistantSessionSettings.class).values())
+                    .singleElement().isInstanceOf(WorkerAssistantSessionSettings.class);
+            assertThat(context.getBeansOfType(CodingAgentModelCatalogPort.class).values())
+                    .singleElement().isInstanceOf(SharedWorkerModelCatalog.class);
+            assertThat(context.getBeansOfType(WorkerModelCatalogRefresh.class).values())
+                    .singleElement().isInstanceOf(WorkerModelDiscovery.class);
             assertThat(context.getBean(WorkerAssistantConversationController.class)).isNotNull();
             assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
             assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();

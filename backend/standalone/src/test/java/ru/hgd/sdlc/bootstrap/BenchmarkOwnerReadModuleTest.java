@@ -82,7 +82,8 @@ class BenchmarkOwnerReadModuleTest {
     @Test
     void ownedApiDoesNotRegisterWorkerFilesystemReaders() {
         new ApplicationContextRunner().withUserConfiguration(ApiBenchmarkReadConfiguration.class,
-                        WorkerBenchmarkReadConfiguration.class, WorkerOwnerReadConfiguration.class)
+                        WorkerBenchmarkReadConfiguration.class, WorkerOwnerReadConfiguration.class,
+                        WorkerBenchmarkSourceController.class, WorkerBenchmarkJudgeLogController.class)
                 .withPropertyValues("hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=true")
                 .withBean(BenchmarkJudgeLogLookup.class, () -> mock(BenchmarkJudgeLogLookup.class))
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
@@ -121,7 +122,8 @@ class BenchmarkOwnerReadModuleTest {
                 new BenchmarkJudgeLogLookup.Location(caseRoot.toString(), 1, "VALID", owner.workerId(), 1, UUID.randomUUID()));
 
         new ApplicationContextRunner().withUserConfiguration(ApiBenchmarkReadConfiguration.class,
-                        WorkerBenchmarkReadConfiguration.class, WorkerOwnerReadConfiguration.class)
+                        WorkerBenchmarkReadConfiguration.class, WorkerOwnerReadConfiguration.class,
+                        WorkerBenchmarkSourceController.class, WorkerBenchmarkJudgeLogController.class)
                 .withPropertyValues("hgsdlc.application.role=standalone", "hgsdlc.scheduler.enabled=true")
                 .withBean(BenchmarkJudgeLogLookup.class, () -> lookup)
                 .withBean(BenchmarkSourceAccess.class, () -> mock(BenchmarkSourceAccess.class))

@@ -19,11 +19,11 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 @Import({WorkerRunAccess.class, WorkerGateConversationController.class})
 public class WorkerGateConversationConfiguration {
     @Bean
     @ConditionalOnMissingBean(GateConversationUseCase.class)
-    @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
     GateConversationUseCase workerGateConversation(GateAskService asks) {
         return new GateConversationUseCase() {
             @Override

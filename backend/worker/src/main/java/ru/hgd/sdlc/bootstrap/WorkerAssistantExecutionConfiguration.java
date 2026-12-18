@@ -5,9 +5,7 @@ import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
 import org.springframework.core.type.AnnotatedTypeMetadata;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnArtifacts;
@@ -21,7 +19,6 @@ import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import java.util.Optional;
 
 @Configuration(proxyBeanMethods = false)
-@Import(WorkerAssistantConversationController.class)
 @Conditional(WorkerAssistantExecutionConfiguration.LocalExecution.class)
 public class WorkerAssistantExecutionConfiguration {
     @Bean
