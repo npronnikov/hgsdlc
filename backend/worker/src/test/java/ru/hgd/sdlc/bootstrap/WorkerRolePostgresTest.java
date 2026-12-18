@@ -56,6 +56,8 @@ import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.SettingsWriteOperations;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.webhook.port.in.RunWebhookSelection;
+import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -153,6 +155,8 @@ class WorkerRolePostgresTest {
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();
             assertThat(context.getBeansOfType(SystemSettingStore.class)).isEmpty();
             assertThat(context.getBeansOfType(SettingsWriteOperations.class)).isEmpty();
+            assertThat(context.getBeansOfType(WebhookUseCase.class)).isEmpty();
+            assertThat(context.getBeansOfType(RunWebhookSelection.class)).hasSize(1);
             context.getBean(ServerMetricSamplerService.class).tick(7);
             assertThat(context.getBean(JdbcTemplate.class).queryForObject(
                     "SELECT count(*) FROM worker_metric_samples WHERE incarnation_id = ?", Long.class,

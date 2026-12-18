@@ -55,6 +55,10 @@ import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
+import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.util.concurrent.CopyOnWriteArrayList;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -135,6 +139,9 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired
     ApiKeyCommandUseCase apiKeyCommands;
 
+    @Autowired
+    WebhookUseCase webhooks;
+
     @SpyBean
     WorkerRegistryRepository registry;
 
@@ -162,7 +169,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             var target = SchedulerTarget.worker(workerId, worker.identity().incarnationId());
             var journal = new JdbcSchedulerInvocationJournal(jdbcTemplate,
                     new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource())),
-                    new SchedulerWorkerAdmissionAdapter(registry));
+                new SchedulerWorkerAdmissionAdapter(registry));
             var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, workerId, Instant.now());
             journal.createOrRead(task);
             journal.bindTarget(task.invocationId(), target);
@@ -242,6 +249,19 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             internalPort = reservation.getLocalPort();
         }
         String schedulerKey = Base64.getEncoder().encodeToString(new byte[32]);
+        var webhookServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        List<String> hookRequests = new CopyOnWriteArrayList<>();
+        webhookServer.createContext("/notify", exchange -> {
+            hookRequests.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        webhookServer.start();
+        String webhookUri = "http://127.0.0.1:" + webhookServer.getAddress().getPort() + "/notify";
+        webhooks.updateSettings(project.getId(), true);
+        var webhook = webhooks.createOutbound(project.getId(), "completion", "Completion", webhookUri, "POST",
+                "RUN_COMPLETED", null, null);
         try (var worker = startLocalOwner(workerId, root, volume, false, "worker",
                 "--spring.datasource.username=hgsdlc_worker", "--spring.datasource.password=" + password,
                 "--hgsdlc.worker.operator-recovery-enabled=true", "--hgsdlc.scheduler.enabled=true",
@@ -296,6 +316,13 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     .isEqualTo("completed");
             assertThat(jdbcTemplate.queryForObject("SELECT revision FROM run_read_revisions WHERE run_id=?", Long.class, run))
                     .isPositive();
+            await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+                assertThat(hookRequests).hasSize(1);
+                assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM outbound_hook_record WHERE run_id=? AND hook_id=? AND http_status=204",
+                        Integer.class, run, webhook.id())).isEqualTo(1);
+                assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM notification_deliveries WHERE run_id=?",
+                        Integer.class, run)).isZero();
+            });
 
             UUID cancelled = launch(token, project.getId(), flow.getCanonicalName());
             waitForRunStatus(cancelled, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
@@ -310,6 +337,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(delivery.execute(task, target).httpStatus()).isEqualTo(202);
             await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                     assertThat(journal.find(task.invocationId()).orElseThrow().state()).isEqualTo(SchedulerExecutionState.SUCCEEDED));
+        } finally {
+            webhookServer.stop(0);
         }
     }
 

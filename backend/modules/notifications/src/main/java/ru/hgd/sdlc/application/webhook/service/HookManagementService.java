@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.webhook.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
-import ru.hgd.sdlc.application.webhook.port.in.RunWebhookSelection;
 import ru.hgd.sdlc.application.webhook.port.out.NotificationContext;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -18,7 +17,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 @Service
-public class HookManagementService implements WebhookUseCase, RunWebhookSelection {
+public class HookManagementService implements WebhookUseCase {
     private final WebhookRepository webhookRepository;
     private final NotificationContext context;
 
@@ -122,10 +121,6 @@ public class HookManagementService implements WebhookUseCase, RunWebhookSelectio
 
     private NotificationContext.ProjectSettings requireProject(UUID projectId) {
         return context.findProject(projectId).orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
-    }
-
-    @Override public List<UUID> outboundHookIds(UUID runId) {
-        return webhookRepository.findRunOutboundHooks(runId).stream().map(hook -> hook.getHookId()).toList();
     }
 
     @Override public List<DeliveryRecord> listRecords(UUID runId) {

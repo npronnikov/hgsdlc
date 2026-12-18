@@ -11,12 +11,18 @@ import ru.hgd.sdlc.adapters.persistence.webhook.OutboundHookRecordJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.webhook.RunOutboundHookJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.webhook.WebhookRepositoryImpl;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.application.webhook.port.in.RunWebhookSelection;
 
 @Configuration(proxyBeanMethods = false)
 public class WebhookPersistenceConfiguration {
     @Bean
     NotificationOutboxPort notificationOutbox(JdbcTemplate jdbc, WebhookRepository hooks, PlatformTransactionManager transactions) {
         return new NotificationOutbox(jdbc, hooks, transactions);
+    }
+
+    @Bean
+    RunWebhookSelection runWebhookSelection(WebhookRepository hooks) {
+        return runId -> hooks.findRunOutboundHooks(runId).stream().map(hook -> hook.getHookId()).toList();
     }
 
     @Bean

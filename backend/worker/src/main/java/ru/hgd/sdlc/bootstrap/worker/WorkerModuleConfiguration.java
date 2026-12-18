@@ -94,7 +94,6 @@ import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
-import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerAssistantRuntimeConfiguration;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
@@ -218,7 +217,6 @@ import java.util.stream.Collectors;
         WebhookPersistenceConfiguration.class,
         AfterCommitHookDispatcher.class,
         HookDispatchService.class,
-        HookManagementService.class,
         AuditTxService.class,
         NodeExecutionTxService.class,
         RunNodeTransitionTxService.class,
