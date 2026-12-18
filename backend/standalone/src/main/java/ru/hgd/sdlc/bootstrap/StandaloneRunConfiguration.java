@@ -13,15 +13,14 @@ import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunControlService;
-import ru.hgd.sdlc.bootstrap.api.ApiDebugContinuationConfiguration;
-import ru.hgd.sdlc.bootstrap.api.ApiGateConversationRoutesConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduler.StandaloneSchedulerTransportConfiguration;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
 import java.util.function.Consumer;
 
-@Import({WorkerAssistantWorkspaceConfiguration.class, ApiGateConversationRoutesConfiguration.class,
-        ApiDebugContinuationConfiguration.class, RoleRunScheduleConfiguration.class})
+@Import({StandaloneTakeoverConfiguration.class, StandaloneSchedulerTransportConfiguration.class,
+        WorkerAssistantPageContextConfiguration.class, WorkerBenchmarkAssistantConfiguration.class})
 class StandaloneRunConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "standalone", matchIfMissing = true)

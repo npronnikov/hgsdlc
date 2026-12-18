@@ -9,9 +9,9 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
+import ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabExternalGateProvider;
 import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,12 +30,10 @@ class ExternalGateContextSmokeTest {
     private SecretStorePort secretStore;
 
     @Autowired
-    @org.springframework.beans.factory.annotation.Qualifier("jenkinsExternalGateProvider")
-    private ExternalGateProviderPort jenkinsProvider;
+    private JenkinsExternalGateProvider jenkinsProvider;
 
     @Autowired
-    @org.springframework.beans.factory.annotation.Qualifier("gitLabExternalGateProvider")
-    private ExternalGateProviderPort gitLabProvider;
+    private GitLabExternalGateProvider gitLabProvider;
 
     @Test
     void contextBootsWithExternalGateBeansAndChangelog() {

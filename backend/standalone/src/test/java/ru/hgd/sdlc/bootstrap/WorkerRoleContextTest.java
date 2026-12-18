@@ -11,18 +11,36 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
+import ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
+import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.scheduler.SchedulerEngine;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -55,16 +73,23 @@ class WorkerRoleContextTest {
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
         assertThat(context.getBeansOfType(SchedulerEngine.class)).isEmpty();
         assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
+        assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep",
                         "assistant-acp-session-sweep", "server-metric-sample", "workspace-cleanup-queue",
                         "worker-heartbeat", "worker-run-queue");
-        assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
+        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
+                AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
+                GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
+                DebugContinuationService.class, OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
+                OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class, OwnedRunDispatcher.class,
+                LocalRunCodeReader.class, ProcessExecutionPort.class)) {
+            assertThat(context.getBeansOfType(service)).as(service.getSimpleName()).hasSize(1);
+        }
         assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
         assertThat(context.containsBean("externalGateDispatchWorker")).isFalse();
-        assertThat(context.getBeansOfType(ProcessExecutionPort.class)).hasSize(1);
-        assertThat(context.getBeansOfType(LocalRunCodeReader.class)).hasSize(1);
         assertThat(context.getBeansOfType(SeedUserInitializer.class)).isEmpty();
         assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();
         assertThat(context.getBeansOfType(CatalogSettingsSeedInitializer.class)).isEmpty();

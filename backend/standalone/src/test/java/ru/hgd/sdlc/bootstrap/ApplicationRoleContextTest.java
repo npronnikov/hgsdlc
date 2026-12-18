@@ -2,18 +2,12 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.core.type.classreading.SimpleMetadataReaderFactory;
 import org.springframework.dao.TransientDataAccessResourceException;
-import org.springframework.mock.env.MockEnvironment;
-import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
-import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
-import ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
-import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
-import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
-import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
-import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -23,13 +17,10 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
-import ru.hgd.sdlc.application.execution.service.GateAskService;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
-import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -105,48 +96,6 @@ class ApplicationRoleContextTest {
     }
 
     @Test
-    void benchmarkExecutionComponentsAreExcludedFromTheApiRole() throws Exception {
-        var filter = new ApplicationRoleComponentFilter();
-        var readers = new SimpleMetadataReaderFactory();
-        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "api"));
-        var services = List.of(OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
-                OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class);
-        for (Class<?> service : services) {
-            assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
-                    .as(service.getSimpleName()).isTrue();
-        }
-
-        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "worker"));
-        for (Class<?> service : services) {
-            assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
-                    .as(service.getSimpleName()).isFalse();
-        }
-    }
-
-    @Test
-    void scannerPreservesPhysicalRoleIsolationAndExplicitSchedulerRegistration() throws Exception {
-        var filter = new ApplicationRoleComponentFilter();
-        var readers = new SimpleMetadataReaderFactory();
-        var localServices = List.of(AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
-                GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
-                DebugContinuationService.class);
-        var schedule = readers.getMetadataReader(RunScheduleDispatchJob.class.getName());
-
-        for (String role : List.of("api", "worker", "standalone")) {
-            for (String schedulerEnabled : List.of("true", "false")) {
-                filter.setEnvironment(new MockEnvironment()
-                        .withProperty("hgsdlc.application.role", role)
-                        .withProperty("hgsdlc.scheduler.enabled", schedulerEnabled));
-                assertThat(filter.match(schedule, readers)).as("schedule handler in %s", role).isTrue();
-                for (Class<?> service : localServices) {
-                    assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
-                            .as("%s in %s", service.getSimpleName(), role).isEqualTo("api".equals(role));
-                }
-            }
-        }
-    }
-
-    @Test
     void unknownRoleFailsBeforeTheApplicationStarts() {
         assertThatThrownBy(() -> {
             try (var context = StandaloneTestEnvironment.application(HgdSdlcApplication.class)
@@ -169,6 +118,22 @@ class ApplicationRoleContextTest {
         assertThatThrownBy(() -> StandaloneTestEnvironment.application(HgdSdlcApplication.class)
                 .run("--hgsdlc.application.role=worker"))
                 .hasMessageContaining("HgdSdlcApplication requires hgsdlc.application.role=standalone");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"api", "worker", "unknown"})
+    void standaloneProductionMainRejectsUnsupportedRolesBeforeStartup(String role, @TempDir Path temp) {
+        Path workspace = temp.resolve("rejected-workspace");
+        String message = "unknown".equals(role)
+                ? "hgsdlc.application.role must be one of standalone, api, worker"
+                : "HgdSdlcApplication requires hgsdlc.application.role=standalone";
+        assertThatThrownBy(() -> HgdSdlcApplication.main(new String[] {
+                "--hgsdlc.application.role=" + role, "--spring.profiles.active=test", "--server.port=0",
+                "--hgsdlc.worker.workspace-root=" + workspace,
+                "--spring.datasource.url=jdbc:h2:mem:rejected-standalone-role;MODE=PostgreSQL",
+                "--spring.liquibase.enabled=false", "--spring.sql.init.mode=never"
+        })).isInstanceOf(IllegalArgumentException.class).hasMessageContaining(message);
+        assertThat(workspace).doesNotExist();
     }
 
 }

@@ -10,20 +10,36 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
+import ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -41,6 +57,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -53,6 +70,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -94,6 +112,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         awaitWorkerSettingsApplied(worker.identity().workerId());
         assertThat(fixtureContext.getBeansOfType(SchedulerEngine.class)).hasSize(1);
         assertThat(fixtureContext.getBean(SchedulerEngine.class).isRunning()).isTrue();
+        assertThat(fixtureContext.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(WorkerSchedulerReceiver.class)).hasSize(1);
         assertThat(fixtureContext.getBean(SchedulerWorkerDelivery.class)).isInstanceOf(LocalSchedulerWorkerDelivery.class);
         assertThat(fixtureContext.getBeansOfType(ScheduledJobHandler.class).values())
@@ -104,6 +123,18 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
                         "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue");
         assertThat(fixtureContext.getBeansOfType(RunEventPublisher.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
+    }
+
+    @Test
+    void registersOneOfEachOwnedExecutionService() {
+        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
+                AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
+                GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
+                DebugContinuationService.class, OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
+                OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class, OwnedRunDispatcher.class,
+                LocalRunCodeReader.class, ProcessExecutionPort.class)) {
+            assertThat(fixtureContext.getBeansOfType(service)).as(service.getSimpleName()).hasSize(1);
+        }
     }
 
     @Test

@@ -4,7 +4,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
@@ -22,7 +21,6 @@ import java.util.UUID;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "standalone", matchIfMissing = true)
-@Import(WorkerTakeoverConfiguration.class)
 class StandaloneTakeoverConfiguration {
     @Bean
     TakeoverActions standaloneTakeover(AuthorizationViews authorization, OwnedRunWorkspaceQueries queue,

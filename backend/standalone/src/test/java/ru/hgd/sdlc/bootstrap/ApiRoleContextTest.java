@@ -18,7 +18,22 @@ import org.springframework.test.context.TestContextManager;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
+import ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -28,6 +43,7 @@ import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
@@ -36,6 +52,7 @@ import ru.hgd.sdlc.scheduler.SchedulerEngine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -92,11 +109,14 @@ class ApiRoleContextTest {
         assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
         assertThat(context.getBeansOfType(OwnedRunStartupRecovery.class)).isEmpty();
         assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).isEmpty();
-        assertThat(context.getBeansOfType(ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter.class)).isEmpty();
-        assertThat(context.getBeansOfType(ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore.class)).isEmpty();
-        assertThat(context.getBeansOfType(ru.hgd.sdlc.application.execution.service.GateAskService.class)).isEmpty();
-        assertThat(context.getBeansOfType(ru.hgd.sdlc.adapters.plugin.assistant.GateConversationAcpAdapter.class)).isEmpty();
-        assertThat(context.getBeansOfType(AcpProcessSweeper.class)).isEmpty();
+        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
+                AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
+                GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
+                DebugContinuationService.class, OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
+                OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class, OwnedRunDispatcher.class,
+                LocalRunCodeReader.class, ProcessExecutionPort.class)) {
+            assertThat(context.getBeansOfType(service)).as(service.getSimpleName()).isEmpty();
+        }
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).isEmpty();
