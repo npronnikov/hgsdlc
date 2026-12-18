@@ -33,8 +33,9 @@ val allowedModuleDependencies = mapOf(
     ":api" to setOf(":core", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
     ":event-stream" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
     ":modules:scheduling" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
-    ":worker" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
-    ":standalone" to setOf(":core", ":api", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
+    ":modules:orchestration:execution" to setOf(":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
+    ":worker" to setOf(":modules:orchestration:execution", ":core", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
+    ":standalone" to setOf(":modules:orchestration:execution", ":core", ":api", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver"),
 )
 val moduleClasspaths = listOf(
     "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
@@ -78,7 +79,7 @@ subprojects {
     }
 
     val modulePath = module.path
-    if (modulePath == ":modules") return@subprojects
+    if (modulePath == ":modules" || modulePath == ":modules:orchestration") return@subprojects
     val allowed = allowedModuleDependencies.getValue(modulePath)
     tasks.register("verifyBackendModuleGraph") {
         doLast {

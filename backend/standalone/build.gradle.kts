@@ -15,6 +15,7 @@ configurations {
 }
 
 dependencies {
+    implementation(project(":modules:orchestration:execution"))
     implementation(project(":modules:scheduling"))
     implementation(project(":modules:notifications"))
     implementation(project(":modules:analytics"))

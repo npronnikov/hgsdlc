@@ -28,7 +28,6 @@ EVENT_STREAM_IMPLEMENTATION = {
     "application/assistant/service/AssistantEventBus.class",
 }
 WORKER_IMPLEMENTATION = {
-    "application/execution/service/RunStepService.class",
     "adapters/plugin/shared/DefaultWorkspaceAdapter.class",
     "adapters/plugin/shared/WorkerRunProcesses.class",
     "adapters/plugin/agent/acp/AcpProcessManager.class",
@@ -132,6 +131,7 @@ standalone_path = args.standalone
 version, standalone_classes, standalone_libraries = inspect(
     standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
 core_name = f"core-{version}.jar"
+execution_name = f"execution-{version}.jar"
 api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
 event_stream_name = f"event-stream-{version}.jar"
@@ -154,11 +154,20 @@ authoring_name = f"catalog-authoring-{version}.jar"
 evaluation_name = f"evaluation-{version}.jar"
 assistant_name = f"assistant-{version}.jar"
 shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, assistant_name}
-require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name}
+require(({api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 core_classes = standalone_libraries[core_name]
 api_classes = standalone_libraries[api_name]
 worker_classes = standalone_libraries[worker_name]
+execution_classes = standalone_libraries[execution_name]
+require({PACKAGE + name for name in (
+    "application/execution/service/RunStepService.class",
+    "application/execution/service/OwnedRunDispatcher.class",
+    "application/execution/RunNodeTransitionTxService.class",
+    "application/execution/GateDecisionTxService.class",
+)} <= execution_classes, "orchestration execution: use cases")
+require(not any(name.startswith(PACKAGE + "adapters/") for name in execution_classes),
+        "orchestration execution: physical adapters")
 event_stream_classes = standalone_libraries[event_stream_name]
 shared_kernel_classes = standalone_libraries[shared_kernel_name]
 identity_classes = standalone_libraries[identity_name]
@@ -206,12 +215,15 @@ for path, launcher, title, own_classes, foreign_classes in (
     for library in shared_domain_libraries:
         require(dependencies.get(library) == standalone_libraries[library], f"{path}: {library} differs")
     if path == args.api:
+        require(execution_name not in dependencies and not packaged & execution_classes,
+                f"{path}: worker orchestration execution present in API")
         require(dependencies.get(authoring_name) == authoring_classes, f"{path}: authoring classes differ")
         require(dependencies.get(analytics_name) == standalone_libraries[analytics_name], f"{path}: analytics classes differ")
         require(dependencies.get(event_stream_name) == event_stream_classes, f"{path}: event stream classes differ")
         require(dependencies[scheduling_name] == standalone_libraries[scheduling_name], f"{path}: scheduling classes differ")
         require(scheduler_dependency in dependencies, f"{path}: missing db-scheduler")
     else:
+        require(dependencies.get(execution_name) == execution_classes, f"{path}: orchestration execution classes differ")
         require(authoring_name not in dependencies and not packaged & authoring_classes, f"{path}: catalog authoring in worker")
         require(analytics_name not in dependencies, f"{path}: Control Plane analytics present in Worker")
         require(event_stream_name not in dependencies, f"{path}: unexpected event stream library")
@@ -219,12 +231,12 @@ for path, launcher, title, own_classes, foreign_classes in (
         require(scheduling_name not in dependencies and scheduler_dependency not in dependencies,
                 f"{path}: control-plane scheduler engine present in worker")
     for library, classes in dependencies.items():
-        if library not in {core_name, scheduling_name, event_stream_name, analytics_name, authoring_name} | shared_domain_libraries:
+        if library not in {core_name, scheduling_name, event_stream_name, analytics_name, authoring_name, execution_name} | shared_domain_libraries:
             require(not classes, f"{path}: unexpected application classes in {library}")
 
 if args.full_standalone:
     full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
     require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
-    for name in {core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name} | shared_domain_libraries:
+    for name in {core_name, api_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name} | shared_domain_libraries:
         require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")

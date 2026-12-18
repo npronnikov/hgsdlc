@@ -3,3 +3,4 @@ include(":core", ":api", ":worker", ":standalone", ":event-stream", ":modules:sc
 include(":modules:notifications-api", ":modules:notifications", ":modules:analytics-api", ":modules:analytics", ":modules:analytics-metrics")
 include(":modules:evaluation")
 include(":modules:assistant")
+include(":modules:orchestration:execution")

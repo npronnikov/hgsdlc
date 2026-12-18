@@ -22,6 +22,7 @@ COPY backend/worker/build.gradle.kts ./worker/
 COPY backend/standalone/build.gradle.kts ./standalone/
 COPY backend/modules/scheduling/build.gradle.kts ./modules/scheduling/
 COPY backend/modules/scheduling/receiver/build.gradle.kts ./modules/scheduling/receiver/
+COPY backend/modules/orchestration/execution/build.gradle.kts ./modules/orchestration/execution/
 COPY backend/shared-kernel/build.gradle.kts ./shared-kernel/
 COPY backend/modules/notifications-api/build.gradle.kts ./modules/notifications-api/
 COPY backend/modules/notifications/build.gradle.kts ./modules/notifications/
@@ -43,6 +44,7 @@ COPY backend/api/src ./api/src
 COPY backend/worker/src ./worker/src
 COPY backend/modules/scheduling/src ./modules/scheduling/src
 COPY backend/modules/scheduling/receiver/src ./modules/scheduling/receiver/src
+COPY backend/modules/orchestration/execution/src ./modules/orchestration/execution/src
 COPY backend/shared-kernel/src ./shared-kernel/src
 COPY backend/modules/notifications-api/src ./modules/notifications-api/src
 COPY backend/modules/notifications/src ./modules/notifications/src
