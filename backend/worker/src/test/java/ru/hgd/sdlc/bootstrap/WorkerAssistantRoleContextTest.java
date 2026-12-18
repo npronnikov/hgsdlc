@@ -1,10 +1,16 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.junit.jupiter.api.Test;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
+import org.springframework.boot.actuate.beans.BeansEndpoint;
+import org.springframework.boot.actuate.web.mappings.servlet.DispatcherServletsMappingDescriptionProvider;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
@@ -17,20 +23,35 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
+import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
 import java.nio.file.Path;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -42,8 +63,9 @@ class WorkerAssistantRoleContextTest {
     @TempDir
     Path workspace;
 
-    @Test
-    void startsTheWorkerCompositionWithPersistentConversationsAndTheAcpAdapter() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void startsTheWorkerCompositionWithPersistentConversationsAndTheAcpAdapter(boolean schedulerEnabled) throws Exception {
         var lease = mock(WorkerWorkspaceLease.class);
         var processes = mock(WorkerRunProcesses.class);
         when(lease.verifyMountedVolume()).thenReturn(true);
@@ -62,7 +84,10 @@ class WorkerAssistantRoleContextTest {
                         "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
                         "--spring.config.import=classpath:scm-defaults.properties",
                         "--hgsdlc.application.role=worker", "--hgsdlc.worker.endpoint=http://127.0.0.1:8080",
-                        "--hgsdlc.scheduler.enabled=true",
+                        "--hgsdlc.scheduler.enabled=" + schedulerEnabled,
+                        "--hgsdlc.worker.local-wake-enabled=" + !schedulerEnabled,
+                        "--hgsdlc.worker.local-control-enabled=" + !schedulerEnabled,
+                        "--server.forward-headers-strategy=none",
                         "--hgsdlc.worker.execution-profile-key=assistant-test", "--app.version=99.1.0",
                         "--runtime.external-gate.secret-store-encryption-key="
                                 + Base64.getEncoder().encodeToString(new byte[32]))) {
@@ -78,23 +103,57 @@ class WorkerAssistantRoleContextTest {
                     handler.getBeanType().getSimpleName().equals("WorkerCatalogPublicationController"));
             assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
                     handler.getBeanType().getSimpleName().equals("WorkerCatalogRepairController"));
+            assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
+                    handler.getBeanType().getPackageName().startsWith("ru.hgd.sdlc.adapters.rest."));
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample",
                             "worker-heartbeat", "worker-run-queue", "acp-process-sweep",
                             "acp-deferred-cleanup", "assistant-acp-session-sweep");
-            assertThat(context.getBean(WorkerSchedulerReceiver.class)).isNotNull();
-            assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
-                    .extracting(ScheduledJobHandler::job)
-                    .containsExactlyInAnyOrder(SchedulerJobName.PR_QUEUE, SchedulerJobName.BENCHMARK_DISPATCH,
-                            SchedulerJobName.BENCHMARK_EVIDENCE, SchedulerJobName.BENCHMARK_JUDGE,
-                            SchedulerJobName.WORKER_EXTERNAL_GATE_POLL);
+            assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
+            assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).hasSize(1);
+            assertThat(context.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();
+            assertThat(context.getBeansOfType(AcpProcessSettings.class)).hasSize(1);
+            assertThat(context.getBeansOfType(AiNodeExecutionSettings.class)).hasSize(1);
+            assertThat(context.getBeansOfType(RunGitIdentitySettings.class)).hasSize(1);
+            assertThat(context.getBeansOfType(WorkspaceRootProvider.class)).hasSize(1);
+            assertThat(context.getBeansOfType(ExecutionSettingsSnapshotReader.class)).hasSize(1);
+            assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
+            assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+            assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
+            assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
+            assertThat(context.getClassLoader().getResource("ru/hgd/sdlc/scheduler/SchedulerEngine.class")).isNull();
+            assertThat(context.getClassLoader().getResource("ru/hgd/sdlc/eventstream/PostgresNotificationReceiver.class"))
+                    .isNull();
+            assertThat(context.getClassLoader().getResource("ru/hgd/sdlc/bootstrap/ApiApplication.class")).isNull();
+            if (schedulerEnabled) {
+                assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).hasSize(1);
+                assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                        .extracting(ScheduledJobHandler::job)
+                        .containsExactlyInAnyOrder(SchedulerJobName.PR_QUEUE, SchedulerJobName.BENCHMARK_DISPATCH,
+                                SchedulerJobName.BENCHMARK_EVIDENCE, SchedulerJobName.BENCHMARK_JUDGE,
+                                SchedulerJobName.WORKER_EXTERNAL_GATE_POLL);
+                assertThat(context.getBeansOfType(SecurityFilterChain.class).keySet())
+                        .containsExactlyInAnyOrder("securityFilterChain", "schedulerPrivateSecurity");
+                assertThat(context.containsBean("workerDrainRoute")).isFalse();
+            } else {
+                assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).isEmpty();
+                assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
+                assertThat(context.getBeansOfType(SecurityFilterChain.class).keySet()).containsExactlyInAnyOrder(
+                        "securityFilterChain", "localWorkerWakeSecurity", "workerDrainSecurity");
+                assertThat(context.containsBean("workerDrainRoute")).isTrue();
+            }
             assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
             assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
             assertThat(context.getBean(WorkerTakeoverController.class)).isNotNull();
             assertThat(context.getBean(HumanTakeoverTxService.class)).isNotNull();
 
             var jdbc = context.getBean(JdbcTemplate.class);
+            jdbc.update("""
+                    MERGE INTO system_settings (setting_key, setting_value, updated_at) KEY (setting_key)
+                    VALUES (?, ?, CURRENT_TIMESTAMP)
+                    """, WorkerExecutionSettings.WORKSPACE_ROOT_KEY, workspace.resolve("different-settings-root").toString());
+            assertThat(context.getBean(WorkspaceRootProvider.class).getWorkspaceRoot()).isEqualTo(workspace.toString());
             var queue = context.getBean(WorkspaceCleanupQueue.class);
             String owner = processes.identity().workerId();
             UUID conversationId = UUID.randomUUID();
@@ -109,6 +168,51 @@ class WorkerAssistantRoleContextTest {
             assertThat(pending).extracting(WorkspaceCleanupQueue.Job::kind)
                     .containsExactlyInAnyOrder(Kind.ASSISTANT_CONVERSATION, Kind.RUN);
             assertThat(queue.pending(owner, pending.getLast(), 32)).isEmpty();
+
+            var webContext = (ServletWebServerApplicationContext) context;
+            assertWakeAndControlRoutes(webContext, schedulerEnabled);
+            if ("true".equals(System.getenv("HGSDLC_TEST_COMPOSITION_INVENTORY"))) {
+                var mapper = context.getBean(ObjectMapper.class);
+                var mode = "worker-h2,scheduler=" + schedulerEnabled;
+                System.out.println("COMPOSITION " + mode + " BEANS "
+                        + mapper.writeValueAsString(new BeansEndpoint(context).beans()));
+                System.out.println("COMPOSITION " + mode + " ROUTES "
+                        + mapper.writeValueAsString(new DispatcherServletsMappingDescriptionProvider().describeMappings(context)));
+            }
+        }
+    }
+
+    private static void assertWakeAndControlRoutes(ServletWebServerApplicationContext context, boolean schedulerEnabled)
+            throws Exception {
+        String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+        var wake = HttpRequest.newBuilder(URI.create(base + "/internal/worker/runs/" + UUID.randomUUID() + "/wake"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/json")
+                .header("X-HGSDLC-Worker-Protocol-Version", "1")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"worker_id":"assistant-worker","incarnation_id":"%s"}
+                        """.formatted(UUID.randomUUID()))).build();
+        var invalidDrainVersion = HttpRequest.newBuilder(URI.create(base + "/internal/worker/control/drain"))
+                .timeout(Duration.ofSeconds(5))
+                .header("X-HGSDLC-Worker-Protocol-Version", "2")
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        try (var client = HttpClient.newHttpClient()) {
+            var wakeResponse = client.send(wake, HttpResponse.BodyHandlers.ofString());
+            var drainResponse = client.send(invalidDrainVersion, HttpResponse.BodyHandlers.ofString());
+            if (schedulerEnabled) {
+                assertThat(wakeResponse.statusCode()).isEqualTo(401);
+                assertThat(drainResponse.statusCode()).isEqualTo(401);
+                assertThat(wakeResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).isEmpty();
+                assertThat(drainResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).isEmpty();
+            } else {
+                // Both loopback chains apply on their own route; the wake still rejects a foreign incarnation.
+                assertThat(wakeResponse.statusCode()).isEqualTo(409);
+                assertThat(drainResponse.statusCode()).isEqualTo(400);
+                assertThat(wakeResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
+                assertThat(drainResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
+                assertThat(context.getBean(ObjectMapper.class).readTree(drainResponse.body()).at("/error/code").asText())
+                        .isEqualTo("UNSUPPORTED_WORKER_PROTOCOL_VERSION");
+            }
         }
     }
 }

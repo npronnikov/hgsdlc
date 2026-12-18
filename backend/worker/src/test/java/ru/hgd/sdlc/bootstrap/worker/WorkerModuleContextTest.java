@@ -13,6 +13,9 @@ class WorkerModuleContextTest {
         assertThatThrownBy(() -> WorkerApplication.main(new String[] {"--hgsdlc.application.role=api"}))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("WorkerApplication requires hgsdlc.application.role=worker");
+        assertThatThrownBy(() -> WorkerApplication.main(new String[] {"--hgsdlc.application.role=unknown"}))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("hgsdlc.application.role must be one of standalone, api, worker");
     }
 
     @Test

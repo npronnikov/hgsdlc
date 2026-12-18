@@ -1,0 +1,4 @@
+mode	kind	bean	router
+worker-postgres-scheduler-false	router	workerWakeRoute	(POST && /internal/worker/runs/{runId}/wake) -> ru.hgd.sdlc.adapters.internal.worker.WorkerWakeEndpoint$$Lambda
+worker-postgres-scheduler-true	router	schedulerWorkerRoutes	(POST && /internal/scheduler/executions/{invocationId}/execute) -> ru.hgd.sdlc.adapters.internal.scheduler.WorkerSchedulerEndpoint$$Lambda (GET && /internal/scheduler/executions/{invocationId}) -> ru.hgd.sdlc.adapters.internal.scheduler.WorkerSchedulerEndpoint$$Lambda (POST && /internal/scheduler/runs/{runId}/wake) -> ru.hgd.sdlc.adapters.internal.scheduler.WorkerSchedulerEndpoint$$Lambda
+worker-postgres-scheduler-true	router	workerWakeRoute	(POST && /internal/worker/runs/{runId}/wake) -> ru.hgd.sdlc.adapters.internal.worker.WorkerWakeEndpoint$$Lambda

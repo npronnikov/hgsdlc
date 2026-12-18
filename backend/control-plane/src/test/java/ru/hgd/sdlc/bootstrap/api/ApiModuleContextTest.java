@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.actuate.beans.BeansEndpoint;
+import org.springframework.boot.actuate.web.mappings.servlet.DispatcherServletsMappingDescriptionProvider;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.ApplicationContext;
@@ -13,12 +15,26 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
+import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
+import ru.hgd.sdlc.eventstream.PostgresNotificationReceiver;
+import ru.hgd.sdlc.eventstream.RunEventFeed;
+import ru.hgd.sdlc.eventstream.AssistantNotificationFeed;
+import ru.hgd.sdlc.scheduler.SchedulerEngine;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
@@ -40,6 +56,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
@@ -91,6 +108,7 @@ class ApiModuleContextTest {
         try (var database = new PostgreSQLContainer<>("postgres:16-alpine")) {
             database.start();
             assertProductionMainStartsApiWithAuthAndWorkerDirectory(database);
+            assertProductionMainCanonicalizesRoleWithSchedulerDisabled(database);
         }
     }
 
@@ -123,6 +141,9 @@ class ApiModuleContextTest {
                 "--auth.seed-users[2].password=role-test-password",
                 "--auth.seed-users[2].team-role=PRODUCT_OWNER");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
+            assertSharedApiComposition(context);
+            assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(1);
+            assertThat(context.getBean(SchedulerEngine.class).isRunning()).isTrue();
             assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
             assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                     .extracting(ScheduledJobHandler::job)
@@ -153,6 +174,20 @@ class ApiModuleContextTest {
             String token = mapper.readTree(session.getBody()).at("/data/token").asText();
             assertThat(token).isNotBlank();
             headers.setBearerAuth(token);
+
+            var internalOwnerHeaders = new HttpHeaders();
+            internalOwnerHeaders.setBearerAuth(token);
+            internalOwnerHeaders.set("X-HGSDLC-Worker-Protocol-Version", "1");
+            internalOwnerHeaders.set("X-HGSDLC-Worker-Id", "addressed-worker");
+            internalOwnerHeaders.set("X-HGSDLC-Worker-Incarnation", UUID.randomUUID().toString());
+            var ownerDisk = http.exchange(base + "/internal/worker/observability/disk", HttpMethod.GET,
+                    new HttpEntity<>(internalOwnerHeaders), String.class);
+            assertThat(ownerDisk.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+            assertThat(ownerDisk.getHeaders().getFirst("X-HGSDLC-Worker-Protocol-Version")).isNull();
+            assertThat(mapper.readTree(ownerDisk.getBody()).path("status").asText()).isEqualTo("error");
+            assertThat(mapper.readTree(ownerDisk.getBody()).at("/error/code").asText()).isEqualTo("not_found");
+            assertThat(mapper.readTree(ownerDisk.getBody()).at("/error/message").asText())
+                    .contains("internal/worker/observability/disk");
 
             var directory = http.exchange(base + "/api/runtime/server-state/workers", HttpMethod.GET,
                     new HttpEntity<>(headers), String.class);
@@ -377,6 +412,71 @@ class ApiModuleContextTest {
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
             checkPublicationModeration(context, http, mapper, base, headers);
             assertWorkerRecovery(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers, teamMember);
+        }
+    }
+
+    private static void assertProductionMainCanonicalizesRoleWithSchedulerDisabled(PostgreSQLContainer<?> database)
+            throws Exception {
+        var application = SpringApplication.from(ApiApplication::main).run(
+                "--hgsdlc.application.role= API ",
+                "--hgsdlc.scheduler.enabled=false",
+                "--hgsdlc.worker.local-wake-enabled=true",
+                "--hgsdlc.worker.local-control-enabled=true",
+                "--hgsdlc.worker.operator-recovery-enabled=true",
+                "--server.address=127.0.0.1", "--server.port=0",
+                "--spring.datasource.url=" + database.getJdbcUrl(),
+                "--spring.datasource.username=" + database.getUsername(),
+                "--spring.datasource.password=" + database.getPassword(),
+                "--spring.jpa.hibernate.ddl-auto=validate",
+                "--spring.config.import=classpath:scm-defaults.properties",
+                "--hgsdlc.worker.execution-profile-key=api-context",
+                "--app.version=99.1.0",
+                "--auth.initialization.mode=seed",
+                "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
+            assertSharedApiComposition(context);
+            assertThat(context.getBeansOfType(SchedulerEngine.class)).isEmpty();
+            assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
+            assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+        }
+    }
+
+    private static void assertSharedApiComposition(ServletWebServerApplicationContext context) throws Exception {
+        assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
+        assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
+        assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        var loader = ApiApplication.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/WorkerRegistrationSession.class")).isNull();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/scheduling/WorkerSchedulerReceiver.class")).isNull();
+        assertThat(context.getBeansOfType(LocalWorkerObservability.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
+        assertThat(context.getBeansOfType(PostgresNotificationReceiver.class)).hasSize(1);
+        assertThat(context.getBeansOfType(RunEventFeed.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AssistantNotificationFeed.class)).hasSize(1);
+        // Baseline: SettingsService supplies these public-role bindings before execution wiring is unified.
+        var settings = context.getBean(SettingsService.class);
+        assertThat(context.getBeansOfType(AcpProcessSettings.class).values()).containsExactly(settings);
+        assertThat(context.getBeansOfType(AiNodeExecutionSettings.class).values()).containsExactly(settings);
+        assertThat(context.getBeansOfType(RunGitIdentitySettings.class).values()).containsExactly(settings);
+        assertThat(context.getBeansOfType(WorkspaceRootProvider.class).values()).containsExactly(settings);
+        assertThat(context.getBeansOfType(ExecutionSettingsSnapshotReader.class)).isEmpty();
+        assertThat(context.getBeansOfType(ScheduledTaskHolder.class)).allSatisfy((name, holder) ->
+                assertThat(holder.getScheduledTasks()).isEmpty());
+        assertThat(context.containsBean("localWorkerWakeSecurity")).isFalse();
+        assertThat(context.containsBean("workerDrainSecurity")).isFalse();
+        assertThat(context.containsBean("schedulerPrivateSecurity")).isFalse();
+        var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+        assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
+                handler.getBeanType().getPackageName().startsWith("ru.hgd.sdlc.adapters.internal.worker"));
+
+        if ("true".equals(System.getenv("HGSDLC_TEST_COMPOSITION_INVENTORY"))) {
+            var mapper = context.getBean(ObjectMapper.class);
+            var mode = "api,scheduler=" + context.getEnvironment().getRequiredProperty("hgsdlc.scheduler.enabled");
+            System.out.println("COMPOSITION " + mode + " BEANS "
+                    + mapper.writeValueAsString(new BeansEndpoint(context).beans()));
+            System.out.println("COMPOSITION " + mode + " ROUTES "
+                    + mapper.writeValueAsString(new DispatcherServletsMappingDescriptionProvider().describeMappings(context)));
         }
     }
 
@@ -1184,5 +1284,8 @@ class ApiModuleContextTest {
     void productionMainRejectsAnotherRole() {
         assertThatThrownBy(() -> ApiApplication.main(new String[] { "--hgsdlc.application.role=worker" }))
                 .hasMessageContaining("ApiApplication requires hgsdlc.application.role=api");
+        assertThatThrownBy(() -> ApiApplication.main(new String[] { "--hgsdlc.application.role=unknown" }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("hgsdlc.application.role must be one of standalone, api, worker");
     }
 }

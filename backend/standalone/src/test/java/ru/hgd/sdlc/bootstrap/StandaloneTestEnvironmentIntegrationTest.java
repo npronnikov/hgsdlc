@@ -13,12 +13,24 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -56,6 +68,7 @@ class StandaloneTestEnvironmentIntegrationTest {
                 }
                 assertThat(isolatedJdbc.queryForList("SELECT worker_id FROM run_workers", String.class)).containsExactly("worker_solo");
                 identity = first.getBean(WorkerRegistrationSession.class).identity();
+                assertThat(identity.workerId()).isEqualTo("worker_solo");
                 assertThat(isolated.getBean(WorkerRegistrationSession.class).identity()).isNotEqualTo(identity);
                 assertThat(isolated.getBean(WorkerRegistrationSession.class).workspaceRoot()).isNotEqualTo(workspace.toString());
                 token = login(first);
@@ -85,6 +98,70 @@ class StandaloneTestEnvironmentIntegrationTest {
                 assertThat(jdbc.queryForList("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE '%worker_execution_v2%' ORDER BY setting_key"))
                         .isEqualTo(markers);
                 assertThat(projects(restarted, token)).isEqualTo(HttpStatus.OK);
+            } finally {
+                restartedLease.close();
+            }
+        } finally {
+            jdbc.execute("SHUTDOWN");
+        }
+    }
+
+    @Test
+    void explicitWorkerIdKeepsExistingRunWorkspaceAndBindingAcrossIncarnations() throws Exception {
+        String workerId = "standalone-persistent-owner";
+        Path workspace = Files.createDirectory(temp.resolve("explicit-volume")).toRealPath();
+        String database = "jdbc:h2:mem:owned-custom-restart-" + UUID.randomUUID()
+                + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
+        var jdbc = new JdbcTemplate(new DriverManagerDataSource(database, "sa", ""));
+        UUID runId = UUID.randomUUID();
+        Path runWorkspace = RunWorkspaceRoot.resolve(workspace, runId);
+        WorkerRegistryRepository.Registration original;
+        String volumeId;
+        try {
+            var first = StandaloneTestEnvironment.startPersistentContext(database, "sa", "", workspace, workerId);
+            var firstLease = first.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
+            try (first) {
+                assertReady(first);
+                original = first.getBean(WorkerRegistryRepository.class).findByWorkerId(workerId).orElseThrow().registration();
+                assertThat(original.identity().workerId()).isEqualTo(workerId);
+                assertThat(original.workspaceBindingId()).isNotNull();
+                assertThat(original.workspaceRoot()).isEqualTo(workspace.toString());
+                volumeId = Files.readString(workspace.resolve(".hgsdlc-volume-id"));
+
+                Instant now = Instant.now();
+                UUID projectId = first.getBean(ProjectRepository.class).save(Project.builder().id(UUID.randomUUID())
+                        .name("Persistent run project").teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE)
+                        .createdAt(now).updatedAt(now).build()).getId();
+                var run = RunEntity.builder().id(runId).projectId(projectId).targetBranch("main")
+                        .flowCanonicalName("restart-flow@1.0").flowSnapshotJson("{}").status(RunStatus.COMPLETED)
+                        .currentNodeId("complete").featureRequest("Stored run").createdBy("test").createdAt(now)
+                        .workspaceRoot(runWorkspace.toString()).build();
+                new TransactionTemplate(first.getBean(PlatformTransactionManager.class)).executeWithoutResult(transaction ->
+                        first.getBean(OwnedRunCreationRepository.class).insertRun(run, workerId));
+                Files.createDirectories(runWorkspace);
+                Files.writeString(runWorkspace.resolve("evidence.txt"), "persisted content");
+                first.getBean(SettingsService.class).updateWorkspaceRoot(temp.resolve("different-runtime-setting").toString(), "test");
+            } finally {
+                firstLease.close();
+            }
+
+            var restarted = StandaloneTestEnvironment.startPersistentContext(database, "sa", "", workspace, workerId);
+            var restartedLease = restarted.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
+            try (restarted) {
+                assertReady(restarted);
+                var registry = restarted.getBean(WorkerRegistryRepository.class);
+                var replacement = registry.findByWorkerId(workerId).orElseThrow().registration();
+                assertThat(replacement.identity().workerId()).isEqualTo(original.identity().workerId());
+                assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.identity().incarnationId());
+                assertThat(replacement.workspaceBindingId()).isEqualTo(original.workspaceBindingId());
+                assertThat(replacement.workspaceRoot()).isEqualTo(original.workspaceRoot());
+                assertThat(Files.readString(workspace.resolve(".hgsdlc-volume-id"))).isEqualTo(volumeId);
+                assertThat(registry.heartbeat(original.identity(), 1)).isFalse();
+                var historical = restarted.getBean(ExecutionRunRepository.class).findById(runId).orElseThrow();
+                assertThat(historical.getStatus()).isEqualTo(RunStatus.COMPLETED);
+                assertThat(historical.getWorkspaceRoot()).isEqualTo(runWorkspace.toString());
+                assertThat(jdbc.queryForObject("SELECT worker_id FROM runs WHERE id=?", String.class, runId)).isEqualTo(workerId);
+                assertThat(Files.readString(runWorkspace.resolve("evidence.txt"))).isEqualTo("persisted content");
             } finally {
                 restartedLease.close();
             }

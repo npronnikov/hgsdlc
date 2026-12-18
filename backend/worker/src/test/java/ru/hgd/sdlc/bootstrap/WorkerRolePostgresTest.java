@@ -7,6 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.actuate.beans.BeansEndpoint;
+import org.springframework.boot.actuate.web.mappings.servlet.DispatcherServletsMappingDescriptionProvider;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,10 +41,13 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
@@ -147,6 +152,11 @@ class WorkerRolePostgresTest {
             assertThat(context.containsBean("workerScheduleLeadership")).isFalse();
             assertThat(context.getBean(WorkerSchedulerReceiver.class)).isNotNull();
             assertThat(context.getBean(SchedulerInvocationExecutor.class)).isNotNull();
+            assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
+            assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
+            assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+            assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
+            assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep", "assistant-acp-session-sweep",
                             "server-metric-sample", "worker-heartbeat", "worker-run-queue", "workspace-cleanup-queue");
@@ -172,9 +182,62 @@ class WorkerRolePostgresTest {
                 assertThat(response.statusCode()).isEqualTo(200);
                 assertThat(context.getBean(ObjectMapper.class).readTree(response.body()).path("status").asText())
                         .isEqualTo("UP");
+                assertOwnerObservabilityProtocol(http, endpoint, context.getBean(ObjectMapper.class), controlJdbc,
+                        session.identity());
+            }
+            if ("true".equals(System.getenv("HGSDLC_TEST_COMPOSITION_INVENTORY"))) {
+                var mapper = context.getBean(ObjectMapper.class);
+                System.out.println("COMPOSITION worker-postgres,scheduler=true BEANS "
+                        + mapper.writeValueAsString(new BeansEndpoint(context).beans()));
+                System.out.println("COMPOSITION worker-postgres,scheduler=true ROUTES "
+                        + mapper.writeValueAsString(new DispatcherServletsMappingDescriptionProvider().describeMappings(context)));
             }
             verifyBenchmarkWorkerRouting(context, session, controlJdbc);
         }
+    }
+
+    private static void assertOwnerObservabilityProtocol(HttpClient http, URI endpoint, ObjectMapper mapper,
+            JdbcTemplate controlJdbc, Identity owner) throws Exception {
+        // The real restricted Worker DB role authenticates a presented session through its approved SQL function.
+        UUID userId = UUID.randomUUID();
+        String token = UUID.randomUUID().toString();
+        controlJdbc.update("""
+                INSERT INTO users (id, username, display_name, global_role, enabled, created_at)
+                VALUES (?, 'worker-role-observer', 'Worker role observer', 'ADMIN', TRUE, CURRENT_TIMESTAMP)
+                """, userId);
+        controlJdbc.update("INSERT INTO user_roles (user_id, role) VALUES (?, 'ADMIN')", userId);
+        controlJdbc.update("""
+                INSERT INTO sessions (id, user_id, token, expires_at, created_at)
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP + interval '10 minutes', CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), userId, token);
+
+        var denied = http.send(diskRequest(endpoint, owner, UUID.randomUUID().toString()),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(denied.statusCode()).isEqualTo(401);
+        assertThat(denied.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).isEmpty();
+        assertThat(mapper.readTree(denied.body()).at("/error/code").asText()).isEqualTo("unauthorized");
+
+        var response = http.send(diskRequest(endpoint, owner, token), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
+        assertThat(mapper.readTree(response.body()).path("workerId").asText()).isEqualTo(owner.workerId());
+        assertThat(mapper.readTree(response.body()).path("incarnationId").asText()).isEqualTo(owner.incarnationId().toString());
+
+        var stale = new Identity(owner.workerId(), UUID.randomUUID());
+        var staleResponse = http.send(diskRequest(endpoint, stale, token), HttpResponse.BodyHandlers.ofString());
+        assertThat(staleResponse.statusCode()).isEqualTo(503);
+        assertThat(staleResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
+        assertThat(mapper.readTree(staleResponse.body()).at("/error/code").asText()).isEqualTo("run_worker_unavailable");
+    }
+
+    private static HttpRequest diskRequest(URI endpoint, Identity owner, String token) {
+        return HttpRequest.newBuilder(endpoint.resolve("/internal/worker/observability/disk"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Authorization", "Bearer " + token)
+                .header("X-HGSDLC-Worker-Protocol-Version", "1")
+                .header("X-HGSDLC-Worker-Id", owner.workerId())
+                .header("X-HGSDLC-Worker-Incarnation", owner.incarnationId().toString())
+                .GET().build();
     }
 
     private static void verifyBenchmarkWorkerRouting(ServletWebServerApplicationContext context,

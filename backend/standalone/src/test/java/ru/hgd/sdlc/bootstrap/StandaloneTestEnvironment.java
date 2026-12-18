@@ -28,11 +28,16 @@ import static org.mockito.Mockito.when;
 
 public class StandaloneTestEnvironment implements ApplicationContextInitializer<GenericApplicationContext> {
     static ConfigurableApplicationContext startPersistentContext(String database, String username, String password, Path workspace) {
+        return startPersistentContext(database, username, password, workspace, "");
+    }
+
+    static ConfigurableApplicationContext startPersistentContext(String database, String username, String password, Path workspace,
+            String workerId) {
         return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .run("--server.port=0", "--spring.datasource.url=" + database,
                         "--spring.datasource.username=" + username, "--spring.datasource.password=" + password,
                         "--hgsdlc.application.role=standalone", "--hgsdlc.worker.workspace-root=" + workspace,
-                        "--hgsdlc.worker.id=", "--hgsdlc.worker.standalone-id=worker_solo",
+                        "--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.standalone-id=worker_solo",
                         "--hgsdlc.worker.workspace-volume-id=",
                         "--catalog.seed.repo-url=");
     }
