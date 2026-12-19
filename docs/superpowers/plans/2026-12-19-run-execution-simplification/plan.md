@@ -296,14 +296,16 @@ record StepResult(Kind kind, TickBoundary boundary) {
 
 ## Итоговые критерии готовности
 
-- [ ] Исходный профиль нагрузки P3, исторический P1 SHA, фактический baseline SHA (с предварительными исправлениями при наличии), команды и результаты зафиксированы до первого production commit P2.
-- [ ] `RunStepService` отвечает за queued step dispatch и mapping результата. AI executor и общая финализация не ссылаются на coordinator по Java dependencies, signatures или callbacks. Архитектурная проверка и отрицательный контроль подтверждают это.
-- [ ] AI, Command, Human/External Gate и Terminal возвращают типизированный record `StepResult`. Все допустимые и недопустимые комбинации двух enum и mapping проверены. `NO_CONFIRMED_ADVANCE` при уже committed state покрыт тестом. Нет mutable pause callback, `boolean[]` и разрозненных mapping в dispatcher `Outcome`.
-- [ ] Completion, failure, retry и revisit используют один общий owner service и существующие authoritative transactions. `OwnedStepTransitions` ограничен общими guard/finalization operations, policy/checkpoint/transaction и специализированное исполнение остаются у действующих владельцев. Сохранены точные fences, attempt/turn IDs и admission checks. Архитектурная проверка отклоняет зависимость общего сервиса от конкретного executor.
-- [ ] Сохраняются ACP lifecycle, repair/clarification, route/loop validation, checkpoints, retry policies, failure codes, audit/usage, Gate decision и Terminal publication, в том числе для состояния, созданного до P2.
-- [ ] Тик продолжает готовые узлы с прежней семантикой `Outcome`, Gate boundaries, backpressure, Stop, recovery и отсутствия дублированных физических запусков. Матрица подтверждена сценариями.
-- [ ] Реальные Worker upgrade P1 → P2 и rollback P2 → P1 подтверждены для сохранённых AI clarification и Human Gate (4/4 случая) на одной БД и прежнем workspace с новым incarnation.
-- [ ] Все три принудительных завершения Worker на границах ACP/результата, checkpoint/retry commit и commit/возврата `StepResult` выполнены с проверкой БД, процессов, checkpoint и дальнейшего исполнения по действующему recovery/fencing.
-- [ ] Сохранились Gradle module boundaries, production roles, схема БД, REST/JSON, RBAC и P0 command receipt guarantees.
-- [ ] Целевые backend/architecture/native/split scenarios, `./gradlew test`, отдельные PostgreSQL migrations, packaged checks, изолированный E2E и E2E typecheck прошли; новых необъяснённых warnings/skips/failures нет.
-- [ ] Журнал и техническая спецификация актуальны, принятое SHA и результаты зафиксированы, P3 может повторить исходный профиль и сравнить результаты на принятой P2 revision.
+- [x] Исходный профиль нагрузки P3, исторический P1 SHA, фактический baseline SHA (с предварительными исправлениями при наличии), команды и результаты зафиксированы до первого production commit P2.
+- [x] `RunStepService` отвечает за queued step dispatch и mapping результата. AI executor и общая финализация не ссылаются на coordinator по Java dependencies, signatures или callbacks. Архитектурная проверка и отрицательный контроль подтверждают это.
+- [x] AI, Command, Human/External Gate и Terminal возвращают типизированный record `StepResult`. Все допустимые и недопустимые комбинации двух enum и mapping проверены. `NO_CONFIRMED_ADVANCE` при уже committed state покрыт тестом. Нет mutable pause callback, `boolean[]` и разрозненных mapping в dispatcher `Outcome`.
+- [x] Completion, failure, retry и revisit используют один общий owner service и существующие authoritative transactions. `OwnedStepTransitions` ограничен общими guard/finalization operations, policy/checkpoint/transaction и специализированное исполнение остаются у действующих владельцев. Сохранены точные fences, attempt/turn IDs и admission checks. Архитектурная проверка отклоняет зависимость общего сервиса от конкретного executor.
+- [x] Сохраняются ACP lifecycle, repair/clarification, route/loop validation, checkpoints, retry policies, failure codes, audit/usage, Gate decision и Terminal publication, в том числе для состояния, созданного до P2.
+- [x] Тик продолжает готовые узлы с прежней семантикой `Outcome`, Gate boundaries, backpressure, Stop, recovery и отсутствия дублированных физических запусков. Матрица подтверждена сценариями.
+- [x] Реальные Worker upgrade P1 → P2 и rollback P2 → P1 подтверждены для сохранённых AI clarification и Human Gate (4/4 случая) на одной БД и прежнем workspace с новым incarnation.
+- [x] Все три принудительных завершения Worker на границах ACP/результата, checkpoint/retry commit и commit/возврата `StepResult` выполнены с проверкой БД, процессов, checkpoint и дальнейшего исполнения по действующему recovery/fencing.
+- [x] Сохранились Gradle module boundaries, production roles, схема БД, REST/JSON, RBAC и P0 command receipt guarantees.
+- [x] Целевые backend/architecture/native/split scenarios, `./gradlew test`, отдельные PostgreSQL migrations, packaged checks, изолированный E2E и E2E typecheck прошли; новых необъяснённых warnings/skips/failures нет.
+- [x] Журнал и техническая спецификация актуальны, принятое SHA и результаты зафиксированы, P3 может повторить исходный профиль и сравнить результаты на принятой P2 revision.
+
+Все критерии подтверждены на принятом candidate SHA `ce9b16a466e732388569e8525044fbc79607cf60`. [Журнал приёмки P2](execution-journal.md) и [исходный профиль P3](baseline.md) фиксируют результаты. Следующий этап — сравнительный нагрузочный профиль и кластерная приёмка P3.
