@@ -370,9 +370,12 @@ def gate_resource_handoff(stand):
     stand.save_flow('handoff-blocker', ['shell-hold', 'done'])
     run_a = stand.create_run('handoff-a', gate_mode='require_all_gates')
     wait_event(stand, run_a, 'prompt-start', node='ai-hold')
-    blockers = [stand.create_run('handoff-blocker', feature=f'Handoff blocker {i + 1}') for i in range(7)]
-    for blocker in blockers:
+    blockers = []
+    # Establish each shell barrier before preparing the next workspace; all seven remain active during handoff.
+    for i in range(7):
+        blocker = stand.create_run('handoff-blocker', feature=f'Handoff blocker {i + 1}')
         wait_event(stand, blocker, 'shell-held')
+        blockers.append(blocker)
     active = run_rows(stand, [run_a, *blockers])
     require(len(active) == 8 and all(row['status'] == 'RUNNING' and row['worker_id'] == worker_id
                                      for row in active), 'owner Java pool is not saturated')
