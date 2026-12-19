@@ -84,6 +84,8 @@ flowchart TD
 
 При обновлении сначала применяют additive migration `155-idempotency-actor-user-id.sql`, затем обновляют все API. Смешанный набор API сохраняет совместимость чтения записей и хешей, но старые реплики используют прежний протокол и не проверяют UUID. Для последовательного обновления `idempotency-prune` следует включать только после обновления всех API (через существующий `hgsdlc.scheduler.jobs`); полная гарантия действует после этого перехода. Worker сохраняет существующие grants без DELETE для `idempotency_keys`.
 
+Протокол P0 принят на code SHA `4288e4a0769022581e2d21f5953fb031bb514239`. Проверки PostgreSQL, процессного failover, retention, rolling compatibility и полной регрессии приведены в [журнале приёмки P0](../../superpowers/plans/2026-12-19-command-reliability/execution-journal.md).
+
 ## Эксплуатация
 
 - API и Standalone выполняют Liquibase через `:database-schema`. Split Worker проверяет готовность схемы перед стартом. Контрольные суммы одной истории проверяются в JAR всех ролей.
