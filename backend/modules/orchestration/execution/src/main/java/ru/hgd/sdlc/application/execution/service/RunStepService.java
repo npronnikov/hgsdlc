@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.result.StepResult;
-import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.RunFlowSnapshot;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateOpenTxService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunPreparation;
@@ -55,7 +54,6 @@ public class RunStepService {
     private final NodeExecutionTxService nodeExecutionTxService;
     private final OwnedHumanGateOpening humanGateOpening;
     private final OwnedCommandNodeExecutionService commandNodeExecutionService;
-    private final CheckpointService checkpointService;
     private final OwnedStepTransitions transitions;
 
     /** Advances an execution node from the dispatcher's per-Run writer registration. */
@@ -99,10 +97,12 @@ public class RunStepService {
             if (NodeKind.AI.equals(kind)) {
                 return toOutcome(aiNodeExecutionService.execute(new OwnedNodeStep(work, run, node, attempt)));
             }
+            if (NodeKind.COMMAND.equals(kind)) {
+                return toOutcome(commandNodeExecutionService.execute(new OwnedNodeStep(work, run, node, attempt)));
+            }
             boolean[] paused = {false};
             Runnable pauseTick = () -> paused[0] = true;
             boolean advanced = switch (kind) {
-                case NodeKind.COMMAND -> processOwnedCommand(work, run, node, attempt);
                 case NodeKind.HUMAN_INPUT -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_INPUT, pauseTick);
                 case NodeKind.HUMAN_APPROVAL -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_APPROVAL, pauseTick);
                 case NodeKind.TERMINAL -> processOwnedTerminal(work, attempt);
@@ -197,44 +197,11 @@ public class RunStepService {
         }
     }
 
-    private boolean processOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt) {
-        ownedWorkspace.getObject().requireInitialReady(work);
-        acpProcessLifecyclePort.stop(work.runId(), "leave AI section for shell command");
-        if (!transitions.isOwnedWorkAt(work, RunStatus.QUEUED) || transitions.isOwnedAdmissionClosed()) {
-            return false;
-        }
-        var checkpoint = checkpointService.preparePreAttemptCheckpoint(run, attempt);
-        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
-        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
-        if (started.isEmpty()) {
-            return false;
-        }
-        var active = started.get();
-        var current = getRunEntity(work.runId());
-        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
-        try {
-            return commandNodeExecutionService.invokeOwned(active, current, node, execution)
-                    .map(output -> completeOwnedCommand(active, current, node, execution, output))
-                    .orElse(false);
-        } catch (NodeFailureException failure) {
-            return transitions.finishOwnedFailure(active, failure).confirmedAdvance();
-        }
-    }
-
     /** A fast answer to a waiting Gate belongs to a fresh tick. */
     public boolean canContinueOwnedTick(RunWork next) {
         var run = getRunEntity(next.runId());
         return run.getStatus() == RunStatus.QUEUED && run.getResourceVersion() == next.resourceVersion()
                 && run.getQueuedGateId() == null;
-    }
-
-    private boolean completeOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity execution,
-            OwnedCommandNodeExecutionService.CommandOutput output) {
-        var revisit = commandNodeExecutionService.resolveOwnedRevisit(run, node, execution, output);
-        var result = revisit.isPresent()
-                ? transitions.completeOwnedRevisit(work, run, revisit.orElseThrow(), output.stepSummaryJson())
-                : transitions.completeOwnedNode(work, output.route(), output.stepSummaryJson());
-        return result.confirmedAdvance();
     }
 
     private RunEntity getRunEntity(UUID runId) {

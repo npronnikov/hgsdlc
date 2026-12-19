@@ -4328,12 +4328,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     ReflectionTestUtils.setField(steps, "acpProcessLifecyclePort", manager);
                     ReflectionTestUtils.setField(aiNodes, "acpProcessLifecyclePort", manager);
                     ReflectionTestUtils.setField(stepTransitions, "acpProcessLifecyclePort", manager);
+                    ReflectionTestUtils.setField(commandNodes, "acpProcesses", manager);
                     try {
                         assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
                     } finally {
                         ReflectionTestUtils.setField(steps, "acpProcessLifecyclePort", acpProcesses);
                         ReflectionTestUtils.setField(aiNodes, "acpProcessLifecyclePort", acpProcesses);
                         ReflectionTestUtils.setField(stepTransitions, "acpProcessLifecyclePort", acpProcesses);
+                        ReflectionTestUtils.setField(commandNodes, "acpProcesses", acpProcesses);
                     }
                 }
             } finally {

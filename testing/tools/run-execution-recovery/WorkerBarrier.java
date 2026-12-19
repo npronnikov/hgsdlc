@@ -18,8 +18,8 @@ import java.util.UUID;
 /** Test-only JDWP barrier for a disposable Worker. Never resumes a hit before the harness releases it. */
 public class WorkerBarrier {
     public static void main(String[] args) throws Exception {
-        if (args.length < 6 || args.length > 8) {
-            throw new IllegalArgumentException("host port class method entry|exit run-id [reason|-] [hit-number]");
+        if (args.length < 6 || args.length > 9) {
+            throw new IllegalArgumentException("host port class method entry|exit run-id [reason|-] [hit-number] [run-arg-index]");
         }
         boolean entry = switch (args[4]) {
             case "entry" -> true;
@@ -28,9 +28,10 @@ public class WorkerBarrier {
         };
         UUID runId = UUID.fromString(args[5]);
         String reason = args.length >= 7 && !args[6].equals("-") ? args[6] : null;
-        int hitNumber = args.length == 8 ? Integer.parseInt(args[7]) : 1;
-        if (hitNumber < 1) {
-            throw new IllegalArgumentException("Hit number must be positive");
+        int hitNumber = args.length >= 8 ? Integer.parseInt(args[7]) : 1;
+        int runArgIndex = args.length == 9 ? Integer.parseInt(args[8]) : 0;
+        if (hitNumber < 1 || runArgIndex < 0) {
+            throw new IllegalArgumentException("Hit number must be positive and Run argument index non-negative");
         }
 
         AttachingConnector connector = Bootstrap.virtualMachineManager().attachingConnectors().stream()
@@ -41,7 +42,7 @@ public class WorkerBarrier {
         arguments.get("port").setValue(args[1]);
         var vm = connector.attach(arguments);
         try {
-            awaitBarrier(vm, args[2], args[3], entry, runId, reason, hitNumber);
+            awaitBarrier(vm, args[2], args[3], entry, runId, reason, hitNumber, runArgIndex);
         } finally {
             try {
                 vm.dispose();
@@ -52,7 +53,7 @@ public class WorkerBarrier {
     }
 
     private static void awaitBarrier(VirtualMachine vm, String className, String methodName, boolean entry,
-            UUID runId, String reason, int hitNumber) throws Exception {
+            UUID runId, String reason, int hitNumber, int runArgIndex) throws Exception {
         var requests = vm.eventRequestManager();
         EventRequest request;
         if (entry) {
@@ -76,14 +77,15 @@ public class WorkerBarrier {
                 if (event instanceof VMDeathEvent || event instanceof VMDisconnectEvent) {
                     throw new IllegalStateException("Worker terminated before reaching the barrier");
                 }
-                boolean matched = false;
+                List<Value> arguments = null;
                 if (event instanceof MethodEntryEvent entered && entered.method().name().equals(methodName)) {
-                    matched = matches(entered.thread().frame(0).getArgumentValues(), runId, reason);
+                    arguments = entered.thread().frame(0).getArgumentValues();
                 } else if (event instanceof MethodExitEvent exited && exited.method().name().equals(methodName)) {
-                    matched = matches(exited.thread().frame(0).getArgumentValues(), runId, reason);
+                    arguments = exited.thread().frame(0).getArgumentValues();
                 }
-                if (matched && ++hits == hitNumber) {
-                    System.out.printf("HIT %s.%s %s run=%s%n", className, methodName, entry ? "entry" : "exit", runId);
+                if (arguments != null && matches(arguments, runId, reason, runArgIndex) && ++hits == hitNumber) {
+                    System.out.printf("HIT %s.%s %s run=%s%s%n", className, methodName, entry ? "entry" : "exit",
+                            runId, describeFence(arguments.get(runArgIndex)));
                     System.out.flush();
                     // The harness checks durable state from outside the JVM then kills the Worker.
                     // A release command also permits using the barrier for non-crash characterization.
@@ -99,24 +101,48 @@ public class WorkerBarrier {
         }
     }
 
-    private static boolean matches(List<Value> arguments, UUID runId, String reason) {
-        if (arguments.isEmpty() || !(arguments.getFirst() instanceof ObjectReference first)) {
+    private static boolean matches(List<Value> arguments, UUID runId, String reason, int runArgIndex) {
+        if (arguments.size() <= runArgIndex || !(arguments.get(runArgIndex) instanceof ObjectReference argument)) {
             return false;
         }
-        ObjectReference id = first;
-        if (first.referenceType().name().equals("ru.hgd.sdlc.application.execution.RunWork")) {
-            id = (ObjectReference) first.getValue(first.referenceType().fieldByName("runId"));
-        }
-        if (id == null || !id.referenceType().name().equals("java.util.UUID")) {
+        Value id = isRunWork(argument) ? field(argument, "runId") : argument;
+        if (!runId.equals(asUuid(id))) {
             return false;
         }
-        var type = id.referenceType();
-        var most = (LongValue) id.getValue(type.fieldByName("mostSigBits"));
-        var least = (LongValue) id.getValue(type.fieldByName("leastSigBits"));
-        if (!new UUID(most.value(), least.value()).equals(runId)) {
-            return false;
-        }
-        return reason == null || (arguments.size() >= 2 && arguments.get(1) instanceof StringReference text
+        int reasonIndex = runArgIndex + 1;
+        return reason == null || (arguments.size() > reasonIndex && arguments.get(reasonIndex) instanceof StringReference text
                 && reason.equals(text.value()));
+    }
+
+    private static String describeFence(Value argument) {
+        if (!(argument instanceof ObjectReference work) || !isRunWork(work)) {
+            return "";
+        }
+        return " worker=" + asString(field(work, "workerId"))
+                + " incarnation=" + asUuid(field(work, "incarnationId"))
+                + " resourceVersion=" + ((LongValue) field(work, "resourceVersion")).value()
+                + " node=" + asString(field(work, "nodeId"))
+                + " attempt=" + asUuid(field(work, "attemptId"));
+    }
+
+    private static boolean isRunWork(ObjectReference value) {
+        return value.referenceType().name().equals("ru.hgd.sdlc.application.execution.RunWork");
+    }
+
+    private static Value field(ObjectReference value, String name) {
+        return value.getValue(value.referenceType().fieldByName(name));
+    }
+
+    private static String asString(Value value) {
+        return value instanceof StringReference text ? text.value() : null;
+    }
+
+    private static UUID asUuid(Value value) {
+        if (!(value instanceof ObjectReference id) || !id.referenceType().name().equals("java.util.UUID")) {
+            return null;
+        }
+        var most = (LongValue) field(id, "mostSigBits");
+        var least = (LongValue) field(id, "leastSigBits");
+        return new UUID(most.value(), least.value());
     }
 }

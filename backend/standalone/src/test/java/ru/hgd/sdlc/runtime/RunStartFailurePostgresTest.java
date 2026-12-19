@@ -20,6 +20,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -51,6 +52,7 @@ import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
+import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
@@ -489,6 +491,50 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("ready", Files.readString(output));
         assertEquals(2, attempts.findByRunIdOrderByStartedAtAsc(run.getId()).size());
         assertEquals(1, auditCount(run.getId(), "workspace_prepared"));
+    }
+
+    @Test
+    void stopAfterCommandCheckpointBeforeCommitPreventsShellLaunch() throws Exception {
+        var run = create();
+        assertTrue(preparation.prepare(fence(owner, run)));
+        var queued = fence(owner, run);
+        var dispatcher = dispatcher(owner, Runnable::run, new RunActivityRegistry());
+        Path output = Path.of(run.getWorkspaceRoot()).resolve("main/result.txt");
+        var checkpointReady = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            var checkpoint = (PreparedCheckpoint) call.callRealMethod();
+            assertNotNull(checkpoint);
+            assertNotNull(checkpoint.ref());
+            checkpointReady.countDown();
+            assertTrue(release.await(10, TimeUnit.SECONDS));
+            return checkpoint;
+        }).when(checkpoints).preparePreAttemptCheckpoint(any(), any());
+
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var executing = pool.submit(() -> dispatcher.wake(run.getId()));
+            try {
+                assertTrue(checkpointReady.await(10, TimeUnit.SECONDS));
+                assertEquals(queued, fence(owner, run));
+                assertTrue(attempts.findByRunIdOrderByStartedAtAsc(run.getId()).isEmpty());
+                stops.requestStop(run.getId(), null, locked -> {});
+                assertEquals(RunStatus.STOPPING, fresh(run).getStatus());
+                assertTrue(fresh(run).getResourceVersion() > queued.resourceVersion());
+                release.countDown();
+                executing.get(15, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+        }
+
+        assertEquals(RunStatus.CANCELLED, fresh(run).getStatus());
+        assertFalse(Files.exists(output));
+        assertTrue(attempts.findByRunIdOrderByStartedAtAsc(run.getId()).isEmpty());
+        assertEquals(0, auditCount(run.getId(), "node_execution_started"));
+        assertEquals(0, auditCount(run.getId(), "command_invocation_started"));
+        assertEquals(1, auditCount(run.getId(), "run_cancelled"));
+        verify(checkpoints).preparePreAttemptCheckpoint(any(), any());
     }
 
     private RunEntity create() {

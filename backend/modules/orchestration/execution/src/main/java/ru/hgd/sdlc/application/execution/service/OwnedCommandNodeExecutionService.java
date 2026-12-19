@@ -10,14 +10,17 @@ import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -62,8 +65,12 @@ public class OwnedCommandNodeExecutionService {
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final WorkspaceFs workspaceFs;
     private final ObjectMapper objectMapper;
-    private final RunWorkerQueueRepository workerQueue;
     private final AcpProcessLifecyclePort acpProcesses;
+    private final OwnedStepTransitions transitions;
+    private final OwnedRunWorkspacePreparation ownedWorkspace;
+    private final CheckpointService checkpoints;
+    private final NodeExecutionTxService nodeExecutionTxService;
+    private final ExecutionRunRepository runRepository;
 
     public OwnedCommandNodeExecutionService(
             InstructionTemplateRenderer instructionTemplateRenderer,
@@ -78,8 +85,12 @@ public class OwnedCommandNodeExecutionService {
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             WorkspaceFs workspaceFs,
             ObjectMapper objectMapper,
-            RunWorkerQueueRepository workerQueue,
-            AcpProcessLifecyclePort acpProcesses
+            AcpProcessLifecyclePort acpProcesses,
+            OwnedStepTransitions transitions,
+            OwnedRunWorkspacePreparation ownedWorkspace,
+            CheckpointService checkpoints,
+            NodeExecutionTxService nodeExecutionTxService,
+            ExecutionRunRepository runRepository
     ) {
         this.instructionTemplateRenderer = instructionTemplateRenderer;
         this.stepContextResolver = stepContextResolver;
@@ -93,8 +104,51 @@ public class OwnedCommandNodeExecutionService {
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.workspaceFs = workspaceFs;
         this.objectMapper = objectMapper;
-        this.workerQueue = workerQueue;
         this.acpProcesses = acpProcesses;
+        this.transitions = transitions;
+        this.ownedWorkspace = ownedWorkspace;
+        this.checkpoints = checkpoints;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.runRepository = runRepository;
+    }
+
+    /** Executes a queued command while the owner's writer registration is held. */
+    @Transactional(propagation = Propagation.NEVER)
+    public StepResult execute(OwnedNodeStep step) {
+        var work = step.queued();
+        var run = step.run();
+        var node = step.node();
+        var attempt = step.attempt();
+        ownedWorkspace.requireInitialReady(work);
+        acpProcesses.stop(work.runId(), "leave AI section for shell command");
+        if (!transitions.isOwnedWorkAt(work, RunStatus.QUEUED) || transitions.isOwnedAdmissionClosed()) {
+            return StepResult.NO_CONFIRMED_ADVANCE;
+        }
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, attempt);
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
+        var started = NodeExecutionTxService.commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        if (started.isEmpty()) {
+            return StepResult.NO_CONFIRMED_ADVANCE;
+        }
+        var active = started.get();
+        var current = runRepository.findById(work.runId())
+                .orElseThrow(() -> new ValidationException("Run not found: " + work.runId()));
+        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
+        try {
+            return invokeOwned(active, current, node, execution)
+                    .map(output -> completeOwnedCommand(active, current, node, execution, output))
+                    .orElse(StepResult.NO_CONFIRMED_ADVANCE);
+        } catch (NodeFailureException failure) {
+            return transitions.finishOwnedFailure(active, failure);
+        }
+    }
+
+    private StepResult completeOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            CommandOutput output) {
+        var revisit = resolveOwnedRevisit(run, node, execution, output);
+        return revisit.isPresent()
+                ? transitions.completeOwnedRevisit(work, run, revisit.orElseThrow(), output.stepSummaryJson())
+                : transitions.completeOwnedNode(work, output.route(), output.stepSummaryJson());
     }
 
     public Optional<RevisitDecision> resolveOwnedRevisit(RunEntity run, NodeModel node, NodeExecutionEntity execution,
@@ -153,7 +207,7 @@ public class OwnedCommandNodeExecutionService {
                 || !work.nodeId().equals(node.getId()) || !work.nodeId().equals(execution.getNodeId())
                 || run.getResourceVersion() != work.resourceVersion()
                 || execution.getStatus() != NodeExecutionStatus.RUNNING
-                || !NodeKind.COMMAND.equals(execution.getNodeKind()) || !isCurrentOwnedAttempt(work)) {
+                || !NodeKind.COMMAND.equals(execution.getNodeKind()) || !transitions.isCurrentOwnedRun(work)) {
             return Optional.empty();
         }
         try {
@@ -162,19 +216,14 @@ public class OwnedCommandNodeExecutionService {
             throw new NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED", failure.getMessage(),
                     false, failure.getDetails());
         }
-        if (!isCurrentOwnedAttempt(work)) {
+        if (!transitions.isCurrentOwnedRun(work)) {
             return Optional.empty();
         }
         try {
-            return Optional.of(invoke(run, node, execution, () -> isCurrentOwnedAttempt(work)));
+            return Optional.of(invoke(run, node, execution, () -> transitions.isCurrentOwnedRun(work)));
         } catch (RunCancelledException stopped) {
             return Optional.empty();
         }
-    }
-
-    private boolean isCurrentOwnedAttempt(RunWork work) {
-        return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
-                .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();
     }
 
     CommandOutput invoke(RunEntity run, NodeModel node, NodeExecutionEntity execution,

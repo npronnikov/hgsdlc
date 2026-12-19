@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -47,6 +49,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -86,8 +89,7 @@ class OwnedRunStepServiceTest {
                 beans.getBeanProvider(RunActivityRegistry.class), capacity, transitions, revisit);
         steps = new RunStepService(runs, attempts, mapper, ai, inputs, approvals,
                 beans.getBeanProvider(OwnedRunWorkspacePreparation.class), capacity, terminals,
-                externalPreparation, externalTransactions, transactions, humanGates, commands, checkpoints,
-                stepTransitions);
+                externalPreparation, externalTransactions, transactions, humanGates, commands, stepTransitions);
     }
 
     @ParameterizedTest
@@ -415,53 +417,28 @@ class OwnedRunStepServiceTest {
         verifyNoInteractions(externalTransactions);
     }
 
-    @Test
-    void commandFenceLostAfterCheckpointPreparationPreventsPhysicalExecution() {
-        var run = run(RunStatus.QUEUED, "command", "COMMAND_EXECUTION_FAILED");
-        var work = prepareRun(run, null);
-        var newer = new RunWork(runId, worker.workerId(), worker.incarnationId(), work.resourceVersion() + 1,
-                work.nodeId(), work.attemptId());
-        var checkpoint = new PreparedCheckpoint("a".repeat(40), "refs/checkpoints/step/1", Instant.now(),
-                "checkpoint_prepared", List.of());
-        when(checkpoints.preparePreAttemptCheckpoint(eq(run), any())).thenAnswer(call -> {
-            when(queue.findOwnedRun(worker, runId)).thenReturn(
-                    Optional.of(new RunWorkerQueueRepository.OwnedRun(newer, RunStatus.QUEUED)));
-            return checkpoint;
-        });
-        when(transactions.recordStart(eq(work), any(), isNull())).thenAnswer(call -> {
-            assertEquals(newer, queue.findOwnedRun(worker, runId).orElseThrow().fence());
-            return false;
-        });
-
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
-
-        var order = inOrder(workspace, capacity, checkpoints, transactions);
-        order.verify(workspace).requireInitialReady(work);
-        order.verify(capacity).stop(runId, "leave AI section for shell command");
-        order.verify(checkpoints).preparePreAttemptCheckpoint(eq(run), any());
-        order.verify(transactions).recordStart(eq(work), argThat(plan -> checkpoint.equals(plan.checkpoint())
-                && "command".equals(plan.nodeKind()) && plan.attemptNo() == 1), isNull());
-        verifyNoMoreInteractions(transactions);
-        verifyNoInteractions(commands, transitions);
+    static Stream<Arguments> commandStepResults() {
+        return Stream.of(
+                Arguments.of(StepResult.ROUTED, Outcome.ADVANCED),
+                Arguments.of(StepResult.REVISITED, Outcome.ADVANCED),
+                Arguments.of(StepResult.FAILURE_RECORDED, Outcome.ADVANCED),
+                Arguments.of(StepResult.NO_CONFIRMED_ADVANCE, Outcome.UNCHANGED));
     }
 
-    @Test
-    void commandFailureUsesTheExistingFailureTransitionEvenWithAConfiguredRetryPolicy() {
-        var failure = new NodeFailureException("COMMAND_EXECUTION_FAILED", "command failed", false);
-        var run = run(RunStatus.QUEUED, "command", failure.getErrorCode());
+    @ParameterizedTest
+    @MethodSource("commandStepResults")
+    void commandStepDispatchesTheProposedAttemptAndMapsTheExecutorResult(StepResult result, Outcome expected) {
+        var run = run(RunStatus.QUEUED, "command", "COMMAND_EXECUTION_FAILED");
         var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "command");
-        when(commands.invokeOwned(any(), eq(run), any(), same(attempt))).thenThrow(failure);
-        when(transitions.recordOwnedNodeFailure(any(), eq(failure.getErrorCode()), eq(failure.getMessage()),
-                eq(failure.getAuditEventType()), eq(failure.getDetails()))).thenReturn(true);
+        when(commands.execute(any())).thenReturn(result);
 
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
+        assertEquals(expected, steps.processOwnedTickStep(work));
 
-        verify(transitions).recordOwnedNodeFailure(activeWork(work, attempt), failure.getErrorCode(), failure.getMessage(),
-                failure.getAuditEventType(), failure.getDetails());
-        verifyNoMoreInteractions(transitions);
-        verifyNoInteractions(revisit);
-        verify(attempts, never()).findByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
+        verify(commands).execute(argThat(step -> step.queued().equals(work) && step.run() == run
+                && "step".equals(step.node().getId()) && runId.equals(step.attempt().getRunId())
+                && "step".equals(step.attempt().getNodeId()) && "command".equals(step.attempt().getNodeKind())
+                && step.attempt().getId() != null && step.attempt().getAttemptNo() == 1));
+        verifyNoInteractions(workspace, capacity, checkpoints, transactions, transitions, revisit, ai);
     }
 
     @ParameterizedTest

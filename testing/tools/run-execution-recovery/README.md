@@ -16,6 +16,18 @@ python3 testing/tools/run-execution-recovery/crashes.py \
 
 Use `--scenario prompt|retry|route|shell|clarification` for a focused investigation. The five scenarios use the real prompt, restored checkpoint, committed route, completed shell or committed clarification Gate as their synchronization point. Test-only JDWP is bound to an ephemeral loopback port on the disposable Worker. It suspends the targeted execution thread so that the harness can independently inspect durable state before killing the container. A replacement Worker retains the original workspace volume and worker ID. Recovery confirmation requires independently recorded termination of the former container.
 
+Run the packaged Linux tick and native boundaries using the same candidate artifacts:
+
+```bash
+python3 testing/tools/run-execution-recovery/mixed.py \
+  --api-jar /path/to/candidate-control-plane.jar \
+  --worker-jar /path/to/candidate-worker.jar \
+  --supervisor /path/to/linux/hgsdlc-process-supervisor \
+  --output /tmp/hgsdlc-p2-mixed
+```
+
+This verifies the mixed AI→AI→Command→AI→Human Gate→Command→Terminal task and ACP lifecycle, exact committed attempt before the physical ACP prompt, and Stop with saturated Worker pools. `--scenario mixed|prompt|queue` selects a group. The prompt entry barrier identifies the full `RunWork` from the third production method argument and records independent PostgreSQL state before permitting the physical send.
+
 Run the two real version replacement directions with the same stable Control Plane artifact:
 
 ```bash
