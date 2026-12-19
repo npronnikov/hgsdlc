@@ -45,6 +45,12 @@ public record StepResult(Kind kind, TickBoundary boundary) {
         return kind != Kind.NO_CONFIRMED_ADVANCE;
     }
 
+    /** A Gate may record a failure after the tick's waiting boundary has been established. */
+    public StepResult withFailureBoundary(TickBoundary failureBoundary) {
+        Objects.requireNonNull(failureBoundary, "failureBoundary");
+        return kind == Kind.FAILURE_RECORDED ? new StepResult(kind, failureBoundary) : this;
+    }
+
     public static StepResult confirmed(boolean applied, StepResult result) {
         Objects.requireNonNull(result, "result");
         return applied ? result : NO_CONFIRMED_ADVANCE;

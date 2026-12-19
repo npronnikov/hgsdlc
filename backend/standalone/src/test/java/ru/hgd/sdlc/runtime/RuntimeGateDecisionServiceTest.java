@@ -47,6 +47,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
@@ -378,11 +379,11 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         var accepted = admission.acceptInput(inputGateId, command, key, flowConfigurator);
         Assertions.assertEquals(202, accepted.status());
         var fence = queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence();
-        Assertions.assertTrue(steps.processOwnedExecutionStep(fence));
+        Assertions.assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(fence));
         Assertions.assertEquals(accepted, admission.acceptInput(inputGateId, command, key, flowConfigurator));
         Assertions.assertThrows(ConflictException.class, () -> admission.acceptInput(inputGateId, command,
                 UUID.randomUUID().toString(), flowConfigurator));
-        Assertions.assertFalse(steps.processOwnedExecutionStep(fence));
+        Assertions.assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(fence));
 
         verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         Assertions.assertEquals(List.of("QUEUED", "SUBMITTED", "complete"), observed);
@@ -455,7 +456,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         stops.requestStop(runId, null, locked -> {});
         wakeOwnedRun(runId);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.CANCELLED);
-        Assertions.assertFalse(steps.processOwnedExecutionStep(queued));
+        Assertions.assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued));
         Assertions.assertEquals(GateStatus.CANCELLED, savedGate(gate.getId()).getStatus());
         Assertions.assertEquals(NodeExecutionStatus.CANCELLED,
                 nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -506,7 +507,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     private GateInstanceEntity savedGate(UUID gateId) { return gateInstanceRepository.findById(gateId).orElseThrow(); }
 
     private boolean applyPending(UUID runId) {
-        return steps.processOwnedExecutionStep(queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence());
+        Outcome outcome = steps.processOwnedTickStep(queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence());
+        return outcome == Outcome.ADVANCED || outcome == Outcome.PAUSED;
     }
 
     private GateInstanceEntity approveAndApply(UUID gateId, ApproveGateCommand command, User actor) {

@@ -50,6 +50,11 @@ class StepResultTest {
         assertEquals(expected != UNCHANGED, result.confirmedAdvance());
         assertEquals(result, StepResult.confirmed(true, result));
         assertEquals(StepResult.NO_CONFIRMED_ADVANCE, StepResult.confirmed(false, result));
+        for (TickBoundary failureBoundary : TickBoundary.values()) {
+            StepResult expectedWithBoundary = kind == Kind.FAILURE_RECORDED
+                    ? new StepResult(kind, failureBoundary) : result;
+            assertEquals(expectedWithBoundary, result.withFailureBoundary(failureBoundary));
+        }
     }
 
     @Test

@@ -73,8 +73,10 @@ P1 — Module Boundary Cleanup принят на code SHA `b8882376a98abc7aa17ab
 
 1. Control Plane атомарно принимает Run/команду, привязывает владельца и сохраняет слепок запуска.
 2. Worker принимает адресное уведомление либо подбирает сохранённую работу. Orchestration проверяет owner/incarnation, допустимый статус и активную попытку.
-3. Физические адаптеры выполняют действия вне DB-транзакции. Начало и результат попытки фиксируются локальными use cases, затем тик продолжает следующий допустимый шаг.
+3. Физические адаптеры выполняют действия вне DB-транзакции. `RunStepService` выбирает ноду и попытку, делегирует исполнение специализированным сервисам и преобразует внутренний `StepResult` в исход шага диспетчера. Начало и результат попытки фиксируются локальными use cases, затем тик продолжает следующий допустимый шаг.
 4. Выход тика подтверждает остановку процессов, принадлежащих задаче, прежде чем освобождать допуск.
+
+AI и Command владеют жизненным циклом своих попыток и вызывают общий `OwnedStepTransitions` для подтверждённого завершения, обработки ошибки, retry, revisit и проверки RUNNING fence. Общий сервис использует действующие короткие транзакции переходов и физические порты, сохраняя независимость от исполнителей. `StepResult` передаёт исход и границу тика без ресурсов ACP, JPA-сущностей или отложенных действий. `WorkerNodeExecutionConfiguration` регистрирует общий сервис в Worker и через импорт Worker в Standalone. Classpath Control Plane не содержит `orchestration:execution`. [Координатор](../../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) · [Общие переходы](../../../backend/modules/orchestration/execution/src/main/java/ru/hgd/sdlc/application/execution/service/OwnedStepTransitions.java) · [Ролевая конфигурация](../../../backend/worker/src/main/java/ru/hgd/sdlc/bootstrap/WorkerNodeExecutionConfiguration.java)
 
 Наблюдаемые изменения имеют согласованные ревизии Run. Standalone использует Spring Events после commit, split PostgreSQL — транзакционный LISTEN/NOTIFY и независимый Event Stream каждой API-реплики. Клиент получает snapshot через `GET /api/events/runs`, затем актуализацию, включая resync при потере сигнала. Долговечные команды и уведомления хранятся в DB queues, scheduler receipts и notification outbox.
 

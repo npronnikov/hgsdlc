@@ -484,10 +484,12 @@ class RuntimeArchitectureTest {
     }
 
     @Test
-    void aiAndCommonStepTransitionsDoNotDependOnTheCoordinator() {
+    void ownedNodeExecutionServicesDoNotDependOnTheCoordinator() {
         noClasses()
-                .that().haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\."
-                        + "(AiNodeExecutionService|OwnedStepTransitions)(\\$.*)?")
+                .that().haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.(execution|externalgate)\\.service\\."
+                        + "(AiNodeExecutionService|OwnedStepTransitions|OwnedCommandNodeExecutionService"
+                        + "|OwnedHumanGateOpening|OwnedGateInputApplier|OwnedGateApprovalApplier|RunTerminalService"
+                        + "|ExternalGateRunPreparation|ExternalGateOpenTxService)(\\$.*)?")
                 .should().dependOnClassesThat()
                 .haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\.RunStepService(\\$.*)?")
                 .check(RUNTIME_CLASSES);
@@ -550,16 +552,19 @@ class RuntimeArchitectureTest {
                 .haveSimpleName("RunStepService")
                 .should()
                 .dependOnClassesThat()
-                .haveSimpleName("NodeExecutionTxService")
-                .orShould()
-                .dependOnClassesThat()
-                .haveSimpleName("GateTxService")
-                .orShould()
-                .dependOnClassesThat()
-                .haveSimpleName("PublishPipelineTxService")
-                .orShould()
-                .dependOnClassesThat()
-                .haveSimpleName("AuditTxService")
+                .haveSimpleName("OwnedStepTransitions")
+                .check(RUNTIME_CLASSES);
+
+        classes()
+                .that().haveSimpleName("OwnedStepTransitions")
+                .should().dependOnClassesThat().haveSimpleName("RunNodeTransitionTxService")
+                .check(RUNTIME_CLASSES);
+
+        classes()
+                .that().haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.(execution|externalgate)\\.service\\."
+                        + "(AiNodeExecutionService|OwnedCommandNodeExecutionService|OwnedHumanGateOpening"
+                        + "|ExternalGateRunPreparation|RunTerminalService)")
+                .should().dependOnClassesThat().haveSimpleName("NodeExecutionTxService")
                 .check(RUNTIME_CLASSES);
     }
 }

@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,7 +13,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
-import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -30,15 +28,12 @@ import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateOpenTxService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunPreparation;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
-import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -63,12 +58,9 @@ class OwnedRunStepServiceTest {
     private final ExecutionNodeExecutionRepository attempts = mock(ExecutionNodeExecutionRepository.class);
     private final AiNodeExecutionService ai = mock(AiNodeExecutionService.class);
     private final OwnedCommandNodeExecutionService commands = mock(OwnedCommandNodeExecutionService.class);
-    private final OwnedGateInputApplier inputs = mock(OwnedGateInputApplier.class);
-    private final OwnedGateApprovalApplier approvals = mock(OwnedGateApprovalApplier.class);
     private final OwnedHumanGateOpening humanGates = mock(OwnedHumanGateOpening.class);
     private final RunTerminalService terminals = mock(RunTerminalService.class);
     private final ExternalGateRunPreparation externalPreparation = mock(ExternalGateRunPreparation.class);
-    private final ExternalGateOpenTxService externalTransactions = mock(ExternalGateOpenTxService.class);
     private final AcpProcessLifecyclePort capacity = mock(AcpProcessLifecyclePort.class);
     private final NodeExecutionTxService transactions = mock(NodeExecutionTxService.class);
     private final RunNodeTransitionTxService transitions = mock(RunNodeTransitionTxService.class);
@@ -87,9 +79,9 @@ class OwnedRunStepServiceTest {
         var mapper = new ObjectMapper().findAndRegisterModules();
         stepTransitions = new OwnedStepTransitions(queue, runs, attempts, mapper,
                 beans.getBeanProvider(RunActivityRegistry.class), capacity, transitions, revisit);
-        steps = new RunStepService(runs, attempts, mapper, ai, inputs, approvals,
+        steps = new RunStepService(runs, attempts, mapper, ai,
                 beans.getBeanProvider(OwnedRunWorkspacePreparation.class), capacity, terminals,
-                externalPreparation, externalTransactions, transactions, humanGates, commands, stepTransitions);
+                externalPreparation, humanGates, commands, stepTransitions);
     }
 
     @ParameterizedTest
@@ -168,9 +160,7 @@ class OwnedRunStepServiceTest {
         when(capacity.hasCapacity(runId)).thenReturn(true);
         when(ai.execute(any())).thenReturn(StepResult.NO_CONFIRMED_ADVANCE);
         assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
-        verify(ai).execute(argThat(step -> step.queued().equals(work) && step.run() == run
-                && "step".equals(step.node().getId()) && runId.equals(step.attempt().getRunId())
-                && "step".equals(step.attempt().getNodeId()) && step.attempt().getAttemptNo() == 1));
+        verify(ai).execute(argThat(step -> matchesProposedStep(step, work, run, "ai")));
         verifyNoInteractions(transactions, transitions, commands);
     }
 
@@ -232,131 +222,31 @@ class OwnedRunStepServiceTest {
         verifyNoInteractions(invocation, acp, transactions, transitions);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"human_input", "human_approval"})
-    void gateContinuationIsNotBlockedByAcpCapacity(String kind) {
-        var run = run(RunStatus.QUEUED, kind, "AGENT_EXECUTION_FAILED");
-        var pendingGate = attempt(1, NodeExecutionStatus.WAITING_GATE, true, null);
-        var work = prepareRun(run, pendingGate.getId());
-        when(capacity.hasCapacity(runId)).thenReturn(false);
-        if ("human_input".equals(kind)) {
-            when(inputs.applyIfPending(work)).thenReturn(Optional.of(true));
-        } else {
-            when(approvals.applyIfPending(work)).thenReturn(Optional.of(true));
-        }
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
-        verifyNoInteractions(capacity, transactions, transitions, ai, commands);
-        if ("human_input".equals(kind)) {
-            verify(inputs).applyIfPending(work);
-            verifyNoInteractions(approvals);
-        } else {
-            verify(approvals).applyIfPending(work);
-            verifyNoInteractions(inputs);
-        }
+    static Stream<Arguments> humanGateStepResults() {
+        return Stream.of(GateKind.HUMAN_INPUT, GateKind.HUMAN_APPROVAL).flatMap(kind -> Stream.of(
+                Arguments.of(kind, StepResult.GATE_DECISION_APPLIED, Outcome.ADVANCED),
+                Arguments.of(kind, StepResult.ROUTED, Outcome.ADVANCED),
+                Arguments.of(kind, StepResult.WAITING_FOR_GATE, Outcome.PAUSED),
+                Arguments.of(kind, StepResult.FAILURE_RECORDED, Outcome.ADVANCED),
+                Arguments.of(kind, StepResult.FAILURE_RECORDED.withFailureBoundary(StepResult.TickBoundary.END_TICK),
+                        Outcome.PAUSED),
+                Arguments.of(kind, StepResult.NO_CONFIRMED_ADVANCE, Outcome.UNCHANGED)));
     }
 
     @ParameterizedTest
-    @CsvSource({"human_input,false", "human_approval,false", "human_input,true"})
-    void rejectedPendingGateDecisionDoesNotStartANewAttempt(String kind, boolean rework) {
-        var run = run(RunStatus.QUEUED, kind, "AGENT_EXECUTION_FAILED");
-        if (rework) {
-            run.setQueuedReason(RunStepService.REWORK_ACCEPTED);
-        }
-        var work = prepareRun(run, UUID.randomUUID());
-        if ("human_input".equals(kind) && !rework) {
-            when(inputs.applyIfPending(work)).thenReturn(Optional.of(false));
-        } else {
-            when(approvals.applyIfPending(work)).thenReturn(Optional.of(false));
-        }
-
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
-
-        if ("human_input".equals(kind) && !rework) {
-            verify(inputs).applyIfPending(work);
-            verifyNoInteractions(approvals);
-        } else {
-            verify(approvals).applyIfPending(work);
-            verifyNoInteractions(inputs);
-        }
-        verifyNoInteractions(workspace, transactions, transitions, humanGates, capacity);
-    }
-
-    @ParameterizedTest
-    @CsvSource({"REQUIRE_ALL_GATES,true,PAUSED", "SKIP_ALL_GATES,true,ADVANCED",
-            "REQUIRE_ALL_GATES,false,UNCHANGED", "SKIP_ALL_GATES,false,UNCHANGED"})
-    void gateOpeningKeepsItsTickBoundaryWhenPreparationFails(RunGateMode mode, boolean recorded, Outcome expected) {
-        var run = run(RunStatus.QUEUED, "human_input", "GATE_INPUT_PREPARATION_FAILED");
-        run.setGateMode(mode);
-        var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "human_input");
-        when(humanGates.open(any(), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT)))
-                .thenThrow(new ValidationException("input preparation failed"));
-        when(transitions.recordOwnedNodeFailure(any(), eq("GATE_INPUT_PREPARATION_FAILED"),
-                eq("input preparation failed"), eq(AuditEvent.NODE_VALIDATION_FAILED), eq(Map.of()))).thenReturn(recorded);
-
-        assertEquals(expected, steps.processOwnedTickStep(work));
-
-        var active = activeWork(work, attempt);
-        verify(humanGates).open(eq(active), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT));
-        verify(transitions).recordOwnedNodeFailure(eq(active), eq("GATE_INPUT_PREPARATION_FAILED"),
-                eq("input preparation failed"), eq(AuditEvent.NODE_VALIDATION_FAILED), eq(Map.of()));
-        verifyNoMoreInteractions(transitions);
-    }
-
-    @Test
-    void invalidApprovalContractFailsBeforeTheWaitingBoundaryIsEstablished() {
-        var run = run(RunStatus.QUEUED, "human_approval", "GATE_APPROVAL_PREPARATION_FAILED");
-        run.setGateMode(RunGateMode.REQUIRE_PO_GATES_ONLY);
-        run.setFlowSnapshotJson(run.getFlowSnapshotJson().replace("\"node_kind\":\"human_approval\"",
-                "\"node_kind\":\"human_approval\",\"allowed_roles\":[\"TEAM_MEMBER\"]"));
-        var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "human_approval");
-        when(transitions.recordOwnedNodeFailure(any(), eq("GATE_APPROVAL_PREPARATION_FAILED"),
-                eq("human_approval allowed_roles is unsupported"), eq(AuditEvent.NODE_VALIDATION_FAILED), eq(Map.of())))
-                .thenReturn(true);
-
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
-
-        verify(transitions).recordOwnedNodeFailure(eq(activeWork(work, attempt)),
-                eq("GATE_APPROVAL_PREPARATION_FAILED"), eq("human_approval allowed_roles is unsupported"),
-                eq(AuditEvent.NODE_VALIDATION_FAILED), eq(Map.of()));
-        verifyNoMoreInteractions(transitions);
-        verifyNoInteractions(humanGates);
-    }
-
-    @Test
-    void gateStopFailureAfterTheWaitingBoundaryIsRecordedWithItsDetails() {
-        var run = run(RunStatus.QUEUED, "human_approval", "ACP_COMPLETION_STOP_UNCONFIRMED");
-        var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "human_approval");
-        var details = Map.<String, Object>of("process", "fixture-process");
-        when(humanGates.open(any(), eq(run), any(), same(attempt), eq(GateKind.HUMAN_APPROVAL)))
-                .thenThrow(new AcpRuntimeException("STOP_FAILED", "not stopped", details));
-        when(transitions.recordOwnedNodeFailure(any(), eq("ACP_COMPLETION_STOP_UNCONFIRMED"), eq("not stopped"),
-                eq(AuditEvent.NODE_EXECUTION_FAILED), eq(details))).thenReturn(true);
-
-        assertEquals(Outcome.PAUSED, steps.processOwnedTickStep(work));
-
-        verify(transitions).recordOwnedNodeFailure(eq(activeWork(work, attempt)),
-                eq("ACP_COMPLETION_STOP_UNCONFIRMED"), eq("not stopped"), eq(AuditEvent.NODE_EXECUTION_FAILED), eq(details));
-        verifyNoMoreInteractions(transitions);
-    }
-
-    @ParameterizedTest
-    @CsvSource({"REQUIRE_ALL_GATES,true,PAUSED", "SKIP_ALL_GATES,true,ADVANCED",
-            "REQUIRE_ALL_GATES,false,UNCHANGED", "SKIP_ALL_GATES,false,UNCHANGED"})
-    void gateOpeningDistinguishesAutoSkipFromWaitingAndARejectedTransition(RunGateMode mode, boolean opened,
+    @MethodSource("humanGateStepResults")
+    void humanGateDispatchDoesNotDependOnAcpCapacityAndMapsTheExecutorResult(GateKind kind, StepResult result,
             Outcome expected) {
-        var run = run(RunStatus.QUEUED, "human_input", "AGENT_EXECUTION_FAILED");
-        run.setGateMode(mode);
-        var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "human_input");
-        when(humanGates.open(any(), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT))).thenReturn(opened);
+        String nodeKind = kind == GateKind.HUMAN_INPUT ? "human_input" : "human_approval";
+        var run = run(RunStatus.QUEUED, nodeKind, "AGENT_EXECUTION_FAILED");
+        var work = prepareRun(run, result == StepResult.GATE_DECISION_APPLIED ? UUID.randomUUID() : null);
+        when(capacity.hasCapacity(runId)).thenReturn(false);
+        when(humanGates.execute(any(), eq(kind))).thenReturn(result);
 
         assertEquals(expected, steps.processOwnedTickStep(work));
 
-        verify(humanGates).open(eq(activeWork(work, attempt)), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT));
-        verifyNoInteractions(transitions);
+        verify(humanGates).execute(argThat(step -> matchesProposedStep(step, work, run, nodeKind)), eq(kind));
+        verifyNoInteractions(capacity, workspace, transactions, transitions, ai, commands, externalPreparation, terminals);
     }
 
     @ParameterizedTest
@@ -376,45 +266,25 @@ class OwnedRunStepServiceTest {
         verifyNoInteractions(transactions, transitions, humanGates, externalPreparation);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void externalGateCommitsAnAttemptBeforePreparationAndEndsTheTickOnlyAfterOpening(boolean opened) {
-        var run = run(RunStatus.QUEUED, "external_gate", "EXTERNAL_GATE_PUSH_FAILED");
-        var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "external_gate");
-        var prepared = mock(ExternalGateRunPreparation.PreparedGate.class);
-        when(externalPreparation.prepare(eq(run), any(), any())).thenReturn(Optional.of(prepared));
-        when(externalTransactions.openOwnedExternalGate(any(), eq(prepared))).thenReturn(opened);
-
-        assertEquals(opened ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work));
-
-        var order = inOrder(workspace, transactions, capacity, externalPreparation, externalTransactions);
-        order.verify(workspace).requireInitialReady(work);
-        order.verify(transactions).recordStart(eq(work), any(), isNull());
-        order.verify(transactions).findCommittedStart(eq(work), any(), isNull());
-        order.verify(capacity).stop(runId, "leave AI section at external gate");
-        order.verify(externalPreparation).prepare(eq(run), any(), any());
-        order.verify(externalTransactions).openOwnedExternalGate(activeWork(work, attempt), prepared);
-        verifyNoInteractions(transitions);
+    static Stream<Arguments> externalGateStepResults() {
+        return Stream.of(
+                Arguments.of(StepResult.WAITING_EXTERNAL_GATE, Outcome.PAUSED),
+                Arguments.of(StepResult.FAILURE_RECORDED.withFailureBoundary(StepResult.TickBoundary.END_TICK),
+                        Outcome.PAUSED),
+                Arguments.of(StepResult.NO_CONFIRMED_ADVANCE, Outcome.UNCHANGED));
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void recordedExternalGatePreparationFailureEndsTheTick(boolean recorded) {
-        var failure = new NodeFailureException("EXTERNAL_GATE_PUSH_FAILED", "could not push", false);
-        var run = run(RunStatus.QUEUED, "external_gate", failure.getErrorCode());
+    @MethodSource("externalGateStepResults")
+    void externalGateDispatchesTheProposedAttemptAndMapsTheExecutorResult(StepResult result, Outcome expected) {
+        var run = run(RunStatus.QUEUED, "external_gate", "EXTERNAL_GATE_PUSH_FAILED");
         var work = prepareRun(run, null);
-        var attempt = commitAttempt(work, run, "external_gate");
-        when(externalPreparation.prepare(eq(run), any(), any())).thenThrow(failure);
-        when(transitions.recordOwnedNodeFailure(any(), eq(failure.getErrorCode()), eq(failure.getMessage()),
-                eq(failure.getAuditEventType()), eq(failure.getDetails()))).thenReturn(recorded);
+        when(externalPreparation.execute(any())).thenReturn(result);
 
-        assertEquals(recorded ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work));
+        assertEquals(expected, steps.processOwnedTickStep(work));
 
-        verify(transitions).recordOwnedNodeFailure(activeWork(work, attempt), failure.getErrorCode(), failure.getMessage(),
-                failure.getAuditEventType(), failure.getDetails());
-        verifyNoMoreInteractions(transitions);
-        verifyNoInteractions(externalTransactions);
+        verify(externalPreparation).execute(argThat(step -> matchesProposedStep(step, work, run, "external_gate")));
+        verifyNoInteractions(capacity, workspace, transactions, transitions, ai, commands, humanGates, terminals);
     }
 
     static Stream<Arguments> commandStepResults() {
@@ -434,10 +304,7 @@ class OwnedRunStepServiceTest {
 
         assertEquals(expected, steps.processOwnedTickStep(work));
 
-        verify(commands).execute(argThat(step -> step.queued().equals(work) && step.run() == run
-                && "step".equals(step.node().getId()) && runId.equals(step.attempt().getRunId())
-                && "step".equals(step.attempt().getNodeId()) && "command".equals(step.attempt().getNodeKind())
-                && step.attempt().getId() != null && step.attempt().getAttemptNo() == 1));
+        verify(commands).execute(argThat(step -> matchesProposedStep(step, work, run, "command")));
         verifyNoInteractions(workspace, capacity, checkpoints, transactions, transitions, revisit, ai);
     }
 
@@ -515,27 +382,11 @@ class OwnedRunStepServiceTest {
         return work;
     }
 
-    private NodeExecutionEntity commitAttempt(RunWork queued, RunEntity run, String kind) {
-        var attempt = NodeExecutionEntity.builder().runId(runId).nodeId(queued.nodeId()).nodeKind(kind)
-                .attemptNo(1).status(NodeExecutionStatus.RUNNING).build();
-        when(transactions.recordStart(eq(queued), any(), isNull())).thenReturn(true);
-        when(transactions.findCommittedStart(eq(queued), any(), isNull())).thenAnswer(call -> {
-            var plan = call.getArgument(1, NodeExecutionTxService.AttemptPlan.class);
-            attempt.setId(plan.attemptId());
-            var active = activeWork(queued, attempt);
-            run.setStatus(RunStatus.RUNNING);
-            run.setResourceVersion(active.resourceVersion());
-            when(queue.findOwnedRun(worker, runId)).thenReturn(
-                    Optional.of(new RunWorkerQueueRepository.OwnedRun(active, RunStatus.RUNNING)));
-            when(attempts.findByIdAndRunId(attempt.getId(), runId)).thenReturn(Optional.of(attempt));
-            return Optional.of(active);
-        });
-        return attempt;
-    }
-
-    private RunWork activeWork(RunWork queued, NodeExecutionEntity attempt) {
-        return new RunWork(queued.runId(), queued.workerId(), queued.incarnationId(), queued.resourceVersion() + 1,
-                queued.nodeId(), attempt.getId());
+    private boolean matchesProposedStep(OwnedNodeStep step, RunWork work, RunEntity run, String kind) {
+        return step.queued().equals(work) && step.run() == run && "step".equals(step.node().getId())
+                && runId.equals(step.attempt().getRunId()) && "step".equals(step.attempt().getNodeId())
+                && kind.equals(step.attempt().getNodeKind()) && step.attempt().getId() != null
+                && step.attempt().getAttemptNo() == 1;
     }
 
     private RunWork work(UUID attemptId) {

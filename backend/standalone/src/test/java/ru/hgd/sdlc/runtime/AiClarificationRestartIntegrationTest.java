@@ -208,7 +208,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         restartOwner();
         assertQueued(runRepository, runId, first.getId());
         assertEquals(RunStatus.CRASHED, runRepository.findById(claimedRunId).orElseThrow().getStatus());
-        assertFalse(steps.processOwnedExecutionStep(interrupted));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(interrupted));
         assertEquals(List.of(1), originalProbe.turns(claimedRunId));
         assertEquals(List.of(1), originalProbe.turns(runId));
         when(acpProcesses.hasCapacity(eq(runId))).thenReturn(true);
@@ -578,7 +578,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         }).when(target).claimOwned(eq(queued), eq(gate.getId()), any(), eq(SESSION_ID));
 
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(queued));
+                () -> steps.processOwnedTickStep(queued));
         assertQueued(runRepository, runId, gate.getId());
         assertEquals(queued, work(runId));
         assertEquals(NodeExecutionStatus.WAITING_GATE, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -603,7 +603,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         };
         answer(runId, gate);
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(work(runId)));
+                () -> steps.processOwnedTickStep(work(runId)));
         assertTrue(stopFinalizer.finishStop(work(runId)));
         assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.CANCELLED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -622,7 +622,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         }).when(target).completeOwnedNode(any(), eq("on_done"), any());
         answer(runId, gate);
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(work(runId)));
+                () -> steps.processOwnedTickStep(work(runId)));
         assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals("work", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertEquals(NodeExecutionStatus.RUNNING, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -640,7 +640,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         UUID runId = startWithOptionalClarification("clarification-next-node-failure");
         var gate = openGate(runId);
         answer(runId, gate);
-        assertTrue(steps.processOwnedExecutionStep(work(runId)));
+        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work(runId)));
         var terminal = work(runId);
         assertEquals("done", terminal.nodeId());
         var target = AopTestUtils.<NodeExecutionTxService>getUltimateTargetObject(nodeWrites);
@@ -649,7 +649,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             throw new DataAccessResourceFailureException("Test next-node creation rollback");
         }).when(target).recordOwnedTerminalStart(eq(terminal), any());
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(terminal));
+                () -> steps.processOwnedTickStep(terminal));
 
         var queued = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.QUEUED, queued.getStatus());
@@ -671,11 +671,11 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         UUID runId = startWithOptionalClarification("clarification-next-node-cancelled");
         var gate = openGate(runId);
         answer(runId, gate);
-        assertTrue(steps.processOwnedExecutionStep(work(runId)));
+        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work(runId)));
         var terminal = work(runId);
         assertEquals("done", terminal.nodeId());
         requestStop(runId);
-        assertFalse(steps.processOwnedExecutionStep(terminal));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(terminal));
         assertTrue(stopFinalizer.finishStop(work(runId)));
         assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -694,7 +694,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
             resumePolicy.validateOwnedResume(active, actor);
             assertTrue(queue.findDispatchable(owner, runId).isEmpty());
-            assertFalse(steps.processOwnedExecutionStep(active));
+            assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(active));
             return script.execute(turn, summary);
         };
         answer(runId, gate);
@@ -796,7 +796,9 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             var run = runRepository.findById(runId).orElseThrow();
             if (run.getStatus() == expectedStatus) return;
             if (run.getStatus() == RunStatus.QUEUED) {
-                assertTrue(steps.processOwnedExecutionStep(work(runId)));
+                Outcome outcome = steps.processOwnedTickStep(work(runId));
+                assertTrue(outcome == Outcome.ADVANCED || outcome == Outcome.PAUSED,
+                        () -> "Run step did not advance: " + outcome);
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
                 publish.publishOwned(work(runId));
             } else {

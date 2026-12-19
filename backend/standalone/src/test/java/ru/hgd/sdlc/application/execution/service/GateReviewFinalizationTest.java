@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.runtime.support.ScheduledRunTestFixtures;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
@@ -548,7 +549,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertEquals(0, incompleteReceipts());
         String committed = git("rev-parse", "HEAD");
         assertEquals(accepted, approve(key));
-        assertFalse(steps.processOwnedExecutionStep(queued));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued));
         assertEquals(committed, git("rev-parse", "HEAD"));
         assertEquals(1, gateTransitionCount());
     }
@@ -569,7 +570,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         try (var pool = Executors.newSingleThreadExecutor()) {
             var owner = pool.submit(() -> {
                 try (var writer = activities.enterWriter(run.getId())) {
-                    return steps.processOwnedExecutionStep(queued);
+                    return steps.processOwnedTickStep(queued);
                 }
             });
             assertTrue(inPreparation.await(10, TimeUnit.SECONDS));
@@ -581,7 +582,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
                 assertEquals("ACCEPTED", command().path("status").asText());
                 assertEquals(baseline, git("rev-parse", "HEAD"));
             } finally { release.countDown(); }
-            assertFalse(owner.get(20, TimeUnit.SECONDS));
+            assertEquals(Outcome.UNCHANGED, owner.get(20, TimeUnit.SECONDS));
         } finally { release.countDown(); }
         wakeOwnedRun(run.getId());
         waitForRunStatus(run.getId(), java.time.Duration.ofSeconds(10), RunStatus.CANCELLED);
@@ -604,7 +605,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertThrows(ConflictException.class, () -> codeEdits.saveFile(run.getId(), "main/review.txt", "late edit\n",
                 ContentHashing.sha256Hex(content)));
         stop();
-        assertFalse(steps.processOwnedExecutionStep(queued));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued));
         assertEquals(GateStatus.CANCELLED, savedGate().getStatus());
         assertEquals("CANCELLED", command().path("status").asText());
         assertEquals(accepted, approve(key));
@@ -622,7 +623,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         var accepted = vote(gate.getId(), last, sa);
         var queued = ownedWork();
         stop();
-        assertFalse(steps.processOwnedExecutionStep(queued));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued));
         assertEquals(GateStatus.CANCELLED, savedGate().getStatus());
         assertEquals(GateReviewCycleStatus.COMPLETED_UNANIMOUS, savedCycle().getStatus());
         assertEquals(accepted, vote(gate.getId(), last, sa));
