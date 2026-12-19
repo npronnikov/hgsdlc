@@ -3,7 +3,17 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:catalog"))
+    implementation(project(":modules:configuration"))
+    implementation(project(":modules:evaluation"))
+    implementation(project(":modules:identity"))
+    implementation(project(":modules:integrations"))
+    implementation(project(":modules:notifications-api"))
     implementation(project(":modules:orchestration"))
+    implementation(project(":modules:orchestration-api"))
+    implementation(project(":modules:projects"))
+    implementation(project(":modules:scheduling:receiver"))
+    implementation(project(":shared-kernel"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     implementation("org.slf4j:slf4j-api")

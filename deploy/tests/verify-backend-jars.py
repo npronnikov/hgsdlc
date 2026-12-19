@@ -62,6 +62,12 @@ TEST_CLASSES = {
     "WorkspaceApiProcess", "WorkspaceWorkerProcess",
 }
 
+WORKER_MONITORING_API_CLASSES = {
+    PACKAGE + "application/execution/result/" + name + ".class"
+    for name in ("AcpRuntimeStatusSnapshot", "AcpRuntimeStatusSnapshot$Pool",
+                 "AcpRuntimeStatusSnapshot$ProcessSnapshot", "DiskSpaceInfo")
+}
+
 RETIRED_RUNTIME_TYPES = {
     "ApplicationRoleComponentFilter",
     "ExecutionSettingsConfiguration",
@@ -224,6 +230,9 @@ def inspect(path, launcher, title, spa=False):
             require(library not in libraries, f"{path}: duplicate {library}")
             with ZipFile(BytesIO(archive.read(name))) as dependency:
                 files = set(dependency.namelist())
+                for monitoring_class in WORKER_MONITORING_API_CLASSES & files:
+                    require(dependency.namelist().count(monitoring_class) == 1,
+                            f"{path}: duplicate {monitoring_class} in {library}")
                 require(not any(entry.startswith("static/") for entry in files),
                         f"{path}: static/ in {library}")
                 verify_no_fixtures(f"{path}/{library}", files)
@@ -247,6 +256,10 @@ def inspect(path, launcher, title, spa=False):
         require(composition in libraries, f"{path}: missing {composition}")
         require(f"core-{version}.jar" not in libraries, f"{path}: transitional core library")
         require(database_schema in libraries and schema_resources, f"{path}: missing {database_schema}")
+        for monitoring_class in WORKER_MONITORING_API_CLASSES:
+            owners = {library for library, classes in libraries.items() if monitoring_class in classes}
+            require(monitoring_class not in own and owners == {f"orchestration-api-{version}.jar"},
+                    f"{path}: expected one orchestration-api owner of {monitoring_class}, got {sorted(owners)}")
     return version, project_classes(own), libraries, schema_resources
 
 

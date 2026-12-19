@@ -122,17 +122,22 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ":modules:orchestration" to mapOf(
         "api" to setOf(
             ":modules:analytics-api", ":modules:catalog", ":modules:configuration", ":modules:evaluation",
-            ":modules:identity", ":modules:integrations", ":modules:notifications-api",
+            ":modules:identity", ":modules:integrations",
             ":modules:orchestration-api", ":modules:projects", ":modules:scheduling:receiver", ":shared-kernel",
+        ),
+        "implementation" to setOf(
+            ":modules:notifications-api",
         ),
     ),
     ":modules:orchestration:execution" to mapOf(
         "implementation" to setOf(
-            ":modules:orchestration",
+            ":modules:catalog", ":modules:configuration", ":modules:evaluation", ":modules:identity",
+            ":modules:integrations", ":modules:notifications-api", ":modules:orchestration", ":modules:orchestration-api",
+            ":modules:projects", ":modules:scheduling:receiver", ":shared-kernel",
         ),
     ),
     ":modules:orchestration-api" to mapOf(
-        "api" to setOf(
+        "implementation" to setOf(
             ":shared-kernel",
         ),
     ),
@@ -228,6 +233,24 @@ fun declaredProjects(modulePath: String, scopes: Set<String>): Set<String> =
     expectedDirectDependencies.getValue(modulePath)
         .filterKeys { it in scopes }.values.flatten().toSet()
 
+fun verifyAcyclicProductionGraph() {
+    val productionScopes = setOf("api", "implementation", "compileOnly", "compileOnlyApi", "runtimeOnly")
+    val visited = mutableSetOf<String>()
+    val path = linkedSetOf<String>()
+
+    fun visit(module: String) {
+        check(module !in path) {
+            "Production project dependency cycle: ${(path.dropWhile { it != module } + module).joinToString(" -> ")}"
+        }
+        if (!visited.add(module)) return
+        path.add(module)
+        declaredProjects(module, productionScopes).forEach(::visit)
+        path.remove(module)
+    }
+
+    expectedDirectDependencies.keys.forEach(::visit)
+}
+
 fun expectedResolvedProjects(modulePath: String, classpath: String): Set<String> {
     val mainScopes = setOf("api", "implementation")
     val rootScopes = mainScopes + when (classpath) {
@@ -322,6 +345,11 @@ subprojects {
                 check(actual == expected) {
                     "$modulePath/$classpath: expected project dependencies $expected, got $actual"
                 }
+                if (modulePath == ":modules:analytics:observability" && classpath in setOf("compileClasspath", "runtimeClasspath")) {
+                    check(":modules:orchestration" !in actual) {
+                        "$modulePath/$classpath must use only Orchestration API contracts"
+                    }
+                }
             }
         }
     }
@@ -331,6 +359,8 @@ val verifyBackendModuleGraph by tasks.registering {
     group = "verification"
     description = "Verifies direct and resolved backend module dependencies on main, test and E2E classpaths"
     dependsOn(expectedDirectDependencies.keys.map { "$it:verifyBackendModuleGraph" })
+    // The per-module tasks first prove that actual declarations match the expected graph.
+    doLast { verifyAcyclicProductionGraph() }
 }
 tasks.named("check") {
     dependsOn(verifyBackendModuleGraph)

@@ -3,6 +3,6 @@ plugins {
 }
 
 dependencies {
-    api(project(":shared-kernel"))
+    implementation(project(":shared-kernel"))
     api("com.fasterxml.jackson.core:jackson-annotations")
 }
