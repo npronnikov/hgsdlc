@@ -9,8 +9,6 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.OwnedExternalGateAction;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatchStages;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
@@ -33,12 +31,11 @@ import java.util.concurrent.TimeUnit;
 @Conditional(RuntimeRole.class)
 public class WorkerOwnedDispatchConfiguration {
     @Bean
-    OwnedRunStepAction ownedRunStepAction(RunStepService steps, OwnedAcpAttemptStart acpStart,
-            OwnedAcpClarification clarification) {
+    OwnedRunStepAction ownedRunStepAction(RunStepService steps) {
         return new OwnedRunStepAction() {
             @Override
             public Outcome process(RunWork work) {
-                return steps.processOwnedTickStep(work, acpStart, clarification);
+                return steps.processOwnedTickStep(work);
             }
 
             @Override

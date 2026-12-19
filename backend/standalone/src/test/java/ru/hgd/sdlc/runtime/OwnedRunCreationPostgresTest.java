@@ -3,6 +3,7 @@ package ru.hgd.sdlc.runtime;
 import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -85,11 +86,13 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.OwnedCommandNodeExecutionService;
+import ru.hgd.sdlc.application.execution.service.OwnedNodeStep;
 import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership.GateTarget;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateApproval;
 import ru.hgd.sdlc.application.execution.service.OwnedHumanTakeover;
@@ -259,6 +262,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired ExecutionNodeExecutionRepository attempts;
     @Autowired OwnedCommandNodeExecutionService commandNodes;
     @Autowired AiNodeExecutionService aiNodes;
+    @Autowired OwnedAcpAttemptStart defaultStarter;
+    @Autowired OwnedAcpClarification defaultClarification;
     @Autowired TokenUsageCaptureService tokenUsage;
     @Autowired RunStepService steps;
     @Autowired OwnedStepTransitions stepTransitions;
@@ -280,6 +285,21 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     private String token;
     private final String key = UUID.randomUUID().toString();
     private final byte[] original = "Первый\r\n".getBytes(StandardCharsets.UTF_8);
+
+    private void useAcpFixture(OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
+        if (starter != null) {
+            ReflectionTestUtils.setField(aiNodes, "starter", starter);
+        }
+        if (clarification != null) {
+            ReflectionTestUtils.setField(aiNodes, "clarification", clarification);
+        }
+    }
+
+    @AfterEach
+    void restoreAcpFixture() {
+        ReflectionTestUtils.setField(aiNodes, "starter", defaultStarter);
+        ReflectionTestUtils.setField(aiNodes, "clarification", defaultClarification);
+    }
 
     @BeforeEach
     void configureLaunch() throws Exception {
@@ -341,14 +361,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(createdData(submit(Map.of("external_gate_bindings", Map.of("verify-ci", adapterId))))
                 .path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var gateStep = queue.findOwnedRun(owner, runId).orElseThrow().fence();
         assertEquals("verify-ci", gateStep.nodeId());
         assertFalse(steps.processOwnedExecutionStep(new RunWork(runId, neighbor.workerId(), neighbor.incarnationId(),
-                gateStep.resourceVersion(), gateStep.nodeId(), gateStep.attemptId()), null, null));
+                gateStep.resourceVersion(), gateStep.nodeId(), gateStep.attemptId())));
 
-        assertTrue(steps.processOwnedExecutionStep(gateStep, null, null));
-        assertFalse(steps.processOwnedExecutionStep(gateStep, null, null));
+        assertTrue(steps.processOwnedExecutionStep(gateStep));
+        assertFalse(steps.processOwnedExecutionStep(gateStep));
         var parked = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.WAITING_EXTERNAL_GATE, parked.getStatus());
         assertEquals("DISPATCH_PENDING", jdbcTemplate.queryForObject("""
@@ -987,7 +1007,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (outcome == StartOutcome.STOPPED_AFTER_PROMPT) {
                 mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
                         .andExpect(status().isAccepted());
-                assertFalse(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
+                assertEquals(StepResult.NO_CONFIRMED_ADVANCE, stepTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 assertEquals("RUNNING", jdbcTemplate.queryForObject(
                         "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
@@ -1000,7 +1020,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 assertTrue(registry.replaceStarting(new Registration(replacement, registered.endpoint(),
                         registered.workspaceRoot(), registered.executionProfileKey(), registered.capacity()),
                         worker.incarnationId()));
-                assertFalse(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
+                assertEquals(StepResult.NO_CONFIRMED_ADVANCE, stepTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 return;
             }
@@ -1008,9 +1028,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (outcome == StartOutcome.FAILED_WITH_ROUTE || outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS) {
                 String error = outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS
                         ? "ACP_COMPLETION_STOP_UNCONFIRMED" : "AGENT_OUTPUT_INVALID";
-                assertTrue(stepTransitions.finishOwnedFailure(work, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                assertEquals(StepResult.FAILURE_RECORDED, stepTransitions.finishOwnedFailure(work, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                         error, "Agent could not complete its attempt", "node_execution_failed", Map.of())));
-                assertFalse(stepTransitions.finishOwnedFailure(work, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                assertEquals(StepResult.NO_CONFIRMED_ADVANCE, stepTransitions.finishOwnedFailure(work, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                         error, "Duplicate result", "node_execution_failed", Map.of())));
                 var failed = runRepository.findById(runId).orElseThrow();
                 assertEquals(error, failed.getErrorCode());
@@ -1049,8 +1069,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         """, Integer.class, runId, attemptId));
                 return;
             }
-            assertTrue(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
-            assertFalse(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
+            assertEquals(StepResult.ROUTED, stepTransitions.completeOwnedNode(work, "on_success", "{}"));
+            assertEquals(StepResult.NO_CONFIRMED_ADVANCE, stepTransitions.completeOwnedNode(work, "on_success", "{}"));
             var nextRun = runRepository.findById(runId).orElseThrow();
             assertEquals("QUEUED", nextRun.getStatus().name());
             assertEquals("complete", nextRun.getCurrentNodeId());
@@ -1113,7 +1133,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(13, objectMapper.readTree(attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow()
                 .getTokenUsageJson()).path("total_tokens").asInt());
         assertEquals(started.work(), queue.findOwnedRun(worker, runId).orElseThrow().fence());
-        assertTrue(stepTransitions.completeOwnedNode(started.work(), "on_success", "{}"));
+        assertEquals(StepResult.ROUTED, stepTransitions.completeOwnedNode(started.work(), "on_success", "{}"));
         Files.writeString(stdout, """
                 {"type":"token_usage","usage":{"input_tokens":18,"output_tokens":5,"total_tokens":23}}
                 """);
@@ -1178,11 +1198,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         } : null));
         doCallRealMethod().when(acp).prompt(any());
         var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+        useAcpFixture(starter, null);
 
         boolean stopped = expected == AiSummaryOutcome.STOPPED;
         boolean invalid = expected == AiSummaryOutcome.INVALID;
         boolean promptFailed = expected == AiSummaryOutcome.PROMPT_FAILED;
-        assertEquals(!stopped, aiNodes.executeOwned(steps, starter, queued, run, node, attempt));
+        StepResult expectedResult = switch (expected) {
+            case VALID, REPAIRED -> StepResult.ROUTED;
+            case INVALID, REPAIR_STOP_UNCONFIRMED -> StepResult.FAILURE_RECORDED;
+            case STOPPED -> StepResult.NO_CONFIRMED_ADVANCE;
+            case PROMPT_FAILED -> StepResult.RETRY_QUEUED;
+        };
+        assertEquals(expectedResult, aiNodes.execute(new OwnedNodeStep(queued, run, node, attempt)));
         var actual = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
         assertEquals(expected.attemptStatus, actual.getStatus().name());
         var after = runRepository.findById(runId).orElseThrow();
@@ -1296,14 +1323,15 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         });
         doCallRealMethod().when(acp).prompt(any());
         var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+        useAcpFixture(starter, null);
 
         for (int attemptNo = 1; attemptNo <= 2; attemptNo++) {
             var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals("build", queued.nodeId());
             var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
                     .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(attemptNo).build();
-            assertTrue(aiNodes.executeOwned(steps, starter, queued, runRepository.findById(runId).orElseThrow(),
-                    node, attempt));
+            assertEquals(attemptNo == 1 ? StepResult.REVISITED : StepResult.ROUTED,
+                    aiNodes.execute(new OwnedNodeStep(queued, runRepository.findById(runId).orElseThrow(), node, attempt)));
             var recorded = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
             assertEquals("SUCCEEDED", recorded.getStatus().name());
             assertEquals(attemptNo == 2, recorded.getCurrentLine());
@@ -1353,7 +1381,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         try {
             var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                     "TRANSIENT_AGENT_ERROR", "Transient agent error", false);
-            assertFalse(stepTransitions.finishOwnedFailure(running, failure));
+            assertEquals(StepResult.NO_CONFIRMED_ADVANCE, stepTransitions.finishOwnedFailure(running, failure));
             assertEquals(RunStatus.RUNNING, runRepository.findStatusById(runId).orElseThrow());
         } finally {
             ReflectionTestUtils.setField(stepTransitions, "ownedActivities", previous);
@@ -1402,7 +1430,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             }
             Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
             Files.writeString(readme, "uncommitted edit from attempt " + attemptNo);
-            assertTrue(stepTransitions.finishOwnedFailure(running, failure));
+            assertEquals(attemptNo == 2 ? StepResult.RETRY_QUEUED : StepResult.FAILURE_RECORDED,
+                    stepTransitions.finishOwnedFailure(running, failure));
             var failed = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
             assertEquals("FAILED", failed.getStatus().name());
             assertEquals("TRANSIENT_AGENT_ERROR", failed.getErrorCode());
@@ -1411,7 +1440,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals(attemptNo == 3, failed.getCurrentLine());
             if (attemptNo == 2) {
                 assertEquals("# Runtime integration test", Files.readString(readme).trim());
-                assertFalse(stepTransitions.finishOwnedFailure(running, failure));
+                assertEquals(StepResult.NO_CONFIRMED_ADVANCE, stepTransitions.finishOwnedFailure(running, failure));
                 assertEquals(attempt.getId(), jdbcTemplate.queryForObject("""
                         SELECT node_execution_id FROM audit_events WHERE run_id=? AND event_type='workspace_rollback_applied'
                         """, UUID.class, runId));
@@ -1483,7 +1512,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         byte[] manifest = Files.readAllBytes(marker);
         Files.writeString(marker, "{}");
         var rejected = assertThrows(ru.hgd.sdlc.application.execution.support.NodeFailureException.class,
-                () -> steps.processOwnedExecutionStep(queued, null, null));
+                () -> steps.processOwnedExecutionStep(queued));
         assertEquals("WORKSPACE_NOT_READY", rejected.getErrorCode());
         assertFalse(Files.exists(output));
         assertEquals(0, count("node_executions"));
@@ -1504,14 +1533,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             });
             return true;
         }).when(tx).recordStart(eq(queued), any(), isNull());
-        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(queued, null, null));
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(queued));
         assertFalse(Files.exists(output));
         assertEquals(0, count("node_executions"));
 
-        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
+        assertTrue(steps.processOwnedExecutionStep(queued));
         assertEquals("worker command", Files.readString(output));
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
-        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(steps.processOwnedExecutionStep(queued));
         assertEquals(1, count("node_executions"));
     }
 
@@ -1524,12 +1553,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(createdData(submit(options)).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var ready = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(ready, null, null));
+        assertTrue(steps.processOwnedExecutionStep(ready));
         var review = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertEquals("review", review.nodeId());
 
-        assertTrue(steps.processOwnedExecutionStep(review, null, null));
-        assertFalse(steps.processOwnedExecutionStep(review, null, null));
+        assertTrue(steps.processOwnedExecutionStep(review));
+        assertFalse(steps.processOwnedExecutionStep(review));
         var run = runRepository.findById(runId).orElseThrow();
         String attemptStatus = jdbcTemplate.queryForObject("""
                 SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'review'
@@ -1590,7 +1619,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var version = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id=?", Long.class, gateId);
         submitApproval(gateId, UUID.randomUUID().toString(), objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", version, "comment", scenario.comment))).andExpect(status().isAccepted());
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         verify(hooks, times(1)).deliver(delivery);
         assertEquals(List.of("QUEUED", "APPROVED", "complete"), committedState);
 
@@ -1637,7 +1666,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         return jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id=?", UUID.class, runId);
     }
@@ -1751,7 +1780,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("write-plan", "review-plan")) {
             var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id=?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -1863,7 +1892,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var opened = jdbcTemplate.queryForMap("SELECT id, resource_version, payload_json FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) opened.get("id");
@@ -1897,7 +1926,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         submitApproval(gateId, UUID.randomUUID().toString(), objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", returned.gate().getResourceVersion()))).andExpect(status().isAccepted());
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
     }
 
@@ -1910,7 +1939,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("""
                 SELECT id, resource_version, node_execution_id FROM gate_instances WHERE run_id = ?
@@ -1995,7 +2024,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id=?", runId);
         var run = runRepository.findById(runId).orElseThrow();
@@ -2074,7 +2103,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver.ApprovalIdentity.class);
         assertEquals(ru.hgd.sdlc.domain.project.GateCommitIdentityMode.TECHNICAL, identity.mode());
         var queued = queue.findDispatchable(worker, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
+        assertTrue(steps.processOwnedExecutionStep(queued));
         var payload = gatePayload(gateId);
         assertEquals("APPLIED", payload.path("worker_commands").get(0).path("status").asText());
         assertEquals("SYSTEM", payload.path("decision_actor_type").asText());
@@ -2095,7 +2124,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(originalWorker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2116,16 +2145,16 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }).when(AopTestUtils.<GateDecisionTxService>getUltimateTargetObject(gateDecisionTransactions))
                 .completeAcceptedGateApproval(any(), any(), any(), any(), any(), anyString());
 
-        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending, null, null));
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending));
         String committed = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
         assertNotEquals(before, committed);
         assertEquals(before, runFixtureCommand(repo, "git", "rev-parse", "HEAD^"));
         assertEquals("ACCEPTED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
 
         var replacement = replaceOwnedInputWorker(originalWorker);
-        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        assertFalse(steps.processOwnedExecutionStep(pending));
         var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(resumed, null, null));
+        assertTrue(steps.processOwnedExecutionStep(resumed));
 
         assertEquals(committed, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
         assertEquals("APPROVED", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id = ?",
@@ -2159,7 +2188,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2179,7 +2208,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .andReturn().getResponse().getContentAsString();
         if (!editBeforeApproval) Files.writeString(repo.resolve("review.txt"), "different data");
 
-        assertFalse(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence(), null, null));
+        assertFalse(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         assertEquals(head, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
         assertEquals("different data", Files.readString(repo.resolve("review.txt")));
         var command = gatePayload(gateId).path("worker_commands").get(0);
@@ -2196,7 +2225,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var revisedRequest = objectMapper.writeValueAsString(Map.of("expected_gate_version", revisedVersion,
                 "comment", "Accept the updated files"));
         submitApproval(gateId, UUID.randomUUID().toString(), revisedRequest).andExpect(status().isAccepted());
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         assertEquals("different data", runFixtureCommand(repo, "git", "show", "HEAD:review.txt"));
         var commands = gatePayload(gateId).path("worker_commands");
         assertEquals(command, commands.get(0));
@@ -2212,7 +2241,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2227,7 +2256,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
-        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        assertFalse(steps.processOwnedExecutionStep(pending));
         var stopping = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertTrue(stopFinalizer.finishStop(stopping));
 
@@ -2252,7 +2281,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2268,14 +2297,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             doThrow(new IllegalStateException("Simulated loss before the rework transition"))
                     .when(AopTestUtils.<GateDecisionTxService>getUltimateTargetObject(gateDecisionTransactions))
                     .completeAcceptedGateRework(any(), any(), any(), any(), any(), anyString());
-            assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending, null, null));
+            assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending));
         }
         Path reviewFile = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main/review.txt");
         assertEquals(!restored, Files.exists(reviewFile));
 
         mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
-        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        assertFalse(steps.processOwnedExecutionStep(pending));
         assertTrue(stopFinalizer.finishStop(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
 
         var command = gatePayload(gateId).path("worker_commands").get(0);
@@ -2297,7 +2326,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version, node_execution_id FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2351,7 +2380,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         doThrow(new IllegalStateException("Simulated failure before the rework transition")).doCallRealMethod()
                 .when(AopTestUtils.<GateDecisionTxService>getUltimateTargetObject(gateDecisionTransactions))
                 .completeAcceptedGateRework(any(), any(), any(), any(), any(), anyString());
-        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(work, null, null));
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(work));
         var interrupted = gatePayload(gateId);
         assertEquals(receipt.path("command_id"), interrupted.path("finalization_intent").path("command_id"));
         assertEquals(command.path("checkpoint"), interrupted.path("finalization_intent").path("checkpoint"));
@@ -2359,10 +2388,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertFalse(Files.exists(root.resolve("main/review.txt")));
 
         var resumed = replaceOwnedInputWorker(replacement);
-        assertFalse(steps.processOwnedExecutionStep(work, null, null));
+        assertFalse(steps.processOwnedExecutionStep(work));
         var resumedFence = queue.findOwnedRun(resumed, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(resumedFence, null, null));
-        assertFalse(steps.processOwnedExecutionStep(resumedFence, null, null));
+        assertTrue(steps.processOwnedExecutionStep(resumedFence));
+        assertFalse(steps.processOwnedExecutionStep(resumedFence));
         assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
         assertEquals("prepare", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
@@ -2399,7 +2428,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var next = queue.findOwnedRun(resumed, runId).orElseThrow().fence();
             assertEquals(phase, next.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(next, null, null));
+            assertTrue(steps.processOwnedExecutionStep(next));
         }
         UUID newGateId = jdbcTemplate.queryForObject("""
                 SELECT id FROM gate_instances WHERE run_id = ? AND closed_at IS NULL
@@ -2432,7 +2461,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2491,7 +2520,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         Files.move(unavailable, root);
         var replacement = replaceOwnedInputWorker(worker);
         var work = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(work, null, null), () ->
+        assertTrue(steps.processOwnedExecutionStep(work), () ->
                 auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "gate_worker_command_blocked")
                         .map(event -> event.getPayloadJson()).orElse("The queued outcome was not applied"));
         var applied = gatePayload(gateId);
@@ -2529,7 +2558,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
         UUID gateId = (UUID) gate.get("id");
@@ -2588,7 +2617,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "review")) {
             var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, work.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
         }
         UUID gateId = jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id = ?", UUID.class, runId);
         var selection = approvalFileSelection(gateId);
@@ -2761,12 +2790,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(createdData(submit(request)).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var ready = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(ready, null, null));
+        assertTrue(steps.processOwnedExecutionStep(ready));
         var input = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertEquals("input", input.nodeId());
 
-        assertTrue(steps.processOwnedExecutionStep(input, null, null));
-        assertFalse(steps.processOwnedExecutionStep(input, null, null));
+        assertTrue(steps.processOwnedExecutionStep(input));
+        assertFalse(steps.processOwnedExecutionStep(input));
         var waiting = runRepository.findById(runId).orElseThrow();
         if (skip) {
             assertEquals("QUEUED", waiting.getStatus().name());
@@ -2837,7 +2866,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     UUID.class, runId));
             Files.move(offline, root);
             var replacement = replaceOwnedInputWorker(worker);
-            assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(replacement, runId).orElseThrow().fence(), null, null));
+            assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(replacement, runId).orElseThrow().fence()));
             assertEquals("prepare", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
             assertEquals("REWORK_REQUESTED", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id = ?",
                     String.class, gateId));
@@ -2901,8 +2930,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         var replacement = replaceOwnedInputWorker(worker);
         var pending = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(pending, null, null));
-        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        assertTrue(steps.processOwnedExecutionStep(pending));
+        assertFalse(steps.processOwnedExecutionStep(pending));
         assertEquals(answer, Files.readString(path));
         assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
@@ -2936,7 +2965,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var gateId = fixture.gateId();
         var work = queue.findOwnedRun(fixture.worker(), runId).orElseThrow().fence();
         if (rollback) {
-            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+            assertTrue(steps.processOwnedExecutionStep(work));
             assertEquals("received one", Files.readString(fixture.first()));
             assertEquals("received two", Files.readString(fixture.second()));
             return;
@@ -2947,8 +2976,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             ((com.fasterxml.jackson.databind.node.ObjectNode) payload.path("worker_commands").get(0))
                     .put("schema_version", 99);
             jdbcTemplate.update("UPDATE gate_instances SET payload_json = ? WHERE id = ?", payload.toString(), gateId);
-            assertFalse(steps.processOwnedExecutionStep(work, null, null));
-            assertFalse(steps.processOwnedExecutionStep(work, null, null));
+            assertFalse(steps.processOwnedExecutionStep(work));
+            assertFalse(steps.processOwnedExecutionStep(work));
             assertEquals("draft one", Files.readString(fixture.first()));
             assertEquals("draft two", Files.readString(fixture.second()));
             assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?",
@@ -2991,7 +3020,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }).when(workspace).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
 
         if (stop) {
-            assertFalse(steps.processOwnedExecutionStep(work, null, null));
+            assertFalse(steps.processOwnedExecutionStep(work));
             assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
             if (interruption == InputInterruption.RESTART_DURING_STOP) {
                 var replacement = startOwnedInputWorker(fixture.worker());
@@ -3016,7 +3045,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             return;
         }
 
-        assertThrows(java.io.UncheckedIOException.class, () -> steps.processOwnedExecutionStep(work, null, null));
+        assertThrows(java.io.UncheckedIOException.class, () -> steps.processOwnedExecutionStep(work));
         assertEquals("received one", Files.readString(fixture.first()));
         assertEquals("draft two", Files.readString(fixture.second()));
         assertEquals("ACCEPTED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
@@ -3029,7 +3058,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
         var replacement = replaceOwnedInputWorker(fixture.worker());
         var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(resumed, null, null));
+        assertTrue(steps.processOwnedExecutionStep(resumed));
         verify(workspace).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
         assertEquals("received one", Files.readString(fixture.first()));
         assertEquals(conflict ? "unrelated edit" : "received two", Files.readString(fixture.second()));
@@ -3051,7 +3080,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals("ACCEPTED", commands.get(1).path("status").asText());
             assertEquals("unrelated edit", Files.readString(fixture.second()));
             var revised = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-            assertTrue(steps.processOwnedExecutionStep(revised, null, null));
+            assertTrue(steps.processOwnedExecutionStep(revised));
             assertEquals("revised one", Files.readString(fixture.first()));
             assertEquals("revised two", Files.readString(fixture.second()));
         }
@@ -3078,8 +3107,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }).when(target).clearPendingGate(runId, gateId);
 
         assertSame(disconnected, assertThrows(IllegalStateException.class,
-                () -> steps.processOwnedExecutionStep(work, null, null)));
-        assertFalse(steps.processOwnedExecutionStep(work, null, null));
+                () -> steps.processOwnedExecutionStep(work)));
+        assertFalse(steps.processOwnedExecutionStep(work));
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertEquals("APPLIED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
         assertTrue(gateInputFiles.pendingGateId(runId).isEmpty());
@@ -3185,7 +3214,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         for (String phase : List.of("prepare", "input")) {
             var ready = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals(phase, ready.nodeId());
-            assertTrue(steps.processOwnedExecutionStep(ready, null, null));
+            assertTrue(steps.processOwnedExecutionStep(ready));
         }
         var gate = jdbcTemplate.queryForMap("""
                 SELECT id, resource_version FROM gate_instances WHERE run_id = ? AND gate_kind = 'HUMAN_INPUT'
@@ -3278,11 +3307,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
         Files.writeString(readme, "uncommitted edit from a failed attempt");
         var running = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        assertTrue(stepTransitions.finishOwnedFailure(running, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+        assertEquals(StepResult.FAILURE_RECORDED, stepTransitions.finishOwnedFailure(running, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                 "AGENT_EXECUTION_FAILED", "Fixture failure", "node_execution_failed", Map.of())));
         var failureTerminal = queue.findDispatchable(worker, runId).orElseThrow().fence();
         assertEquals("complete", failureTerminal.nodeId());
-        assertTrue(steps.processOwnedExecutionStep(failureTerminal, null, null));
+        assertTrue(steps.processOwnedExecutionStep(failureTerminal));
         var failedRun = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.FAILED, failedRun.getStatus());
         assertEquals("AGENT_EXECUTION_FAILED", failedRun.getErrorCode());
@@ -3349,7 +3378,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("complete", queued.nodeId());
         var previous = new RunWork(runId, owner.workerId(), UUID.randomUUID(), queued.resourceVersion(),
                 queued.nodeId(), queued.attemptId());
-        assertFalse(steps.processOwnedExecutionStep(previous, null, null));
+        assertFalse(steps.processOwnedExecutionStep(previous));
 
         var failStart = new AtomicBoolean(true);
         var tx = AopTestUtils.<NodeExecutionTxService>getUltimateTargetObject(nodeTransactions);
@@ -3360,12 +3389,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             }
             return recorded;
         }).when(tx).recordStart(eq(queued), any(), isNull());
-        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(queued, null, null));
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(queued));
         assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
         assertTrue(attempts.findByRunIdOrderByStartedAtAsc(runId).isEmpty());
 
-        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
-        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertTrue(steps.processOwnedExecutionStep(queued));
+        assertFalse(steps.processOwnedExecutionStep(queued));
         var publishing = queue.findDispatchable(owner, runId).orElseThrow();
         assertEquals(RunWorkerQueueRepository.DispatchableRun.Stage.WAITING_PUBLISH, publishing.stage());
         var terminalAttempts = attempts.findByRunIdOrderByStartedAtAsc(runId);
@@ -3390,8 +3419,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 "runtime", Map.of("transition", "on_failure"));
         var queued = queue.findOwnedRun(owner, runId).orElseThrow().fence();
 
-        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
-        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertTrue(steps.processOwnedExecutionStep(queued));
+        assertFalse(steps.processOwnedExecutionStep(queued));
         assertTrue(queue.findDispatchable(owner, runId).isEmpty());
         var finished = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.FAILED, finished.getStatus());
@@ -3433,13 +3462,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(createdData(submit(Map.of("debug_mode", true,
                 "expected_draft_resource_version", draftVersion))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var anchor = attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").getFirst();
         assertNotNull(anchor.getCheckpointRef());
         Path output = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main", "debug.txt");
         assertEquals("work", Files.readString(output));
 
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var oldPublication = queue.findOwnedRun(owner, runId).orElseThrow();
         assertEquals(RunStatus.WAITING_PUBLISH, oldPublication.status());
         var actor = userRepository.findByUsername("admin").orElseThrow();
@@ -3490,8 +3519,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertTrue(registry.markReady(finalWorker, settingsRevision()));
         var scheduled = queue.findDispatchable(finalWorker, runId).orElseThrow().fence();
         assertEquals("prepare", scheduled.nodeId());
-        assertTrue(steps.processOwnedExecutionStep(scheduled, null, null));
-        assertFalse(steps.processOwnedExecutionStep(scheduled, null, null));
+        assertTrue(steps.processOwnedExecutionStep(scheduled));
+        assertFalse(steps.processOwnedExecutionStep(scheduled));
         assertEquals("work", Files.readString(output));
         var receipt = continuation.current(runId, actor);
         assertEquals(interrupted.getId(), receipt.getId());
@@ -3542,9 +3571,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         AcpRuntimePort acp = spy(beans.getBean(AcpRuntimePort.class));
         var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), starter, null));
+        useAcpFixture(starter, null);
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         if (runRepository.findById(runId).orElseThrow().getStatus() == RunStatus.QUEUED) {
-            assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+            assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         }
         var failed = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.FAILED, failed.getStatus(), failed.getErrorMessage());
@@ -3576,8 +3606,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(operation, continuation.retryOwned(queued.fence(), queued.status(), operation.operationId(), actor));
         assertEquals(operation, continuation.retryOwned(queued.fence(), queued.status(), operation.operationId(), actor));
         clearInvocations(acp);
-        assertTrue(steps.processOwnedExecutionStep(queued.fence(), starter, null));
-        assertFalse(steps.processOwnedExecutionStep(queued.fence(), starter, null));
+        assertTrue(steps.processOwnedExecutionStep(queued.fence()));
+        assertFalse(steps.processOwnedExecutionStep(queued.fence()));
         var turn = org.mockito.ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
         verify(acp).prepareNodeTurn(turn.capture());
         assertEquals(AcpSessionOperation.NEW_SESSION, turn.getValue().sessionOperation());
@@ -3589,7 +3619,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertNotEquals(oldSession, nodeAttempts.getFirst().getAgentSessionId());
         assertFalse(nodeAttempts.getLast().getCurrentLine());
         assertEquals(DebugContinuationStatus.COMMITTED, continuation.current(runId, actor).getStatus());
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(replacement, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(replacement, runId).orElseThrow().fence()));
         var publish = queue.findOwnedRun(replacement, runId).orElseThrow();
         if (publish.status() == RunStatus.WAITING_PUBLISH) {
             runPublication.publishOwned(publish.fence());
@@ -3630,7 +3660,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(createdData(submit(Map.of("debug_mode", true,
                 "expected_draft_resource_version", draftVersion))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
-        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
         var anchor = attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").getFirst();
         Path repository = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
         Path output = repository.resolve("debug.txt");
@@ -3744,7 +3774,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var terminal = queue.findDispatchable(worker, runId).orElseThrow().fence();
-        assertTrue(steps.processOwnedExecutionStep(terminal, null, null));
+        assertTrue(steps.processOwnedExecutionStep(terminal));
         assertEquals(RunStatus.WAITING_PUBLISH, publication.markPublishRunning(runId).getStatus());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         var run = runRepository.findById(runId).orElseThrow();
@@ -4013,8 +4043,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         });
         doCallRealMethod().when(acp).prompt(any());
         var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+        useAcpFixture(starter, null);
 
-        assertTrue(aiNodes.executeOwned(steps, starter, queued, run, node, attempt));
+        assertEquals(StepResult.WAITING_FOR_GATE, aiNodes.execute(new OwnedNodeStep(queued, run, node, attempt)));
         var waitingRun = runRepository.findById(runId).orElseThrow();
         assertEquals("WAITING_GATE", waitingRun.getStatus().name());
         var waitingAttempt = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
@@ -4051,6 +4082,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         reset(acp);
         var processes = mock(AcpProcessLifecyclePort.class);
         var continuation = new OwnedAcpClarification(clarifications, queue, processes, acp);
+        useAcpFixture(null, continuation);
         when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
             AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
             verify(processes).stop(eq(runId), anyString());
@@ -4068,7 +4100,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         });
         doCallRealMethod().when(acp).prompt(any());
         var answeredRun = runRepository.findById(runId).orElseThrow();
-        assertTrue(aiNodes.continueOwned(steps, continuation, answered, gateId, answeredRun, node, waitingAttempt));
+        assertEquals(StepResult.ROUTED, aiNodes.continueOwned(answered, gateId, answeredRun, node, waitingAttempt));
         var finished = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
         assertEquals("SUCCEEDED", finished.getStatus().name());
         assertEquals(waitingAttempt.getStartedAt(), finished.getStartedAt());
@@ -4293,15 +4325,15 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 if (stopDuringInitialize) {
                     assertStopDuringNativeInitialize(peer, worker, registration, processes, manager, runId);
                 } else {
-                    var target = AopTestUtils.getUltimateTargetObject(steps);
-                    var originalProcesses = org.springframework.test.util.ReflectionTestUtils
-                            .getField(target, "acpProcessLifecyclePort");
-                    org.springframework.test.util.ReflectionTestUtils.setField(target, "acpProcessLifecyclePort", manager);
+                    ReflectionTestUtils.setField(steps, "acpProcessLifecyclePort", manager);
+                    ReflectionTestUtils.setField(aiNodes, "acpProcessLifecyclePort", manager);
+                    ReflectionTestUtils.setField(stepTransitions, "acpProcessLifecyclePort", manager);
                     try {
                         assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
                     } finally {
-                        org.springframework.test.util.ReflectionTestUtils.setField(target, "acpProcessLifecyclePort",
-                                originalProcesses);
+                        ReflectionTestUtils.setField(steps, "acpProcessLifecyclePort", acpProcesses);
+                        ReflectionTestUtils.setField(aiNodes, "acpProcessLifecyclePort", acpProcesses);
+                        ReflectionTestUtils.setField(stepTransitions, "acpProcessLifecyclePort", acpProcesses);
                     }
                 }
             } finally {
@@ -4329,6 +4361,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
         var clarification = new OwnedAcpClarification(clarifications, queue, manager, adapter);
+        useAcpFixture(starter, clarification);
         var executor = new ArrayDeque<Runnable>();
         List<UUID> completed = new java.util.ArrayList<>();
         var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, executor::add, dispatch -> {
@@ -4342,7 +4375,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if ("after-shell".equals(work.nodeId())) {
                 assertEquals(0, manager.liveCount());
             }
-            var outcome = steps.processOwnedTickStep(work, starter, clarification);
+            var outcome = steps.processOwnedTickStep(work);
             assertTrue(List.of(ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome.ADVANCED,
                     ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome.PAUSED).contains(outcome));
             if (!"review".equals(work.nodeId())) {
@@ -4389,9 +4422,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var adapter = new AcpRuntimeAdapter(manager, acpProcessSettings, objectMapper);
         var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
         var clarification = new OwnedAcpClarification(clarifications, queue, manager, adapter);
+        useAcpFixture(starter, clarification);
         var stopHandler = new OwnedRunStopHandler(Runnable::run, processes, manager, stopFinalizer, Duration.ofSeconds(5));
         var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, Runnable::run,
-                dispatch -> assertFalse(steps.processOwnedExecutionStep(dispatch.fence(), starter, clarification)),
+                dispatch -> assertFalse(steps.processOwnedExecutionStep(dispatch.fence())),
                 stopHandler, processes.activities(), (previous, next) -> steps.canContinueOwnedTick(next));
         try (var concurrent = Executors.newSingleThreadExecutor()) {
             var initializing = concurrent.submit(() -> dispatcher.wake(runId));

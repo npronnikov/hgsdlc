@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
@@ -94,7 +95,7 @@ class OwnedRunStepServiceTest {
     void inactiveOrStoppingRunCannotStartAnOwnedStep(RunStatus status) {
         var work = work(null);
         when(queue.findOwnedRun(worker, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(work, status)));
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
         verifyNoInteractions(runs, attempts, transactions, transitions, ai, commands, capacity);
     }
 
@@ -134,7 +135,7 @@ class OwnedRunStepServiceTest {
     void unsupportedKindInStoredSnapshotDoesNotStartAnAttempt() {
         var run = run(RunStatus.QUEUED, "unknown", "AGENT_EXECUTION_FAILED");
         var work = prepareRun(run, null);
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
         verifyNoInteractions(attempts, transactions, transitions, ai, commands, capacity);
     }
 
@@ -144,7 +145,7 @@ class OwnedRunStepServiceTest {
         run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"different\",\"node_kind\":\"terminal\"}]}");
         var queued = prepareRun(run, null);
         var dispatchFailure = assertThrows(NodeFailureException.class,
-                () -> steps.processOwnedTickStep(queued, null, null));
+                () -> steps.processOwnedTickStep(queued));
         assertEquals("INVALID_TRANSITION", dispatchFailure.getErrorCode());
         assertEquals("Node not found in flow: step", dispatchFailure.getMessage());
 
@@ -163,11 +164,11 @@ class OwnedRunStepServiceTest {
         var run = run(RunStatus.QUEUED, "ai", "AGENT_EXECUTION_FAILED");
         var work = prepareRun(run, null);
         when(capacity.hasCapacity(runId)).thenReturn(true);
-        when(ai.executeOwned(eq(steps), isNull(), eq(work), eq(run), any(), any(), any())).thenReturn(false);
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
-        verify(ai).executeOwned(eq(steps), isNull(), eq(work), eq(run), any(),
-                argThat(attempt -> runId.equals(attempt.getRunId()) && "step".equals(attempt.getNodeId())
-                        && attempt.getAttemptNo() == 1), any());
+        when(ai.execute(any())).thenReturn(StepResult.NO_CONFIRMED_ADVANCE);
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
+        verify(ai).execute(argThat(step -> step.queued().equals(work) && step.run() == run
+                && "step".equals(step.node().getId()) && runId.equals(step.attempt().getRunId())
+                && "step".equals(step.attempt().getNodeId()) && step.attempt().getAttemptNo() == 1));
         verifyNoInteractions(transactions, transitions, commands);
     }
 
@@ -176,7 +177,7 @@ class OwnedRunStepServiceTest {
         var run = run(RunStatus.QUEUED, "ai", "AGENT_EXECUTION_FAILED");
         var work = prepareRun(run, null);
         when(capacity.hasCapacity(runId)).thenReturn(false);
-        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work));
         verify(capacity).hasCapacity(runId);
         verifyNoInteractions(attempts, transactions, transitions, ai, commands);
     }
@@ -186,9 +187,9 @@ class OwnedRunStepServiceTest {
         var run = run(RunStatus.QUEUED, "ai", "AGENT_EXECUTION_FAILED");
         var work = prepareRun(run, null);
         when(capacity.hasCapacity(runId)).thenReturn(true);
-        when(ai.executeOwned(eq(steps), isNull(), eq(work), eq(run), any(), any(), any()))
+        when(ai.execute(argThat(step -> step.queued().equals(work) && step.run() == run)))
                 .thenThrow(new CapacityUnavailableException("ACP capacity unavailable", Map.of("max_live_processes", 1)));
-        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work));
         verifyNoInteractions(transactions, transitions, commands);
     }
 
@@ -241,7 +242,7 @@ class OwnedRunStepServiceTest {
         } else {
             when(approvals.applyIfPending(work)).thenReturn(Optional.of(true));
         }
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
         verifyNoInteractions(capacity, transactions, transitions, ai, commands);
         if ("human_input".equals(kind)) {
             verify(inputs).applyIfPending(work);
@@ -266,7 +267,7 @@ class OwnedRunStepServiceTest {
             when(approvals.applyIfPending(work)).thenReturn(Optional.of(false));
         }
 
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
 
         if ("human_input".equals(kind) && !rework) {
             verify(inputs).applyIfPending(work);
@@ -291,7 +292,7 @@ class OwnedRunStepServiceTest {
         when(transitions.recordOwnedNodeFailure(any(), eq("GATE_INPUT_PREPARATION_FAILED"),
                 eq("input preparation failed"), eq(AuditEvent.NODE_VALIDATION_FAILED), eq(Map.of()))).thenReturn(recorded);
 
-        assertEquals(expected, steps.processOwnedTickStep(work, null, null));
+        assertEquals(expected, steps.processOwnedTickStep(work));
 
         var active = activeWork(work, attempt);
         verify(humanGates).open(eq(active), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT));
@@ -312,7 +313,7 @@ class OwnedRunStepServiceTest {
                 eq("human_approval allowed_roles is unsupported"), eq(AuditEvent.NODE_VALIDATION_FAILED), eq(Map.of())))
                 .thenReturn(true);
 
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
 
         verify(transitions).recordOwnedNodeFailure(eq(activeWork(work, attempt)),
                 eq("GATE_APPROVAL_PREPARATION_FAILED"), eq("human_approval allowed_roles is unsupported"),
@@ -332,7 +333,7 @@ class OwnedRunStepServiceTest {
         when(transitions.recordOwnedNodeFailure(any(), eq("ACP_COMPLETION_STOP_UNCONFIRMED"), eq("not stopped"),
                 eq(AuditEvent.NODE_EXECUTION_FAILED), eq(details))).thenReturn(true);
 
-        assertEquals(Outcome.PAUSED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.PAUSED, steps.processOwnedTickStep(work));
 
         verify(transitions).recordOwnedNodeFailure(eq(activeWork(work, attempt)),
                 eq("ACP_COMPLETION_STOP_UNCONFIRMED"), eq("not stopped"), eq(AuditEvent.NODE_EXECUTION_FAILED), eq(details));
@@ -350,7 +351,7 @@ class OwnedRunStepServiceTest {
         var attempt = commitAttempt(work, run, "human_input");
         when(humanGates.open(any(), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT))).thenReturn(opened);
 
-        assertEquals(expected, steps.processOwnedTickStep(work, null, null));
+        assertEquals(expected, steps.processOwnedTickStep(work));
 
         verify(humanGates).open(eq(activeWork(work, attempt)), eq(run), any(), same(attempt), eq(GateKind.HUMAN_INPUT));
         verifyNoInteractions(transitions);
@@ -363,7 +364,7 @@ class OwnedRunStepServiceTest {
         var work = prepareRun(run, null);
         when(terminals.completeOwnedTerminalNode(eq(work), any())).thenReturn(completed);
 
-        assertEquals(completed ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(completed ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work));
 
         var order = inOrder(workspace, capacity, terminals);
         order.verify(workspace).requireInitialReady(work);
@@ -383,7 +384,7 @@ class OwnedRunStepServiceTest {
         when(externalPreparation.prepare(eq(run), any(), any())).thenReturn(Optional.of(prepared));
         when(externalTransactions.openOwnedExternalGate(any(), eq(prepared))).thenReturn(opened);
 
-        assertEquals(opened ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(opened ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work));
 
         var order = inOrder(workspace, transactions, capacity, externalPreparation, externalTransactions);
         order.verify(workspace).requireInitialReady(work);
@@ -406,7 +407,7 @@ class OwnedRunStepServiceTest {
         when(transitions.recordOwnedNodeFailure(any(), eq(failure.getErrorCode()), eq(failure.getMessage()),
                 eq(failure.getAuditEventType()), eq(failure.getDetails()))).thenReturn(recorded);
 
-        assertEquals(recorded ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(recorded ? Outcome.PAUSED : Outcome.UNCHANGED, steps.processOwnedTickStep(work));
 
         verify(transitions).recordOwnedNodeFailure(activeWork(work, attempt), failure.getErrorCode(), failure.getMessage(),
                 failure.getAuditEventType(), failure.getDetails());
@@ -432,7 +433,7 @@ class OwnedRunStepServiceTest {
             return false;
         });
 
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
 
         var order = inOrder(workspace, capacity, checkpoints, transactions);
         order.verify(workspace).requireInitialReady(work);
@@ -454,7 +455,7 @@ class OwnedRunStepServiceTest {
         when(transitions.recordOwnedNodeFailure(any(), eq(failure.getErrorCode()), eq(failure.getMessage()),
                 eq(failure.getAuditEventType()), eq(failure.getDetails()))).thenReturn(true);
 
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work, null, null));
+        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
 
         verify(transitions).recordOwnedNodeFailure(activeWork(work, attempt), failure.getErrorCode(), failure.getMessage(),
                 failure.getAuditEventType(), failure.getDetails());
@@ -472,7 +473,7 @@ class OwnedRunStepServiceTest {
         var failure = new NodeFailureException(errorCode, "completion unconfirmed", false);
         when(transitions.recordOwnedNodeFailure(work, errorCode, failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails())).thenReturn(true);
-        assertTrue(stepTransitions.finishOwnedFailure(work, failure));
+        assertEquals(StepResult.FAILURE_RECORDED, stepTransitions.finishOwnedFailure(work, failure));
         verify(transitions).recordOwnedNodeFailure(work, errorCode, failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails());
         verifyNoMoreInteractions(transitions);
@@ -491,7 +492,7 @@ class OwnedRunStepServiceTest {
         var limit = new RunNodeTransitionTxService.RetryLimit(2, 2);
         when(transitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails(), limit)).thenReturn(true);
-        assertTrue(stepTransitions.finishOwnedFailure(work, failure));
+        assertEquals(StepResult.FAILURE_RECORDED, stepTransitions.finishOwnedFailure(work, failure));
         verify(transitions).recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails(), limit);
         verifyNoMoreInteractions(transitions);
@@ -511,7 +512,7 @@ class OwnedRunStepServiceTest {
         var limit = new RunNodeTransitionTxService.RetryLimit(2, 1);
         when(transitions.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
                 failure.getAuditEventType(), failure.getDetails(), limit)).thenReturn(true);
-        assertTrue(stepTransitions.finishOwnedFailure(work, failure));
+        assertEquals(StepResult.RETRY_QUEUED, stepTransitions.finishOwnedFailure(work, failure));
         var order = inOrder(capacity, revisit, transitions);
         order.verify(capacity).stop(runId, "restore checkpoint before AI retry");
         order.verify(revisit).restoreOwnedRetry(run, current.getId());

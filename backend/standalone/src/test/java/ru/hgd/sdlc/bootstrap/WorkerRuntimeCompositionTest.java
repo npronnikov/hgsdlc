@@ -31,8 +31,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
@@ -194,8 +192,6 @@ class WorkerRuntimeCompositionTest {
             var tasks = new ArrayDeque<Runnable>();
             var workspace = mock(OwnedRunWorkspacePreparation.class);
             var steps = mock(RunStepService.class);
-            var acpStart = mock(OwnedAcpAttemptStart.class);
-            var clarification = mock(OwnedAcpClarification.class);
             var publish = mock(RunPublishService.class);
             var acp = mock(AcpProcessLifecyclePort.class);
             var stops = mock(OwnedRunStopFinalizer.class);
@@ -203,7 +199,7 @@ class WorkerRuntimeCompositionTest {
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
             var stages = dispatchWiring.ownedRunDispatchStages(workspace,
-                    dispatchWiring.ownedRunStepAction(steps, acpStart, clarification), publish,
+                    dispatchWiring.ownedRunStepAction(steps), publish,
                     callbacks);
             var dispatcher = dispatchWiring.createDispatcher(session, queue, tasks::add, null, () -> 8, processes,
                     stages, acp, stops, controls, activities);
@@ -236,7 +232,7 @@ class WorkerRuntimeCompositionTest {
                 tasks.remove().run();
             }
             verify(workspace).prepare(created);
-            verify(steps).processOwnedTickStep(queued, acpStart, clarification);
+            verify(steps).processOwnedTickStep(queued);
             verify(publish).publishOwned(publishing);
             verify(callbacks).process(callback);
 

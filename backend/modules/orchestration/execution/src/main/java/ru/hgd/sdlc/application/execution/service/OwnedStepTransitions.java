@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunFlowSnapshot;
@@ -43,15 +44,15 @@ public class OwnedStepTransitions {
     private final RevisitWorkspaceService revisitWorkspace;
 
     @Transactional(propagation = Propagation.NEVER)
-    public boolean completeOwnedNode(RunWork work, String handler, String summary) {
-        return nodeTransitions.completeOwnedNode(work, handler, summary);
+    public StepResult completeOwnedNode(RunWork work, String handler, String summary) {
+        return StepResult.confirmed(nodeTransitions.completeOwnedNode(work, handler, summary), StepResult.ROUTED);
     }
 
     @Transactional(propagation = Propagation.NEVER)
-    public boolean completeOwnedRevisit(RunWork work, RunEntity run, RevisitDecision decision, String summary) {
+    public StepResult completeOwnedRevisit(RunWork work, RunEntity run, RevisitDecision decision, String summary) {
         acpProcessLifecyclePort.stop(run.getId(), "prepare owned AI revisit");
         if (!isCurrentOwnedRun(work)) {
-            return false;
+            return StepResult.NO_CONFIRMED_ADVANCE;
         }
         var target = RunFlowSnapshot.requireNode(RunFlowSnapshot.parse(objectMapper, run), decision.targetNodeId());
         String targetKind = normalizeNodeKind(target);
@@ -60,53 +61,54 @@ public class OwnedStepTransitions {
         }
         var prepared = revisitWorkspace.prepareOwnedRevisit(run, work.attemptId(), decision.targetNodeId(),
                 decision.keepChanges());
-        return nodeTransitions.completeOwnedRevisit(work, decision, targetKind, prepared, summary);
+        return StepResult.confirmed(nodeTransitions.completeOwnedRevisit(work, decision, targetKind, prepared, summary),
+                StepResult.REVISITED);
     }
 
     @Transactional(propagation = Propagation.NEVER)
-    public boolean finishOwnedFailure(RunWork work, NodeFailureException failure) {
+    public StepResult finishOwnedFailure(RunWork work, NodeFailureException failure) {
         if (work.attemptId() == null || isOwnedAdmissionClosed() || !isCurrentOwnedRun(work)) {
-            return false;
+            return StepResult.NO_CONFIRMED_ADVANCE;
         }
         var run = runRepository.findById(work.runId())
                 .orElseThrow(() -> new ValidationException("Run not found: " + work.runId()));
         var node = RunFlowSnapshot.requireCurrentNode(RunFlowSnapshot.parse(objectMapper, run), work.nodeId());
         var retry = resolveAiRetryPolicy(node);
         if (!isRetryable(retry, failure.getErrorCode())) {
-            return nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
-                    failure.getAuditEventType(), failure.getDetails());
+            return StepResult.confirmed(nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
+                    failure.getAuditEventType(), failure.getDetails()), StepResult.FAILURE_RECORDED);
         }
         int usedRetries = countConsecutiveRetryableFailures(
                 nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId()), retry.onErrors(), work.attemptId());
         if (usedRetries >= retry.attempts()) {
-            return nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
+            return StepResult.confirmed(nodeTransitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
                     failure.getAuditEventType(), failure.getDetails(),
-                    new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries));
+                    new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries)), StepResult.FAILURE_RECORDED);
         }
 
         RevisitCheckpoint checkpoint;
         try {
             acpProcessLifecyclePort.stop(run.getId(), "restore checkpoint before AI retry");
             if (!isCurrentOwnedRun(work)) {
-                return false;
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
             checkpoint = revisitWorkspace.restoreOwnedRetry(run, work.attemptId());
         } catch (RuntimeException restoreFailure) {
             if (isOwnedAdmissionClosed()) {
-                return false;
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
             String errorCode = restoreFailure instanceof AcpRuntimeException acpFailure
                     && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())
                     ? acpFailure.getErrorCode() : "RETRY_PATH_FAILED";
             String message = restoreFailure.getMessage() == null ? "Could not restore the attempt checkpoint"
                     : restoreFailure.getMessage();
-            return nodeTransitions.recordOwnedNodeFailure(work, errorCode, message,
-                    failure.getAuditEventType(), failure.getDetails());
+            return StepResult.confirmed(nodeTransitions.recordOwnedNodeFailure(work, errorCode, message,
+                    failure.getAuditEventType(), failure.getDetails()), StepResult.FAILURE_RECORDED);
         }
-        return !isOwnedAdmissionClosed()
+        return StepResult.confirmed(!isOwnedAdmissionClosed()
                 && nodeTransitions.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
                         failure.getAuditEventType(), failure.getDetails(),
-                        new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries));
+                        new RunNodeTransitionTxService.RetryLimit(retry.attempts(), usedRetries)), StepResult.RETRY_QUEUED);
     }
 
     public boolean isCurrentOwnedRun(RunWork work) {

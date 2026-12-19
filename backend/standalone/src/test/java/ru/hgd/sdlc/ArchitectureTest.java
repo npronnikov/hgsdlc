@@ -67,6 +67,18 @@ class ArchitectureTest {
     }
 
     @Test
+    void ownedStepCoordinationTypesBelongToTheExecutionArtifact() {
+        String execution = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.execution.service.RunStepService"));
+        for (String type : Set.of("ru.hgd.sdlc.application.execution.service.OwnedStepTransitions",
+                "ru.hgd.sdlc.application.execution.service.OwnedNodeStep",
+                "ru.hgd.sdlc.application.execution.result.StepResult",
+                "ru.hgd.sdlc.application.execution.result.StepResult$Kind",
+                "ru.hgd.sdlc.application.execution.result.StepResult$TickBoundary")) {
+            assertEquals(execution, moduleOrigin(CLASSES.get(type)), type);
+        }
+    }
+
+    @Test
     void runtimeRolesAndDomainOwnersRespectArtifactBoundaries() {
         String api = moduleOrigin(CLASSES.get(ApiApplication.class));
         String worker = moduleOrigin(CLASSES.get(WorkerApplication.class));

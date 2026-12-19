@@ -548,7 +548,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertEquals(0, incompleteReceipts());
         String committed = git("rev-parse", "HEAD");
         assertEquals(accepted, approve(key));
-        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(steps.processOwnedExecutionStep(queued));
         assertEquals(committed, git("rev-parse", "HEAD"));
         assertEquals(1, gateTransitionCount());
     }
@@ -569,7 +569,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         try (var pool = Executors.newSingleThreadExecutor()) {
             var owner = pool.submit(() -> {
                 try (var writer = activities.enterWriter(run.getId())) {
-                    return steps.processOwnedExecutionStep(queued, null, null);
+                    return steps.processOwnedExecutionStep(queued);
                 }
             });
             assertTrue(inPreparation.await(10, TimeUnit.SECONDS));
@@ -604,7 +604,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertThrows(ConflictException.class, () -> codeEdits.saveFile(run.getId(), "main/review.txt", "late edit\n",
                 ContentHashing.sha256Hex(content)));
         stop();
-        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(steps.processOwnedExecutionStep(queued));
         assertEquals(GateStatus.CANCELLED, savedGate().getStatus());
         assertEquals("CANCELLED", command().path("status").asText());
         assertEquals(accepted, approve(key));
@@ -622,7 +622,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         var accepted = vote(gate.getId(), last, sa);
         var queued = ownedWork();
         stop();
-        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(steps.processOwnedExecutionStep(queued));
         assertEquals(GateStatus.CANCELLED, savedGate().getStatus());
         assertEquals(GateReviewCycleStatus.COMPLETED_UNANIMOUS, savedCycle().getStatus());
         assertEquals(accepted, vote(gate.getId(), last, sa));

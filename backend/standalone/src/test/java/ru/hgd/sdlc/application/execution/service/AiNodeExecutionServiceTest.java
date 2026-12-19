@@ -32,6 +32,7 @@ import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -73,7 +74,11 @@ class AiNodeExecutionServiceTest {
     private McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private AiNodeExecutionService service;
     private OwnedAcpAttemptStart starter;
-    private RunStepService stepService;
+    private OwnedStepTransitions transitions;
+    private AcpProcessLifecyclePort processes;
+    private RunWorkerQueueRepository queue;
+    private AiClarificationGateService gates;
+    private OwnedAcpClarification clarification;
 
     @BeforeEach
     void setUp() {
@@ -102,6 +107,16 @@ class AiNodeExecutionServiceTest {
                 Mockito.any()
         )).thenReturn(new RenderedMcpConfig(Map.of(), List.of(), Map.of()));
 
+        var checkpoints = Mockito.mock(CheckpointService.class);
+        Mockito.when(checkpoints.preparePreAttemptCheckpoint(Mockito.any(), Mockito.any())).thenReturn(new PreparedCheckpoint("test-sha", "refs/checkpoint/test", Instant.now(), "checkpoint_created", List.of()));
+        starter = new OwnedAcpAttemptStart(acpRuntimePort, nodeExecutionTxService,
+                Mockito.mock(OwnedRunWorkspacePreparation.class), checkpoints);
+        transitions = Mockito.mock(OwnedStepTransitions.class);
+        processes = Mockito.mock(AcpProcessLifecyclePort.class);
+        queue = Mockito.mock(RunWorkerQueueRepository.class);
+        gates = Mockito.mock(AiClarificationGateService.class);
+        clarification = new OwnedAcpClarification(gates, queue, processes, acpRuntimePort);
+
         service = new AiNodeExecutionService(
                 instructionTemplateRenderer,
                 stepContextResolver,
@@ -118,14 +133,13 @@ class AiNodeExecutionServiceTest {
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 mcpWorkspaceMaterializer,
-                List.of(codingAgentPort)
+                List.of(codingAgentPort),
+                transitions,
+                processes,
+                starter,
+                clarification
         );
-        service.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
-        var checkpoints = Mockito.mock(CheckpointService.class);
-        Mockito.when(checkpoints.preparePreAttemptCheckpoint(Mockito.any(), Mockito.any())).thenReturn(new PreparedCheckpoint("test-sha", "refs/checkpoint/test", Instant.now(), "checkpoint_created", List.of()));
-        starter = new OwnedAcpAttemptStart(acpRuntimePort, nodeExecutionTxService,
-                Mockito.mock(OwnedRunWorkspacePreparation.class), checkpoints);
-        stepService = Mockito.mock(RunStepService.class);
+        service.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), gates);
     }
 
     @Test
@@ -336,7 +350,11 @@ class AiNodeExecutionServiceTest {
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 mcpWorkspaceMaterializer,
-                List.of(codingAgentPort, openCodePort)
+                List.of(codingAgentPort, openCodePort),
+                transitions,
+                processes,
+                starter,
+                clarification
         );
         openCodeService.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
         UUID runId = UUID.randomUUID();
@@ -532,11 +550,11 @@ class AiNodeExecutionServiceTest {
         var queued = new RunWork(runId, "worker-1", UUID.randomUUID(), 1, node.getId(), null);
         AcpProcessLimitReachedException ex = Assertions.assertThrows(
                 AcpProcessLimitReachedException.class,
-                () -> service.executeOwned(stepService, starter, queued, run, node, execution)
+                () -> service.execute(new OwnedNodeStep(queued, run, node, execution))
         );
 
         Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", ex.getErrorCode());
-        Mockito.verifyNoInteractions(tokenUsageCaptureService, nodeExecutionTxService, stepService);
+        Mockito.verifyNoInteractions(tokenUsageCaptureService, nodeExecutionTxService, transitions);
         Mockito.verify(acpRuntimePort, Mockito.never()).prompt(Mockito.any());
     }
 
@@ -636,13 +654,14 @@ class AiNodeExecutionServiceTest {
         Mockito.when(nodeExecutionTxService.recordStart(Mockito.eq(queued), Mockito.any(), Mockito.any())).thenReturn(true);
         Mockito.when(nodeExecutionTxService.findCommittedStart(Mockito.eq(queued), Mockito.any(), Mockito.any()))
                 .thenReturn(Optional.of(active));
-        Mockito.when(stepService.isCurrentOwnedRun(active)).thenReturn(true);
+        Mockito.when(transitions.isCurrentOwnedRun(active)).thenReturn(true);
+        Mockito.when(transitions.finishOwnedFailure(Mockito.eq(active), Mockito.any())).thenReturn(StepResult.NO_CONFIRMED_ADVANCE);
         Mockito.when(nodeExecutionRepository.findByIdAndRunId(executionId, runId)).thenReturn(Optional.of(execution));
 
-        Assertions.assertFalse(service.executeOwned(stepService, starter, queued, run, node, execution));
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, service.execute(new OwnedNodeStep(queued, run, node, execution)));
 
         var failure = ArgumentCaptor.forClass(NodeFailureException.class);
-        Mockito.verify(stepService).finishOwnedFailure(Mockito.eq(active), failure.capture());
+        Mockito.verify(transitions).finishOwnedFailure(Mockito.eq(active), failure.capture());
         Assertions.assertEquals(expectedCode, failure.getValue().getErrorCode());
         if ("RUN_MODEL_UNAVAILABLE".equals(errorCode)) {
             Mockito.verify(runModelResolutionService).reportUnavailableModel(
@@ -687,18 +706,13 @@ class AiNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.nodeExecutionRoot(run, attempt)).thenReturn(root.resolve("attempt"));
         var gateId = UUID.randomUUID();
         var queued = new RunWork(run.getId(), "worker-1", UUID.randomUUID(), 1, node.getId(), attempt.getId());
-        var gates = Mockito.mock(AiClarificationGateService.class);
         var reply = new AiClarificationGateService.OwnedReply(
                 new AiClarificationGateService.Continuation(attempt.getId(), 1, "Keep"), "attempt-session");
         Mockito.when(gates.readOwnedReply(queued, gateId)).thenReturn(Optional.of(reply));
-        var processes = Mockito.mock(AcpProcessLifecyclePort.class);
-        var queue = Mockito.mock(RunWorkerQueueRepository.class);
-        var clarification = new OwnedAcpClarification(gates, queue, processes, acpRuntimePort);
-        service.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), gates);
         Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(errorCode, "test"));
 
         var failure = Assertions.assertThrows(AcpRuntimeException.class,
-                () -> service.continueOwned(stepService, clarification, queued, gateId, run, node, attempt));
+                () -> service.continueOwned(queued, gateId, run, node, attempt));
 
         Assertions.assertEquals(expectedCode, failure.getErrorCode());
         Mockito.verify(acpRuntimePort).prepareNodeTurn(Mockito.argThat(turn ->
@@ -707,6 +721,6 @@ class AiNodeExecutionServiceTest {
                         && "Keep".equals(turn.clarificationTurn().reply()) && turn.clarificationTurn().turnNo() == 2));
         Mockito.verify(gates, Mockito.never()).claimOwned(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(acpRuntimePort, Mockito.never()).prompt(Mockito.any());
-        Mockito.verifyNoInteractions(stepService, tokenUsageCaptureService, queue);
+        Mockito.verifyNoInteractions(transitions, tokenUsageCaptureService, queue);
     }
 }

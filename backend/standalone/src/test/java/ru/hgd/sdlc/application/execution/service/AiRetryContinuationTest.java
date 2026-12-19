@@ -25,9 +25,11 @@ import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -67,8 +69,7 @@ class AiRetryContinuationTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private CodingAgentPort codingAgentPort;
     private AiRetryContinuationProperties continuationProperties;
-    private RunStepService stepService;
-    private OwnedAcpAttemptStart starter;
+    private OwnedStepTransitions transitions;
     private RunWork queued;
     private RunWork active;
     private final List<AcpPreparedTurn.Followup> corrections = new ArrayList<>();
@@ -97,7 +98,10 @@ class AiRetryContinuationTest {
         McpWorkspaceMaterializer mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
         continuationProperties = new AiRetryContinuationProperties();
-        stepService = Mockito.mock(RunStepService.class);
+        transitions = Mockito.mock(OwnedStepTransitions.class);
+        var checkpoints = Mockito.mock(CheckpointService.class);
+        var starter = new OwnedAcpAttemptStart(acpRuntimePort, nodeExecutionTxService,
+                Mockito.mock(OwnedRunWorkspacePreparation.class), checkpoints);
 
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
         Mockito.when(mcpWorkspaceMaterializer.materialize(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
@@ -119,7 +123,11 @@ class AiRetryContinuationTest {
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 mcpWorkspaceMaterializer,
-                List.of(codingAgentPort)
+                List.of(codingAgentPort),
+                transitions,
+                Mockito.mock(AcpProcessLifecyclePort.class),
+                starter,
+                Mockito.mock(OwnedAcpClarification.class)
         );
         clarificationPaths = Mockito.mock(AiClarificationPaths.class);
         service.setClarificationSupport(clarificationPaths, null);
@@ -178,16 +186,16 @@ class AiRetryContinuationTest {
         UUID incarnation = UUID.randomUUID();
         queued = new RunWork(runId, "worker-1", incarnation, 1, node.getId(), null);
         active = new RunWork(runId, "worker-1", incarnation, 2, node.getId(), execution.getId());
-        var checkpoints = Mockito.mock(CheckpointService.class);
-        starter = new OwnedAcpAttemptStart(acpRuntimePort, nodeExecutionTxService,
-                Mockito.mock(OwnedRunWorkspacePreparation.class), checkpoints);
         Mockito.when(checkpoints.preparePreAttemptCheckpoint(run, execution)).thenReturn(new PreparedCheckpoint("test-sha", "refs/checkpoint/test", Instant.now(), "checkpoint_created", List.of()));
         Mockito.when(nodeExecutionTxService.recordStart(Mockito.eq(queued), Mockito.any(), Mockito.any())).thenReturn(true);
         Mockito.when(nodeExecutionTxService.findCommittedStart(Mockito.eq(queued), Mockito.any(), Mockito.any()))
                 .thenReturn(Optional.of(active));
         Mockito.when(nodeExecutionRepository.findByIdAndRunId(execution.getId(), runId)).thenReturn(Optional.of(execution));
-        Mockito.when(stepService.isCurrentOwnedRun(active)).thenReturn(true);
-        Mockito.when(stepService.completeOwnedNode(Mockito.eq(active), Mockito.anyString(), Mockito.anyString())).thenReturn(true);
+        Mockito.when(transitions.isCurrentOwnedRun(active)).thenReturn(true);
+        Mockito.when(transitions.completeOwnedNode(Mockito.eq(active), Mockito.anyString(), Mockito.anyString())).thenReturn(StepResult.ROUTED);
+        Mockito.when(transitions.finishOwnedFailure(Mockito.eq(active), Mockito.any())).thenReturn(StepResult.NO_CONFIRMED_ADVANCE);
+        Mockito.when(transitions.completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(), Mockito.any()))
+                .thenReturn(StepResult.NO_CONFIRMED_ADVANCE);
         Mockito.when(nodeExecutionTxService.recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
                 Mockito.anyString(), Mockito.any())).thenReturn(true);
         initialResult = () -> new AcpTurnResult(SESSION_ID, null, "end_turn", "done");
@@ -207,7 +215,7 @@ class AiRetryContinuationTest {
                 missing("task-key.md", "run", "Required produced artifact missing: task-key.md"),
                 missing("main/_bmad-output/prd.md", "project", "Required produced artifact missing: main/_bmad-output/prd.md"));
 
-        Assertions.assertTrue(executeOwned());
+        Assertions.assertEquals(StepResult.ROUTED, executeOwned());
 
         var initial = capturedTurns(2);
         Assertions.assertEquals(AcpSessionOperation.NEW_SESSION, initial.sessionOperation());
@@ -222,8 +230,8 @@ class AiRetryContinuationTest {
         Assertions.assertTrue(reply.contains("Keep every file you have already created"), reply);
         Assertions.assertTrue(correction.deadlineNanos() > System.nanoTime());
 
-        Mockito.verify(stepService).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
-        Mockito.verify(stepService, Mockito.never()).completeOwnedRevisit(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(transitions).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
+        Mockito.verify(transitions, Mockito.never()).completeOwnedRevisit(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(codingAgentPort).materializeWorkspace(Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
@@ -232,13 +240,13 @@ class AiRetryContinuationTest {
     @Test
     void rejectedRouteAfterCorrectionDoesNotAuditSuccessOrPromptAgain() throws Exception {
         failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
-        Mockito.when(stepService.completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS)).thenReturn(false);
+        Mockito.when(transitions.completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS)).thenReturn(StepResult.NO_CONFIRMED_ADVANCE);
 
-        Assertions.assertFalse(executeOwned());
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
 
         capturedTurns(2);
-        Mockito.verify(stepService).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
-        Mockito.verify(stepService, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
+        Mockito.verify(transitions).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
+        Mockito.verify(transitions, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded", 0);
         assertAudited("ai_retry_continuation_failed", 0);
@@ -250,14 +258,14 @@ class AiRetryContinuationTest {
         Mockito.when(nodeExecutionTxService.recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
                 Mockito.anyString(), Mockito.any())).thenReturn(true, false);
 
-        Assertions.assertFalse(executeOwned());
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
 
         capturedTurns(2);
         Mockito.verify(nodeExecutionSupportService).validateNodeOutputsCollectingFailures(
                 Mockito.eq(run), Mockito.eq(node), Mockito.eq(execution),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(stepService, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
+        Mockito.verify(transitions, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(transitions, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded", 0);
         assertAudited("ai_retry_continuation_failed", 0);
@@ -269,12 +277,12 @@ class AiRetryContinuationTest {
         AtomicInteger preparations = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
             if (preparations.incrementAndGet() == 2) {
-                Mockito.when(stepService.isCurrentOwnedRun(active)).thenReturn(false);
+                Mockito.when(transitions.isCurrentOwnedRun(active)).thenReturn(false);
             }
             return null;
         }).when(clarificationPaths).prepareTurn(run, execution);
 
-        Assertions.assertFalse(executeOwned());
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
 
         Assertions.assertEquals(2, preparations.get());
         Assertions.assertEquals(1, corrections.size());
@@ -282,8 +290,8 @@ class AiRetryContinuationTest {
         Mockito.verify(acpRuntimePort).prompt(Mockito.any());
         Mockito.verify(nodeExecutionTxService).recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
                 Mockito.anyString(), Mockito.any());
-        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(stepService, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
+        Mockito.verify(transitions, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(transitions, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded", 0);
         assertAudited("ai_retry_continuation_failed", 0);
@@ -293,13 +301,13 @@ class AiRetryContinuationTest {
     void revisitPreparationFailureUsesTheActiveAttemptFailurePath() throws Exception {
         node.getHandler("on_success").setKeepChanges(false);
         var checkpointFailure = new NodeFailureException("CHECKPOINT_INVALID", "Could not read the Git checkpoint", false);
-        Mockito.when(stepService.completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(),
+        Mockito.when(transitions.completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(),
                 Mockito.eq(SUMMARY_ON_SUCCESS))).thenThrow(checkpointFailure);
 
         Assertions.assertSame(checkpointFailure, executeExpectingFailure());
 
         capturedTurns(1);
-        Mockito.verify(stepService).completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(),
+        Mockito.verify(transitions).completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(),
                 Mockito.eq(SUMMARY_ON_SUCCESS));
         assertAudited("ai_retry_continuation_requested", 0);
         assertAudited("ai_retry_continuation_succeeded", 0);
@@ -316,7 +324,7 @@ class AiRetryContinuationTest {
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failure.getErrorCode());
         Assertions.assertEquals("Required produced artifact missing: task-key.md", failure.getMessage());
         capturedTurns(3);
-        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(transitions, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested", 2);
     }
 
@@ -356,7 +364,7 @@ class AiRetryContinuationTest {
             return null;
         });
 
-        Assertions.assertTrue(executeOwned());
+        Assertions.assertEquals(StepResult.ROUTED, executeOwned());
 
         capturedTurns(2);
         var continuation = corrections.getFirst();
@@ -401,7 +409,7 @@ class AiRetryContinuationTest {
         failValidationTimes(1,
                 missingMutation("src/module.ts", "project", "Required expected_mutation not detected: src/module.ts"));
 
-        Assertions.assertTrue(executeOwned());
+        Assertions.assertEquals(StepResult.ROUTED, executeOwned());
 
         capturedTurns(2);
         var continuation = corrections.getFirst();
@@ -450,7 +458,7 @@ class AiRetryContinuationTest {
             return null;
         }).when(nodeExecutionSupportService).validateStepSummaryOrThrow(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyInt());
 
-        Assertions.assertTrue(executeOwned());
+        Assertions.assertEquals(StepResult.ROUTED, executeOwned());
 
         capturedTurns(2);
         var continuation = corrections.getFirst();
@@ -458,7 +466,7 @@ class AiRetryContinuationTest {
         Assertions.assertTrue(reply.contains("$.actions: is missing but it is required"), reply);
         Assertions.assertTrue(reply.contains("/tmp/run-root/step-summary.json"), reply);
         Assertions.assertTrue(reply.contains("Do not redo the task"), reply);
-        Mockito.verify(stepService).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
+        Mockito.verify(transitions).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
     }
@@ -475,13 +483,13 @@ class AiRetryContinuationTest {
         Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(SUMMARY_ON_BLOCKED)).thenReturn("on_blocked");
         correctionResult = () -> new AcpTurnResult(SESSION_ID, null, "end_turn", SUMMARY_ON_BLOCKED);
 
-        Assertions.assertTrue(executeOwned());
+        Assertions.assertEquals(StepResult.ROUTED, executeOwned());
 
         capturedTurns(2);
         String reply = corrections.getFirst().reply();
         Assertions.assertTrue(reply.contains("has no route"), reply);
         Assertions.assertTrue(reply.contains("on_success, on_blocked"), reply);
-        Mockito.verify(stepService).completeOwnedNode(active, "on_blocked", SUMMARY_ON_BLOCKED);
+        Mockito.verify(transitions).completeOwnedNode(active, "on_blocked", SUMMARY_ON_BLOCKED);
     }
 
     @Test
@@ -538,7 +546,7 @@ class AiRetryContinuationTest {
         Assertions.assertEquals("ACP_TIMEOUT", failure.getErrorCode());
         Mockito.verify(acpRuntimePort, Mockito.never()).prompt(Mockito.any());
         Mockito.verify(nodeExecutionTxService, Mockito.never()).recordStart(Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verifyNoInteractions(stepService);
+        Mockito.verifyNoInteractions(transitions);
         assertAudited("ai_retry_continuation_requested", 0);
     }
 
@@ -612,15 +620,15 @@ class AiRetryContinuationTest {
         return failure;
     }
 
-    private boolean executeOwned() {
-        return service.executeOwned(stepService, starter, queued, run, node, execution);
+    private StepResult executeOwned() {
+        return service.execute(new OwnedNodeStep(queued, run, node, execution));
     }
 
     private NodeFailureException executeExpectingFailure() {
-        Assertions.assertFalse(executeOwned());
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
         var captor = ArgumentCaptor.forClass(NodeFailureException.class);
-        Mockito.verify(stepService).finishOwnedFailure(Mockito.eq(active), captor.capture());
-        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(transitions).finishOwnedFailure(Mockito.eq(active), captor.capture());
+        Mockito.verify(transitions, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
         return captor.getValue();
     }
 

@@ -25,9 +25,11 @@ import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -80,6 +82,10 @@ public class AiNodeExecutionService {
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
+    private final OwnedStepTransitions transitions;
+    private final AcpProcessLifecyclePort acpProcessLifecyclePort;
+    private final OwnedAcpAttemptStart starter;
+    private final OwnedAcpClarification clarification;
     private ReworkAuditSourceResolver reworkSources;
     private AiClarificationPaths clarificationPaths;
     private AiClarificationGateService clarificationGates;
@@ -118,7 +124,11 @@ public class AiNodeExecutionService {
             TokenUsageCaptureService tokenUsageCaptureService,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             McpWorkspaceMaterializer mcpWorkspaceMaterializer,
-            List<CodingAgentPort> codingAgentStrategies
+            List<CodingAgentPort> codingAgentStrategies,
+            OwnedStepTransitions transitions,
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
+            OwnedAcpAttemptStart starter,
+            OwnedAcpClarification clarification
     ) {
         this.instructionTemplateRenderer = instructionTemplateRenderer;
         this.stepContextResolver = stepContextResolver;
@@ -135,6 +145,10 @@ public class AiNodeExecutionService {
         this.tokenUsageCaptureService = tokenUsageCaptureService;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
         this.mcpWorkspaceMaterializer = mcpWorkspaceMaterializer;
+        this.transitions = transitions;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
+        this.starter = starter;
+        this.clarification = clarification;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
                 .stream()
@@ -145,36 +159,28 @@ public class AiNodeExecutionService {
     }
 
     /** Executes an initial AI turn while the owner's writer registration is held. */
-    public boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
-            NodeModel node, NodeExecutionEntity attempt) {
-        return executeOwned(steps, starter, queued, run, node, attempt, () -> {});
-    }
-
-    boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
-            NodeModel node, NodeExecutionEntity attempt, Runnable pauseTick) {
-        var preparedAttempt = starter.prepareAttempt(queued, run, attempt);
+    public StepResult execute(OwnedNodeStep step) {
+        var run = step.run();
+        var node = step.node();
+        var attempt = step.attempt();
+        var preparedAttempt = starter.prepareAttempt(step.queued(), run, attempt);
         var turn = prepareInitialTurn(run, node, attempt);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
         var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
         var paths = turn.invocation();
         var context = new OwnedTurnContext(run, node, turn.codingAgent(), paths.stdoutPath(), paths.stderrPath(),
                 paths.promptPackage().promptChecksum(), turn.clarificationAvailable(), 1, baseline);
-        return executeOwnedTurn(steps, context, () -> starter.execute(preparedAttempt, invocation), pauseTick);
+        return executeOwnedTurn(context, () -> starter.execute(preparedAttempt, invocation));
     }
 
-    public boolean continueOwned(RunStepService steps, OwnedAcpClarification starter, RunWork queued, UUID gateId,
-            RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        return continueOwned(steps, starter, queued, gateId, run, node, execution, () -> {});
-    }
-
-    boolean continueOwned(RunStepService steps, OwnedAcpClarification starter, RunWork queued, UUID gateId,
-            RunEntity run, NodeModel node, NodeExecutionEntity execution, Runnable pauseTick) {
+    public StepResult continueOwned(RunWork queued, UUID gateId, RunEntity run, NodeModel node,
+            NodeExecutionEntity execution) {
         if (!AiClarificationPolicy.isAvailable(run, node)) {
             throw clarificationFailure("Clarification is disabled for this node");
         }
         var pending = clarificationGates.readOwnedReply(queued, gateId);
         if (pending.isEmpty()) {
-            return false;
+            return StepResult.NO_CONFIRMED_ADVANCE;
         }
         var reply = pending.get();
         AttemptState baseline = readAttemptState(execution);
@@ -184,7 +190,7 @@ public class AiNodeExecutionService {
         int turnNo = reply.answer().answeredTurnNo() + 1;
         var context = new OwnedTurnContext(run, node, codingAgent, attemptRoot.resolve("agent.stdout.log"),
                 attemptRoot.resolve("agent.stderr.log"), null, true, turnNo, baseline);
-        return executeOwnedTurn(steps, context, () -> starter.resume(queued, gateId, reply, saved -> {
+        return executeOwnedTurn(context, () -> clarification.resume(queued, gateId, reply, saved -> {
             prepareTurn(run, execution, true);
             Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
             var mcp = materializeMcpConfig(run, flow, node, runWorkspacePaths.resolveProjectRoot(run), workingRoot);
@@ -194,11 +200,11 @@ public class AiNodeExecutionService {
                     execution.getRequestedModel(), run.getAiSessionMode(), AcpSessionOperation.LOAD_SESSION,
                     saved.sessionId(), "explicit", "ai_clarification", mcp.additionalCliArgs(), mcp.environment(),
                     mcp.fingerprint(), List.of(), ownedContinuation(turnNo, saved.answer().reply(), baseline));
-        }), pauseTick);
+        }));
     }
 
-    private boolean executeOwnedTurn(RunStepService steps, OwnedTurnContext context,
-            Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke, Runnable pauseTick) {
+    private StepResult executeOwnedTurn(OwnedTurnContext context,
+            Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke) {
         OwnedRepair repair = null;
         while (true) {
             long stdoutOffset = context.turnNo() == 1 ? 0 : logSize(context.stdout());
@@ -208,8 +214,8 @@ public class AiNodeExecutionService {
                 started = invoke.get();
             } catch (OwnedAcpAttemptStart.PromptFailure failure) {
                 var work = failure.work();
-                if (!steps.isCurrentOwnedRun(work)) {
-                    return false;
+                if (!transitions.isCurrentOwnedRun(work)) {
+                    return StepResult.NO_CONFIRMED_ADVANCE;
                 }
                 var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
                 tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
@@ -219,18 +225,18 @@ public class AiNodeExecutionService {
                     runModelResolutionService.reportUnavailableModel(context.run(), context.codingAgent(), error);
                 }
                 if (repair != null) {
-                    return failOwnedRepair(steps, context, repair, error);
+                    return failOwnedRepair(context, repair, error);
                 }
-                return steps.finishOwnedFailure(work, new NodeFailureException(error.getErrorCode(),
+                return transitions.finishOwnedFailure(work, new NodeFailureException(error.getErrorCode(),
                         error.getMessage(), false, error.getDetails()));
             } catch (RuntimeException failure) {
                 if (repair != null) {
-                    return failOwnedRepair(steps, context, repair, failure);
+                    return failOwnedRepair(context, repair, failure);
                 }
                 throw failure;
             }
-            if (started.isEmpty() || !steps.isCurrentOwnedRun(started.get().work())) {
-                return false;
+            if (started.isEmpty() || !transitions.isCurrentOwnedRun(started.get().work())) {
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
             var completed = started.get();
             var work = completed.work();
@@ -243,7 +249,7 @@ public class AiNodeExecutionService {
                     Duration.ofNanos(baseline.activeNanos()).toMillis(), context.codingAgent(),
                     finishedInvocationPayload(context.node(), context.promptChecksum(), context.stdout(),
                             context.stderr(), context.turnNo(), completed.result(), completed.activeNanos()))) {
-                return false;
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
             var previous = repair == null ? null : repair.previousSummary();
             TurnPreparation result = null;
@@ -251,22 +257,22 @@ public class AiNodeExecutionService {
             try {
                 result = prepareTurnResult(context.run(), execution, context.clarificationAvailable(), completed.result(),
                         previous == null ? null : previous.fileSummary(), previous == null ? null : previous.stepSummaryJson());
-                boolean applied = completeOwnedTurn(steps, context, execution, work, result, unsatisfied, pauseTick);
-                if (applied && repair != null) {
+                StepResult stepResult = completeOwnedTurn(context, execution, work, result, unsatisfied);
+                if (stepResult.confirmedAdvance() && repair != null) {
                     auditOwnedRepairSucceeded(context, repair);
                 }
-                return applied;
+                return stepResult;
             } catch (NodeFailureException ex) {
                 if (repair != null && "AI_CLARIFICATION_INVALID".equals(ex.getErrorCode())) {
-                    return failOwnedRepair(steps, context, repair, ex);
+                    return failOwnedRepair(context, repair, ex);
                 }
-                if (!steps.isCurrentOwnedRun(work)) {
-                    return false;
+                if (!transitions.isCurrentOwnedRun(work)) {
+                    return StepResult.NO_CONFIRMED_ADVANCE;
                 }
                 int repairs = repair == null ? 0 : repair.number();
-                var next = planOwnedRepair(steps, context, baseline, completed, execution, result, ex, unsatisfied, repairs);
+                var next = planOwnedRepair(context, baseline, completed, execution, result, ex, unsatisfied, repairs);
                 if (next.isEmpty()) {
-                    return steps.finishOwnedFailure(work, ex);
+                    return transitions.finishOwnedFailure(work, ex);
                 }
                 context = next.get().context();
                 invoke = next.get().invoke();
@@ -275,7 +281,7 @@ public class AiNodeExecutionService {
         }
     }
 
-    private Optional<OwnedRetry> planOwnedRepair(RunStepService steps, OwnedTurnContext context,
+    private Optional<OwnedRetry> planOwnedRepair(OwnedTurnContext context,
             AttemptState baseline, OwnedAcpAttemptStart.StartedTurn completed, NodeExecutionEntity execution,
             TurnPreparation result, NodeFailureException failure, List<Map<String, Object>> unsatisfied,
             int repairs) {
@@ -296,11 +302,11 @@ public class AiNodeExecutionService {
             var continuation = ownedContinuation(next.turnNo(), reply, baseline);
             var followup = completed.prepared().followup(next.turnNo(), continuation.deadlineNanos(), reply);
             try (var prepared = followup.orElseThrow()) {
-                if (!steps.isCurrentOwnedRun(work)) {
+                if (!transitions.isCurrentOwnedRun(work)) {
                     return Optional.empty();
                 }
                 prepareTurn(context.run(), execution, context.clarificationAvailable());
-                if (!steps.isCurrentOwnedRun(work)) {
+                if (!transitions.isCurrentOwnedRun(work)) {
                     return Optional.empty();
                 }
                 return Optional.of(OwnedAcpAttemptStart.prompt(completed.acp(), prepared, work));
@@ -308,10 +314,10 @@ public class AiNodeExecutionService {
         }, repair));
     }
 
-    private boolean failOwnedRepair(RunStepService steps, OwnedTurnContext context, OwnedRepair repair,
+    private StepResult failOwnedRepair(OwnedTurnContext context, OwnedRepair repair,
             RuntimeException failure) {
-        if (!steps.isCurrentOwnedRun(repair.work())) {
-            return false;
+        if (!transitions.isCurrentOwnedRun(repair.work())) {
+            return StepResult.NO_CONFIRMED_ADVANCE;
         }
         var execution = nodeExecutionRepository.findByIdAndRunId(repair.work().attemptId(), repair.work().runId())
                 .orElseThrow();
@@ -319,10 +325,10 @@ public class AiNodeExecutionService {
                 repair.originalFailure(), failure);
         if (failure instanceof AcpRuntimeException acpFailure
                 && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())) {
-            return steps.finishOwnedFailure(repair.work(), new NodeFailureException(
+            return transitions.finishOwnedFailure(repair.work(), new NodeFailureException(
                     acpFailure.getErrorCode(), acpFailure.getMessage(), false, acpFailure.getDetails()));
         }
-        return steps.finishOwnedFailure(repair.work(), repair.originalFailure());
+        return transitions.finishOwnedFailure(repair.work(), repair.originalFailure());
     }
 
     private void auditOwnedRepairSucceeded(OwnedTurnContext context, OwnedRepair repair) {
@@ -338,15 +344,15 @@ public class AiNodeExecutionService {
     private record OwnedRepair(RunWork work, int number, NodeFailureException originalFailure,
                                TurnPreparation previousSummary) {}
 
-    private boolean completeOwnedTurn(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
-            RunWork work, TurnPreparation result, List<Map<String, Object>> unsatisfied, Runnable pauseTick) {
+    private StepResult completeOwnedTurn(OwnedTurnContext turn, NodeExecutionEntity execution, RunWork work,
+            TurnPreparation result, List<Map<String, Object>> unsatisfied) {
         var run = turn.run();
         var node = turn.node();
         String summary = result.stepSummaryJson();
         JsonNode parsed = result.fileSummary() == null ? readSummary(summary) : result.fileSummary();
         if (parsed != null && "needs_input".equals(parsed.path("status").textValue())) {
             if (turn.clarificationAvailable()) {
-                return openOwnedClarification(steps, turn, execution, work, result, pauseTick);
+                return openOwnedClarification(turn, execution, work, result);
             }
             if (parsed.path("clarification").has("form")) {
                 throw clarificationFailure("Clarification is disabled for this node");
@@ -359,13 +365,13 @@ public class AiNodeExecutionService {
         var handler = node.getHandler(handlerName);
         enforceLoopLimit(run, node, execution, handlerName, handler, 1);
         if (requiresRevisit(handler, handlerName)) {
-            return steps.completeOwnedRevisit(work, run, revisitDecision(node, handlerName, summary), summary);
+            return transitions.completeOwnedRevisit(work, run, revisitDecision(node, handlerName, summary), summary);
         }
-        return steps.completeOwnedNode(work, handlerName, summary);
+        return transitions.completeOwnedNode(work, handlerName, summary);
     }
 
-    private boolean openOwnedClarification(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
-            RunWork work, TurnPreparation result, Runnable pauseTick) {
+    private StepResult openOwnedClarification(OwnedTurnContext turn, NodeExecutionEntity execution, RunWork work,
+            TurnPreparation result) {
         if (result.fileSummary() == null) {
             throw clarificationFailure("Clarification must be written to the current step-summary.json");
         }
@@ -373,14 +379,13 @@ public class AiNodeExecutionService {
                 turn.node().getId(), execution.getAttemptNo());
         try {
             if (clarificationGates.openOwned(work, turn.turnNo(), result.fileSummary()).isEmpty()) {
-                return false;
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
         } catch (ValidationException ex) {
             throw clarificationFailure(ex.getMessage());
         }
-        pauseTick.run();
-        steps.closeOwnedAiSection(work.runId(), "wait for AI clarification answer");
-        return true;
+        acpProcessLifecyclePort.stop(work.runId(), "wait for AI clarification answer");
+        return StepResult.WAITING_FOR_GATE;
     }
 
     private record OwnedTurnContext(RunEntity run, NodeModel node, String codingAgent, Path stdout, Path stderr,

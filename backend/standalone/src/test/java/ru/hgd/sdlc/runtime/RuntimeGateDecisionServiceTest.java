@@ -378,11 +378,11 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         var accepted = admission.acceptInput(inputGateId, command, key, flowConfigurator);
         Assertions.assertEquals(202, accepted.status());
         var fence = queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence();
-        Assertions.assertTrue(steps.processOwnedExecutionStep(fence, null, null));
+        Assertions.assertTrue(steps.processOwnedExecutionStep(fence));
         Assertions.assertEquals(accepted, admission.acceptInput(inputGateId, command, key, flowConfigurator));
         Assertions.assertThrows(ConflictException.class, () -> admission.acceptInput(inputGateId, command,
                 UUID.randomUUID().toString(), flowConfigurator));
-        Assertions.assertFalse(steps.processOwnedExecutionStep(fence, null, null));
+        Assertions.assertFalse(steps.processOwnedExecutionStep(fence));
 
         verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
         Assertions.assertEquals(List.of("QUEUED", "SUBMITTED", "complete"), observed);
@@ -455,7 +455,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         stops.requestStop(runId, null, locked -> {});
         wakeOwnedRun(runId);
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.CANCELLED);
-        Assertions.assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        Assertions.assertFalse(steps.processOwnedExecutionStep(queued));
         Assertions.assertEquals(GateStatus.CANCELLED, savedGate(gate.getId()).getStatus());
         Assertions.assertEquals(NodeExecutionStatus.CANCELLED,
                 nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -506,7 +506,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     private GateInstanceEntity savedGate(UUID gateId) { return gateInstanceRepository.findById(gateId).orElseThrow(); }
 
     private boolean applyPending(UUID runId) {
-        return steps.processOwnedExecutionStep(queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence(), null, null);
+        return steps.processOwnedExecutionStep(queue.findOwnedRun(worker.identity(), runId).orElseThrow().fence());
     }
 
     private GateInstanceEntity approveAndApply(UUID gateId, ApproveGateCommand command, User actor) {

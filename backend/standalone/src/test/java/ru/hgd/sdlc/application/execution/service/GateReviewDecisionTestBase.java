@@ -133,7 +133,7 @@ abstract class GateReviewDecisionTestBase extends RuntimeIntegrationTestBase {
     RunEntity savedRun() { return runRepository.findById(run.getId()).orElseThrow(); }
     int receiptCount() { return jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class); }
     RunWork ownedWork() { return queue.findOwnedRun(worker.identity(), run.getId()).orElseThrow().fence(); }
-    boolean apply() { return steps.processOwnedExecutionStep(ownedWork(), null, null); }
+    boolean apply() { return steps.processOwnedExecutionStep(ownedWork()); }
     UUID pendingGate() { return pendingGates.pendingGateId(run.getId()).orElse(null); }
     Path repository() { return Path.of(run.getWorkspaceRoot()).resolve("main"); }
 

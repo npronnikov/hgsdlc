@@ -35,6 +35,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatchStages;
@@ -280,7 +281,7 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
                 stops.requestStop(run.getId(), null, locked -> {});
                 assertEquals(RunStatus.STOPPING, fresh(run).getStatus());
                 release.countDown();
-                assertFalse(result.get(10, TimeUnit.SECONDS));
+                assertEquals(StepResult.NO_CONFIRMED_ADVANCE, result.get(10, TimeUnit.SECONDS));
                 assertTrue(stopFinalizer.finishStop(fence(owner, run)));
             } finally {
                 release.countDown();

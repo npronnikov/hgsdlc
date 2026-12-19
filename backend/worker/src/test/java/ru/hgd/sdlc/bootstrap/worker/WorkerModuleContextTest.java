@@ -38,6 +38,13 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void ownedStepTransitionsAreOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/OwnedStepTransitions.class"))
+                .isNotNull();
+    }
+
+    @Test
     void promptBuilderAndLocalizedResourcesAreOnTheWorkerClasspath() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/application/execution/AgentPromptBuilder.class")).isNotNull();

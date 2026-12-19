@@ -35,6 +35,7 @@ import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedStepTransitions;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
@@ -112,7 +113,8 @@ class ApiRoleContextTest {
         for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
                 AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
                 GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
-                DebugContinuationService.class, OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
+                OwnedStepTransitions.class, DebugContinuationService.class, OwnedBenchmarkDispatcher.class,
+                OwnedBenchmarkEvidenceService.class,
                 OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class, OwnedRunDispatcher.class,
                 LocalRunCodeReader.class, ProcessExecutionPort.class)) {
             assertThat(context.getBeansOfType(service)).as(service.getSimpleName()).isEmpty();

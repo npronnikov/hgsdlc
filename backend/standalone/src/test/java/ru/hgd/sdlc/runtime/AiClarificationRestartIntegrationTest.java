@@ -42,15 +42,12 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
-import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
-import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
@@ -104,6 +101,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired ExecutionNodeExecutionRepository executions;
     @SpyBean AiClarificationGateService clarifications;
     @Autowired AcpProcessLifecyclePort acpProcesses;
+    @MockBean(name = "stubAcpRuntimePort") AcpRuntimePort acpRuntime;
     @Autowired RunScopeSnapshotService runScopeSnapshots;
     @Autowired WorkerRegistryRepository registry;
     @Autowired WorkerModelCatalogStore modelCatalog;
@@ -113,7 +111,6 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunStopFinalizer stopFinalizer;
     @Autowired OwnedRunWorkspacePreparation preparation;
-    @Autowired CheckpointService checkpoints;
     @Autowired RunStepService steps;
     @Autowired RunPublishService publish;
     @Autowired RunResumePolicy resumePolicy;
@@ -126,8 +123,6 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     private String token;
     private Identity owner;
     private ClarificationProbe originalProbe;
-    private OwnedAcpAttemptStart starter;
-    private OwnedAcpClarification continuation;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -153,12 +148,10 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             assertTrue(modelCatalog.finish(claim, WorkerModelCatalogStore.Outcome.PUBLISH,
                     List.of(new AcpModelInfo("stub-acp-model", "Stub ACP Model", "Integration fixture")), timeout));
         }
-        reset(acpProcesses);
+        reset(acpProcesses, acpRuntime);
         when(acpProcesses.hasCapacity(any())).thenReturn(true);
         when(acpProcesses.reserveRunSlot(any())).thenReturn(true);
-        originalProbe = new ClarificationProbe();
-        starter = new OwnedAcpAttemptStart(originalProbe.acp, nodeWrites, preparation, checkpoints);
-        continuation = new OwnedAcpClarification(clarifications, queue, acpProcesses, originalProbe.acp);
+        originalProbe = new ClarificationProbe(acpRuntime);
     }
 
     @Test
@@ -193,7 +186,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertThrows(ConflictException.class, () -> clarifications.answer(first.getId(), first.getResourceVersion(),
                 key, objectMapper.readTree("{\"answer\":\"replace\"}"), actor));
 
-        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work(runId), starter, continuation));
+        assertEquals(Outcome.CAPACITY_UNAVAILABLE, steps.processOwnedTickStep(work(runId)));
         assertEquals(List.of(1), originalProbe.turns(runId));
         verify(originalProbe.acp, times(2)).prepareNodeTurn(any());
         verify(originalProbe.acp, times(2)).prompt(any());
@@ -215,7 +208,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         restartOwner();
         assertQueued(runRepository, runId, first.getId());
         assertEquals(RunStatus.CRASHED, runRepository.findById(claimedRunId).orElseThrow().getStatus());
-        assertFalse(steps.processOwnedExecutionStep(interrupted, starter, continuation));
+        assertFalse(steps.processOwnedExecutionStep(interrupted));
         assertEquals(List.of(1), originalProbe.turns(claimedRunId));
         assertEquals(List.of(1), originalProbe.turns(runId));
         when(acpProcesses.hasCapacity(eq(runId))).thenReturn(true);
@@ -292,7 +285,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "The former ACP process is still stopping");
         }).when(acpProcesses).stop(runId, "wait for AI clarification answer");
 
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued, starter, continuation));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued));
 
         var gate = openGate(runId);
         var attempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
@@ -301,7 +294,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(1, gate.getClarificationTurn());
         assertTrue(work(runId).resourceVersion() > queued.resourceVersion());
         verify(acpProcesses).stop(runId, "wait for AI clarification answer");
-        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued, starter, continuation));
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued));
         assertEquals(List.of(1), originalProbe.turns(runId));
         assertEquals(1, gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).size());
         assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
@@ -585,7 +578,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         }).when(target).claimOwned(eq(queued), eq(gate.getId()), any(), eq(SESSION_ID));
 
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(queued, starter, continuation));
+                () -> steps.processOwnedExecutionStep(queued));
         assertQueued(runRepository, runId, gate.getId());
         assertEquals(queued, work(runId));
         assertEquals(NodeExecutionStatus.WAITING_GATE, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -610,7 +603,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         };
         answer(runId, gate);
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(work(runId), starter, continuation));
+                () -> steps.processOwnedExecutionStep(work(runId)));
         assertTrue(stopFinalizer.finishStop(work(runId)));
         assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.CANCELLED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -629,7 +622,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         }).when(target).completeOwnedNode(any(), eq("on_done"), any());
         answer(runId, gate);
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(work(runId), starter, continuation));
+                () -> steps.processOwnedExecutionStep(work(runId)));
         assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals("work", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertEquals(NodeExecutionStatus.RUNNING, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -647,7 +640,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         UUID runId = startWithOptionalClarification("clarification-next-node-failure");
         var gate = openGate(runId);
         answer(runId, gate);
-        assertTrue(steps.processOwnedExecutionStep(work(runId), starter, continuation));
+        assertTrue(steps.processOwnedExecutionStep(work(runId)));
         var terminal = work(runId);
         assertEquals("done", terminal.nodeId());
         var target = AopTestUtils.<NodeExecutionTxService>getUltimateTargetObject(nodeWrites);
@@ -656,7 +649,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             throw new DataAccessResourceFailureException("Test next-node creation rollback");
         }).when(target).recordOwnedTerminalStart(eq(terminal), any());
         assertThrows(DataAccessResourceFailureException.class,
-                () -> steps.processOwnedExecutionStep(terminal, starter, continuation));
+                () -> steps.processOwnedExecutionStep(terminal));
 
         var queued = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.QUEUED, queued.getStatus());
@@ -678,11 +671,11 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         UUID runId = startWithOptionalClarification("clarification-next-node-cancelled");
         var gate = openGate(runId);
         answer(runId, gate);
-        assertTrue(steps.processOwnedExecutionStep(work(runId), starter, continuation));
+        assertTrue(steps.processOwnedExecutionStep(work(runId)));
         var terminal = work(runId);
         assertEquals("done", terminal.nodeId());
         requestStop(runId);
-        assertFalse(steps.processOwnedExecutionStep(terminal, starter, continuation));
+        assertFalse(steps.processOwnedExecutionStep(terminal));
         assertTrue(stopFinalizer.finishStop(work(runId)));
         assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
@@ -701,7 +694,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
             resumePolicy.validateOwnedResume(active, actor);
             assertTrue(queue.findDispatchable(owner, runId).isEmpty());
-            assertFalse(steps.processOwnedExecutionStep(active, starter, continuation));
+            assertFalse(steps.processOwnedExecutionStep(active));
             return script.execute(turn, summary);
         };
         answer(runId, gate);
@@ -803,7 +796,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             var run = runRepository.findById(runId).orElseThrow();
             if (run.getStatus() == expectedStatus) return;
             if (run.getStatus() == RunStatus.QUEUED) {
-                assertTrue(steps.processOwnedExecutionStep(work(runId), starter, continuation));
+                assertTrue(steps.processOwnedExecutionStep(work(runId)));
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
                 publish.publishOwned(work(runId));
             } else {
@@ -884,11 +877,12 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                              String reply, Path summary) {}
 
     private static class ClarificationProbe {
-        private final AcpRuntimePort acp = mock(AcpRuntimePort.class);
+        private final AcpRuntimePort acp;
         private final List<ProbeTurn> turns = new ArrayList<>();
         private TurnScript script = ClarificationProbe::restartTurn;
 
-        private ClarificationProbe() {
+        private ClarificationProbe(AcpRuntimePort acp) {
+            this.acp = acp;
             doCallRealMethod().when(acp).prompt(any());
             when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
                 AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);

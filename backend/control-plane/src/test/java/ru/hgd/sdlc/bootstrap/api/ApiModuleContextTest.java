@@ -463,6 +463,7 @@ class ApiModuleContextTest {
                 .doesNotHaveDuplicates();
         var loader = ApiApplication.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/WorkerRegistrationSession.class")).isNull();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/OwnedStepTransitions.class")).isNull();
         assertThat(loader.getResource("ru/hgd/sdlc/application/scheduling/WorkerSchedulerReceiver.class")).isNull();
         assertThat(context.getBeansOfType(LocalWorkerObservability.class)).isEmpty();
         assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);

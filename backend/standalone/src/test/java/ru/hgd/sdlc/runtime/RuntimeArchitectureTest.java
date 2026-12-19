@@ -484,6 +484,28 @@ class RuntimeArchitectureTest {
     }
 
     @Test
+    void aiAndCommonStepTransitionsDoNotDependOnTheCoordinator() {
+        noClasses()
+                .that().haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\."
+                        + "(AiNodeExecutionService|OwnedStepTransitions)(\\$.*)?")
+                .should().dependOnClassesThat()
+                .haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\.RunStepService(\\$.*)?")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
+    void commonStepTransitionsDoNotDependOnSpecificNodeExecutors() {
+        noClasses()
+                .that().haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.execution\\.service\\.OwnedStepTransitions(\\$.*)?")
+                .should().dependOnClassesThat()
+                .haveNameMatching("ru\\.hgd\\.sdlc\\.application\\.(execution|externalgate)\\.service\\."
+                        + "(AiNodeExecutionService|OwnedAcpAttemptStart|OwnedAcpClarification|OwnedCommandNodeExecutionService"
+                        + "|OwnedHumanGateOpening|OwnedGateInputApplier|OwnedGateApprovalApplier|RunTerminalService"
+                        + "|ExternalGateRunPreparation|ExternalGateOpenTxService)(\\$.*)?")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
     void applicationServicesMustNotUseDirectCliOrFsApis() {
         noClasses()
                 .that()
