@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
@@ -14,48 +15,243 @@ group = "ru.hgd"
 version = "0.0.1-SNAPSHOT"
 
 val testcontainersBom = "org.testcontainers:testcontainers-bom:1.21.4"
-val allowedModuleDependencies = mapOf(
-    ":database-schema" to emptySet<String>(),
-    ":shared-kernel" to emptySet<String>(),
-    ":modules:identity" to setOf(":shared-kernel"),
-    ":modules:assistant" to setOf(":shared-kernel", ":modules:identity"),
-    ":modules:projects" to setOf(":shared-kernel", ":modules:identity"),
-    ":modules:integrations" to setOf(":shared-kernel", ":modules:identity"),
-    ":modules:catalog" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations"),
-    ":modules:catalog:authoring" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog"),
-    ":modules:notifications-api" to emptySet<String>(),
-    ":modules:analytics-api" to emptySet<String>(),
-    ":modules:notifications" to setOf(":shared-kernel", ":modules:notifications-api"),
-    ":modules:analytics" to setOf(":shared-kernel", ":modules:analytics-api"),
-    ":modules:analytics-metrics" to setOf(":shared-kernel", ":modules:analytics-api"),
-    ":modules:evaluation" to setOf(":shared-kernel", ":modules:identity"),
-    ":modules:scheduling:receiver" to setOf(":shared-kernel", ":modules:analytics-api"),
-    ":modules:configuration" to emptySet<String>(),
-    ":modules:orchestration-api" to setOf(":shared-kernel"),
-    ":modules:orchestration" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
-    ":modules:http-streaming" to emptySet<String>(),
-    ":modules:runtime-settings" to setOf(":modules:orchestration", ":modules:assistant", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
-    ":modules:evaluation:workflow" to setOf(":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver", ":modules:orchestration"),
-    ":modules:analytics:observability" to setOf(":modules:orchestration", ":modules:http-streaming", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
-    ":runtime-composition" to setOf(":database-schema", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings", ":modules:evaluation:workflow", ":modules:analytics:observability"),
-    ":control-plane" to setOf(":database-schema", ":runtime-composition", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings", ":modules:evaluation:workflow", ":modules:analytics:observability"),
-    ":event-stream" to setOf(":modules:orchestration-api", ":modules:http-streaming", ":modules:assistant", ":shared-kernel", ":modules:identity"),
-    ":modules:scheduling" to setOf(":modules:scheduling:receiver", ":modules:analytics-api"),
-    ":modules:orchestration:execution" to setOf(":modules:orchestration", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver"),
-    ":modules:evaluation:execution" to setOf(":modules:evaluation:workflow", ":modules:orchestration:execution", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:configuration", ":modules:orchestration-api", ":modules:notifications-api", ":modules:analytics-api", ":modules:evaluation", ":modules:scheduling:receiver", ":modules:orchestration"),
-    ":worker" to setOf(":database-schema", ":modules:orchestration:execution", ":runtime-composition", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings", ":modules:evaluation:workflow", ":modules:analytics:observability", ":modules:evaluation:execution"),
-    ":standalone" to setOf(":database-schema", ":modules:orchestration:execution", ":runtime-composition", ":control-plane", ":worker", ":event-stream", ":modules:scheduling", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring", ":modules:notifications-api", ":modules:analytics-api", ":modules:notifications", ":modules:analytics", ":modules:analytics-metrics", ":modules:evaluation", ":modules:assistant", ":modules:scheduling:receiver", ":modules:configuration", ":modules:orchestration-api", ":modules:orchestration", ":modules:http-streaming", ":modules:runtime-settings", ":modules:evaluation:workflow", ":modules:analytics:observability", ":modules:evaluation:execution"),
+val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
+    ":control-plane" to mapOf(
+        "implementation" to setOf(
+            ":event-stream", ":modules:analytics", ":modules:analytics-api", ":modules:analytics-metrics",
+            ":modules:analytics:observability", ":modules:assistant", ":modules:catalog",
+            ":modules:catalog:authoring", ":modules:configuration", ":modules:evaluation",
+            ":modules:evaluation:workflow", ":modules:http-streaming", ":modules:identity",
+            ":modules:integrations", ":modules:notifications", ":modules:notifications-api",
+            ":modules:orchestration", ":modules:orchestration-api", ":modules:projects",
+            ":modules:runtime-settings", ":modules:scheduling", ":modules:scheduling:receiver",
+            ":runtime-composition", ":shared-kernel",
+        ),
+    ),
+    ":database-schema" to emptyMap(),
+    ":event-stream" to mapOf(
+        "api" to setOf(
+            ":modules:orchestration-api",
+        ),
+        "implementation" to setOf(
+            ":modules:assistant", ":modules:http-streaming",
+        ),
+    ),
+    ":modules:analytics" to mapOf(
+        "api" to setOf(
+            ":modules:analytics-api",
+        ),
+        "implementation" to setOf(
+            ":shared-kernel",
+        ),
+    ),
+    ":modules:analytics:observability" to mapOf(
+        "api" to setOf(
+            ":modules:http-streaming", ":modules:orchestration",
+        ),
+    ),
+    ":modules:analytics-api" to emptyMap(),
+    ":modules:analytics-metrics" to mapOf(
+        "api" to setOf(
+            ":modules:analytics-api",
+        ),
+        "implementation" to setOf(
+            ":shared-kernel",
+        ),
+    ),
+    ":modules:assistant" to mapOf(
+        "api" to setOf(
+            ":modules:identity", ":shared-kernel",
+        ),
+    ),
+    ":modules:catalog:authoring" to mapOf(
+        "api" to setOf(
+            ":modules:catalog",
+        ),
+    ),
+    ":modules:catalog" to mapOf(
+        "api" to setOf(
+            ":modules:identity", ":modules:integrations", ":modules:projects", ":shared-kernel",
+        ),
+    ),
+    ":modules:configuration" to emptyMap(),
+    ":modules:evaluation" to mapOf(
+        "implementation" to setOf(
+            ":modules:identity", ":shared-kernel",
+        ),
+    ),
+    ":modules:evaluation:execution" to mapOf(
+        "api" to setOf(
+            ":modules:evaluation:workflow",
+        ),
+        "implementation" to setOf(
+            ":modules:orchestration", ":modules:orchestration:execution",
+        ),
+    ),
+    ":modules:evaluation:workflow" to mapOf(
+        "api" to setOf(
+            ":modules:evaluation", ":modules:orchestration-api",
+        ),
+        "implementation" to setOf(
+            ":modules:catalog", ":modules:identity", ":modules:orchestration", ":modules:projects",
+            ":shared-kernel",
+        ),
+    ),
+    ":modules:http-streaming" to emptyMap(),
+    ":modules:identity" to mapOf(
+        "api" to setOf(
+            ":shared-kernel",
+        ),
+    ),
+    ":modules:integrations" to mapOf(
+        "api" to setOf(
+            ":modules:identity", ":shared-kernel",
+        ),
+    ),
+    ":modules:notifications" to mapOf(
+        "api" to setOf(
+            ":modules:notifications-api",
+        ),
+        "implementation" to setOf(
+            ":shared-kernel",
+        ),
+        "testImplementation" to setOf(
+            ":database-schema",
+        ),
+    ),
+    ":modules:notifications-api" to emptyMap(),
+    ":modules:orchestration" to mapOf(
+        "api" to setOf(
+            ":modules:analytics-api", ":modules:catalog", ":modules:configuration", ":modules:evaluation",
+            ":modules:identity", ":modules:integrations", ":modules:notifications-api",
+            ":modules:orchestration-api", ":modules:projects", ":modules:scheduling:receiver", ":shared-kernel",
+        ),
+    ),
+    ":modules:orchestration:execution" to mapOf(
+        "implementation" to setOf(
+            ":modules:orchestration",
+        ),
+    ),
+    ":modules:orchestration-api" to mapOf(
+        "api" to setOf(
+            ":shared-kernel",
+        ),
+    ),
+    ":modules:projects" to mapOf(
+        "api" to setOf(
+            ":modules:identity", ":shared-kernel",
+        ),
+    ),
+    ":modules:runtime-settings" to mapOf(
+        "api" to setOf(
+            ":modules:assistant", ":modules:orchestration",
+        ),
+    ),
+    ":modules:scheduling" to mapOf(
+        "implementation" to setOf(
+            ":modules:scheduling:receiver",
+        ),
+        "testImplementation" to setOf(
+            ":database-schema",
+        ),
+    ),
+    ":modules:scheduling:receiver" to mapOf(
+        "api" to setOf(
+            ":modules:analytics-api",
+        ),
+        "implementation" to setOf(
+            ":shared-kernel",
+        ),
+    ),
+    ":runtime-composition" to mapOf(
+        "api" to setOf(
+            ":modules:analytics-api",
+        ),
+        "implementation" to setOf(
+            ":modules:analytics:observability", ":modules:assistant", ":modules:catalog",
+            ":modules:configuration", ":modules:evaluation", ":modules:evaluation:workflow", ":modules:identity",
+            ":modules:integrations", ":modules:orchestration", ":modules:orchestration-api", ":modules:projects",
+            ":modules:runtime-settings", ":modules:scheduling:receiver", ":shared-kernel",
+        ),
+        "runtimeOnly" to setOf(
+            ":database-schema",
+        ),
+    ),
+    ":shared-kernel" to emptyMap(),
+    ":standalone" to mapOf(
+        "implementation" to setOf(
+            ":control-plane", ":modules:identity", ":modules:orchestration", ":modules:orchestration-api",
+            ":modules:orchestration:execution", ":runtime-composition", ":shared-kernel", ":worker",
+        ),
+        "testImplementation" to setOf(
+            ":event-stream", ":modules:analytics", ":modules:analytics-api", ":modules:analytics-metrics",
+            ":modules:analytics:observability", ":modules:assistant", ":modules:catalog",
+            ":modules:catalog:authoring", ":modules:configuration", ":modules:evaluation",
+            ":modules:evaluation:execution", ":modules:evaluation:workflow", ":modules:integrations",
+            ":modules:notifications", ":modules:notifications-api", ":modules:projects",
+            ":modules:runtime-settings", ":modules:scheduling", ":modules:scheduling:receiver",
+        ),
+        "testRuntimeOnly" to setOf(
+            ":database-schema",
+        ),
+        "e2eImplementation" to setOf(
+            ":modules:configuration", ":modules:runtime-settings",
+        ),
+    ),
+    ":worker" to mapOf(
+        "implementation" to setOf(
+            ":modules:analytics-api", ":modules:analytics-metrics", ":modules:analytics:observability",
+            ":modules:assistant", ":modules:catalog", ":modules:configuration", ":modules:evaluation",
+            ":modules:evaluation:execution", ":modules:evaluation:workflow", ":modules:identity",
+            ":modules:integrations", ":modules:notifications", ":modules:orchestration",
+            ":modules:orchestration-api", ":modules:orchestration:execution", ":modules:projects",
+            ":modules:runtime-settings", ":modules:scheduling:receiver", ":runtime-composition", ":shared-kernel",
+        ),
+        "testImplementation" to setOf(
+            ":modules:notifications-api",
+        ),
+        "testRuntimeOnly" to setOf(
+            ":database-schema",
+        ),
+    ),
 )
-val allowedRuntimeModuleDependencies = mapOf(
-    ":modules:scheduling" to setOf(":shared-kernel"),
-)
-val allowedTestModuleDependencies = mapOf(
-    ":modules:scheduling" to setOf(":database-schema"),
-    ":modules:notifications" to setOf(":database-schema"),
-)
+
+// Model the Java library variants and the explicitly inherited Standalone E2E scopes.
+// This expectation is independent of the declarations and resolution of the build under verification.
 val moduleClasspaths = listOf(
     "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
 )
+
+fun declaredProjects(modulePath: String, scopes: Set<String>): Set<String> =
+    expectedDirectDependencies.getValue(modulePath)
+        .filterKeys { it in scopes }.values.flatten().toSet()
+
+fun expectedResolvedProjects(modulePath: String, classpath: String): Set<String> {
+    val mainScopes = setOf("api", "implementation")
+    val rootScopes = mainScopes + when (classpath) {
+        "compileClasspath" -> setOf("compileOnly", "compileOnlyApi")
+        "runtimeClasspath" -> setOf("runtimeOnly")
+        "testCompileClasspath" -> setOf("compileOnlyApi", "testImplementation", "testCompileOnly")
+        "testRuntimeClasspath" -> setOf("runtimeOnly", "testImplementation", "testRuntimeOnly")
+        "e2eCompileClasspath" -> setOf("e2eImplementation", "e2eCompileOnly")
+        "e2eRuntimeClasspath" -> setOf("runtimeOnly", "e2eImplementation", "e2eRuntimeOnly")
+        else -> error("Unknown backend classpath $classpath")
+    }
+    val producerScopes = if (classpath.endsWith("runtimeClasspath", ignoreCase = true)) {
+        setOf("api", "implementation", "runtimeOnly")
+    } else {
+        setOf("api", "compileOnlyApi")
+    }
+    val resolved = mutableSetOf<String>()
+    val pending = ArrayDeque(declaredProjects(modulePath, rootScopes))
+    while (pending.isNotEmpty()) {
+        val dependency = pending.removeFirst()
+        if (resolved.add(dependency)) {
+            pending.addAll(declaredProjects(dependency, producerScopes))
+        }
+    }
+    return resolved - modulePath
+}
 
 subprojects {
     group = rootProject.group
@@ -96,10 +292,22 @@ subprojects {
 
     val modulePath = module.path
     if (modulePath == ":modules") return@subprojects
-    val allowed = allowedModuleDependencies.getValue(modulePath)
+    val expectedDirect = expectedDirectDependencies.getValue(modulePath)
     tasks.register("verifyBackendModuleGraph") {
         doLast {
-            moduleClasspaths.forEach { classpath ->
+            val declared = module.configurations.mapNotNull { configuration ->
+                // dependencies is local to this configuration; allDependencies also includes inherited scopes.
+                val projects = configuration.dependencies.withType(ProjectDependency::class.java)
+                    .map { it.dependencyProject.path }.toSet()
+                if (projects.isEmpty()) null else configuration.name to projects
+            }.toMap()
+            check(declared == expectedDirect) {
+                "$modulePath: expected direct project dependencies by scope $expectedDirect, got $declared"
+            }
+            val classpaths = if (modulePath == ":standalone") {
+                moduleClasspaths + listOf("e2eCompileClasspath", "e2eRuntimeClasspath")
+            } else moduleClasspaths
+            classpaths.forEach { classpath ->
                 val resolution = module.configurations.getByName(classpath).incoming.resolutionResult
                 val unresolved = resolution.allDependencies.filterIsInstance<UnresolvedDependencyResult>()
                 check(unresolved.isEmpty()) {
@@ -108,13 +316,7 @@ subprojects {
                 val actual = resolution.allComponents
                     .mapNotNull { (it.id as? ProjectComponentIdentifier)?.projectPath }
                     .toSet() - modulePath
-                val runtimeDependencies = if (classpath.contains("runtime", ignoreCase = true)) {
-                    allowedRuntimeModuleDependencies[modulePath].orEmpty()
-                } else emptySet()
-                val testDependencies = if (classpath.startsWith("test")) {
-                    allowedTestModuleDependencies[modulePath].orEmpty()
-                } else emptySet()
-                val expected = allowed + runtimeDependencies + testDependencies
+                val expected = expectedResolvedProjects(modulePath, classpath)
                 check(actual == expected) {
                     "$modulePath/$classpath: expected project dependencies $expected, got $actual"
                 }
@@ -125,8 +327,8 @@ subprojects {
 
 val verifyBackendModuleGraph by tasks.registering {
     group = "verification"
-    description = "Verifies resolved backend module dependencies on the main and test classpaths"
-    dependsOn(allowedModuleDependencies.keys.filter { it != ":modules" }.map { "$it:verifyBackendModuleGraph" })
+    description = "Verifies direct and resolved backend module dependencies on main, test and E2E classpaths"
+    dependsOn(expectedDirectDependencies.keys.map { "$it:verifyBackendModuleGraph" })
 }
 tasks.named("check") {
     dependsOn(verifyBackendModuleGraph)
@@ -209,7 +411,7 @@ configure(listOf(project(":control-plane"), project(":worker"))) {
 tasks.register("test") {
     group = "verification"
     description = "Runs tests in all backend modules"
-    dependsOn(allowedModuleDependencies.keys.filter { it != ":modules" }.map { "$it:test" })
+    dependsOn(expectedDirectDependencies.keys.map { "$it:test" })
 }
 
 listOf("bootRun", "bootJar", "postgresMigrationTest").forEach { taskName ->

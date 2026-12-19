@@ -15,17 +15,14 @@ configurations {
 }
 
 dependencies {
-    implementation(project(":modules:evaluation:execution"))
     implementation(project(":modules:orchestration:execution"))
-    implementation(project(":modules:scheduling"))
-    implementation(project(":modules:notifications"))
-    implementation(project(":modules:analytics"))
-    implementation(project(":modules:analytics-metrics"))
     implementation(project(":runtime-composition"))
-    implementation(project(":event-stream"))
-    implementation(project(":modules:catalog:authoring"))
     implementation(project(":control-plane"))
     implementation(project(":worker"))
+    implementation(project(":modules:identity"))
+    implementation(project(":modules:orchestration"))
+    implementation(project(":modules:orchestration-api"))
+    implementation(project(":shared-kernel"))
 
     // Spring Boot
     implementation("org.springframework.boot:spring-boot-starter-web")
@@ -61,6 +58,26 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
 
     // Testing
+    testImplementation(project(":modules:evaluation:execution"))
+    testImplementation(project(":modules:scheduling"))
+    testImplementation(project(":modules:notifications"))
+    testImplementation(project(":modules:analytics"))
+    testImplementation(project(":modules:analytics-metrics"))
+    testImplementation(project(":event-stream"))
+    testImplementation(project(":modules:catalog:authoring"))
+    testImplementation(project(":modules:analytics-api"))
+    testImplementation(project(":modules:analytics:observability"))
+    testImplementation(project(":modules:assistant"))
+    testImplementation(project(":modules:catalog"))
+    testImplementation(project(":modules:configuration"))
+    testImplementation(project(":modules:evaluation"))
+    testImplementation(project(":modules:evaluation:workflow"))
+    testImplementation(project(":modules:integrations"))
+    testImplementation(project(":modules:notifications-api"))
+    testImplementation(project(":modules:projects"))
+    testImplementation(project(":modules:runtime-settings"))
+    testImplementation(project(":modules:scheduling:receiver"))
+    testRuntimeOnly(project(":database-schema"))
     testImplementation("org.apache.poi:poi:5.5.1")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
@@ -190,6 +207,8 @@ configurations[e2e.implementationConfigurationName].extendsFrom(configurations.i
 configurations[e2e.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
 
 dependencies {
+    add(e2e.implementationConfigurationName, project(":modules:configuration"))
+    add(e2e.implementationConfigurationName, project(":modules:runtime-settings"))
     testImplementation(e2e.output)
 }
 
