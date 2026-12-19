@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real packaged Linux tick, prompt commit and saturated Stop boundaries."""
+"""Exercise real packaged Linux tick, prompt commit, resource handoff and saturated Stop boundaries."""
 
 import argparse
 import concurrent.futures
@@ -340,6 +340,97 @@ def saturated_stop(stand):
     stand.record('queue-drained', counts=dict(Counter(row['status'] for row in finish)))
 
 
+def gate_resource_handoff(stand):
+    worker_id = stand.worker_id(0)
+    worker = stand.worker_name(0)
+    stand.api('PUT', '/api/settings/runtime', {
+        'acp_max_live_processes': 1, 'assistant_max_sessions': 0, 'benchmark_max_sessions': 0})
+
+    def acp_state():
+        return stand.api('GET', f'/api/runtime/acp/processes?worker_id={worker_id}')
+
+    def ready_capacity():
+        state = acp_state()
+        return state if (state['max_live_processes'] == 1 and state['configured_threads'] == 8
+                         and state['pool']['occupied'] == 0) else None
+
+    capacity = wait_for('one ACP slot and eight idle Java places', ready_capacity, timeout=60)
+    # Let model discovery finish with the regular queue interval, then verify the next poll is far away.
+    stand.sql("update system_settings set setting_value='10m',updated_at=now() "
+              "where setting_key='runtime.worker.queue-poll-interval'")
+    wait_for('Worker scheduled its next queue poll in ten minutes', lambda: re.search(
+        r'system_job_schedule_changed name=worker-run-queue .*schedule=PT10M', stand.docker('logs', worker)),
+        timeout=45)
+    poll_scheduled_at = time.monotonic()
+    stand.record('handoff-capacity', worker_id=worker_id, acp_slots=1,
+                 java_places=capacity['configured_threads'], queue_poll_interval='10m')
+
+    stand.save_flow('handoff-a', ['ai-hold', 'gate', 'done'])
+    stand.save_flow('handoff-b', ['ai-hold', 'done'])
+    stand.save_flow('handoff-blocker', ['shell-hold', 'done'])
+    run_a = stand.create_run('handoff-a', gate_mode='require_all_gates')
+    wait_event(stand, run_a, 'prompt-start', node='ai-hold')
+    blockers = [stand.create_run('handoff-blocker', feature=f'Handoff blocker {i + 1}') for i in range(7)]
+    for blocker in blockers:
+        wait_event(stand, blocker, 'shell-held')
+    active = run_rows(stand, [run_a, *blockers])
+    require(len(active) == 8 and all(row['status'] == 'RUNNING' and row['worker_id'] == worker_id
+                                     for row in active), 'owner Java pool is not saturated')
+    before = acp_state()
+    require(before['pool']['run_slots'] == 1 and [p['run_id'] for p in before['processes']] == [run_a],
+            'Run A does not hold the only ACP slot')
+    run_b = stand.create_run('handoff-b')
+    queued = stand.run(run_b)
+    require(queued['worker_id'] == worker_id and queued['status'].upper() in WAITING,
+            'Run B was not queued on the saturated owner')
+    require(not selected_attempts(stand, run_b) and not event_rows(stand, run_b, 'prompt-start'),
+            'Run B started before either resource was freed')
+
+    start = time.monotonic()
+    stand.release(run_a, 'release-ai')
+    prompt = wait_for('Run B receives the ACP slot without a new wake or planned poll', lambda: next(iter(
+        event_rows(stand, run_b, 'prompt-start', node='ai-hold')), None), timeout=25, interval=.2)
+    elapsed = time.monotonic() - start
+    require(time.monotonic() - poll_scheduled_at < 600, 'handoff overlapped the planned queue poll')
+    parked = wait_status(stand, run_a, 'WAITING_GATE')
+    tasks_a = settled_tasks(stand, run_a, worker_id, 2)
+    tasks_b = inspect_tasks(stand, run_b, worker_id)
+    task_a = tasks_a['nodes'][0]['task']
+    require(task_a and tasks_a['nodes'] == [{'node': 'ai-hold', 'task': task_a}, {'node': 'gate', 'task': task_a}],
+            'Run A did not enter the Gate in its original task')
+    require(len(tasks_b['nodes']) == 1 and tasks_b['nodes'][0]['node'] == 'ai-hold', 'Run B did not start one AI attempt')
+    task_b = tasks_b['nodes'][0]['task']
+    require(task_b and task_b != task_a and task_a in tasks_a['closed_tasks'], 'Run A task was not closed before handoff')
+    logs = stand.docker('logs', worker)
+    closed = logs.index(f'Process task {task_a} closed on worker')
+    started = logs.index(f'Process task {task_b} started on worker')
+    require(closed < started, 'Run B acquired a Java place before Run A finished cleanup')
+    after = acp_state()
+    require(after['pool']['run_slots'] == 1 and [p['run_id'] for p in after['processes']] == [run_b],
+            'Run B did not receive the only ACP slot after confirmed exit of Run A')
+    require(prompt['launch'] != event_rows(stand, run_a, 'prompt-start')[0]['launch'], 'ACP launch identity was reused')
+    active = run_rows(stand, [run_b, *blockers])
+    require(all(row['status'] == 'RUNNING' for row in active) and len(active) == 8
+            and all(not event_rows(stand, blocker, 'shell-complete') for blocker in blockers),
+            'a shell blocker released a Java place during the handoff')
+    stand.record('gate-resource-handoff', worker_id=worker_id, run_a=run_a, run_b=run_b,
+                 task_a=task_a, task_b=task_b, acp_slots_before=before['pool']['run_slots'],
+                 acp_slots_after=after['pool']['run_slots'], held_shell_tasks=len(blockers),
+                 handoff_ms=round(elapsed * 1000, 3), queue_poll_interval='10m')
+
+    stand.release(run_b, 'release-ai')
+    for blocker in blockers:
+        stand.release(blocker, 'release-shell')
+    approve(stand, parked['current_gate'])
+    for run_id in [run_a, run_b, *blockers]:
+        wait_status(stand, run_id, 'COMPLETED')
+    for run_id in (run_a, run_b):
+        require(len(event_rows(stand, run_id, 'prompt-start')) == 1, 'ACP prompt was repeated')
+        require(all(attempt['attempt_no'] == 1 and attempt['status'] == 'SUCCEEDED'
+                    for attempt in selected_attempts(stand, run_id)), 'handoff duplicated or lost an attempt')
+    stand.record('gate-resource-handoff-completed', completed=2 + len(blockers))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, default=HERE.parents[2])
@@ -347,24 +438,32 @@ def main():
     parser.add_argument('--worker-jar', type=Path, required=True)
     parser.add_argument('--supervisor', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--scenario', choices=('all', 'mixed', 'prompt', 'queue'), default='all')
+    parser.add_argument('--scenario', choices=('all', 'mixed', 'prompt', 'queue', 'handoff'), default='all')
     args = parser.parse_args()
     require(artifact(args.api_jar)['commit'] == artifact(args.worker_jar)['commit'],
             'mixed acceptance requires one immutable API/Worker revision')
-    with tempfile.TemporaryDirectory(prefix='hgsdlc-p2-mixed-jdi-') as name:
-        barrier_dir = Path(name)
-        subprocess.run(['javac', '--add-modules', 'jdk.jdi', '-d', str(barrier_dir), str(HERE / 'WorkerBarrier.java')],
-                       check=True)
-        with MixedStand(args.repo, args.api_jar, args.worker_jar, args.supervisor, args.output, debug=True,
+    if args.scenario != 'handoff':
+        with tempfile.TemporaryDirectory(prefix='hgsdlc-p2-mixed-jdi-') as name:
+            barrier_dir = Path(name)
+            subprocess.run(['javac', '--add-modules', 'jdk.jdi', '-d', str(barrier_dir), str(HERE / 'WorkerBarrier.java')],
+                           check=True)
+            with MixedStand(args.repo, args.api_jar, args.worker_jar, args.supervisor, args.output, debug=True,
+                            worker_heartbeat_interval='2s', worker_queue_interval='30s', worker_route_interval='2s') as stand:
+                stand.start().setup()
+                if args.scenario in ('mixed', 'all'):
+                    mixed_chain(stand)
+                if args.scenario in ('prompt', 'all'):
+                    committed_prompt(stand, barrier_dir)
+                if args.scenario in ('queue', 'all'):
+                    saturated_stop(stand)
+                stand.record('mixed-acceptance-pass', scenario=args.scenario)
+    if args.scenario in ('handoff', 'all'):
+        output = args.output if args.scenario == 'handoff' else args.output / 'handoff'
+        with MixedStand(args.repo, args.api_jar, args.worker_jar, args.supervisor, output, worker_count=1,
                         worker_heartbeat_interval='2s', worker_queue_interval='30s', worker_route_interval='2s') as stand:
             stand.start().setup()
-            if args.scenario in ('mixed', 'all'):
-                mixed_chain(stand)
-            if args.scenario in ('prompt', 'all'):
-                committed_prompt(stand, barrier_dir)
-            if args.scenario in ('queue', 'all'):
-                saturated_stop(stand)
-            stand.record('mixed-acceptance-pass', scenario=args.scenario)
+            gate_resource_handoff(stand)
+            stand.record('mixed-acceptance-pass', scenario='handoff')
 
 
 if __name__ == '__main__':

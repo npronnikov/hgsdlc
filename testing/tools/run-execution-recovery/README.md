@@ -26,7 +26,9 @@ python3 testing/tools/run-execution-recovery/mixed.py \
   --output /tmp/hgsdlc-p2-mixed
 ```
 
-This verifies the mixed AI→AI→Command→AI→Human Gate→Command→Terminal task and ACP lifecycle, exact committed attempt before the physical ACP prompt, and Stop with saturated Worker pools. `--scenario mixed|prompt|queue` selects a group. The prompt entry barrier identifies the full `RunWork` from the third production method argument and records independent PostgreSQL state before permitting the physical send.
+This verifies the mixed AI→AI→Command→AI→Human Gate→Command→Terminal task and ACP lifecycle, exact committed attempt before the physical ACP prompt, Stop with saturated Worker pools, and resource handoff at a Gate. `--scenario mixed|prompt|queue|handoff` selects a group. The prompt entry barrier identifies the full `RunWork` from the third production method argument and records independent PostgreSQL state before permitting the physical send.
+
+The handoff scenario uses a separate stand with one Worker, one ACP slot and the production-sized eight-place Java execution pool. Run A holds the ACP slot while seven shell Runs occupy the other execution places. Run B remains queued until A opens its Gate, terminates its ACP process and closes its task. The harness verifies that B acquires both resources before the confirmed ten-minute queue poll, while all seven shell Runs remain active. When running all groups, its evidence is saved in the `handoff/` subdirectory.
 
 Run the two real version replacement directions with the same stable Control Plane artifact:
 
