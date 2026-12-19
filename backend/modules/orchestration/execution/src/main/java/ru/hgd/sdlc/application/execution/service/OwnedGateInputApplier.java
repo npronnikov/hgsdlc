@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
+import ru.hgd.sdlc.application.execution.result.StepResult;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.AppliedFile;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputFiles.InputFile;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
@@ -44,18 +45,19 @@ public class OwnedGateInputApplier {
     private final GateSubmissionValidator validator;
     private final WorkspacePort workspace;
 
-    /** Called with an owner's writer registration. No DB transaction spans workspace I/O. */
+    /** Called with an owner's writer registration. No DB transaction spans workspace I/O.
+     * A confirmed return to the Gate ends the tick even if a new submission arrives immediately. */
     @Transactional(propagation = Propagation.NEVER)
-    public Optional<Boolean> applyIfPending(RunWork work) {
+    public Optional<StepResult> applyIfPending(RunWork work) {
         return inputs.pendingGateId(work.runId()).map(gateId ->
                 workflowLocks.withLock(work.runId(), () -> apply(work, gateId)));
     }
 
-    private boolean apply(RunWork work, UUID gateId) {
+    private StepResult apply(RunWork work, UUID gateId) {
         try {
             var pending = transitions.read(work, gateId);
             if (pending.isEmpty()) {
-                return false;
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
             var input = pending.get();
             Path root = workspacePaths.resolveRunWorkspaceRoot(input.run());
@@ -64,7 +66,8 @@ public class OwnedGateInputApplier {
             var allowed = editableArtifacts.resolve(input.run(), input.node(), input.attempt());
             var prior = observeAll(root, files, false);
             if (prior.stream().anyMatch(file -> "CONFLICT".equals(file.status()))) {
-                return transitions.returnToGate(work, input.command(), "CONFLICT", observeAll(root, files, true), List.of());
+                return StepResult.confirmed(transitions.returnToGate(work, input.command(), "CONFLICT",
+                        observeAll(root, files, true), List.of()), StepResult.WAITING_FOR_GATE);
             }
             try (var replacements = new Replacements()) {
                 for (int i = 0; i < files.size(); i++) {
@@ -75,7 +78,7 @@ public class OwnedGateInputApplier {
                 }
                 for (var entry : replacements.entries) {
                     if (!transitions.isCurrent(work, gateId)) {
-                        return false;
+                        return StepResult.NO_CONFIRMED_ADVANCE;
                     }
                     var file = entry.file();
                     switch (inputFiles.status(file.ref(), inputFiles.checksum(root, file.path()))) {
@@ -87,8 +90,8 @@ public class OwnedGateInputApplier {
                             }
                         }
                         default -> {
-                            return transitions.returnToGate(work, input.command(), "CONFLICT",
-                                    observeAll(root, files, true), List.of());
+                            return StepResult.confirmed(transitions.returnToGate(work, input.command(), "CONFLICT",
+                                    observeAll(root, files, true), List.of()), StepResult.WAITING_FOR_GATE);
                         }
                     }
                 }
@@ -96,21 +99,23 @@ public class OwnedGateInputApplier {
 
             var observed = observeAll(root, files, false);
             if (observed.stream().anyMatch(file -> !"APPLIED".equals(file.status()))) {
-                return transitions.returnToGate(work, input.command(), "CONFLICT", observeAll(root, files, true), List.of());
+                return StepResult.confirmed(transitions.returnToGate(work, input.command(), "CONFLICT",
+                        observeAll(root, files, true), List.of()), StepResult.WAITING_FOR_GATE);
             }
             if (!transitions.isCurrent(work, gateId)) {
-                return false;
+                return StepResult.NO_CONFIRMED_ADVANCE;
             }
             List<String> errors = validator.validateFrozenHumanInputOutputs(allowed, previousChecksums(input), targets);
             if (!errors.isEmpty()) {
-                return transitions.returnToGate(work, input.command(), "INVALID", observeAll(root, files, true), errors);
+                return StepResult.confirmed(transitions.returnToGate(work, input.command(), "INVALID",
+                        observeAll(root, files, true), errors), StepResult.WAITING_FOR_GATE);
             }
-            return transitions.finishApplied(work, input.command(), files.stream()
+            return StepResult.confirmed(transitions.finishApplied(work, input.command(), files.stream()
                     .map(file -> new AppliedFile(file.ref().artifactKey(), file.path(),
-                            file.ref().sha256(), file.content().length)).toList());
+                            file.ref().sha256(), file.content().length)).toList()), StepResult.GATE_DECISION_APPLIED);
         } catch (BlockedCommand blocked) {
             transitions.reportBlocked(work, gateId, blocked);
-            return false;
+            return StepResult.NO_CONFIRMED_ADVANCE;
         } catch (IOException failure) {
             throw new UncheckedIOException("Failed to apply pending Gate input", failure);
         }

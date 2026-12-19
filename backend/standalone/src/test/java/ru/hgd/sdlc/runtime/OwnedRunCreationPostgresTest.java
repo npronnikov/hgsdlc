@@ -3059,7 +3059,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
         var replacement = replaceOwnedInputWorker(fixture.worker());
         var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(resumed));
+        assertEquals(conflict ? Outcome.PAUSED : Outcome.ADVANCED, steps.processOwnedTickStep(resumed));
         verify(workspace).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
         assertEquals("received one", Files.readString(fixture.first()));
         assertEquals(conflict ? "unrelated edit" : "received two", Files.readString(fixture.second()));

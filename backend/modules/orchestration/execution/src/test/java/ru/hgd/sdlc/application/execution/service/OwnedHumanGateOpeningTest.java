@@ -148,6 +148,17 @@ class OwnedHumanGateOpeningTest {
         verifyNoInteractions(acp, workspace, transactions, transitions, payloads, gates, runs, attempts, queue);
     }
 
+    @Test
+    void pendingInputReturnedToGateEndsTheTickWithoutStartingAnAttempt() {
+        var step = pendingGateStep(GateKind.HUMAN_INPUT, false);
+        when(inputs.applyIfPending(step.queued())).thenReturn(Optional.of(StepResult.WAITING_FOR_GATE));
+
+        assertThat(opening.execute(step, GateKind.HUMAN_INPUT)).isEqualTo(StepResult.WAITING_FOR_GATE);
+
+        verifyPendingDecision(step, GateKind.HUMAN_INPUT, false);
+        verifyNoInteractions(acp, workspace, transactions, transitions, payloads, gates, runs, attempts, queue);
+    }
+
     @ParameterizedTest
     @CsvSource({"REQUIRE_ALL_GATES,true,FAILURE_RECORDED,END_TICK",
             "SKIP_ALL_GATES,true,FAILURE_RECORDED,CONTINUE_IF_DISPATCHABLE",
@@ -323,7 +334,8 @@ class OwnedHumanGateOpeningTest {
 
     private void preparePendingDecision(OwnedNodeStep step, GateKind kind, boolean rework, boolean applied) {
         if (kind == GateKind.HUMAN_INPUT && !rework) {
-            when(inputs.applyIfPending(step.queued())).thenReturn(Optional.of(applied));
+            when(inputs.applyIfPending(step.queued())).thenReturn(Optional.of(
+                    StepResult.confirmed(applied, StepResult.GATE_DECISION_APPLIED)));
         } else {
             when(approvals.applyIfPending(step.queued())).thenReturn(Optional.of(applied));
         }

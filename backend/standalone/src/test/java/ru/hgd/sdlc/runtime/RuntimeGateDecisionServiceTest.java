@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,7 +55,9 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.runtime.support.ScheduledRunTestFixtures;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.GateReviewService;
@@ -667,6 +671,76 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 .orElseThrow(() -> new IllegalStateException("Gate not found after validation"));
         Assertions.assertEquals(GateStatus.FAILED_VALIDATION, updatedGate.getStatus());
         verify(hookDispatchService, never()).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectedInputResubmissionStartsFreshTick(boolean fileConflict) throws Exception {
+        String flowName = "gate-resubmission-" + fileConflict;
+        var flow = createPublishedFlow(flowName, humanInputFlowYaml(flowName), "draft-questions");
+        UUID runId = createRunAndWake(token, project.getId(), flow.getCanonicalName(), "Collect details");
+        var run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        Path input = Path.of(run.getWorkspaceRoot(), ".hgsdlc", "nodes", gate.getNodeId(), "attempt-1", "questions.md");
+        String original = Files.readString(input, StandardCharsets.UTF_8);
+        Assertions.assertEquals(202, admission.acceptInput(gate.getId(), inputCommand(gate, original),
+                UUID.randomUUID().toString(), flowConfigurator).status());
+        if (fileConflict) {
+            Files.writeString(input, original + "\nConcurrent workspace edit\n", StandardCharsets.UTF_8);
+        }
+
+        var pool = new ArrayDeque<Runnable>();
+        var scanner = new ArrayDeque<Runnable>();
+        var cleanupCount = new AtomicInteger();
+        var gateInvocations = new AtomicInteger();
+        var firstFence = queue.findDispatchable(worker.identity(), runId).orElseThrow().fence();
+        try (var competing = Executors.newSingleThreadExecutor()) {
+            var dispatcher = new OwnedRunDispatcher(worker.identity(), queue, () -> true, pool::add, current -> {
+                if (!current.fence().nodeId().equals(gate.getNodeId())) {
+                    return steps.processOwnedTickStep(current.fence());
+                }
+                if (gateInvocations.incrementAndGet() == 2) {
+                    Assertions.assertEquals(1, cleanupCount.get(), "resubmission must start after the previous task closes");
+                    Outcome outcome = steps.processOwnedTickStep(current.fence());
+                    Assertions.assertEquals(Outcome.ADVANCED, outcome);
+                    return outcome;
+                }
+                Outcome outcome = steps.processOwnedTickStep(current.fence());
+                Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+                var reopened = savedGate(gate.getId());
+                Assertions.assertEquals(fileConflict ? GateStatus.AWAITING_INPUT : GateStatus.FAILED_VALIDATION, reopened.getStatus());
+                try {
+                    Assertions.assertEquals(fileConflict ? "CONFLICT" : "INVALID",
+                            objectMapper.readTree(reopened.getPayloadJson()).path("worker_commands").get(0).path("status").asText());
+                    String updated = Files.readString(input, StandardCharsets.UTF_8) + "\nQ2: answer\n";
+                    // Commit the new submission before the dispatcher reads the next RunWork.
+                    var accepted = competing.submit(() -> admission.acceptInput(reopened.getId(),
+                            inputCommand(reopened, updated), UUID.randomUUID().toString(), flowConfigurator)).get(10, TimeUnit.SECONDS);
+                    Assertions.assertEquals(202, accepted.status());
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                }
+                var next = queue.findDispatchable(worker.identity(), runId).orElseThrow().fence();
+                Assertions.assertNotEquals(firstFence.resourceVersion(), next.resourceVersion());
+                Assertions.assertEquals(firstFence.attemptId(), next.attemptId());
+                Assertions.assertEquals(Outcome.PAUSED, outcome);
+                return outcome;
+            }, ignored -> {}, new RunActivityRegistry(), (previous, next) -> steps.canContinueOwnedTick(next),
+                    () -> cleanupCount::incrementAndGet, scanner::add, () -> 1);
+
+            dispatcher.wake(runId);
+            scanner.removeFirst().run();
+            pool.removeFirst().run();
+            Assertions.assertEquals(1, gateInvocations.get());
+            Assertions.assertEquals(1, cleanupCount.get());
+            Assertions.assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
+
+            scanner.removeFirst().run();
+            pool.removeFirst().run();
+            Assertions.assertEquals(2, gateInvocations.get());
+            Assertions.assertEquals(2, cleanupCount.get());
+            Assertions.assertEquals(GateStatus.SUBMITTED, savedGate(gate.getId()).getStatus());
+        }
     }
 
     @Test

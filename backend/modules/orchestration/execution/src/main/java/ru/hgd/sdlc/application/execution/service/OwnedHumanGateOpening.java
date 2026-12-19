@@ -55,10 +55,12 @@ public class OwnedHumanGateOpening {
         var run = step.run();
         var node = step.node();
         var attempt = step.attempt();
-        Optional<Boolean> pending = kind == GateKind.HUMAN_INPUT && !REWORK_ACCEPTED.equals(run.getQueuedReason())
-                ? ownedGateInputs.applyIfPending(work) : ownedGateApprovals.applyIfPending(work);
+        Optional<StepResult> pending = kind == GateKind.HUMAN_INPUT && !REWORK_ACCEPTED.equals(run.getQueuedReason())
+                ? ownedGateInputs.applyIfPending(work)
+                : ownedGateApprovals.applyIfPending(work)
+                        .map(applied -> StepResult.confirmed(applied, StepResult.GATE_DECISION_APPLIED));
         if (pending.isPresent()) {
-            return StepResult.confirmed(pending.get(), StepResult.GATE_DECISION_APPLIED);
+            return pending.get();
         }
         ownedWorkspace.requireInitialReady(work);
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
