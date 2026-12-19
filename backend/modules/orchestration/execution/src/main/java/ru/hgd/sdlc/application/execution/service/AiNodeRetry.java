@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.support.RunFlowSnapshot;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -48,7 +50,8 @@ final class AiNodeRetry {
     }
 
     static RetryPolicy resolveAiRetryPolicy(NodeModel node) {
-        if (node == null || node.getRetryPolicy() == null || !node.getRetryPolicy().isObject()) {
+        if (node == null || !NodeKind.AI.equals(RunFlowSnapshot.normalizeNodeKind(node))
+                || node.getRetryPolicy() == null || !node.getRetryPolicy().isObject()) {
             return null;
         }
         JsonNode retryPolicy = node.getRetryPolicy();

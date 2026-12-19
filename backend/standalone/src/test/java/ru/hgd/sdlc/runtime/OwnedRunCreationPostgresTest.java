@@ -31,6 +31,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -94,6 +95,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateApproval;
 import ru.hgd.sdlc.application.execution.service.OwnedHumanTakeover;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedStepTransitions;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
@@ -253,11 +255,13 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
+    @SpyBean AcpProcessLifecyclePort acpProcesses;
     @Autowired ExecutionNodeExecutionRepository attempts;
     @Autowired OwnedCommandNodeExecutionService commandNodes;
     @Autowired AiNodeExecutionService aiNodes;
     @Autowired TokenUsageCaptureService tokenUsage;
     @Autowired RunStepService steps;
+    @Autowired OwnedStepTransitions stepTransitions;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
     @Autowired AcpProcessSettings acpProcessSettings;
@@ -910,6 +914,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var selected = new AcpModelSelection("requested", "effective", "selected");
         var discarded = new AtomicBoolean();
         when(acp.prepareNodeTurn(request)).thenAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
             assertEquals(0, count("node_executions"));
             if (outcome == StartOutcome.STOPPED) {
@@ -917,6 +922,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         .andExpect(status().isAccepted());
             }
             return new AcpPreparedTurn("session-1", selected, () -> {
+                assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
                 assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 var row = jdbcTemplate.queryForMap("""
                         SELECT agent_session_id, effective_model, pre_attempt_sha, checkpoint_ref
@@ -981,7 +987,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (outcome == StartOutcome.STOPPED_AFTER_PROMPT) {
                 mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
                         .andExpect(status().isAccepted());
-                assertFalse(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
+                assertFalse(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 assertEquals("RUNNING", jdbcTemplate.queryForObject(
                         "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
@@ -994,7 +1000,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 assertTrue(registry.replaceStarting(new Registration(replacement, registered.endpoint(),
                         registered.workspaceRoot(), registered.executionProfileKey(), registered.capacity()),
                         worker.incarnationId()));
-                assertFalse(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
+                assertFalse(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 return;
             }
@@ -1002,10 +1008,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (outcome == StartOutcome.FAILED_WITH_ROUTE || outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS) {
                 String error = outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS
                         ? "ACP_COMPLETION_STOP_UNCONFIRMED" : "AGENT_OUTPUT_INVALID";
-                assertTrue(nodeTransitions.recordOwnedNodeFailure(work, error, "Agent could not complete its attempt",
-                        "node_execution_failed", Map.of()));
-                assertFalse(nodeTransitions.recordOwnedNodeFailure(work, error, "Duplicate result",
-                        "node_execution_failed", Map.of()));
+                assertTrue(stepTransitions.finishOwnedFailure(work, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                        error, "Agent could not complete its attempt", "node_execution_failed", Map.of())));
+                assertFalse(stepTransitions.finishOwnedFailure(work, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                        error, "Duplicate result", "node_execution_failed", Map.of())));
                 var failed = runRepository.findById(runId).orElseThrow();
                 assertEquals(error, failed.getErrorCode());
                 assertEquals(outcome == StartOutcome.FAILED_WITH_ROUTE ? "QUEUED" : "FAILED", failed.getStatus().name());
@@ -1020,17 +1026,20 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             }
 
             assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
-                    () -> nodeTransitions.completeOwnedNode(work, "unknown_route", "{}"));
+                    () -> stepTransitions.completeOwnedNode(work, "unknown_route", "{}"));
             assertEquals("RUNNING", jdbcTemplate.queryForObject(
                     "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
             assertEquals("build", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
             if (outcome == StartOutcome.COMPLETION_ROLLED_BACK) {
+                assertThrows(IllegalTransactionStateException.class, () -> new TransactionTemplate(transactions).execute(
+                        status -> stepTransitions.completeOwnedNode(work, "on_success", "{}")));
                 RunNodeTransitionTxService tx = AopTestUtils.getUltimateTargetObject(nodeTransitions);
                 doAnswer(call -> {
+                    assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
                     assertTrue((boolean) call.callRealMethod());
                     throw new IllegalStateException("Completion transaction rolled back");
                 }).when(tx).completeOwnedNode(work, "on_success", "{}");
-                assertThrows(IllegalStateException.class, () -> nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
+                assertThrows(IllegalStateException.class, () -> stepTransitions.completeOwnedNode(work, "on_success", "{}"));
                 assertEquals("RUNNING", jdbcTemplate.queryForObject(
                         "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
                 assertEquals("build", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
@@ -1040,8 +1049,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         """, Integer.class, runId, attemptId));
                 return;
             }
-            assertTrue(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
-            assertFalse(nodeTransitions.completeOwnedNode(work, "on_success", "{}"));
+            assertTrue(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
+            assertFalse(stepTransitions.completeOwnedNode(work, "on_success", "{}"));
             var nextRun = runRepository.findById(runId).orElseThrow();
             assertEquals("QUEUED", nextRun.getStatus().name());
             assertEquals("complete", nextRun.getCurrentNodeId());
@@ -1104,7 +1113,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(13, objectMapper.readTree(attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow()
                 .getTokenUsageJson()).path("total_tokens").asInt());
         assertEquals(started.work(), queue.findOwnedRun(worker, runId).orElseThrow().fence());
-        assertTrue(nodeTransitions.completeOwnedNode(started.work(), "on_success", "{}"));
+        assertTrue(stepTransitions.completeOwnedNode(started.work(), "on_success", "{}"));
         Files.writeString(stdout, """
                 {"type":"token_usage","usage":{"input_tokens":18,"output_tokens":5,"total_tokens":23}}
                 """);
@@ -1333,20 +1342,21 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var running = nodeTransactions.findCommittedStart(queued, plan, session).orElseThrow();
         var activities = new RunActivityRegistry();
         doAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             activities.closeAdmission();
             throw new IllegalStateException("Checkpoint restore interrupted during shutdown");
         }).when(revisitWorkspace).restoreCheckpoint(any(), any());
-        var previous = ReflectionTestUtils.getField(steps, "ownedActivities");
+        var previous = ReflectionTestUtils.getField(stepTransitions, "ownedActivities");
         var beans = new StaticListableBeanFactory();
         beans.addBean("runActivities", activities);
-        ReflectionTestUtils.setField(steps, "ownedActivities", beans.getBeanProvider(RunActivityRegistry.class));
+        ReflectionTestUtils.setField(stepTransitions, "ownedActivities", beans.getBeanProvider(RunActivityRegistry.class));
         try {
             var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                     "TRANSIENT_AGENT_ERROR", "Transient agent error", false);
-            assertFalse(steps.finishOwnedFailure(running, failure));
+            assertFalse(stepTransitions.finishOwnedFailure(running, failure));
             assertEquals(RunStatus.RUNNING, runRepository.findStatusById(runId).orElseThrow());
         } finally {
-            ReflectionTestUtils.setField(steps, "ownedActivities", previous);
+            ReflectionTestUtils.setField(stepTransitions, "ownedActivities", previous);
         }
     }
 
@@ -1361,6 +1371,19 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var earlier = persistEarlierSucceededAttempt(runId, "build");
         var failure = new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
                 "TRANSIENT_AGENT_ERROR", "Agent reported a transient error", false);
+        doAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return call.callRealMethod();
+        }).when(acpProcesses).stop(runId, "restore checkpoint before AI retry");
+        doAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return call.callRealMethod();
+        }).when(revisitWorkspace).restoreCheckpoint(any(), any());
+        var tx = AopTestUtils.<RunNodeTransitionTxService>getUltimateTargetObject(nodeTransitions);
+        doAnswer(call -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            return call.callRealMethod();
+        }).when(tx).queueOwnedRetry(any(), any(), anyString(), anyString(), anyString(), any(), any());
         for (int attemptNo = 2; attemptNo <= 3; attemptNo++) {
             var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
             assertEquals("build", queued.nodeId());
@@ -1379,7 +1402,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             }
             Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
             Files.writeString(readme, "uncommitted edit from attempt " + attemptNo);
-            assertTrue(steps.finishOwnedFailure(running, failure));
+            assertTrue(stepTransitions.finishOwnedFailure(running, failure));
             var failed = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
             assertEquals("FAILED", failed.getStatus().name());
             assertEquals("TRANSIENT_AGENT_ERROR", failed.getErrorCode());
@@ -1388,13 +1411,16 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals(attemptNo == 3, failed.getCurrentLine());
             if (attemptNo == 2) {
                 assertEquals("# Runtime integration test", Files.readString(readme).trim());
-                assertFalse(steps.finishOwnedFailure(running, failure));
+                assertFalse(stepTransitions.finishOwnedFailure(running, failure));
                 assertEquals(attempt.getId(), jdbcTemplate.queryForObject("""
                         SELECT node_execution_id FROM audit_events WHERE run_id=? AND event_type='workspace_rollback_applied'
                         """, UUID.class, runId));
             }
         }
         var earlierAfterRetry = attempts.findById(earlier.getId()).orElseThrow();
+        verify(acpProcesses).stop(runId, "restore checkpoint before AI retry");
+        verify(revisitWorkspace).restoreCheckpoint(any(), any());
+        verify(tx).queueOwnedRetry(any(), any(), anyString(), anyString(), anyString(), any(), any());
         assertEquals(NodeExecutionStatus.SUCCEEDED, earlierAfterRetry.getStatus());
         assertTrue(Boolean.TRUE.equals(earlierAfterRetry.getCurrentLine()));
         var finished = runRepository.findById(runId).orElseThrow();
@@ -3252,8 +3278,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
         Files.writeString(readme, "uncommitted edit from a failed attempt");
         var running = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        assertTrue(nodeTransitions.recordOwnedNodeFailure(running, "AGENT_EXECUTION_FAILED", "Fixture failure",
-                "node_execution_failed", Map.of()));
+        assertTrue(stepTransitions.finishOwnedFailure(running, new ru.hgd.sdlc.application.execution.exception.NodeFailureException(
+                "AGENT_EXECUTION_FAILED", "Fixture failure", "node_execution_failed", Map.of())));
         var failureTerminal = queue.findDispatchable(worker, runId).orElseThrow().fence();
         assertEquals("complete", failureTerminal.nodeId());
         assertTrue(steps.processOwnedExecutionStep(failureTerminal, null, null));

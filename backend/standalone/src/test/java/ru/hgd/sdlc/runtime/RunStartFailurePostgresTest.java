@@ -43,11 +43,11 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
+import ru.hgd.sdlc.application.execution.service.OwnedStepTransitions;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
 import ru.hgd.sdlc.application.execution.service.RunCreationPreparationService;
-import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -131,7 +131,7 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunStopService stops;
     @Autowired OwnedRunStopFinalizer stopFinalizer;
     @Autowired OwnedRunStartupRecovery startupRecovery;
-    @Autowired RunStepService steps;
+    @Autowired OwnedStepTransitions stepTransitions;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @SpyBean CheckpointService checkpoints;
     @Autowired ExecutionNodeExecutionRepository attempts;
@@ -272,7 +272,7 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
             var result = pool.submit(() -> {
                 entered.countDown();
                 assertTrue(release.await(10, TimeUnit.SECONDS));
-                return steps.finishOwnedFailure(running, new NodeFailureException("COMMAND_EXECUTION_FAILED",
+                return stepTransitions.finishOwnedFailure(running, new NodeFailureException("COMMAND_EXECUTION_FAILED",
                         "late worker failure", false));
             });
             try {

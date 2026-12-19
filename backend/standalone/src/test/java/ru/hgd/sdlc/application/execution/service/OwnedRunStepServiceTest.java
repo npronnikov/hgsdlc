@@ -72,6 +72,7 @@ class OwnedRunStepServiceTest {
     private final CheckpointService checkpoints = mock(CheckpointService.class);
     private final RevisitWorkspaceService revisit = mock(RevisitWorkspaceService.class);
     private final AcpRuntimePort acp = mock(AcpRuntimePort.class);
+    private OwnedStepTransitions stepTransitions;
     private RunStepService steps;
 
     @BeforeEach
@@ -79,11 +80,13 @@ class OwnedRunStepServiceTest {
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("workspace", workspace);
         beans.registerSingleton("activities", new RunActivityRegistry());
-        steps = new RunStepService(queue, runs, attempts, new ObjectMapper().findAndRegisterModules(), ai, inputs,
-                approvals, beans.getBeanProvider(OwnedRunWorkspacePreparation.class),
-                beans.getBeanProvider(RunActivityRegistry.class), capacity, terminals,
-                externalPreparation, externalTransactions, transactions, transitions,
-                humanGates, commands, checkpoints, revisit);
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        stepTransitions = new OwnedStepTransitions(queue, runs, attempts, mapper,
+                beans.getBeanProvider(RunActivityRegistry.class), capacity, transitions, revisit);
+        steps = new RunStepService(runs, attempts, mapper, ai, inputs, approvals,
+                beans.getBeanProvider(OwnedRunWorkspacePreparation.class), capacity, terminals,
+                externalPreparation, externalTransactions, transactions, humanGates, commands, checkpoints,
+                stepTransitions);
     }
 
     @ParameterizedTest
@@ -95,12 +98,64 @@ class OwnedRunStepServiceTest {
         verifyNoInteractions(runs, attempts, transactions, transitions, ai, commands, capacity);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = RunStatus.class, names = {"QUEUED", "RUNNING"})
+    void ownershipGuardRequiresEveryFenceFieldAndTheExpectedStatus(RunStatus status) {
+        var current = work(UUID.randomUUID());
+        when(queue.findOwnedRun(worker, runId))
+                .thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(current, status)));
+        assertTrue(stepTransitions.isOwnedWorkAt(current, status));
+
+        var mismatched = List.of(
+                new RunWork(UUID.randomUUID(), current.workerId(), current.incarnationId(), current.resourceVersion(),
+                        current.nodeId(), current.attemptId()),
+                new RunWork(current.runId(), "another-worker", current.incarnationId(), current.resourceVersion(),
+                        current.nodeId(), current.attemptId()),
+                new RunWork(current.runId(), current.workerId(), UUID.randomUUID(), current.resourceVersion(),
+                        current.nodeId(), current.attemptId()),
+                new RunWork(current.runId(), current.workerId(), current.incarnationId(), current.resourceVersion() + 1,
+                        current.nodeId(), current.attemptId()),
+                new RunWork(current.runId(), current.workerId(), current.incarnationId(), current.resourceVersion(),
+                        "another-node", current.attemptId()),
+                new RunWork(current.runId(), current.workerId(), current.incarnationId(), current.resourceVersion(),
+                        current.nodeId(), UUID.randomUUID()));
+        for (var differentFence : mismatched) {
+            when(queue.findOwnedRun(worker, runId))
+                    .thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(differentFence, status)));
+            assertFalse(stepTransitions.isOwnedWorkAt(current, status));
+        }
+        when(queue.findOwnedRun(worker, runId))
+                .thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(current, RunStatus.STOPPING)));
+        assertFalse(stepTransitions.isOwnedWorkAt(current, status));
+        verifyNoInteractions(runs, attempts, transactions, transitions, capacity, revisit);
+    }
+
     @Test
     void unsupportedKindInStoredSnapshotDoesNotStartAnAttempt() {
         var run = run(RunStatus.QUEUED, "unknown", "AGENT_EXECUTION_FAILED");
         var work = prepareRun(run, null);
         assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work, null, null));
         verifyNoInteractions(attempts, transactions, transitions, ai, commands, capacity);
+    }
+
+    @Test
+    void missingCurrentNodePreservesInvalidTransitionCodeInDispatchAndFailureFinalization() {
+        var run = run(RunStatus.QUEUED, "ai", "AGENT_EXECUTION_FAILED");
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"different\",\"node_kind\":\"terminal\"}]}");
+        var queued = prepareRun(run, null);
+        var dispatchFailure = assertThrows(NodeFailureException.class,
+                () -> steps.processOwnedTickStep(queued, null, null));
+        assertEquals("INVALID_TRANSITION", dispatchFailure.getErrorCode());
+        assertEquals("Node not found in flow: step", dispatchFailure.getMessage());
+
+        run.setStatus(RunStatus.RUNNING);
+        var active = prepareRun(run, UUID.randomUUID());
+        var completionFailure = assertThrows(NodeFailureException.class,
+                () -> stepTransitions.finishOwnedFailure(active,
+                        new NodeFailureException("AGENT_EXECUTION_FAILED", "agent failed", false)));
+        assertEquals("INVALID_TRANSITION", completionFailure.getErrorCode());
+        assertEquals(dispatchFailure.getMessage(), completionFailure.getMessage());
+        verifyNoInteractions(attempts, transactions, transitions, ai, commands, capacity, revisit);
     }
 
     @Test
@@ -417,7 +472,7 @@ class OwnedRunStepServiceTest {
         var failure = new NodeFailureException(errorCode, "completion unconfirmed", false);
         when(transitions.recordOwnedNodeFailure(work, errorCode, failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails())).thenReturn(true);
-        assertTrue(steps.finishOwnedFailure(work, failure));
+        assertTrue(stepTransitions.finishOwnedFailure(work, failure));
         verify(transitions).recordOwnedNodeFailure(work, errorCode, failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails());
         verifyNoMoreInteractions(transitions);
@@ -436,7 +491,7 @@ class OwnedRunStepServiceTest {
         var limit = new RunNodeTransitionTxService.RetryLimit(2, 2);
         when(transitions.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails(), limit)).thenReturn(true);
-        assertTrue(steps.finishOwnedFailure(work, failure));
+        assertTrue(stepTransitions.finishOwnedFailure(work, failure));
         verify(transitions).recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(), failure.getAuditEventType(),
                 failure.getDetails(), limit);
         verifyNoMoreInteractions(transitions);
@@ -456,7 +511,7 @@ class OwnedRunStepServiceTest {
         var limit = new RunNodeTransitionTxService.RetryLimit(2, 1);
         when(transitions.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
                 failure.getAuditEventType(), failure.getDetails(), limit)).thenReturn(true);
-        assertTrue(steps.finishOwnedFailure(work, failure));
+        assertTrue(stepTransitions.finishOwnedFailure(work, failure));
         var order = inOrder(capacity, revisit, transitions);
         order.verify(capacity).stop(runId, "restore checkpoint before AI retry");
         order.verify(revisit).restoreOwnedRetry(run, current.getId());

@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedCommandNodeExecutionService;
+import ru.hgd.sdlc.application.execution.service.OwnedStepTransitions;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.RunTerminalService;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
@@ -61,6 +62,7 @@ import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
         JsonSchemaValidator.class,
         AiNodeExecutionService.class,
         RunStepService.class,
+        OwnedStepTransitions.class,
         AcpProcessLauncher.class,
         AcpProcessManager.class,
         AcpRuntimeStatusService.class,
