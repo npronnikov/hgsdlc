@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:analytics-api"))
     implementation(project(":modules:scheduling:receiver"))
     implementation("com.github.kagkarlsson:db-scheduler:17.0.0")
     implementation("org.springframework:spring-context")

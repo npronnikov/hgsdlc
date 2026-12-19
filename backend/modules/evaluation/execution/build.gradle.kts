@@ -10,9 +10,15 @@ base {
 }
 
 dependencies {
-    api(project(":modules:evaluation:workflow"))
+    implementation(project(":modules:evaluation"))
+    implementation(project(":modules:evaluation:workflow"))
+    implementation(project(":modules:identity"))
     implementation(project(":modules:orchestration"))
+    implementation(project(":modules:orchestration-api"))
     implementation(project(":modules:orchestration:execution"))
+    implementation(project(":modules:projects"))
+    implementation(project(":modules:scheduling:receiver"))
+    implementation(project(":shared-kernel"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("org.slf4j:slf4j-api")
     implementation("org.springframework:spring-context")

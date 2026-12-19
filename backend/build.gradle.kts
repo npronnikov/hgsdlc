@@ -55,11 +55,8 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ),
     ":modules:analytics-api" to emptyMap(),
     ":modules:analytics-metrics" to mapOf(
-        "api" to setOf(
-            ":modules:analytics-api",
-        ),
         "implementation" to setOf(
-            ":shared-kernel",
+            ":modules:analytics-api", ":shared-kernel",
         ),
     ),
     ":modules:assistant" to mapOf(
@@ -87,11 +84,10 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
         ),
     ),
     ":modules:evaluation:execution" to mapOf(
-        "api" to setOf(
-            ":modules:evaluation:workflow",
-        ),
         "implementation" to setOf(
-            ":modules:orchestration", ":modules:orchestration:execution",
+            ":modules:evaluation", ":modules:evaluation:workflow", ":modules:identity", ":modules:orchestration",
+            ":modules:orchestration-api", ":modules:orchestration:execution", ":modules:projects",
+            ":modules:scheduling:receiver", ":shared-kernel",
         ),
     ),
     ":modules:evaluation:workflow" to mapOf(
@@ -115,11 +111,8 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
         ),
     ),
     ":modules:notifications" to mapOf(
-        "api" to setOf(
-            ":modules:notifications-api",
-        ),
         "implementation" to setOf(
-            ":shared-kernel",
+            ":modules:notifications-api", ":shared-kernel",
         ),
         "testImplementation" to setOf(
             ":database-schema",
@@ -158,7 +151,7 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ),
     ":modules:scheduling" to mapOf(
         "implementation" to setOf(
-            ":modules:scheduling:receiver",
+            ":modules:analytics-api", ":modules:scheduling:receiver",
         ),
         "testImplementation" to setOf(
             ":database-schema",
