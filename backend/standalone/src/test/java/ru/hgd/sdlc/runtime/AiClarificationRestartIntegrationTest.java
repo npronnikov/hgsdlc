@@ -20,6 +20,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.util.AopTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -27,6 +28,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -260,6 +262,73 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void committedClarificationGateSurvivesUnconfirmedProcessStopAndOwnerRestart() throws Exception {
+        var flow = createPublishedFlow("clarification-stop-unconfirmed",
+                flowYaml("clarification-stop-unconfirmed", "result.txt", "done"), "work");
+        originalProbe.script = (turn, summary) -> {
+            if (turn.turnNo() == 1) {
+                Files.writeString(summary, clarificationSummary(1, "Who receives notification?"));
+            } else {
+                assertEquals(2, turn.turnNo());
+                assertEquals(AcpSessionOperation.LOAD_SESSION, turn.sessionOperation());
+                assertEquals(SESSION_ID, turn.sessionId());
+                assertEquals("keep", turn.reply());
+                Files.writeString(summary.resolveSibling("result.txt"), turn.reply());
+                Files.writeString(summary, doneSummary(1));
+            }
+            return "work recorded";
+        };
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Restart clarification",
+                "isolated_attempt_sessions", "require_all_gates");
+        assertTrue(preparation.prepare(work(runId)));
+        var queued = work(runId);
+        doAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+            var gate = openGate(runId);
+            assertEquals(GateKind.AI_CLARIFICATION, gate.getGateKind());
+            assertEquals(NodeExecutionStatus.WAITING_GATE,
+                    executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "The former ACP process is still stopping");
+        }).when(acpProcesses).stop(runId, "wait for AI clarification answer");
+
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued, starter, continuation));
+
+        var gate = openGate(runId);
+        var attempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
+        assertNotNull(attempt.getCheckpointRef());
+        assertEquals(SESSION_ID, attempt.getAgentSessionId());
+        assertEquals(1, gate.getClarificationTurn());
+        assertTrue(work(runId).resourceVersion() > queued.resourceVersion());
+        verify(acpProcesses).stop(runId, "wait for AI clarification answer");
+        assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(queued, starter, continuation));
+        assertEquals(List.of(1), originalProbe.turns(runId));
+        assertEquals(1, gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).size());
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
+
+        // The replacement owner can resume the durable Gate once the previous writer has exited.
+        doNothing().when(acpProcesses).stop(runId, "wait for AI clarification answer");
+        restartOwner();
+        assertEquals(gate.getId(), openGate(runId).getId());
+        answer(runId, gate);
+        drive(runId, RunStatus.COMPLETED);
+
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+        assertSubmittedAnswer(gate);
+        var completed = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work");
+        assertEquals(1, completed.size());
+        assertEquals(attempt.getId(), completed.getFirst().getId());
+        assertEquals(attempt.getCheckpointRef(), completed.getFirst().getCheckpointRef());
+        assertEquals(SESSION_ID, completed.getFirst().getAgentSessionId());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, completed.getFirst().getStatus());
+        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .map(ru.hgd.sdlc.domain.execution.AuditEventEntity::getEventType).toList();
+        assertEquals(1, events.stream().filter("gate_opened"::equals).count());
+        assertEquals(1, events.stream().filter(AuditEvent.GATE_INPUT_SUBMITTED::equals).count());
+        assertFalse(events.contains(AuditEvent.RUN_FAILED));
+    }
+
+    @Test
     void reworkCarriesForwardTheFlowArtifactAndStartsWithACleanSummary() throws Exception {
         var flow = createPublishedFlow("clarification-rework", flowYaml("clarification-rework", "clarification/spec.md", "review") + """
                   - id: review
@@ -374,6 +443,57 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(NodeExecutionStatus.SUCCEEDED, work.getStatus());
         // The summary of the first turn is kept: the regeneration turn does not repeat it
         assertEquals("on_done", objectMapper.readTree(work.getStepSummaryJson()).path("route").asText());
+    }
+
+    @Test
+    void correctionTurnCanOpenClarificationAndContinueTheSameAttempt() throws Exception {
+        var flow = createPublishedFlow("clarification-during-repair",
+                flowYaml("clarification-during-repair", "result.txt", "done"), "work");
+        originalProbe.script = (turn, summary) -> {
+            switch (turn.turnNo()) {
+                case 1 -> Files.writeString(summary, doneSummary(1));
+                case 2 -> {
+                    assertEquals("retry_continuation", turn.sessionLookup());
+                    assertTrue(turn.reply().contains("result.txt"));
+                    Files.writeString(summary, clarificationSummary(1, "Who receives notification?"));
+                }
+                case 3 -> {
+                    assertEquals("ai_clarification", turn.sessionLookup());
+                    assertEquals(SESSION_ID, turn.sessionId());
+                    assertEquals("keep", turn.reply());
+                    Files.writeString(summary.resolveSibling("result.txt"), turn.reply());
+                    Files.writeString(summary, doneSummary(1));
+                }
+                default -> fail("Unexpected turn " + turn.turnNo());
+            }
+            return "work recorded";
+        };
+
+        UUID runId = start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
+
+        var gate = openGate(runId);
+        assertEquals(2, gate.getClarificationTurn());
+        var attempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
+        assertEquals(NodeExecutionStatus.WAITING_GATE, attempt.getStatus());
+        assertEquals(SESSION_ID, attempt.getAgentSessionId());
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .map(ru.hgd.sdlc.domain.execution.AuditEventEntity::getEventType).toList();
+        int requested = events.indexOf("ai_retry_continuation_requested");
+        int opened = events.indexOf("gate_opened");
+        int succeeded = events.indexOf("ai_retry_continuation_succeeded");
+        assertTrue(requested >= 0 && opened > requested && succeeded > opened, events.toString());
+
+        answer(runId, gate);
+        drive(runId, RunStatus.COMPLETED);
+
+        assertEquals(List.of(1, 2, 3), originalProbe.turns(runId));
+        var completed = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work");
+        assertEquals(1, completed.size());
+        assertEquals(attempt.getId(), completed.getFirst().getId());
+        assertEquals(attempt.getCheckpointRef(), completed.getFirst().getCheckpointRef());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, completed.getFirst().getStatus());
+        assertSubmittedAnswer(gate);
     }
 
     @Test

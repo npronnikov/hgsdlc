@@ -230,6 +230,82 @@ class AiRetryContinuationTest {
     }
 
     @Test
+    void rejectedRouteAfterCorrectionDoesNotAuditSuccessOrPromptAgain() throws Exception {
+        failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+        Mockito.when(stepService.completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS)).thenReturn(false);
+
+        Assertions.assertFalse(executeOwned());
+
+        capturedTurns(2);
+        Mockito.verify(stepService).completeOwnedNode(active, "on_success", SUMMARY_ON_SUCCESS);
+        Mockito.verify(stepService, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
+        assertAudited("ai_retry_continuation_requested");
+        assertAudited("ai_retry_continuation_succeeded", 0);
+        assertAudited("ai_retry_continuation_failed", 0);
+    }
+
+    @Test
+    void rejectedTurnFinishedOnCorrectionStopsBeforeCompletion() throws Exception {
+        failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+        Mockito.when(nodeExecutionTxService.recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
+                Mockito.anyString(), Mockito.any())).thenReturn(true, false);
+
+        Assertions.assertFalse(executeOwned());
+
+        capturedTurns(2);
+        Mockito.verify(nodeExecutionSupportService).validateNodeOutputsCollectingFailures(
+                Mockito.eq(run), Mockito.eq(node), Mockito.eq(execution),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(stepService, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
+        assertAudited("ai_retry_continuation_requested");
+        assertAudited("ai_retry_continuation_succeeded", 0);
+        assertAudited("ai_retry_continuation_failed", 0);
+    }
+
+    @Test
+    void lostFenceDuringCorrectionPreparationPreventsFollowupPrompt() throws Exception {
+        failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+        AtomicInteger preparations = new AtomicInteger();
+        Mockito.doAnswer(invocation -> {
+            if (preparations.incrementAndGet() == 2) {
+                Mockito.when(stepService.isCurrentOwnedRun(active)).thenReturn(false);
+            }
+            return null;
+        }).when(clarificationPaths).prepareTurn(run, execution);
+
+        Assertions.assertFalse(executeOwned());
+
+        Assertions.assertEquals(2, preparations.get());
+        Assertions.assertEquals(1, corrections.size());
+        Mockito.verify(acpRuntimePort).prepareNodeTurn(Mockito.any());
+        Mockito.verify(acpRuntimePort).prompt(Mockito.any());
+        Mockito.verify(nodeExecutionTxService).recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
+                Mockito.anyString(), Mockito.any());
+        Mockito.verify(stepService, Mockito.never()).completeOwnedNode(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(stepService, Mockito.never()).finishOwnedFailure(Mockito.any(), Mockito.any());
+        assertAudited("ai_retry_continuation_requested");
+        assertAudited("ai_retry_continuation_succeeded", 0);
+        assertAudited("ai_retry_continuation_failed", 0);
+    }
+
+    @Test
+    void revisitPreparationFailureUsesTheActiveAttemptFailurePath() throws Exception {
+        node.getHandler("on_success").setKeepChanges(false);
+        var checkpointFailure = new NodeFailureException("CHECKPOINT_INVALID", "Could not read the Git checkpoint", false);
+        Mockito.when(stepService.completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(),
+                Mockito.eq(SUMMARY_ON_SUCCESS))).thenThrow(checkpointFailure);
+
+        Assertions.assertSame(checkpointFailure, executeExpectingFailure());
+
+        capturedTurns(1);
+        Mockito.verify(stepService).completeOwnedRevisit(Mockito.eq(active), Mockito.eq(run), Mockito.any(),
+                Mockito.eq(SUMMARY_ON_SUCCESS));
+        assertAudited("ai_retry_continuation_requested", 0);
+        assertAudited("ai_retry_continuation_succeeded", 0);
+    }
+
+    @Test
     void continuationIsLimitedToMaxAttemptsAndKeepsTheOriginalFailure() throws Exception {
         continuationProperties.setMaxAttempts(2);
         failValidationTimes(Integer.MAX_VALUE,
