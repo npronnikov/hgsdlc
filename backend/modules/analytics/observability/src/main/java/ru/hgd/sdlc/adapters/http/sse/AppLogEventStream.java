@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.hgd.sdlc.application.applogs.config.AppLogsProperties;
 import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries.WorkerIdentity;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -33,7 +33,7 @@ public class AppLogEventStream {
     private final AppLogsProperties properties;
     private final ObjectMapper objectMapper;
 
-    public ResponseEntity<SseEmitter> open(Identity worker, BooleanSupplier current) {
+    public ResponseEntity<SseEmitter> open(WorkerIdentity worker, BooleanSupplier current) {
         SseEmitter emitter = new SseEmitter(0L);
         tails.activeLogFile().ifPresentOrElse(file -> openTail(emitter, file, worker, current), () -> {
             try {
@@ -46,7 +46,7 @@ public class AppLogEventStream {
         return SseStreamHub.response(emitter);
     }
 
-    private void openTail(SseEmitter emitter, Path file, Identity worker, BooleanSupplier current) {
+    private void openTail(SseEmitter emitter, Path file, WorkerIdentity worker, BooleanSupplier current) {
         var connection = sse.open(emitter);
         var state = new TailState();
         sse.execute(() -> {
@@ -62,7 +62,7 @@ public class AppLogEventStream {
         connection.onCancel(() -> poll.cancel(false));
     }
 
-    private boolean stillCurrent(SseStreamHub.Connection connection, Identity worker, BooleanSupplier current) {
+    private boolean stillCurrent(SseStreamHub.Connection connection, WorkerIdentity worker, BooleanSupplier current) {
         try {
             if (current.getAsBoolean()) {
                 return true;
@@ -77,7 +77,7 @@ public class AppLogEventStream {
     }
 
     private void sendSnapshot(SseStreamHub.Connection connection, Path file, TailState state,
-            Identity worker, BooleanSupplier current) {
+            WorkerIdentity worker, BooleanSupplier current) {
         AppLogTailService.Tail tail;
         state.fileKey = fileKey(file);
         try {
@@ -96,7 +96,7 @@ public class AppLogEventStream {
                 Map.of("path", file.toString(), "truncated", tail.truncated(), "content", tail.content()));
     }
 
-    private void poll(SseStreamHub.Connection connection, Path file, TailState state, Identity worker,
+    private void poll(SseStreamHub.Connection connection, Path file, TailState state, WorkerIdentity worker,
             BooleanSupplier current) {
         Object currentKey = fileKey(file);
         boolean replaced = currentKey != null && !Objects.equals(state.fileKey, currentKey);
@@ -128,7 +128,7 @@ public class AppLogEventStream {
         }
     }
 
-    private void send(SseStreamHub.Connection connection, String event, Identity worker, TailState state,
+    private void send(SseStreamHub.Connection connection, String event, WorkerIdentity worker, TailState state,
             Map<String, ?> payload) {
         var cursor = worker == null ? null : worker.incarnationId() + ":" + state.generation + ":" + state.offset;
         var builder = SseEmitter.event().name(event).data(json(frame(worker, cursor, payload)));
@@ -138,7 +138,7 @@ public class AppLogEventStream {
         sse.write(connection, builder);
     }
 
-    private Map<String, ?> frame(Identity worker, String cursor, Map<String, ?> payload) {
+    private Map<String, ?> frame(WorkerIdentity worker, String cursor, Map<String, ?> payload) {
         if (worker == null) {
             return payload;
         }

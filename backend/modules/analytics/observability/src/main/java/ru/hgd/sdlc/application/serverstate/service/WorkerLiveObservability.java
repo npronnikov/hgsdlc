@@ -3,11 +3,11 @@ package ru.hgd.sdlc.application.serverstate.service;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.WorkerQueuedRunCounts;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries.WorkerIdentity;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries.WorkerRoute;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
-import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
@@ -27,12 +27,12 @@ import java.util.stream.Collectors;
 @Service
 public class WorkerLiveObservability {
     private final ServerMetricStore samples;
-    private final WorkerRouteDirectory routes;
+    private final WorkerRoutingQueries routes;
     private final WorkerQueuedRunCounts queue;
     private final Optional<LocalWorkerObservability> local;
     private final WorkerObservabilityTransport transport;
 
-    public WorkerLiveObservability(ServerMetricStore samples, WorkerRouteDirectory routes,
+    public WorkerLiveObservability(ServerMetricStore samples, WorkerRoutingQueries routes,
             WorkerQueuedRunCounts queue, Optional<LocalWorkerObservability> local,
             WorkerObservabilityTransport transport) {
         this.samples = samples;
@@ -65,7 +65,7 @@ public class WorkerLiveObservability {
         return isLocal(target) ? localJobs(target) : transport.jobs(route(target), authorization);
     }
 
-    public Optional<Identity> localLogWorker(String workerId) {
+    public Optional<WorkerIdentity> localLogWorker(String workerId) {
         var target = onlineWorker(workerId);
         if (!isLocal(target)) {
             return Optional.empty();
@@ -78,51 +78,51 @@ public class WorkerLiveObservability {
         return transport.logs(route(onlineWorker(workerId)), authorization);
     }
 
-    public WorkerObservation<AcpRuntimeStatusSnapshot> localAcp(Identity target) {
+    public WorkerObservation<AcpRuntimeStatusSnapshot> localAcp(WorkerIdentity target) {
         return local.orElseThrow(this::unavailable).acp(target);
     }
 
-    public WorkerObservation<DiskSpaceInfo> localDisk(Identity target) {
+    public WorkerObservation<DiskSpaceInfo> localDisk(WorkerIdentity target) {
         return local.orElseThrow(this::unavailable).disk(target);
     }
 
-    public WorkerObservation<List<SystemJobSchedule>> localJobs(Identity target) {
+    public WorkerObservation<List<SystemJobSchedule>> localJobs(WorkerIdentity target) {
         return local.orElseThrow(this::unavailable).jobs(target);
     }
 
-    public Identity addressedWorker(String workerId, UUID incarnationId) {
+    public WorkerIdentity addressedWorker(String workerId, UUID incarnationId) {
         validateId(workerId);
         if (incarnationId == null) {
             throw new ValidationException("incarnation_id is required");
         }
-        return new Identity(workerId, incarnationId);
+        return new WorkerIdentity(workerId, incarnationId);
     }
 
-    public boolean isCurrent(Identity target) {
+    public boolean isCurrent(WorkerIdentity target) {
         return local.filter(probe -> probe.isCurrent(target)).isPresent();
     }
 
-    public void requireCurrent(Identity target) {
+    public void requireCurrent(WorkerIdentity target) {
         if (!isCurrent(target)) {
             throw unavailable();
         }
     }
 
-    private Identity onlineWorker(String workerId) {
+    private WorkerIdentity onlineWorker(String workerId) {
         validateId(workerId);
         var worker = samples.findWorker(workerId).filter(row -> row.online()).orElseThrow(this::unavailable);
-        return new Identity(worker.workerId(), worker.incarnationId());
+        return new WorkerIdentity(worker.workerId(), worker.incarnationId());
     }
 
-    private boolean isLocal(Identity identity) {
+    private boolean isLocal(WorkerIdentity identity) {
         return local.filter(probe -> probe.isLocal(identity)).isPresent();
     }
 
-    private Route route(Identity target) {
-        var observed = routes.lookup(target.workerId()).orElseThrow(this::unavailable);
+    private WorkerRoute route(WorkerIdentity target) {
+        var observed = routes.findRoute(target.workerId()).orElseThrow(this::unavailable);
         if (!observed.identity().equals(target)) {
-            routes.refreshAfterMismatch(observed.identity());
-            observed = routes.lookup(target.workerId()).orElseThrow(this::unavailable);
+            routes.refreshAfterRouteMismatch(observed.identity());
+            observed = routes.findRoute(target.workerId()).orElseThrow(this::unavailable);
         }
         if (!observed.identity().equals(target)) {
             throw unavailable();

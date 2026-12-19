@@ -41,8 +41,10 @@ import ru.hgd.sdlc.bootstrap.WorkerApplication;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -393,6 +395,26 @@ class ArchitectureTest {
             int resourceStart = uri.lastIndexOf("/ru/hgd/sdlc/");
             return resourceStart >= 0 ? uri.substring(0, resourceStart + 1) : uri;
         }).orElse("");
+    }
+
+    @Test
+    void observabilityUsesPublicOrchestrationContracts() throws IOException {
+        String observability = moduleOrigin(CLASSES.get(
+                "ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability"));
+        String orchestration = moduleOrigin(CLASSES.get(RunEntity.class));
+        String orchestrationApi = moduleOrigin(CLASSES.get(
+                "ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries"));
+        noClasses().that(DescribedPredicate.not(outsideModules(Set.of(observability))))
+                .should().dependOnClassesThat(DescribedPredicate.not(outsideModules(Set.of(orchestration))))
+                .check(CLASSES);
+
+        for (String dto : Set.of("AcpRuntimeStatusSnapshot", "AcpRuntimeStatusSnapshot$Pool",
+                "AcpRuntimeStatusSnapshot$ProcessSnapshot", "DiskSpaceInfo")) {
+            String className = "ru.hgd.sdlc.application.execution.result." + dto;
+            assertEquals(orchestrationApi, moduleOrigin(CLASSES.get(className)));
+            String classResource = className.replace('.', '/') + ".class";
+            assertEquals(1, Collections.list(getClass().getClassLoader().getResources(classResource)).size(), className);
+        }
     }
 
     @Test

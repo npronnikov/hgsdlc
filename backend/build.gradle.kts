@@ -47,7 +47,10 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ),
     ":modules:analytics:observability" to mapOf(
         "api" to setOf(
-            ":modules:http-streaming", ":modules:orchestration",
+            ":modules:analytics-api", ":modules:orchestration-api",
+        ),
+        "implementation" to setOf(
+            ":modules:http-streaming", ":shared-kernel",
         ),
     ),
     ":modules:analytics-api" to emptyMap(),

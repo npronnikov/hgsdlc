@@ -8,7 +8,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries.WorkerRoute;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
@@ -41,26 +41,26 @@ public class WorkerObservabilityHttpClient implements WorkerObservabilityTranspo
     }
 
     @Override
-    public WorkerObservation<AcpRuntimeStatusSnapshot> acp(Route route, String authorization) {
+    public WorkerObservation<AcpRuntimeStatusSnapshot> acp(WorkerRoute route, String authorization) {
         return probe(route, "acp", authorization, new TypeReference<>() {});
     }
 
     @Override
-    public WorkerObservation<DiskSpaceInfo> disk(Route route, String authorization) {
+    public WorkerObservation<DiskSpaceInfo> disk(WorkerRoute route, String authorization) {
         return probe(route, "disk", authorization, new TypeReference<>() {});
     }
 
     @Override
-    public WorkerObservation<List<SystemJobSchedule>> jobs(Route route, String authorization) {
+    public WorkerObservation<List<SystemJobSchedule>> jobs(WorkerRoute route, String authorization) {
         return probe(route, "jobs", authorization, new TypeReference<>() {});
     }
 
     @Override
-    public InputStream logs(Route route, String authorization) {
+    public InputStream logs(WorkerRoute route, String authorization) {
         return open(route, "logs", authorization, MediaType.TEXT_EVENT_STREAM_VALUE);
     }
 
-    private <T> WorkerObservation<T> probe(Route route, String operation, String authorization,
+    private <T> WorkerObservation<T> probe(WorkerRoute route, String operation, String authorization,
             TypeReference<WorkerObservation<T>> type) {
         try (var body = open(route, operation, authorization, MediaType.APPLICATION_JSON_VALUE)) {
             var observation = mapper.readValue(body, type);
@@ -74,7 +74,7 @@ public class WorkerObservabilityHttpClient implements WorkerObservabilityTranspo
         }
     }
 
-    private InputStream open(Route route, String operation, String authorization, String accept) {
+    private InputStream open(WorkerRoute route, String operation, String authorization, String accept) {
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker observability");
         }

@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
@@ -19,7 +20,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-public class WorkerRouteDirectory {
+public class WorkerRouteDirectory implements WorkerRoutingQueries {
     private static final Logger log = LoggerFactory.getLogger(WorkerRouteDirectory.class);
 
     private final WorkerRegistryRepository registry;
@@ -39,6 +40,17 @@ public class WorkerRouteDirectory {
         this.registry = registry;
         this.clock = clock;
         this.ttl = ttl;
+    }
+
+    @Override
+    public Optional<WorkerRoute> findRoute(String workerId) {
+        return lookup(workerId).map(route -> new WorkerRoute(
+                new WorkerIdentity(route.identity().workerId(), route.identity().incarnationId()), route.endpoint()));
+    }
+
+    @Override
+    public void refreshAfterRouteMismatch(WorkerIdentity rejected) {
+        refreshAfterMismatch(new Identity(rejected.workerId(), rejected.incarnationId()));
     }
 
     public Optional<Route> lookup(String workerId) {

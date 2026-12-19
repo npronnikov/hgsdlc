@@ -7,8 +7,11 @@ base {
 }
 
 dependencies {
-    api(project(":modules:orchestration"))
-    api(project(":modules:http-streaming"))
+    api(project(":modules:analytics-api"))
+    api(project(":modules:orchestration-api"))
+    implementation(project(":modules:http-streaming"))
+    implementation(project(":shared-kernel"))
+    api("org.springframework:spring-webmvc")
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("org.springframework.boot:spring-boot")
     implementation("org.slf4j:slf4j-api")

@@ -5,6 +5,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimeStatusPort;
 import ru.hgd.sdlc.application.execution.port.in.WorkerRegistrationQueries;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries.WorkerIdentity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
@@ -55,19 +56,19 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     }
 
     @Override
-    public boolean isLocal(Identity identity) {
-        return identity.equals(registration.identity());
+    public boolean isLocal(WorkerIdentity identity) {
+        return ownerIdentity(identity).equals(registration.identity());
     }
 
     @Override
-    public boolean isCurrent(Identity identity) {
+    public boolean isCurrent(WorkerIdentity identity) {
         return isLocal(identity) && registration.canAccessOwnedWorkspace()
                 && samples.findWorker(identity.workerId()).filter(worker -> worker.online()
                         && identity.incarnationId().equals(worker.incarnationId())).isPresent();
     }
 
     @Override
-    public WorkerObservation<AcpRuntimeStatusSnapshot> acp(Identity identity) {
+    public WorkerObservation<AcpRuntimeStatusSnapshot> acp(WorkerIdentity identity) {
         return observe(identity, () -> {
             var snapshot = acp.snapshot();
             var ownedPool = runPool == null ? null : runPool.getIfAvailable();
@@ -80,10 +81,10 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     }
 
     @Override
-    public WorkerObservation<DiskSpaceInfo> disk(Identity identity) {
+    public WorkerObservation<DiskSpaceInfo> disk(WorkerIdentity identity) {
         return observe(identity, () -> {
             var current = registry.findByWorkerId(identity.workerId())
-                    .filter(entry -> entry.registration().identity().equals(identity))
+                    .filter(entry -> entry.registration().identity().equals(ownerIdentity(identity)))
                     .orElseThrow(this::unavailable);
             var space = disks.of(Path.of(current.registration().workspaceRoot()));
             return new DiskSpaceInfo(space.usableBytes(), space.totalBytes());
@@ -91,11 +92,11 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
     }
 
     @Override
-    public WorkerObservation<List<SystemJobSchedule>> jobs(Identity identity) {
+    public WorkerObservation<List<SystemJobSchedule>> jobs(WorkerIdentity identity) {
         return observe(identity, jobs);
     }
 
-    private <T> WorkerObservation<T> observe(Identity identity, Supplier<T> read) {
+    private <T> WorkerObservation<T> observe(WorkerIdentity identity, Supplier<T> read) {
         requireCurrent(identity);
         T value = read.get();
         var capturedAt = clock.now();
@@ -103,7 +104,11 @@ public final class WorkerObservabilityProbe implements LocalWorkerObservability 
         return new WorkerObservation<>(identity.workerId(), identity.incarnationId(), capturedAt, value);
     }
 
-    private void requireCurrent(Identity identity) {
+    private static Identity ownerIdentity(WorkerIdentity identity) {
+        return new Identity(identity.workerId(), identity.incarnationId());
+    }
+
+    private void requireCurrent(WorkerIdentity identity) {
         if (!isCurrent(identity)) {
             throw unavailable();
         }

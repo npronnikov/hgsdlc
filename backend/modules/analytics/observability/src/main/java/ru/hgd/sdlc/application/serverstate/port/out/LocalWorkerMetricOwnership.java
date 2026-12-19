@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.serverstate.port.out;
 
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRoutingQueries.WorkerIdentity;
 
 public interface LocalWorkerMetricOwnership {
-    Identity identity();
+    WorkerIdentity identity();
 }
