@@ -916,6 +916,7 @@ class PublicationServiceTest {
                 10,
                 7,
                 true,
+                false,
                 "en",
                 null,
                 null,

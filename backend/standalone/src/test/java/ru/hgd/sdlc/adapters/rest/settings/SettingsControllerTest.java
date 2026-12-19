@@ -62,6 +62,33 @@ class SettingsControllerTest {
     private ru.hgd.sdlc.application.settings.SettingsService settingsService;
 
     @Test
+    void runEventsSettingCanBeEnabledAndDisabledAndSurvivesPartialUpdates() throws Exception {
+        String token = loginAsAdmin();
+        boolean original = settingsService.getRuntimeSettings().runEventsEnabled();
+        try {
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"run_events_enabled\":true}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.run_events_enabled").value(true));
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.run_events_enabled").value(true));
+            mockMvc.perform(get("/api/settings/runtime").header("Authorization", "Bearer " + token))
+                    .andExpect(jsonPath("$.data.run_events_enabled").value(true));
+            org.junit.jupiter.api.Assertions.assertEquals("true", jdbc.queryForObject(
+                    "SELECT setting_value FROM system_settings WHERE setting_key='runtime.events.runs.enabled'", String.class));
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"run_events_enabled\":false}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.run_events_enabled").value(false));
+            mockMvc.perform(get("/api/settings/runtime").header("Authorization", "Bearer " + token))
+                    .andExpect(jsonPath("$.data.run_events_enabled").value(false));
+        } finally {
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"run_events_enabled\":" + original + "}"))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
     @org.junit.jupiter.api.Timeout(20)
     void concurrentPartialCapacityUpdatesCannotCommitAnInvalidCombination() throws Exception {
         String token = loginAsAdmin();
@@ -93,7 +120,7 @@ class SettingsControllerTest {
         try {
             settingsService.updateRuntimeSettings(new ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand(
                     null, null, null, null, null, null, null, assistant, benchmark,
-                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
             return true;
         } catch (ru.hgd.sdlc.domain.shared.ValidationException | org.springframework.dao.DataAccessException expected) {
             return false;

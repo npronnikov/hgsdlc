@@ -53,6 +53,7 @@ class SettingsRestMapperTest {
         Assertions.assertEquals(10, response.serverMetricIntervalSeconds());
         Assertions.assertEquals(7, response.serverMetricRetentionDays());
         Assertions.assertEquals("qwen3-coder-plus", response.defaultCodingModel());
+        Assertions.assertTrue(response.runEventsEnabled());
     }
 
     private SettingsService.RuntimeSettings runtimeSettings() {
@@ -76,6 +77,7 @@ class SettingsRestMapperTest {
                 10,
                 7,
                 false,
+                true,
                 "ru",
                 "qwen --acp",
                 "{}",

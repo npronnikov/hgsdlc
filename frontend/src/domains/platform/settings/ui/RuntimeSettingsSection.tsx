@@ -132,6 +132,11 @@ export function RuntimeSettingsSection({
             <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
           </Form.Item>
         </SettingRow>
+        <SettingRow label={t('settingsPage.runEventsEnabled')} hint={t('settingsPage.runEventsEnabledHint')}>
+          <Form.Item name="run_events_enabled" noStyle valuePropName="checked">
+            <Switch aria-label={t('settingsPage.runEventsEnabled')} checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+          </Form.Item>
+        </SettingRow>
       </SettingSection>
 
       <SettingSection title={t('settingsPage.workerLimitsTitle')} desc={t('settingsPage.workerLimitsDescription')}>

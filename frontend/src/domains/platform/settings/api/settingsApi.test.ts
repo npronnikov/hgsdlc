@@ -69,6 +69,13 @@ describe('updateRuntimeSettings capacity', () => {
   it('omits the benchmark limit from unrelated partial updates', async () => {
     await updateRuntimeSettings({ ai_timeout_seconds: 120 });
     expect(JSON.parse(String(vi.mocked(apiRequest).mock.calls[0]![1]?.body))).not.toHaveProperty('benchmark_max_sessions');
+    expect(JSON.parse(String(vi.mocked(apiRequest).mock.calls[0]![1]?.body))).not.toHaveProperty('run_events_enabled');
   });
 
+  it.each([true, false])('sends the live run events setting when it is %s', async (enabled) => {
+    await updateRuntimeSettings({ run_events_enabled: enabled });
+    const [path, options] = requestMock.mock.calls[0]!;
+    expect(path).toBe('/settings/runtime');
+    expect(JSON.parse(String(options?.body))).toMatchObject({ run_events_enabled: enabled });
+  });
 });

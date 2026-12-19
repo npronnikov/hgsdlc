@@ -60,6 +60,7 @@ export interface RuntimeSettingsData {
   assistant_chars_per_token?: number;
   assistant_staleness_margin_tokens?: number;
   allow_parallel_runs?: boolean;
+  run_events_enabled?: boolean;
   prompt_language?: string;
   agent_launch_command?: string;
   agent_settings_json?: string;
@@ -97,6 +98,7 @@ export interface SettingsFormValues {
   assistant_chars_per_token: number;
   assistant_staleness_margin_tokens: number;
   allow_parallel_runs: boolean;
+  run_events_enabled: boolean;
   prompt_language: string;
   agent_launch_command: string;
   agent_settings_json: string;

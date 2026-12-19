@@ -26,7 +26,7 @@ afterEach(() => {
 describe('runtime settings scope', () => {
   it('shows the rollout of per-worker limits alongside the shared agent setting', async () => {
     await i18n.changeLanguage('en');
-    render(<Form initialValues={{ workspace_root: '/legacy-workspace' }}><RuntimeSettingsSection
+    render(<Form initialValues={{ workspace_root: '/legacy-workspace', run_events_enabled: true }}><RuntimeSettingsSection
       readOnly={false}
       saving={false}
       savedAgentConfiguration={null}
@@ -55,6 +55,10 @@ describe('runtime settings scope', () => {
     expect(screen.getByText('Used when no model is specified for the run.')).toBeInTheDocument();
     expect(screen.getByText('Limits per worker')).toBeInTheDocument();
     expect(screen.getByText('Limits applied on 1 of 2 online workers')).toBeInTheDocument();
+    const runEvents = screen.getByRole('switch', { name: 'Live run updates (SSE)' });
+    expect(runEvents).toBeChecked();
+    fireEvent.click(runEvents);
+    expect(runEvents).not.toBeChecked();
   });
 });
 

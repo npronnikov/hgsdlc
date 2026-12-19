@@ -132,6 +132,7 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
     assistant_chars_per_token: payload.assistant_chars_per_token,
     assistant_staleness_margin_tokens: payload.assistant_staleness_margin_tokens,
     allow_parallel_runs: payload.allow_parallel_runs ?? false,
+    run_events_enabled: payload.run_events_enabled,
     prompt_language: payload.prompt_language,
     agent_launch_command: payload.agent_launch_command,
     agent_settings_json: payload.agent_settings_json,

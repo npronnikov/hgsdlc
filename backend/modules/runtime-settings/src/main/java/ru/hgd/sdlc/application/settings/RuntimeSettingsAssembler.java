@@ -122,6 +122,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 normalizer.resolveServerMetricIntervalSeconds(str(all, SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY, null)),
                 normalizer.resolveServerMetricRetentionDays(str(all, SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, null)),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
+                Boolean.parseBoolean(str(all, SettingsService.RUN_EVENTS_ENABLED_KEY, "false")),
                 promptLanguage(all),
                 launchCommand,
                 strOr(all, settingsJsonKey, ""),
@@ -207,6 +208,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 agentSettingsJsonEnabled,
                 agentLoginShellEnabled,
                 null,
+                null,
                 actorId
         );
     }
@@ -238,6 +240,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
             String benchJudgeFlow,
+            Boolean runEventsEnabled,
             String actorId
     ) {
         Runnable unlock = lockRuntimeUpdate();
@@ -338,6 +341,9 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                     ? allowParallelRuns
                     : systemSettingStore.isAllowParallelRuns();
             SystemSetting allowParallelRunsSetting = systemSettingStore.updateAllowParallelRuns(normalizedAllowParallelRuns, actorId);
+            if (runEventsEnabled != null) {
+                systemSettingStore.upsert(SettingsService.RUN_EVENTS_ENABLED_KEY, runEventsEnabled.toString(), actorId);
+            }
             String resolvedPromptLanguage = promptLanguage != null
                     ? promptLanguage
                     : currentSettingValue(SettingsService.PROMPT_LANGUAGE_KEY);

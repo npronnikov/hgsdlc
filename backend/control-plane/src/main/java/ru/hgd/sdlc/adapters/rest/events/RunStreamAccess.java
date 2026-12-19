@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
@@ -35,7 +36,7 @@ import java.util.stream.Collectors;
 /** A bounded-time authorization lease shared by all subscriptions of the same credential. */
 public final class RunStreamAccess implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(RunStreamAccess.class);
-    public static final String ENABLED_KEY = "runtime.events.runs.enabled";
+    public static final String ENABLED_KEY = SettingsService.RUN_EVENTS_ENABLED_KEY;
     private static final Duration POLICY_TTL = Duration.ofSeconds(2);
     private static final Duration AUTH_TTL = Duration.ofSeconds(5);
     private final AuthQueryUseCase auth;

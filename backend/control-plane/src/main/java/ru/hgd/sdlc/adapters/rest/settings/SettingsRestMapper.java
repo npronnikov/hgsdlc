@@ -56,6 +56,7 @@ public class SettingsRestMapper {
                 request.agentSettingsJsonEnabled(),
                 request.agentLoginShellEnabled(),
                 request.benchJudgeFlow(),
+                request.runEventsEnabled(),
                 actorId
         );
     }
@@ -102,6 +103,7 @@ public class SettingsRestMapper {
                 settings.serverMetricIntervalSeconds(),
                 settings.serverMetricRetentionDays(),
                 settings.allowParallelRuns(),
+                settings.runEventsEnabled(),
                 settings.promptLanguage(),
                 settings.agentLaunchCommand(),
                 settings.agentSettingsJson(),

@@ -2945,6 +2945,8 @@
     "assistantLiveCount_other": "assistants {{count}}",
     "allowParallelRuns": "Allow parallel runs on the same branch",
     "allowParallelRunsHint": "Allows simultaneous runs targeting the same branch of a project, including across workers. Merge conflicts may occur.",
+    "runEventsEnabled": "Live run updates (SSE)",
+    "runEventsEnabledHint": "Enables server-sent events for run status updates across the cluster. Enable after all API and worker instances have been updated.",
     "dangerZone": "Danger Zone",
     "dangerZoneDesc": "Override agent launch commands and settings file. Misconfiguration here will break all runs.",
     "agentCommands": "Agent Commands",
