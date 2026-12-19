@@ -67,6 +67,8 @@ flowchart TD
 
 Единственная реализация `ProjectAccess` зарегистрирована в Projects. Orchestration использует этот контракт для внутренней проверки видимости проекта и сохраняет собственные Run/Gate/Schedule guards. `SecurityConfig` применяет `IdentityAuthorization` для доступа к Analytics. `analytics:observability` зависит от `orchestration-api`, где размещены `WorkerRoutingQueries`, `AcpRuntimeStatusSnapshot` и `DiskSpaceInfo`. Ранее зарегистрированный `WorkerRouteDirectory` реализует routing query на едином cache, сохраняя проверку Worker incarnation. Runtime Settings использует owner contracts `CodingAgentCheckQueries`, `CodingAgentModelQueries` и `CodingAgentModelCatalogCommands`. Инвалидация model catalog делегируется зарегистрированному транзакционному bean владельца в действующей транзакции настроек.
 
+P1 — Module Boundary Cleanup принят на code SHA `b8882376a98abc7aa17ab1735233ae6cb1575a5c`. Результаты всех проверок, обоснование Gradle exports и остаточные архитектурные задачи приведены в [журнале приёмки P1](../../superpowers/plans/2026-12-19-domain-architecture-cleanup/execution-journal.md).
+
 ## Тик и события
 
 1. Control Plane атомарно принимает Run/команду, привязывает владельца и сохраняет слепок запуска.
