@@ -17,6 +17,12 @@
 - `openspec/`: capability specs and change proposals; consult relevant specs and existing change artifacts when working on a feature.
 - `.gitverse/workflows/`: CI and release workflows; `.gitverse/workflows/ci.yml` defines the build and regression checks.
 
+## Codebase Navigation
+
+- Prefer CodeGraph for symbol discovery, call chains, dependency analysis, and change impact analysis when available. Use the `codegraph_explore` MCP tool or the `codegraph explore` CLI.
+- If CodeGraph is installed and the current checkout or worktree has no index, run `codegraph init --local-only --yes` from its root. Reuse the local index and let the MCP server update it as files change.
+- Use regular source navigation when CodeGraph is unavailable. Check relevant source and tests when graph results are incomplete or stale.
+
 ## Build, Test, and Development Commands
 
 - Prerequisites: Java 21 and Node/npm; set `JAVA_HOME` to Java 21. CI uses Node 22.
