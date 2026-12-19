@@ -7,7 +7,9 @@ base {
 }
 
 dependencies {
-    api(project(":modules:catalog"))
+    implementation(project(":modules:catalog"))
+    implementation(project(":modules:integrations"))
+    implementation(project(":shared-kernel"))
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     implementation("org.springframework:spring-jdbc")
     implementation("org.springframework:spring-tx")

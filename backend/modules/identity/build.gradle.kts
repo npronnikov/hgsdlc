@@ -3,7 +3,7 @@ plugins {
 }
 
 dependencies {
-    api(project(":shared-kernel"))
+    implementation(project(":shared-kernel"))
     api("jakarta.persistence:jakarta.persistence-api")
     api("org.springframework.data:spring-data-commons")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")

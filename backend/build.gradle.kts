@@ -68,13 +68,16 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
         ),
     ),
     ":modules:catalog:authoring" to mapOf(
-        "api" to setOf(
-            ":modules:catalog",
+        "implementation" to setOf(
+            ":modules:catalog", ":modules:integrations", ":shared-kernel",
         ),
     ),
     ":modules:catalog" to mapOf(
         "api" to setOf(
-            ":modules:identity", ":modules:integrations", ":modules:projects", ":shared-kernel",
+            ":modules:identity", ":modules:integrations", ":shared-kernel",
+        ),
+        "implementation" to setOf(
+            ":modules:projects",
         ),
     ),
     ":modules:configuration" to emptyMap(),
@@ -102,7 +105,7 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ),
     ":modules:http-streaming" to emptyMap(),
     ":modules:identity" to mapOf(
-        "api" to setOf(
+        "implementation" to setOf(
             ":shared-kernel",
         ),
     ),

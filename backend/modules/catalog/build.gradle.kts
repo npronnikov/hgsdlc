@@ -5,8 +5,8 @@ plugins {
 dependencies {
     api(project(":shared-kernel"))
     api(project(":modules:identity"))
-    api(project(":modules:projects"))
     api(project(":modules:integrations"))
+    implementation(project(":modules:projects"))
     api("jakarta.persistence:jakarta.persistence-api")
     api("org.springframework.data:spring-data-commons")
     api("com.fasterxml.jackson.core:jackson-databind")
