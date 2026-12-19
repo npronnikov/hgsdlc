@@ -38,9 +38,11 @@ export function fetchNodeExecutionLog(
   nodeExecutionId: string,
   offset: number,
   source: NodeLogSource = 'stdout',
+  signal?: AbortSignal,
 ): Promise<NodeExecutionLogResponse> {
   return apiRequest<NodeExecutionLogResponse>(
     `/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offset}&source=${source}`,
+    signal ? { signal } : undefined,
   );
 }
 

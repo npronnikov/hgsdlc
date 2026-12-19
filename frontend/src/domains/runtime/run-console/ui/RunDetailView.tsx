@@ -764,6 +764,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 run={run}
                 nodeExecutions={nodes}
                 activeTabKey={detailTabKey}
+                panelVisible={isInfoPanelVisible}
                 onTabChange={setDetailTabKey}
                 onRunUpdated={handleRunUpdated}
               />

@@ -19,14 +19,15 @@ export interface NodeLogViewerProps {
   nodeExecutionId: string | null | undefined;
   monacoTheme: string;
   controlsContainer?: HTMLElement | null;
+  visible?: boolean;
 }
 
 type LogSource = 'stdout' | 'stderr';
 
-export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme, controlsContainer }: NodeLogViewerProps): JSX.Element {
+export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme, controlsContainer, visible = true }: NodeLogViewerProps): JSX.Element {
   const { t } = useTranslation();
-  const stdoutLog = useNodeExecutionLog({ runId, nodeExecutionId });
-  const stderrLog = useNodeExecutionLog({ runId, nodeExecutionId, source: 'stderr' });
+  const stdoutLog = useNodeExecutionLog({ runId, nodeExecutionId, enabled: visible });
+  const stderrLog = useNodeExecutionLog({ runId, nodeExecutionId, source: 'stderr', enabled: visible });
   const [selected, setSelected] = useState<LogSource>('stdout');
 
   useEffect(() => {

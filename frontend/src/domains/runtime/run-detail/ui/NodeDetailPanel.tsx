@@ -120,6 +120,7 @@ function NodeDetailPanelImpl({
   run = null,
   nodeExecutions = [],
   activeTabKey = null,
+  panelVisible = true,
   onTabChange = null,
   showPublicationTab = true,
   onRunUpdated,
@@ -357,6 +358,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         runId={runId}
         nodeExecutionId={nodeExecution.node_execution_id}
         monacoTheme={monacoTheme}
+        visible={panelVisible}
         controlsContainer={logControlsContainer}
       />
     </div>

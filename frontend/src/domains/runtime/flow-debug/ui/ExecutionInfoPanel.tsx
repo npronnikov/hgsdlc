@@ -165,6 +165,7 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
             nodeExecution={infoScope === 'node' ? selectedNodeExec : null}
             runId={selectedRunId}
             activeTabKey={activeTabKey}
+            panelVisible={!collapsed}
             onTabChange={onTabChange}
             showPublicationTab={false}
             run={run}

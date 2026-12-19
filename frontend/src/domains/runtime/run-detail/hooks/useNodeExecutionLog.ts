@@ -5,13 +5,15 @@
  * Перенос логики polling из v1 LogViewer (NodeDetailPanel.jsx:379-430).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import { fetchNodeExecutionLog, type NodeLogSource } from '../api';
 
 export interface UseNodeExecutionLogArgs {
   runId: string | null | undefined;
   nodeExecutionId: string | null | undefined;
   source?: NodeLogSource;
+  enabled?: boolean;
 }
 
 export interface UseNodeExecutionLogResult {
@@ -23,45 +25,38 @@ export function useNodeExecutionLog({
   runId,
   nodeExecutionId,
   source = 'stdout',
+  enabled = true,
 }: UseNodeExecutionLogArgs): UseNodeExecutionLogResult {
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const offsetRef = useRef(0);
-
-  const poll = useCallback(async (): Promise<void> => {
-    if (!runId || !nodeExecutionId) {
-      return;
-    }
-    try {
-      const data = await fetchNodeExecutionLog(runId, nodeExecutionId, offsetRef.current, source);
-      if (data.content) {
-        setContent((prev) => prev + data.content);
-      }
-      offsetRef.current = data.offset;
-      setRunning(data.running);
-      if (data.running) {
-        timerRef.current = setTimeout(poll, 2000);
-      }
-    } catch {
-      setRunning(false);
-    }
-  }, [runId, nodeExecutionId, source]);
 
   useEffect(() => {
     setContent('');
     offsetRef.current = 0;
     setRunning(true);
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
+  }, [runId, nodeExecutionId, source]);
+
+  useRunPolling(async (signal): Promise<void> => {
+    if (!runId || !nodeExecutionId) {
+      return;
     }
-    poll();
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
+    try {
+      const data = await fetchNodeExecutionLog(runId, nodeExecutionId, offsetRef.current, source, signal);
+      if (signal.aborted) return;
+      if (data.content) {
+        setContent((prev) => prev + data.content);
       }
-    };
-  }, [nodeExecutionId, poll]);
+      offsetRef.current = data.offset;
+      setRunning(data.running);
+    } catch {
+      if (!signal.aborted) setRunning(false);
+    }
+  }, [runId, nodeExecutionId, source], {
+    intervalMs: 2000,
+    enabled: enabled && Boolean(runId && nodeExecutionId),
+    repeat: running,
+  });
 
   return { content, running };
 }
