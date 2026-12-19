@@ -113,6 +113,9 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
 
         UUID launchId;
         try (var executor = Executors.newSingleThreadExecutor()) {
+            // Let the owned dispatcher admit and start the native command before holding the extra writer permit.
+            Path writerOutput = probe.resolve("writer");
+            await().atMost(WAIT).until(() -> Files.exists(writerOutput) && Files.size(writerOutput) > 0);
             var writer = executor.submit(() -> {
                 try (var permit = resources.processes().activities().enterWriter(runId)) {
                     writerStarted.countDown();
@@ -128,8 +131,6 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
             });
             try {
                 assertThat(writerStarted.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
-                Path writerOutput = probe.resolve("writer");
-                await().atMost(WAIT).until(() -> Files.exists(writerOutput) && Files.size(writerOutput) > 0);
                 launchId = UUID.fromString(Files.readString(probe.resolve("launch.id")).trim());
                 long root = readPid(probe.resolve("root.pid"));
                 long child = readPid(probe.resolve("child.pid"));
