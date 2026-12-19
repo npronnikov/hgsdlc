@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
@@ -45,7 +46,7 @@ class GateReviewPolicyServiceTest {
     void setUp() {
         run = RunEntity.builder().id(runId).projectId(projectId).build();
         team = Team.builder().id(teamId).status(TeamStatus.ACTIVE).build();
-        var authorization = new AuthorizationService(projects, runs, audits, gates, schedules, teams);
+        var authorization = new AuthorizationService(projects, runs, audits, gates, schedules, teams, mock(ProjectAccess.class));
         var benchmark = new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(jdbc);
         var executions = mock(ExecutionNodeExecutionRepository.class);
         var mapper = new ObjectMapper();

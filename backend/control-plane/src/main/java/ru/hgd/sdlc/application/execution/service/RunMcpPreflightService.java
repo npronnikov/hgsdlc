@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
@@ -18,12 +18,12 @@ import java.util.List;
 import java.util.UUID;
 
 public class RunMcpPreflightService implements RunMcpPreflightUseCase {
-    private final AuthorizationService authorizationService;
+    private final ProjectAccess authorizationService;
     private final FlowVersionQueries workflowRepository;
     private final FlowYamlParser flowYamlParser;
     private final McpRunSnapshotService mcpRunSnapshotService;
 
-    public RunMcpPreflightService(AuthorizationService authorizationService,
+    public RunMcpPreflightService(ProjectAccess authorizationService,
             FlowVersionQueries workflowRepository,
             FlowYamlParser flowYamlParser, McpRunSnapshotService mcpRunSnapshotService) {
         this.authorizationService = authorizationService;

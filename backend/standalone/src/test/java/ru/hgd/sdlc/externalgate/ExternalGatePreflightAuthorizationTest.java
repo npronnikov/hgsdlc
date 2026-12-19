@@ -3,7 +3,7 @@ package ru.hgd.sdlc.externalgate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
 class ExternalGatePreflightAuthorizationTest {
 
     private WorkflowRepository workflowRepository;
-    private AuthorizationService authorizationService;
+    private ProjectAccess authorizationService;
     private ExternalGatePreflightService service;
     private final User user = Mockito.mock(User.class);
     private final UUID projectId = UUID.randomUUID();
@@ -39,7 +39,7 @@ class ExternalGatePreflightAuthorizationTest {
     @BeforeEach
     void setUp() {
         workflowRepository = mock(WorkflowRepository.class);
-        authorizationService = mock(AuthorizationService.class);
+        authorizationService = mock(ProjectAccess.class);
         project = mock(ru.hgd.sdlc.domain.project.Project.class);
         org.mockito.Mockito.lenient().when(project.getStatus())
                 .thenReturn(ru.hgd.sdlc.domain.project.ProjectStatus.ACTIVE);

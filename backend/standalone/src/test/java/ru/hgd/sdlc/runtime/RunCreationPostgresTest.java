@@ -26,6 +26,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
@@ -110,6 +111,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Autowired IdempotencyRepository idempotency;
     @Autowired OperationGateway operations;
     @Autowired AuthorizationService authorization;
+    @Autowired ProjectAccess projectAccess;
     @Autowired OwnedRunStopService stops;
     @Autowired WorkerRegistrationSession worker;
     @Autowired RunWorkerQueueRepository queue;
@@ -277,7 +279,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         var request = OperationGateway.Request.userHttp(UUID.randomUUID().toString(), "runs.create", "hash",
                 String.class, actor.getId(), actor.getCreatedAt());
         var expected = new OperationGateway.Response<>(201, "completed");
-        Runnable authorized = () -> authorization.requireLaunchFromRunConsole(project.getId(),
+        Runnable authorized = () -> projectAccess.requireLaunchFromRunConsole(project.getId(),
                 userRepository.findById(actor.getId()).orElseThrow());
         var reserved = new CountDownLatch(1);
         var releaseWinner = new CountDownLatch(1);

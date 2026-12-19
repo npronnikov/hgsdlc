@@ -4,7 +4,7 @@ import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateResponse;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationViews;
@@ -20,11 +20,11 @@ import java.util.function.Supplier;
 public class RunCreationFacade {
     private final RunCreationMapper mapper;
     private final RunCreationViews ownedCreation;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
     private final UserIdentityQueries users;
 
     public RunCreationFacade(RunCreationMapper mapper,
-            RunCreationViews ownedCreation, AuthorizationService authorization, UserIdentityQueries users) {
+            RunCreationViews ownedCreation, ProjectAccess authorization, UserIdentityQueries users) {
         this.mapper = mapper;
         this.ownedCreation = ownedCreation;
         this.authorization = authorization;

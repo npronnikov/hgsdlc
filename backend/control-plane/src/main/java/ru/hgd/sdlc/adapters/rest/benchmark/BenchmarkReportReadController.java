@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
@@ -22,10 +22,10 @@ public class BenchmarkReportReadController {
     private final BenchmarkReportQueries reports;
     private final BenchmarkRunQueries runs;
     private final BenchmarkJudgeDefaults judgeDefaults;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
 
     public BenchmarkReportReadController(BenchmarkReportQueries reports, BenchmarkRunQueries runs,
-            BenchmarkJudgeDefaults judgeDefaults, AuthorizationService authorization) {
+            BenchmarkJudgeDefaults judgeDefaults, ProjectAccess authorization) {
         this.reports = reports;
         this.runs = runs;
         this.judgeDefaults = judgeDefaults;

@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
@@ -32,11 +32,11 @@ import java.util.UUID;
 public class BenchmarkDefinitionController {
     private final BenchmarkDefinitionService definitions;
     private final BenchmarkDeletionService deletion;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
     private final HttpServletRequest servletRequest;
 
     public BenchmarkDefinitionController(BenchmarkDefinitionService definitions, BenchmarkDeletionService deletion,
-            AuthorizationService authorization, HttpServletRequest servletRequest) {
+            ProjectAccess authorization, HttpServletRequest servletRequest) {
         this.definitions = definitions;
         this.deletion = deletion;
         this.authorization = authorization;

@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.BenchmarkAssistantContext;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -21,7 +21,7 @@ import java.util.UUID;
 public class BenchmarkAssistantRunReader {
     private final BenchmarkRunQueries runs;
     private final BenchmarkReportQueries reports;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
     private final BenchmarkAssistantLogs logs;
 
     public static BenchmarkAssistantContext live(ChatContext context) {

@@ -5,7 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
@@ -138,7 +138,7 @@ class RunCreationPreparationServiceTest {
     private final RunWorkerQueueRepository queue = mock(RunWorkerQueueRepository.class);
     private final OwnedRunCreationRepository created = mock(OwnedRunCreationRepository.class);
     private final RunRepositoryRepository repositories = mock(RunRepositoryRepository.class);
-    private final AuthorizationService authorization = mock(AuthorizationService.class);
+    private final ProjectAccess authorization = mock(ProjectAccess.class);
     private final CodingAgentModelCatalogPort modelCatalog = mock(CodingAgentModelCatalogPort.class);
     private final ExternalGateBindingService externalGates = mock(ExternalGateBindingService.class);
     private final AuditTxService audit = mock(AuditTxService.class);

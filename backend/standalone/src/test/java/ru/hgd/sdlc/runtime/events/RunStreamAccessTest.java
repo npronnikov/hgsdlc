@@ -8,6 +8,7 @@ import ru.hgd.sdlc.adapters.rest.events.RunStreamAccess;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.*;
 class RunStreamAccessTest {
     private final AuthQueryUseCase auth = mock(AuthQueryUseCase.class);
     private final AuthorizationService authorization = mock(AuthorizationService.class);
+    private final ProjectAccess projectAccess = mock(ProjectAccess.class);
     private final SettingsRepository settings = mock(SettingsRepository.class);
     private final UUID project = UUID.randomUUID();
     private final UUID team = UUID.randomUUID();
@@ -37,9 +39,9 @@ class RunStreamAccessTest {
     void setup() {
         when(settings.findById(RunStreamAccess.ENABLED_KEY)).thenReturn(Optional.of(SystemSetting.builder().settingValue("true").build()));
         when(authorization.requireTeamId(actor)).thenReturn(team);
-        when(authorization.listAccessibleProjects(actor)).thenReturn(List.of(Project.builder().id(project).teamId(team).build()));
+        when(projectAccess.listAccessibleProjects(actor)).thenReturn(List.of(Project.builder().id(project).teamId(team).build()));
         when(auth.authenticate("credential")).thenReturn(actor);
-        access = new RunStreamAccess(auth, authorization, mock(ObjectProvider.class), mock(OidcUserResolver.class), settings);
+        access = new RunStreamAccess(auth, authorization, projectAccess, mock(ObjectProvider.class), mock(OidcUserResolver.class), settings);
     }
 
     @AfterEach
@@ -54,7 +56,7 @@ class RunStreamAccessTest {
             assertTrue(first.scope().allows(project, team));
             assertFalse(first.scope().allows(UUID.randomUUID(), team));
             assertTrue(second.active());
-            verify(authorization, times(1)).listAccessibleProjects(actor);
+            verify(projectAccess, times(1)).listAccessibleProjects(actor);
             var invalidated = new CountDownLatch(2);
             first.onInvalidation(invalidated::countDown);
             second.onInvalidation(invalidated::countDown);
@@ -72,7 +74,7 @@ class RunStreamAccessTest {
         try (var handle = access.acquire(actor, "Bearer credential")) {
             var invalidated = new CountDownLatch(1);
             handle.onInvalidation(invalidated::countDown);
-            when(authorization.listAccessibleProjects(actor)).thenReturn(List.of());
+            when(projectAccess.listAccessibleProjects(actor)).thenReturn(List.of());
             assertTrue(invalidated.await(6, TimeUnit.SECONDS));
             assertFalse(handle.active());
         }

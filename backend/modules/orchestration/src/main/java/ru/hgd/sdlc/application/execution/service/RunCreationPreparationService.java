@@ -78,7 +78,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
     private final CreateRunValidator createRunValidator;
     private final ProjectQueries projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
-    private final ProjectAccess authorizationService;
+    private final ProjectAccess projectAccess;
     private final ExternalGateBindingService externalGateBindingService;
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
@@ -116,8 +116,8 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                 ? projectRepository.findById(command.projectId())
                     .orElseThrow(() -> new NotFoundException("Project not found: " + command.projectId()))
                 : switch (launchSource) {
-                    case PRODUCT_UI -> authorizationService.requireLaunchFromProductUi(command.projectId(), user);
-                    case RUN_CONSOLE, FLOW_DEBUGGER -> authorizationService.requireLaunchFromRunConsole(
+                    case PRODUCT_UI -> projectAccess.requireLaunchFromProductUi(command.projectId(), user);
+                    case RUN_CONSOLE, FLOW_DEBUGGER -> projectAccess.requireLaunchFromRunConsole(
                             command.projectId(), user
                     );
                     case SCHEDULE, EXTERNAL_API, BENCHMARK -> throw new ValidationException(

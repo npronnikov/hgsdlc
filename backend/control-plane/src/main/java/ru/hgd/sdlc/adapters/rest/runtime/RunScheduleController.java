@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.service.RunScheduleViews;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -19,15 +20,18 @@ public class RunScheduleController {
     private final RunScheduleViews runScheduleService;
     private final RunScheduleRestMapper mapper;
     private final AuthorizationService authorizationService;
+    private final ProjectAccess projectAccess;
 
     public RunScheduleController(
             RunScheduleViews runScheduleService,
             RunScheduleRestMapper mapper,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ProjectAccess projectAccess
     ) {
         this.runScheduleService = runScheduleService;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
+        this.projectAccess = projectAccess;
     }
 
     @PostMapping("/run-schedules")
@@ -36,7 +40,7 @@ public class RunScheduleController {
             @RequestBody RunScheduleCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireLaunchFromRunConsole(request.projectId(), user);
+        projectAccess.requireLaunchFromRunConsole(request.projectId(), user);
         return mapper.toResponse(runScheduleService.create(mapper.toCreateCommand(request), user));
     }
 
@@ -57,7 +61,7 @@ public class RunScheduleController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireScheduleOperateSnapshot(scheduleId, user);
-        authorizationService.requireLaunchFromRunConsole(request.projectId(), user);
+        projectAccess.requireLaunchFromRunConsole(request.projectId(), user);
         return mapper.toResponse(runScheduleService.update(scheduleId, mapper.toCreateCommand(request)));
     }
 

@@ -3,7 +3,7 @@ package ru.hgd.sdlc.adapters.rest.externalgate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -24,10 +24,10 @@ import java.util.UUID;
 public class ExternalGateAdapterController {
 
     private final ExternalAdapterConfigService configService;
-    private final AuthorizationService authorizationService;
+    private final ProjectAccess authorizationService;
     private final ExternalGateProperties properties;
 
-    public ExternalGateAdapterController(ExternalAdapterConfigService configService, AuthorizationService authorizationService,
+    public ExternalGateAdapterController(ExternalAdapterConfigService configService, ProjectAccess authorizationService,
             ExternalGateProperties properties) {
         this.configService = configService;
         this.authorizationService = authorizationService;

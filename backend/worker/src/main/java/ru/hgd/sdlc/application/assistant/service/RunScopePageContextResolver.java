@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.GateReadViews;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
@@ -36,6 +37,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
     private static final int LAST_ERROR_CAP = 512;
 
     private final AuthorizationViews authorizationService;
+    private final ProjectAccess projectAccess;
     private final GateReadViews gateReads;
     private final PublicationQueryUseCase publicationQueryUseCase;
     private final SettingsQueryUseCase settingsQueryUseCase;
@@ -169,7 +171,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
     private List<AssistantPageContextService.ContextBlock> launchComposer(User user) {
         Map<String, Object> root = new LinkedHashMap<>();
         try {
-            List<Project> projects = authorizationService.listAccessibleProjects(user);
+            List<Project> projects = projectAccess.listAccessibleProjects(user);
             List<Map<String, Object>> projectItems = new ArrayList<>();
             int pn = 0;
             for (Project p : projects) {

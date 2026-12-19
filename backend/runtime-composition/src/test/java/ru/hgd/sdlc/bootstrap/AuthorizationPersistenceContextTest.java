@@ -8,7 +8,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -41,6 +41,7 @@ class AuthorizationPersistenceContextTest {
     @Test
     void coreRegistersPolicyRepositories() {
         assertThat(context.getBeansOfType(ProjectRepository.class)).containsOnlyKeys("projectRepository");
+        assertThat(context.getBeansOfType(ProjectAccess.class)).containsOnlyKeys("projectAuthorization");
         assertThat(context.getBeansOfType(TeamRepository.class)).containsOnlyKeys("teamRepository");
         assertThat(context.getBeansOfType(ExecutionAuditEventRepository.class)).containsOnlyKeys("executionAuditEventRepository");
         assertThat(context.getBeansOfType(ExecutionGateInstanceRepository.class)).containsOnlyKeys("executionGateInstanceRepository");
@@ -51,7 +52,7 @@ class AuthorizationPersistenceContextTest {
     @Test
     void coreAuthorizesProjectReadsWithThePersistedTeamScope() {
         var projects = context.getBean(ProjectRepository.class);
-        var authorization = context.getBean(AuthorizeUseCase.class);
+        var authorization = context.getBean(ProjectAccess.class);
         var now = Instant.now();
         var project = projects.save(Project.builder()
                 .id(UUID.randomUUID())

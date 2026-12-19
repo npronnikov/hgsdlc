@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.execution.result.RunListCounts;
 import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
-import ru.hgd.sdlc.application.project.ProjectAuthorization;
 import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -49,14 +48,14 @@ public class AuthorizationService implements RunAccess {
 
     public AuthorizationService(ProjectQueries projectRepository, ExecutionRunRepository runRepository,
             ExecutionAuditEventRepository auditEventRepository, ExecutionGateInstanceRepository gateRepository,
-            ExecutionRunScheduleRepository scheduleRepository, TeamIdentityQueries teamRepository) {
+            ExecutionRunScheduleRepository scheduleRepository, TeamIdentityQueries teamRepository, ProjectAccess projectAccess) {
         this.projectRepository = projectRepository;
         this.runRepository = runRepository;
         this.auditEventRepository = auditEventRepository;
         this.gateRepository = gateRepository;
         this.scheduleRepository = scheduleRepository;
         this.teamRepository = teamRepository;
-        this.projectAccess = new ProjectAuthorization(projectRepository, teamRepository);
+        this.projectAccess = projectAccess;
     }
 
     @Override
@@ -108,11 +107,6 @@ public class AuthorizationService implements RunAccess {
 
     public void requirePublicationAccess(User user) {
         IdentityAuthorization.requirePublicationAccess(user);
-    }
-
-    @Override
-    public List<Project> listAccessibleProjects(User user) {
-        return projectAccess.listAccessibleProjects(user);
     }
 
     public List<Team> listAccessibleTeams(User user) {
@@ -173,51 +167,6 @@ public class AuthorizationService implements RunAccess {
             refsByProjectId.put(projectId, new ProjectTeamRef(project.getTeamId(), team == null ? null : team.getName()));
         }
         return refsByProjectId;
-    }
-
-    public UUID resolveProjectTeamIdForCreate(User user, UUID requestedTeamId) {
-        return projectAccess.resolveProjectTeamIdForCreate(user, requestedTeamId);
-    }
-
-    @Override
-    public Project requireProjectView(UUID projectId, User user) {
-        return projectAccess.requireProjectView(projectId, user);
-    }
-
-    public Project requireProjectEdit(UUID projectId, User user) {
-        return projectAccess.requireProjectEdit(projectId, user);
-    }
-
-    public Project requireProjectExternalGateManage(UUID projectId, User user) {
-        return projectAccess.requireProjectExternalGateManage(projectId, user);
-    }
-
-    public Project requireProjectMcpManage(UUID projectId, User user) {
-        return projectAccess.requireProjectMcpManage(projectId, user);
-    }
-
-    public Project requireProjectWebhookManage(UUID projectId, User user) {
-        return projectAccess.requireProjectWebhookManage(projectId, user);
-    }
-
-    public Project requireProjectRulesEdit(UUID projectId, User user) {
-        return projectAccess.requireProjectRulesEdit(projectId, user);
-    }
-
-    public Project requireProjectPublicationTemplateEdit(UUID projectId, User user) {
-        return projectAccess.requireProjectPublicationTemplateEdit(projectId, user);
-    }
-
-    public Project requireProjectArchive(UUID projectId, User user) {
-        return projectAccess.requireProjectArchive(projectId, user);
-    }
-
-    public Project requireLaunchFromProductUi(UUID projectId, User user) {
-        return projectAccess.requireLaunchFromProductUi(projectId, user);
-    }
-
-    public Project requireLaunchFromRunConsole(UUID projectId, User user) {
-        return projectAccess.requireLaunchFromRunConsole(projectId, user);
     }
 
     @Override
@@ -300,7 +249,7 @@ public class AuthorizationService implements RunAccess {
     }
 
     public List<RunEntity> listAccessibleRunsByProject(UUID projectId, User user, int limit) {
-        requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         PageRequest pageRequest = PageRequest.of(0, limit <= 0 ? 10 : limit);
         if (isPlatformOperator(user)) {
             return runRepository.findByProjectIdOrderByCreatedAtDesc(projectId, pageRequest);
@@ -363,7 +312,7 @@ public class AuthorizationService implements RunAccess {
     public List<RunScheduleEntity> listAccessibleSchedules(User user, UUID projectId) {
         requireAuthenticated(user, "Authentication is required to view schedules");
         if (projectId != null) {
-            requireProjectView(projectId, user);
+            projectAccess.requireProjectView(projectId, user);
         }
         if (isPlatformOperator(user)) {
             return projectId == null

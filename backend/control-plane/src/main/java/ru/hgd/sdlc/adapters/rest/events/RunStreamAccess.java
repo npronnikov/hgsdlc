@@ -7,6 +7,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
@@ -39,6 +40,7 @@ public final class RunStreamAccess implements AutoCloseable {
     private static final Duration AUTH_TTL = Duration.ofSeconds(5);
     private final AuthQueryUseCase auth;
     private final AuthorizationService authorization;
+    private final ProjectAccess projectAccess;
     private final ObjectProvider<JwtDecoder> jwtDecoder;
     private final OidcUserResolver oidc;
     private final WorkerSettingQueries settings;
@@ -49,10 +51,12 @@ public final class RunStreamAccess implements AutoCloseable {
     private volatile boolean policyLoaded;
     private volatile boolean enabled;
 
-    public RunStreamAccess(AuthQueryUseCase auth, AuthorizationService authorization, ObjectProvider<JwtDecoder> jwtDecoder,
+    public RunStreamAccess(AuthQueryUseCase auth, AuthorizationService authorization, ProjectAccess projectAccess,
+                           ObjectProvider<JwtDecoder> jwtDecoder,
                            OidcUserResolver oidc, WorkerSettingQueries settings) {
         this.auth = auth;
         this.authorization = authorization;
+        this.projectAccess = projectAccess;
         this.jwtDecoder = jwtDecoder;
         this.oidc = oidc;
         this.settings = settings;
@@ -114,7 +118,7 @@ public final class RunStreamAccess implements AutoCloseable {
         authorization.requireAuthenticated(user, "Authentication is required to subscribe to Run events");
         boolean platform = authorization.isPlatformOperator(user);
         UUID teamId = platform ? null : authorization.requireTeamId(user);
-        Set<UUID> projects = platform ? Set.of() : authorization.listAccessibleProjects(user).stream()
+        Set<UUID> projects = platform ? Set.of() : projectAccess.listAccessibleProjects(user).stream()
                 .map(Project::getId).collect(Collectors.toUnmodifiableSet());
         Set<String> roles = user.getEffectiveRoles().stream().map(Enum::name).collect(Collectors.toUnmodifiableSet());
         return new Scope(user.getId(), teamId, platform, roles, projects);

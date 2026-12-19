@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
@@ -64,22 +65,24 @@ public class RunContextFetcher {
     private static final int FLOW_TITLE_MAX_CHARS = 80;
 
     private final AuthorizationViews authorizationService;
+    private final ProjectAccess projectAccess;
     private final RunContextReadViews runReads;
     private final AssistantRunWorkspaceContext workspace;
     private final RunAttemptContextViews attempts;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Autowired
-    public RunContextFetcher(AuthorizationViews authorizationService, RuntimeReadViews runReads,
+    public RunContextFetcher(AuthorizationViews authorizationService, ProjectAccess projectAccess, RuntimeReadViews runReads,
             AssistantRunWorkspaceContext workspace, RunAttemptContextViews attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        this(authorizationService, (RunContextReadViews) runReads, workspace, attempts, objectMapper);
+        this(authorizationService, projectAccess, (RunContextReadViews) runReads, workspace, attempts, objectMapper);
     }
 
-    private RunContextFetcher(AuthorizationViews authorizationService, RunContextReadViews runReads,
+    private RunContextFetcher(AuthorizationViews authorizationService, ProjectAccess projectAccess, RunContextReadViews runReads,
             AssistantRunWorkspaceContext workspace, RunAttemptContextViews attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.authorizationService = authorizationService;
+        this.projectAccess = projectAccess;
         this.runReads = runReads;
         this.workspace = workspace;
         this.attempts = attempts;
@@ -87,9 +90,9 @@ public class RunContextFetcher {
     }
 
     public <T extends RunContextReadViews & AssistantRunWorkspaceContext> RunContextFetcher(
-            AuthorizationViews authorizationService, T runtime, RunAttemptContextViews attempts,
+            AuthorizationViews authorizationService, ProjectAccess projectAccess, T runtime, RunAttemptContextViews attempts,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        this(authorizationService, runtime, runtime, attempts, objectMapper);
+        this(authorizationService, projectAccess, runtime, runtime, attempts, objectMapper);
     }
 
     private String toJson(Map<String, Object> m) {
@@ -130,7 +133,7 @@ public class RunContextFetcher {
                         // generic project configuration still requires project access.
                         if (context.ui() == null || context.ui().screen() != AssistantScreen.AUTONOMY) {
                             authorized.projectsById.computeIfAbsent(
-                                    projectId, pid -> authorizationService.requireProjectView(pid, user));
+                                    projectId, pid -> projectAccess.requireProjectView(pid, user));
                         }
                     }
                 }
@@ -209,7 +212,7 @@ public class RunContextFetcher {
         // Same for the project lookup: one cheap RBAC query, and it feeds the working-context
         // line's project name (the PROJECT block itself dedups when unchanged).
         try {
-            Project project = authorizationService.requireProjectView(run.projectId(), user);
+            Project project = projectAccess.requireProjectView(run.projectId(), user);
             if (project != null) {
                 authorized.projectsById.putIfAbsent(project.getId(), project);
                 if (emittedProjectIds.add(project.getId())) {

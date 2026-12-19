@@ -9,7 +9,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -57,7 +57,7 @@ class RunModelPreflightServiceTest {
             new AcpModelInfo("model-b", "Model B", null)
     ), SELECTION.catalogKey(), SELECTION.executionProfileKey(), "0", 9, SELECTION.settingsRevision());
 
-    private final AuthorizationService authorizationService = Mockito.mock(AuthorizationService.class);
+    private final ProjectAccess authorizationService = Mockito.mock(ProjectAccess.class);
     private final WorkflowRepository workflowRepository = Mockito.mock(WorkflowRepository.class);
     private final FlowYamlParser flowYamlParser = Mockito.mock(FlowYamlParser.class);
     private final WorkerModelCatalogStore catalogStore = Mockito.mock(WorkerModelCatalogStore.class);

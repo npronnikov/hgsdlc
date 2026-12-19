@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -56,7 +56,7 @@ class ProjectLaunchProfileServiceTest {
     private ProjectRepositoryRefRepository projectRefs;
     private ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository workflowRepository;
     private ExternalAdapterConfigRepository adapterConfigs;
-    private AuthorizationService authorization;
+    private ProjectAccess authorization;
     private ProductOwnerFlowEligibility eligibility;
     private ExternalGateBindingService gateBindings;
     private ProjectLaunchProfileService service;
@@ -73,7 +73,7 @@ class ProjectLaunchProfileServiceTest {
         projectRefs = mock(ProjectRepositoryRefRepository.class);
         workflowRepository = mock(ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository.class);
         adapterConfigs = mock(ExternalAdapterConfigRepository.class);
-        authorization = mock(AuthorizationService.class);
+        authorization = mock(ProjectAccess.class);
         eligibility = mock(ProductOwnerFlowEligibility.class);
         gateBindings = mock(ExternalGateBindingService.class);
         lenient().when(workflowRepository.findFirstByCanonicalName("flow@1.0"))

@@ -7,7 +7,6 @@ import ru.hgd.sdlc.application.execution.result.RuntimeViews.ScheduleView;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
-import ru.hgd.sdlc.domain.project.Project;
 
 import java.util.List;
 import java.util.UUID;
@@ -19,7 +18,6 @@ public interface AuthorizeUseCase extends AuthorizationViews {
 
     RunEntity requireRunView(UUID runId, User user);
 
-    Project requireProjectView(UUID projectId, User user);
 
     void requireCatalogView(User user);
 
@@ -31,7 +29,6 @@ public interface AuthorizeUseCase extends AuthorizationViews {
 
     boolean canViewAnalytics(User user);
 
-    List<Project> listAccessibleProjects(User user);
 
     List<RunScheduleEntity> listAccessibleSchedules(User user, UUID projectId);
 

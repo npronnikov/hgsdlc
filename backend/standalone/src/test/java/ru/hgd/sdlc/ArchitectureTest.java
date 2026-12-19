@@ -3,6 +3,7 @@ package ru.hgd.sdlc;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -24,7 +25,14 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.RepositoryDefinition;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.IdentityAuthorization;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.application.project.ProjectAuthorization;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.RuntimeCompositionConfiguration;
@@ -484,11 +492,68 @@ class ArchitectureTest {
     }
 
     @Test
-    void securityConfigurationUsesTheAuthorizationPort() {
-        noClasses()
-                .that().haveFullyQualifiedName("ru.hgd.sdlc.bootstrap.SecurityConfig")
-                .should().dependOnClassesThat()
-                .haveFullyQualifiedName("ru.hgd.sdlc.application.authz.AuthorizationService")
+    void securityConfigurationUsesIdentityAuthorization() {
+        String security = "ru.hgd.sdlc.bootstrap.SecurityConfig";
+        classes().that().haveFullyQualifiedName(security)
+                .should().dependOnClassesThat().haveFullyQualifiedName(IdentityAuthorization.class.getName())
+                .check(CLASSES);
+        noClasses().that().haveFullyQualifiedName(security)
+                .should().dependOnClassesThat(named("execution authorization", Set.of(
+                        AuthorizationService.class.getName(), AuthorizeUseCase.class.getName(),
+                        AuthorizationViews.class.getName(), RunAccess.class.getName())))
+                .check(CLASSES);
+    }
+
+    @Test
+    void projectAccessPolicyBelongsToProjects() {
+        assertFalse(ProjectAccess.class.isAssignableFrom(RunAccess.class));
+        Set<String> projectMethods = Arrays.stream(ProjectAccess.class.getMethods())
+                .map(java.lang.reflect.Method::getName)
+                .filter(name -> !name.equals("isPlatformOperator"))
+                .collect(Collectors.toSet());
+        for (Class<?> contract : Set.of(RunAccess.class, AuthorizeUseCase.class,
+                AuthorizationViews.class, AuthorizationService.class)) {
+            assertTrue(Arrays.stream(contract.getMethods()).noneMatch(method -> projectMethods.contains(method.getName())),
+                    "Project-specific operation in " + contract.getName());
+        }
+        String owner = moduleOrigin(CLASSES.get(ProjectAccess.class));
+        assertEquals(owner, moduleOrigin(CLASSES.get(ProjectAuthorization.class)));
+        noClasses().that(outsideModules(Set.of(owner)))
+                .should().dependOnClassesThat().haveFullyQualifiedName(ProjectAuthorization.class.getName())
+                .check(CLASSES);
+        assertEquals(Set.of(ProjectAuthorization.class.getName()), CLASSES.stream()
+                .filter(type -> !type.isInterface() && type.isAssignableTo(ProjectAccess.class))
+                .map(JavaClass::getName).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void projectAuthorizationConsumersUseTheOwnerPort() {
+        Set<String> pureProjectConsumers = Set.of(
+                "ProjectMcpSettingsController", "ExternalGateAdapterController", "ExternalGatePreflightService",
+                "RunModelPreflightService", "RunMcpPreflightService", "RunCreationFacade", "RunCreationController",
+                "BenchmarkDefinitionController", "BenchmarkBasketController", "BenchmarkCommandController",
+                "BenchmarkRunReadController", "BenchmarkRunDeletionController", "BenchmarkReportReadController",
+                "ProjectPageContextResolver", "BenchPageContextResolver", "BenchmarkAssistantRunReader",
+                "ProjectLaunchProfileService", "BenchmarkSourceAccess", "BenchmarkJudgeLogLookup",
+                "RunCreationPreparationService");
+        Set<String> mixedConsumers = Set.of("ProjectController", "WebhookController", "RunScheduleController",
+                "RunStreamAccess", "RunContextFetcher", "RunScopePageContextResolver", "AuthorizationService");
+        Set<String> expectedConsumers = new java.util.HashSet<>(pureProjectConsumers);
+        expectedConsumers.addAll(mixedConsumers);
+        Set<String> actualConsumers = CLASSES.stream()
+                .filter(type -> expectedConsumers.contains(type.getSimpleName()))
+                .filter(type -> type.getMethodCallsFromSelf().stream()
+                        .anyMatch(call -> call.getTargetOwner().getName().equals(ProjectAccess.class.getName())))
+                .map(JavaClass::getSimpleName).collect(Collectors.toSet());
+        assertEquals(expectedConsumers, actualConsumers);
+        noClasses().that(new DescribedPredicate<JavaClass>("project-only authorization consumers") {
+                    @Override public boolean test(JavaClass type) {
+                        return pureProjectConsumers.contains(type.getSimpleName());
+                    }
+                })
+                .should().dependOnClassesThat(named("execution authorization", Set.of(
+                        AuthorizationService.class.getName(), AuthorizeUseCase.class.getName(),
+                        AuthorizationViews.class.getName(), RunAccess.class.getName())))
                 .check(CLASSES);
     }
 

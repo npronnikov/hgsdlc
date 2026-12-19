@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -19,9 +19,9 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 public class BenchmarkRunReadController {
     private final BenchmarkRunQueries runs;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
 
-    public BenchmarkRunReadController(BenchmarkRunQueries runs, AuthorizationService authorization) {
+    public BenchmarkRunReadController(BenchmarkRunQueries runs, ProjectAccess authorization) {
         this.runs = runs;
         this.authorization = authorization;
     }

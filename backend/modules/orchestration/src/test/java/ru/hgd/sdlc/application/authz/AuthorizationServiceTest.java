@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.project.ProjectAuthorization;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.team.port.in.TeamIdentityQueries;
 import ru.hgd.sdlc.domain.project.Project;
@@ -45,7 +46,11 @@ class AuthorizationServiceTest {
 
     private AuthorizationService service() {
         return new AuthorizationService(projectRepository, runRepository, auditEventRepository,
-                gateRepository, scheduleRepository, teamRepository);
+                gateRepository, scheduleRepository, teamRepository, projectPolicy());
+    }
+
+    private ProjectAuthorization projectPolicy() {
+        return new ProjectAuthorization(projectRepository, teamRepository);
     }
 
     @Test
@@ -56,6 +61,7 @@ class AuthorizationServiceTest {
             assertTrue(authorization.permissions(actor).values().stream().noneMatch(Boolean.TRUE::equals));
             assertThrows(ForbiddenException.class, () -> authorization.requireCatalogView(actor));
             assertThrows(ForbiddenException.class, () -> authorization.requirePlatformOperator(actor, "operator"));
+            assertThrows(ForbiddenException.class, () -> projectPolicy().requireProjectView(UUID.randomUUID(), actor));
         }
     }
 
@@ -75,6 +81,7 @@ class AuthorizationServiceTest {
         when(runRepository.findByIdAndProjectTeamId(runId, teamId)).thenReturn(Optional.of(run));
         when(scheduleRepository.findByIdAndProjectTeamId(scheduleId, teamId)).thenReturn(Optional.of(schedule));
         AuthorizationService service = service();
+        ProjectAuthorization projectPolicy = projectPolicy();
         var permissions = service.permissions(actor);
         assertTrue(permissions.get("catalog_view"));
         assertFalse(permissions.get("catalog_edit"));
@@ -82,29 +89,29 @@ class AuthorizationServiceTest {
         assertEquals(teamRole == TeamRole.PRODUCT_OWNER, permissions.get("product_launch"));
         assertEquals(teamRole != TeamRole.PRODUCT_OWNER, permissions.get("run_console"));
         assertEquals(teamRole != TeamRole.PRODUCT_OWNER, permissions.get("project_settings_edit"));
-        assertEquals(teamId, service.resolveProjectTeamIdForCreate(actor, teamId));
-        assertEquals(project, service.requireProjectView(projectId, actor));
+        assertEquals(teamId, projectPolicy.resolveProjectTeamIdForCreate(actor, teamId));
+        assertEquals(project, projectPolicy.requireProjectView(projectId, actor));
         assertEquals(run, service.requireRunView(runId, actor));
         assertDoesNotThrow(() -> service.requireCatalogView(actor));
         if (teamRole == TeamRole.PRODUCT_OWNER) {
-            assertEquals(project, service.requireLaunchFromProductUi(projectId, actor));
-            assertThrows(ForbiddenException.class, () -> service.requireLaunchFromRunConsole(projectId, actor));
+            assertEquals(project, projectPolicy.requireLaunchFromProductUi(projectId, actor));
+            assertThrows(ForbiddenException.class, () -> projectPolicy.requireLaunchFromRunConsole(projectId, actor));
             assertThrows(ForbiddenException.class, () -> service.requireScheduleOperate(scheduleId, actor));
-            assertThrows(ForbiddenException.class, () -> service.requireProjectRulesEdit(projectId, actor));
+            assertThrows(ForbiddenException.class, () -> projectPolicy.requireProjectRulesEdit(projectId, actor));
             assertThrows(ForbiddenException.class, () -> service.requireRunOperate(runId, actor));
         } else {
-            assertThrows(ForbiddenException.class, () -> service.requireLaunchFromProductUi(projectId, actor));
-            assertEquals(project, service.requireLaunchFromRunConsole(projectId, actor));
-            assertEquals(project, service.requireProjectRulesEdit(projectId, actor));
-            assertEquals(project, service.requireProjectPublicationTemplateEdit(projectId, actor));
+            assertThrows(ForbiddenException.class, () -> projectPolicy.requireLaunchFromProductUi(projectId, actor));
+            assertEquals(project, projectPolicy.requireLaunchFromRunConsole(projectId, actor));
+            assertEquals(project, projectPolicy.requireProjectRulesEdit(projectId, actor));
+            assertEquals(project, projectPolicy.requireProjectPublicationTemplateEdit(projectId, actor));
             assertEquals(run, service.requireRunOperate(runId, actor));
             assertEquals(schedule, service.requireScheduleOperate(scheduleId, actor));
         }
         assertThrows(ForbiddenException.class, () -> service.requireUsersManage(actor));
         assertThrows(ForbiddenException.class, () -> service.requireCatalogEdit(actor));
         assertThrows(ForbiddenException.class, () -> service.requirePlatformOperator(actor, "benchmark"));
-        assertThrows(ForbiddenException.class, () -> service.resolveProjectTeamIdForCreate(actor, UUID.randomUUID()));
-        assertThrows(NotFoundException.class, () -> service.requireProjectView(UUID.randomUUID(), actor));
+        assertThrows(ForbiddenException.class, () -> projectPolicy.resolveProjectTeamIdForCreate(actor, UUID.randomUUID()));
+        assertThrows(NotFoundException.class, () -> projectPolicy.requireProjectView(UUID.randomUUID(), actor));
         assertThrows(NotFoundException.class, () -> service.requireRunView(UUID.randomUUID(), actor));
     }
 
@@ -116,9 +123,10 @@ class AuthorizationServiceTest {
         Project project = Project.builder().id(projectId).teamId(UUID.randomUUID()).build();
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         AuthorizationService service = service();
-        assertEquals(project, service.requireLaunchFromProductUi(projectId, actor));
-        assertEquals(project, service.requireLaunchFromRunConsole(projectId, actor));
-        assertEquals(project, service.requireProjectExternalGateManage(projectId, actor));
+        ProjectAuthorization projectPolicy = projectPolicy();
+        assertEquals(project, projectPolicy.requireLaunchFromProductUi(projectId, actor));
+        assertEquals(project, projectPolicy.requireLaunchFromRunConsole(projectId, actor));
+        assertEquals(project, projectPolicy.requireProjectExternalGateManage(projectId, actor));
         assertDoesNotThrow(() -> service.requireCatalogEdit(actor));
         assertDoesNotThrow(() -> service.requirePlatformOperator(actor, "benchmark"));
         if ("ADMIN".equals(role)) assertDoesNotThrow(() -> service.requireUsersManage(actor));
@@ -133,7 +141,8 @@ class AuthorizationServiceTest {
                 auditEventRepository,
                 gateRepository,
                 scheduleRepository,
-                teamRepository
+                teamRepository,
+                projectPolicy()
         );
         UUID projectIdOne = UUID.randomUUID();
         UUID projectIdTwo = UUID.randomUUID();

@@ -6,7 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -39,7 +39,7 @@ class RunMcpPreflightServiceTest {
     private static final String FLOW_NAME = "flow@1.0";
     private static final String FLOW_YAML = "id: flow\n";
 
-    private final AuthorizationService authorization = Mockito.mock(AuthorizationService.class);
+    private final ProjectAccess authorization = Mockito.mock(ProjectAccess.class);
     private final WorkflowRepository flows = Mockito.mock(WorkflowRepository.class);
     private final FlowYamlParser parser = Mockito.mock(FlowYamlParser.class);
     private final McpServerSettingsRepository settings = Mockito.mock(McpServerSettingsRepository.class);

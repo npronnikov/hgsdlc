@@ -4,7 +4,6 @@ import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.ScheduleView;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.project.Project;
 
 import java.util.List;
 import java.util.UUID;
@@ -16,8 +15,6 @@ public interface AuthorizationViews {
     GateView requireGateRespondSnapshot(UUID gateId, User user);
     ScheduleView requireScheduleOperateSnapshot(UUID scheduleId, User user);
     List<ScheduleView> listAccessibleScheduleViews(User user, UUID projectId);
-    Project requireProjectView(UUID projectId, User user);
-    List<Project> listAccessibleProjects(User user);
     void requireCatalogView(User user);
     void requireCatalogEdit(User user);
     void requireSettingsView(User user);

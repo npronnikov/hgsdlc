@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.project.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Qualifier;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.project.port.out.LaunchProfileDependencies;
 import ru.hgd.sdlc.application.project.port.out.LaunchProfileDependencies.AdapterView;
@@ -54,7 +53,7 @@ public class ProjectLaunchProfileService {
             ProjectLaunchProfileRepository profiles,
             ProjectRepository projectRepository,
             ProjectRepositoryRefRepository projectRepositoryRefs,
-            @Qualifier("projectAuthorization") ProjectAccess authorizationService,
+            ProjectAccess authorizationService,
             ObjectMapper mapper,
             LaunchProfileDependencies dependencies
     ) {

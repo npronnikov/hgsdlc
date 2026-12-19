@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -20,20 +21,23 @@ public class WebhookController {
     private final WebhookUseCase managementService;
     private final ObjectMapper objectMapper;
     private final AuthorizationService authorizationService;
+    private final ProjectAccess projectAccess;
 
     public WebhookController(
             WebhookUseCase managementService,
             ObjectMapper objectMapper,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ProjectAccess projectAccess
     ) {
         this.managementService = managementService;
         this.objectMapper = objectMapper;
         this.authorizationService = authorizationService;
+        this.projectAccess = projectAccess;
     }
 
     @GetMapping("/projects/{projectId}/webhooks/settings")
     public WebhookSettingsResponse getSettings(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         return WebhookSettingsResponse.from(managementService.settings(projectId));
     }
 
@@ -43,7 +47,7 @@ public class WebhookController {
             @RequestBody WebhookSettingsRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectWebhookManage(projectId, user);
+        projectAccess.requireProjectWebhookManage(projectId, user);
         if (request == null || request.outboundEnabled() == null) {
             throw new ValidationException("outbound_enabled is required");
         }
@@ -53,7 +57,7 @@ public class WebhookController {
 
     @GetMapping("/projects/{projectId}/webhooks/outbound")
     public List<OutboundHookResponse> listOutbound(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         return managementService.listOutbound(projectId).stream().map(OutboundHookResponse::from).toList();
     }
 
@@ -61,7 +65,7 @@ public class WebhookController {
     @ResponseStatus(HttpStatus.CREATED)
     public OutboundHookResponse createOutbound(@PathVariable UUID projectId,
             @RequestBody OutboundHookRequest request, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectWebhookManage(projectId, user);
+        projectAccess.requireProjectWebhookManage(projectId, user);
         return OutboundHookResponse.from(managementService.createOutbound(
                 projectId,
                 request.name(),
@@ -77,14 +81,14 @@ public class WebhookController {
     @GetMapping("/projects/{projectId}/webhooks/outbound/{id}")
     public OutboundHookResponse getOutbound(@PathVariable UUID projectId, @PathVariable UUID id,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         return OutboundHookResponse.from(managementService.getOutbound(projectId, id));
     }
 
     @PutMapping("/projects/{projectId}/webhooks/outbound/{id}")
     public OutboundHookResponse updateOutbound(@PathVariable UUID projectId, @PathVariable UUID id,
             @RequestBody OutboundHookRequest request, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectWebhookManage(projectId, user);
+        projectAccess.requireProjectWebhookManage(projectId, user);
         return OutboundHookResponse.from(managementService.updateOutbound(
                 projectId,
                 id,
@@ -102,7 +106,7 @@ public class WebhookController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteOutbound(@PathVariable UUID projectId, @PathVariable UUID id,
             @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectWebhookManage(projectId, user);
+        projectAccess.requireProjectWebhookManage(projectId, user);
         managementService.deleteOutbound(projectId, id);
     }
 

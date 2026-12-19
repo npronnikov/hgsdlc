@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.assistant.service.ProjectPageContextResolver;
 import ru.hgd.sdlc.application.assistant.service.RunScopePageContextResolver;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillQueryUseCase;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillResult;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillSummaryResult;
@@ -64,6 +65,7 @@ import static org.mockito.Mockito.when;
 class AssistantPageContextServiceTest {
 
     private AuthorizationService authorizationService;
+    private ProjectAccess projectAccess;
     private GateReadUseCase gateReads;
     private OverviewQueryUseCase overviewQueryUseCase;
     private FlowQueryUseCase flowQueryUseCase;
@@ -85,6 +87,7 @@ class AssistantPageContextServiceTest {
     @BeforeEach
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
+        projectAccess = mock(ProjectAccess.class);
         gateReads = mock(GateReadUseCase.class);
         org.mockito.Mockito.doCallRealMethod().when(authorizationService).listAccessibleScheduleViews(any(), any());
         org.mockito.Mockito.doCallRealMethod().when(gateReads).findGateInboxViews(any());
@@ -110,17 +113,17 @@ class AssistantPageContextServiceTest {
                 new DashboardPageContextResolver(overviewQueryUseCase, objectMapper),
                 new CatalogPageContextResolver(flowQueryUseCase, skillQueryUseCase, subagentQueryUseCase,
                         authorizationService, objectMapper),
-                new RunScopePageContextResolver(authorizationService, gateReads,
+                new RunScopePageContextResolver(authorizationService, projectAccess, gateReads,
                         publicationQueryUseCase, settingsQueryUseCase, flowQueryUseCase, objectMapper),
-                new ProjectPageContextResolver(authorizationService, projectAutonomyQueryUseCase, projectQueryUseCase,
+                new ProjectPageContextResolver(projectAccess, projectAutonomyQueryUseCase, projectQueryUseCase,
                         projectPublicationTemplateService, repositoryRulesBootstrapSection, objectMapper),
                 new AdminPageContextResolver(authorizationService, settingsQueryUseCase, processStatus,
                         teamService, userManagementQueryUseCase, objectMapper),
-                new BenchPageContextResolver(authorizationService, objectMapper,
+                new BenchPageContextResolver(projectAccess, objectMapper,
                         benchmarkDefinitions, mock(ru.hgd.sdlc.application.benchmark.BenchmarkBasketService.class),
                         mock(ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults.class),
                         new ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantRunReader(benchmarkRunService,
-                                mock(ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries.class), authorizationService,
+                                mock(ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries.class), projectAccess,
                                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantLogs.class)))
         ));
     }
@@ -170,7 +173,7 @@ class AssistantPageContextServiceTest {
         Project p1 = Project.builder().id(UUID.randomUUID()).name("Alpha").status(ProjectStatus.ACTIVE)
                 .description("desc").teamId(UUID.randomUUID()).build();
         Project p2 = Project.builder().id(UUID.randomUUID()).name("Beta").status(ProjectStatus.ARCHIVED).build();
-        when(authorizationService.listAccessibleProjects(user)).thenReturn(List.of(p1, p2));
+        when(projectAccess.listAccessibleProjects(user)).thenReturn(List.of(p1, p2));
 
         String json = body(service.resolve(AssistantScreen.PROJECTS, ctx(AssistantScreen.PROJECTS, "/projects"), user));
 
@@ -429,7 +432,7 @@ class AssistantPageContextServiceTest {
     void benchmarkRegistryEmitsOnlyAccessibleDefinitions() {
         User user = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.ADMIN).build();
         UUID projectId = UUID.randomUUID();
-        when(authorizationService.listAccessibleProjects(user)).thenReturn(List.of(Project.builder().id(projectId).build()));
+        when(projectAccess.listAccessibleProjects(user)).thenReturn(List.of(Project.builder().id(projectId).build()));
         when(benchmarkDefinitions.list(projectId)).thenReturn(List.of());
 
         String json = body(service.resolve(AssistantScreen.BENCHMARK,

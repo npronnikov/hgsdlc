@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeRetry;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRecommendationDecision;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
@@ -27,11 +27,11 @@ public class BenchmarkCommandController {
     private final OwnedBenchmarkCaseStop cancellation;
     private final BenchmarkJudgeRetry retry;
     private final BenchmarkRecommendationDecision decisions;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
 
     public BenchmarkCommandController(BenchmarkRunQueries runs, BenchmarkReportQueries reports,
             OwnedBenchmarkCaseStop cancellation, BenchmarkJudgeRetry retry, BenchmarkRecommendationDecision decisions,
-            AuthorizationService authorization) {
+            ProjectAccess authorization) {
         this.runs = runs;
         this.reports = reports;
         this.cancellation = cancellation;

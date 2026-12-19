@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.assistant.service.PageDataFence;
 import ru.hgd.sdlc.application.assistant.service.RunContextFetcher;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.port.in.AssistantRunWorkspaceContext;
@@ -44,6 +45,7 @@ import static org.mockito.Mockito.when;
 class RunContextFetcherTest {
 
     private AuthorizationService authorizationService;
+    private ProjectAccess projectAccess;
     private RuntimeReadViews readViews;
     private AssistantRunWorkspaceContext workspace;
     private RunContextFetcher fetcher;
@@ -54,9 +56,10 @@ class RunContextFetcherTest {
     @BeforeEach
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
+        projectAccess = mock(ProjectAccess.class);
         readViews = mock(RuntimeReadViews.class);
         workspace = mock(AssistantRunWorkspaceContext.class);
-        fetcher = new RunContextFetcher(authorizationService, readViews, workspace,
+        fetcher = new RunContextFetcher(authorizationService, projectAccess, readViews, workspace,
                 mock(RunAttemptContextViews.class), new ObjectMapper());
         user = User.builder().id(UUID.randomUUID()).build();
         runId = UUID.randomUUID();
@@ -67,7 +70,7 @@ class RunContextFetcherTest {
                 .createdAt(Instant.now()).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(run.getProjectId(), user))
+        when(projectAccess.requireProjectView(run.getProjectId(), user))
                 .thenReturn(Project.builder().id(run.getProjectId()).name("P")
                         .status(ProjectStatus.ACTIVE).build());
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());

@@ -27,7 +27,7 @@ import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration("securityConfig")
@@ -59,8 +59,7 @@ public class SecurityConfig {
                                                    TokenAuthFilter tokenAuthFilter,
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
                                                    ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
-                                                   JsonAuthErrorHandler jsonAuthErrorHandler,
-                                                   AuthorizeUseCase authorization) throws Exception {
+                                                   JsonAuthErrorHandler jsonAuthErrorHandler) throws Exception {
         // Бин появляется только при настроенном auth.oidc.jwk-set-uri (OidcAuthConfig):
         // без OIDC цепочка остаётся прежней — ApiKey + opaque-сессии.
         JwtAuthFilter jwtAuthFilter = jwtAuthFilterProvider.getIfAvailable();
@@ -96,7 +95,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/analytics/**")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 authentication.get().getPrincipal() instanceof User user
-                                        && authorization.canViewAnalytics(user)))
+                                        && IdentityAuthorization.canViewAnalytics(user)))
                         .anyRequest().authenticated()
                 )
                 .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))

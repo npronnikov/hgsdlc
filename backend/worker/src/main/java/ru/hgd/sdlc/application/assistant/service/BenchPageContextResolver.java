@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
@@ -27,7 +27,7 @@ import static ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantRunRea
 /** Resolves authoritative page data; UI state supplies selection and unsaved edits only. */
 @RequiredArgsConstructor
 public class BenchPageContextResolver implements PageContextResolver {
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
     private final ObjectMapper json;
     private final BenchmarkDefinitionService definitions;
     private final BenchmarkBasketService baskets;

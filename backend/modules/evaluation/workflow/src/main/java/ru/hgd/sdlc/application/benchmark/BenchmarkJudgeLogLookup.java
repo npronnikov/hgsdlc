@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.beans.factory.annotation.Qualifier;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -15,7 +14,7 @@ public class BenchmarkJudgeLogLookup {
     private final JdbcTemplate jdbc;
     private final ProjectAccess authorization;
 
-    public BenchmarkJudgeLogLookup(JdbcTemplate jdbc, @Qualifier("projectAuthorization") ProjectAccess authorization) {
+    public BenchmarkJudgeLogLookup(JdbcTemplate jdbc, ProjectAccess authorization) {
         this.jdbc = jdbc;
         this.authorization = authorization;
     }

@@ -305,6 +305,9 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.domain.serverstate")) {
                     return true;
                 }
+                if (input.getName().equals("ru.hgd.sdlc.application.project.port.in.ProjectAccess")) {
+                    return true; // Owner guard for Run creation and schedule adapters.
+                }
                 if (input.getName().equals("ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries")) {
                     return true; // Read current identity for command authorization and replay.
                 }

@@ -4,7 +4,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingRecord;
@@ -22,11 +22,11 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/projects/{projectId}/mcp-servers")
 public class ProjectMcpSettingsController {
-    private final AuthorizationService authorizationService;
+    private final ProjectAccess authorizationService;
     private final McpSettingsService settingsService;
     private final McpServerPreviewService previewService;
 
-    public ProjectMcpSettingsController(AuthorizationService authorizationService, McpSettingsService settingsService,
+    public ProjectMcpSettingsController(ProjectAccess authorizationService, McpSettingsService settingsService,
             McpServerPreviewService previewService) {
         this.authorizationService = authorizationService;
         this.settingsService = settingsService;

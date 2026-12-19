@@ -58,6 +58,7 @@ import ru.hgd.sdlc.application.execution.service.DebugContinuationRequest;
 import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -450,6 +451,7 @@ class ApiModuleContextTest {
     private static void assertSharedApiComposition(ServletWebServerApplicationContext context) throws Exception {
         assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
         assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
+        assertThat(context.getBeansOfType(ProjectAccess.class)).containsOnlyKeys("projectAuthorization");
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
         assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
         assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");

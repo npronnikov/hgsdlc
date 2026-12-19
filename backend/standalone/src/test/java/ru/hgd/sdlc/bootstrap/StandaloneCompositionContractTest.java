@@ -44,6 +44,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.scheduling.LocalSchedulerWorkerDelivery;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
@@ -106,6 +107,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(OwnedRunStartupRecovery.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
+        assertThat(fixtureContext.getBeansOfType(ProjectAccess.class)).containsOnlyKeys("projectAuthorization");
         assertThat(startupAdmission.isReady()).isTrue();
         verify(startupAdmission, times(1)).applicationReady();
         assertThat(worker.acceptsWork()).isTrue();

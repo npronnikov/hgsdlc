@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
@@ -30,9 +30,9 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 public class BenchmarkBasketController {
     private final BenchmarkBasketService baskets;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
 
-    public BenchmarkBasketController(BenchmarkBasketService baskets, AuthorizationService authorization) {
+    public BenchmarkBasketController(BenchmarkBasketService baskets, ProjectAccess authorization) {
         this.baskets = baskets;
         this.authorization = authorization;
     }

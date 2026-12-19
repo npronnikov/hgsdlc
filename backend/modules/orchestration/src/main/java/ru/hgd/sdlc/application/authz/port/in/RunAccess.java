@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.authz.port.in;
 import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.ScheduleView;
-import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -15,7 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 /** Execution access decisions supplied by the composed identity/project/run policy implementation. */
-public interface RunAccess extends AuthorizeUseCase, ProjectAccess {
+public interface RunAccess extends AuthorizeUseCase {
     void requireAuthenticated(User user, String message);
     RunEntity requireRunOperate(UUID runId, User user);
     RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user);

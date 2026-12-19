@@ -22,7 +22,7 @@ import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateResponse;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
@@ -60,7 +60,7 @@ class ApiRunCreationConfigurationTest {
                 .username("operator").enabled(true).build();
         var users = mock(UserIdentityQueries.class);
         when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
-        var authorization = mock(AuthorizationService.class);
+        var authorization = mock(ProjectAccess.class);
         var creation = mock(RunCreationUseCase.class);
         var mapper = new ObjectMapper();
         when(creation.<RunCreateResponse>createWithViewReceipt(any(), eq(projectId), same(actor), any(), any(), any()))
@@ -90,7 +90,7 @@ class ApiRunCreationConfigurationTest {
             context.getEnvironment().getPropertySources()
                     .addFirst(new MapPropertySource("role", Map.of("hgsdlc.application.role", "api")));
             context.registerBean(ObjectMapper.class, () -> mapper);
-            context.registerBean(AuthorizationService.class, () -> authorization);
+            context.registerBean(ProjectAccess.class, () -> authorization);
             context.registerBean(UserIdentityQueries.class, () -> users);
             context.registerBean(RunCreationUseCase.class, () -> creation);
             context.registerBean(IdempotencyService.class, () -> new IdempotencyService(mapper));

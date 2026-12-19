@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
-import org.springframework.beans.factory.annotation.Qualifier;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
@@ -26,7 +25,7 @@ public class BenchmarkSourceAccess {
     private final ProjectAccess authorization;
     private final UserIdentityQueries users;
 
-    public BenchmarkSourceAccess(@Qualifier("projectAuthorization") ProjectAccess authorization, UserIdentityQueries users) {
+    public BenchmarkSourceAccess(ProjectAccess authorization, UserIdentityQueries users) {
         this.authorization = authorization;
         this.users = users;
     }

@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowVersionQueries;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -18,13 +18,13 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 public class RunModelPreflightService implements RunModelPreflightUseCase {
-    private final AuthorizationService authorizationService;
+    private final ProjectAccess authorizationService;
     private final FlowVersionQueries workflowRepository;
     private final FlowYamlParser flowYamlParser;
     private final RunModelResolutionService runModelResolutionService;
 
     public RunModelPreflightService(
-            AuthorizationService authorizationService,
+            ProjectAccess authorizationService,
             FlowVersionQueries workflowRepository,
             FlowYamlParser flowYamlParser,
             RunModelResolutionService runModelResolutionService

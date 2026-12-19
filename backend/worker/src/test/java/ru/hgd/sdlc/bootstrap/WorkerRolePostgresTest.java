@@ -52,6 +52,7 @@ import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
@@ -157,6 +158,7 @@ class WorkerRolePostgresTest {
             assertThat(context.getBean(SchedulerInvocationExecutor.class)).isNotNull();
             assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
             assertThat(context.getBeansOfType(RuntimeStartupAdmission.class)).hasSize(1);
+            assertThat(context.getBeansOfType(ProjectAccess.class)).containsOnlyKeys("projectAuthorization");
             assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
             assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
             assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");

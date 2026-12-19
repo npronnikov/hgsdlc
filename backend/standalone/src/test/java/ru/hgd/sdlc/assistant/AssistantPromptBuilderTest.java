@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.assistant.service.PromptAssembler;
 import ru.hgd.sdlc.application.assistant.service.RunContextFetcher;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
@@ -60,6 +61,7 @@ import static org.mockito.Mockito.when;
 class AssistantPromptBuilderTest {
 
     private AuthorizationService authorizationService;
+    private ProjectAccess projectAccess;
     private RuntimeReadViews readViews;
     private AssistantRunWorkspaceContext workspace;
     private RunAttemptContextViews attemptViews;
@@ -72,6 +74,7 @@ class AssistantPromptBuilderTest {
     @BeforeEach
     void setUp() {
         authorizationService = mock(AuthorizationService.class);
+        projectAccess = mock(ProjectAccess.class);
         readViews = mock(RuntimeReadViews.class);
         workspace = mock(AssistantRunWorkspaceContext.class);
         attemptViews = mock(RunAttemptContextViews.class);
@@ -81,7 +84,7 @@ class AssistantPromptBuilderTest {
         pageContextService = mock(AssistantPageContextService.class);
         // No global guidance by default -> existing prompt-shape assertions stay valid.
         when(pageSkillResolver.globalGuidance()).thenReturn(Optional.empty());
-        RunContextFetcher fetcher = new RunContextFetcher(authorizationService, readViews, workspace,
+        RunContextFetcher fetcher = new RunContextFetcher(authorizationService, projectAccess, readViews, workspace,
                 attemptViews, objectMapper);
         PromptAssembler assembler = new PromptAssembler(pageSkillResolver, settingsService);
         builder = new AssistantPromptBuilder(fetcher, assembler, pageContextService, authorizationService);
@@ -135,7 +138,7 @@ class AssistantPromptBuilderTest {
                 .build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -185,7 +188,7 @@ class AssistantPromptBuilderTest {
         String composed = assertDoesNotThrow(() -> builder.build(List.of(), context, user));
 
         verify(authorizationService, never()).requireRunViewSnapshot(any(), any());
-        verify(authorizationService, never()).requireProjectView(any(), any());
+        verify(projectAccess, never()).requireProjectView(any(), any());
         verify(readViews, never()).findCurrentGateView(any());
         verify(readViews, never())
                 .findAuditPage(any(), any(), any(), any(), any(), anyInt());
@@ -235,7 +238,7 @@ class AssistantPromptBuilderTest {
         }
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(fat, null, false)));
@@ -278,7 +281,7 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -322,7 +325,7 @@ class AssistantPromptBuilderTest {
                 .build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(ev), null, false)));
@@ -360,7 +363,7 @@ class AssistantPromptBuilderTest {
                 .id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -410,7 +413,7 @@ class AssistantPromptBuilderTest {
                 .id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -510,7 +513,7 @@ class AssistantPromptBuilderTest {
                 .errorCode("CMD_FAIL").build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -549,7 +552,7 @@ class AssistantPromptBuilderTest {
                 .build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -590,7 +593,7 @@ class AssistantPromptBuilderTest {
                 .errorCode("COMMAND_EXECUTION_FAILED").build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -699,7 +702,7 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -731,7 +734,7 @@ class AssistantPromptBuilderTest {
                 .build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -777,7 +780,7 @@ class AssistantPromptBuilderTest {
                 .startedAt(Instant.now()).finishedAt(Instant.now()).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -806,7 +809,7 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
@@ -851,7 +854,7 @@ class AssistantPromptBuilderTest {
                 .build());
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(events, null, false)));
@@ -888,7 +891,7 @@ class AssistantPromptBuilderTest {
         Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
 
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenAnswer(invocation -> RuntimeViewMapper.run(run));
-        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(projectAccess.requireProjectView(projectId, user)).thenReturn(project);
         when(readViews.findCurrentGateView(any())).thenReturn(Optional.empty());
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));

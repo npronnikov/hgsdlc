@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
@@ -32,6 +33,7 @@ public class ProjectController {
     private final ProjectCommitSettingsService commitSettingsService;
     private final ProjectRestMapper mapper;
     private final AuthorizationService authorizationService;
+    private final ProjectAccess projectAccess;
     private final ProjectRulesTemplateService projectRulesTemplateService;
 
     public ProjectController(
@@ -41,6 +43,7 @@ public class ProjectController {
             ProjectCommitSettingsService commitSettingsService,
             ProjectRestMapper mapper,
             AuthorizationService authorizationService,
+            ProjectAccess projectAccess,
             ProjectRulesTemplateService projectRulesTemplateService
     ) {
         this.projectQueryUseCase = projectQueryUseCase;
@@ -49,19 +52,20 @@ public class ProjectController {
         this.commitSettingsService = commitSettingsService;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
+        this.projectAccess = projectAccess;
         this.projectRulesTemplateService = projectRulesTemplateService;
     }
 
     @GetMapping
     public List<ProjectSummaryResponse> list(@AuthenticationPrincipal User user) {
-        return authorizationService.listAccessibleProjects(user).stream()
+        return projectAccess.listAccessibleProjects(user).stream()
                 .map(mapper::toProjectSummaryResponse)
                 .toList();
     }
 
     @PostMapping
     public ProjectResponse create(@RequestBody ProjectCreateRequest request, @AuthenticationPrincipal User user) {
-        UUID resolvedTeamId = authorizationService.resolveProjectTeamIdForCreate(user, request == null ? null : request.teamId());
+        UUID resolvedTeamId = projectAccess.resolveProjectTeamIdForCreate(user, request == null ? null : request.teamId());
         ProjectCreateRequest effectiveRequest = request == null
                 ? null
                 : new ProjectCreateRequest(
@@ -76,7 +80,7 @@ public class ProjectController {
 
     @GetMapping("/{projectId}")
     public ProjectResponse get(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
-        Project project = authorizationService.requireProjectView(projectId, user);
+        Project project = projectAccess.requireProjectView(projectId, user);
         return mapper.toProjectResponse(project);
     }
 
@@ -85,7 +89,7 @@ public class ProjectController {
             @PathVariable UUID projectId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectRulesEdit(projectId, user);
+        projectAccess.requireProjectRulesEdit(projectId, user);
         return mapper.toProjectRulesResponse(projectQueryUseCase.get(mapper.toGetProjectQuery(projectId)));
     }
 
@@ -95,7 +99,7 @@ public class ProjectController {
             @PathVariable String provider,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectRulesEdit(projectId, user);
+        projectAccess.requireProjectRulesEdit(projectId, user);
         SkillProvider parsed;
         try {
             parsed = SkillProvider.from(provider);
@@ -111,7 +115,7 @@ public class ProjectController {
             @RequestBody ProjectUpdateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        Project project = authorizationService.requireProjectEdit(projectId, user);
+        Project project = projectAccess.requireProjectEdit(projectId, user);
         if (request != null
                 && request.teamId() != null
                 && !request.teamId().equals(project.getTeamId())
@@ -127,7 +131,7 @@ public class ProjectController {
             @RequestBody ProjectRulesUpdateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectRulesEdit(projectId, user);
+        projectAccess.requireProjectRulesEdit(projectId, user);
         return mapper.toProjectRulesResponse(
                 projectCommandUseCase.updateRules(mapper.toUpdateProjectRulesCommand(projectId, request))
         );
@@ -135,19 +139,19 @@ public class ProjectController {
 
     @PostMapping("/{projectId}/archive")
     public ProjectResponse archive(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectArchive(projectId, user);
+        projectAccess.requireProjectArchive(projectId, user);
         return mapper.toProjectResponse(projectCommandUseCase.archive(mapper.toArchiveProjectCommand(projectId)));
     }
 
     @PostMapping("/{projectId}/restore")
     public ProjectResponse restore(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectArchive(projectId, user);
+        projectAccess.requireProjectArchive(projectId, user);
         return mapper.toProjectResponse(projectCommandUseCase.restore(mapper.toRestoreProjectCommand(projectId)));
     }
 
     @DeleteMapping("/{projectId}")
     public ResponseEntity<Void> delete(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
-        authorizationService.requireProjectArchive(projectId, user);
+        projectAccess.requireProjectArchive(projectId, user);
         projectCommandUseCase.delete(mapper.toDeleteProjectCommand(projectId));
         return ResponseEntity.noContent().build();
     }
@@ -157,7 +161,7 @@ public class ProjectController {
             @PathVariable UUID projectId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         return ProjectPublicationTemplatesResponse.from(publicationTemplateService.getTemplates(projectId));
     }
 
@@ -167,7 +171,7 @@ public class ProjectController {
             @RequestBody ProjectPublicationTemplatesRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectPublicationTemplateEdit(projectId, user);
+        projectAccess.requireProjectPublicationTemplateEdit(projectId, user);
         return ProjectPublicationTemplatesResponse.from(publicationTemplateService.updateTemplates(
                 projectId,
                 request == null ? null : request.toCommand()
@@ -179,7 +183,7 @@ public class ProjectController {
             @PathVariable UUID projectId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectPublicationTemplateEdit(projectId, user);
+        projectAccess.requireProjectPublicationTemplateEdit(projectId, user);
         return ProjectPublicationTemplatesResponse.from(publicationTemplateService.resetTemplates(projectId));
     }
 
@@ -188,7 +192,7 @@ public class ProjectController {
             @PathVariable UUID projectId,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         return ProjectCommitSettingsResponse.from(commitSettingsService.get(projectId));
     }
 
@@ -198,7 +202,7 @@ public class ProjectController {
             @RequestBody ProjectCommitSettingsRequest request,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireProjectPublicationTemplateEdit(projectId, user);
+        projectAccess.requireProjectPublicationTemplateEdit(projectId, user);
         if (request == null) {
             throw new ValidationException("Request body is required");
         }
@@ -212,7 +216,7 @@ public class ProjectController {
             @AuthenticationPrincipal User user,
             @RequestParam(name = "limit", defaultValue = "10") int limit
     ) {
-        authorizationService.requireProjectView(projectId, user);
+        projectAccess.requireProjectView(projectId, user);
         return authorizationService.listAccessibleRunViewsByProject(projectId, user, limit).stream()
                 .map((run) -> new RunSummaryResponse(
                         run.id(),

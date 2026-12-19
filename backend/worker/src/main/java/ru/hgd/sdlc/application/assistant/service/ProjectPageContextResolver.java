@@ -5,7 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.in.ProjectAutonomyQueryUseCase;
@@ -37,7 +37,7 @@ public class ProjectPageContextResolver implements PageContextResolver {
     private static final int RULES_BOOTSTRAP_CAP = 8192;
     private static final int GENERATED_RULES_CAP = 4096;
 
-    private final AuthorizeUseCase authorizationService;
+    private final ProjectAccess authorizationService;
     private final ProjectAutonomyQueryUseCase projectAutonomyQueryUseCase;
     private final ProjectQueryUseCase projectQueryUseCase;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;

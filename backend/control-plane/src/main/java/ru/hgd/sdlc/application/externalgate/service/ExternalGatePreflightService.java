@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.StoredCatalogContent;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterRuntimeQueries;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -38,14 +38,14 @@ public class ExternalGatePreflightService {
     private final FlowVersionQueries flowVersionRepository;
     private final FlowYamlParser flowYamlParser;
     private final ExternalAdapterRuntimeQueries adapterConfigRepository;
-    private final AuthorizationService authorizationService;
+    private final ProjectAccess authorizationService;
     private final ExternalGateRequestParameterService requestParameters;
 
     public ExternalGatePreflightService(
             FlowVersionQueries flowVersionRepository,
             FlowYamlParser flowYamlParser,
             ExternalAdapterRuntimeQueries adapterConfigRepository,
-            AuthorizationService authorizationService,
+            ProjectAccess authorizationService,
             ExternalGateRequestParameterService requestParameters
     ) {
         this.flowVersionRepository = flowVersionRepository;

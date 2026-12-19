@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 
@@ -23,10 +23,10 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api")
 public class RunCreationController {
-    private final AuthorizationService authorizationService;
+    private final ProjectAccess authorizationService;
     private final RunCreationFacade runCreationFacade;
 
-    public RunCreationController(AuthorizationService authorizationService, RunCreationFacade runCreationFacade) {
+    public RunCreationController(ProjectAccess authorizationService, RunCreationFacade runCreationFacade) {
         this.authorizationService = authorizationService;
         this.runCreationFacade = runCreationFacade;
     }

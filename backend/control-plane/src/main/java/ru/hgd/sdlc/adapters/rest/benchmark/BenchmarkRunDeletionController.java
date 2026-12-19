@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.ResponseStatus;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.domain.auth.User;
@@ -21,10 +21,10 @@ import java.util.UUID;
 public class BenchmarkRunDeletionController {
     private final BenchmarkRunQueries runs;
     private final BenchmarkDeletionService deletion;
-    private final AuthorizationService authorization;
+    private final ProjectAccess authorization;
 
     public BenchmarkRunDeletionController(BenchmarkRunQueries runs, BenchmarkDeletionService deletion,
-            AuthorizationService authorization) {
+            ProjectAccess authorization) {
         this.runs = runs;
         this.deletion = deletion;
         this.authorization = authorization;

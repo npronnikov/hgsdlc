@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.model.*;
 import ru.hgd.sdlc.application.assistant.service.*;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.benchmark.*;
 import ru.hgd.sdlc.domain.auth.*;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -20,7 +20,7 @@ import static org.mockito.Mockito.*;
 class BenchPageContextResolverTest {
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     final BenchmarkRunQueries runs = mock(BenchmarkRunQueries.class);
-    final AuthorizationService auth = mock(AuthorizationService.class);
+    final ProjectAccess auth = mock(ProjectAccess.class);
     final BenchmarkDefinitionService definitions = mock(BenchmarkDefinitionService.class);
     final BenchmarkReportQueries reports = mock(BenchmarkReportQueries.class);
     final BenchmarkBasketService baskets = mock(BenchmarkBasketService.class);
