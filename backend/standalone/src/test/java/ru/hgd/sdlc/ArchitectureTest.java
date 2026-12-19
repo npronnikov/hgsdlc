@@ -418,6 +418,30 @@ class ArchitectureTest {
     }
 
     @Test
+    void runtimeSettingsUsesModelCatalogOwnerPorts() {
+        String settings = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.settings.FirstRunDefaultModel"));
+        String orchestration = moduleOrigin(CLASSES.get(RunEntity.class));
+        for (String contract : Set.of("CodingAgentCheckQueries", "CodingAgentModelQueries",
+                "CodingAgentModelCatalogCommands")) {
+            assertEquals(orchestration, moduleOrigin(CLASSES.get(
+                    "ru.hgd.sdlc.application.execution.port.in." + contract)));
+        }
+        Set<String> internalTypes = Set.of(
+                "ru.hgd.sdlc.application.execution.service.CodingAgentCheckService",
+                "ru.hgd.sdlc.application.execution.service.RunModelResolutionService",
+                "ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore",
+                "ru.hgd.sdlc.adapters.persistence.execution.WorkerModelCatalogStoreImpl");
+        noClasses().that(DescribedPredicate.not(outsideModules(Set.of(settings))))
+                .should().dependOnClassesThat(new DescribedPredicate<JavaClass>("internal model catalog types") {
+                    @Override public boolean test(JavaClass type) {
+                        return internalTypes.stream().anyMatch(name -> type.getName().equals(name)
+                                || type.getName().startsWith(name + "$"));
+                    }
+                })
+                .check(CLASSES);
+    }
+
+    @Test
     void managedEntitiesArePrivateToTheirOwningDomain() {
         String orchestration = moduleOrigin(CLASSES.get(RunEntity.class));
         String execution = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.execution.service.RunStepService"));

@@ -18,6 +18,9 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -31,6 +34,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
@@ -42,6 +46,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Select
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -423,6 +428,95 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 .isFalse();
         assertThat(store.checkStatus(selection("default"), check.checkId(), heartbeat).state())
                 .isEqualTo(CheckState.SUPERSEDED);
+    }
+
+    @Test
+    void runtimeSettingsAndModelCatalogRollBackTogetherAfterInvalidation() {
+        var current = selection("default");
+        store.readOrRequest(current);
+        var worker = readyWorker(current);
+        publishCatalog(current, worker);
+        var heartbeat = Duration.ofMinutes(2);
+        var check = store.requestCheck(current, RefreshReason.MANUAL, heartbeat).orElseThrow();
+        var claim = store.claim(current, worker, heartbeat).orElseThrow();
+        var beforeCatalog = catalogConfiguration(current);
+        String beforeCommand = settingsService.getRuntimeAgentLaunchCommand("qwen");
+        String updatedCommand = beforeCommand + " --rollback-probe";
+        var commands = fixtureContext.getBean(CodingAgentModelCatalogCommands.class);
+
+        // The narrow owner bean must delegate through the MANDATORY store proxy.
+        assertThatThrownBy(() -> commands.clearConfiguration("qwen"))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(catalogConfiguration(current)).isEqualTo(beforeCatalog);
+
+        var command = new UpdateRuntimeSettingsCommand(null, "qwen", null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null,
+                updatedCommand, null, null, null, null, "test");
+        var failure = new IllegalStateException("injected failure after model catalog invalidation");
+        var transaction = new TransactionTemplate(fixtureContext.getBean(PlatformTransactionManager.class));
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            var updated = settingsService.updateRuntimeSettings(command);
+            assertThat(updated.agentLaunchCommand()).isEqualTo(updatedCommand);
+            assertThat(selection("default").settingsRevision()).isEqualTo(current.settingsRevision() + 1);
+            assertThat(catalogConfiguration(current))
+                    .containsEntry("configuration_revision", ((Long) beforeCatalog.get("configuration_revision")) + 1)
+                    .containsEntry("catalog_revision", ((Long) beforeCatalog.get("catalog_revision")) + 1)
+                    .containsEntry("snapshot_json", null)
+                    .containsEntry("refresh_json", null);
+            throw failure;
+        })).isSameAs(failure);
+
+        assertThat(settingsService.getRuntimeAgentLaunchCommand("qwen")).isEqualTo(beforeCommand);
+        assertThat(selection("default").settingsRevision()).isEqualTo(current.settingsRevision());
+        assertThat(catalogConfiguration(current)).isEqualTo(beforeCatalog);
+        assertThat(store.checkStatus(current, check.checkId(), heartbeat).state()).isEqualTo(CheckState.RUNNING);
+        assertThat(store.finish(claim, Outcome.PUBLISH,
+                List.of(new AcpModelInfo("after-rollback", "After rollback", null)), heartbeat)).isTrue();
+    }
+
+    @Test
+    void firstRunDefaultModelRequiresCurrentSuccessfulCheck() throws Exception {
+        var current = selection("default");
+        var worker = readyWorker(current);
+        var heartbeat = Duration.ofMinutes(2);
+        var check = store.requestCheck(current, RefreshReason.MANUAL, heartbeat).orElseThrow();
+        String token = loginFresh("admin", "admin");
+        String previousModel = settingsService.getRuntimeSettings().defaultCodingModel();
+        String newModel = "first-run-" + UUID.randomUUID();
+
+        saveDefaultModel(token, UUID.randomUUID(), newModel, 409);
+        saveDefaultModel(token, check.checkId(), newModel, 409);
+        var claim = store.claim(current, worker, heartbeat).orElseThrow();
+        assertThat(store.finish(claim, Outcome.FAILED, List.of(), heartbeat, "NO_MODELS")).isTrue();
+        saveDefaultModel(token, check.checkId(), newModel, 409);
+        assertThat(settingsService.getRuntimeSettings().defaultCodingModel()).isEqualTo(previousModel);
+        assertThat(selection("default").settingsRevision()).isEqualTo(current.settingsRevision());
+
+        var successful = store.requestCheck(current, RefreshReason.MANUAL, heartbeat).orElseThrow();
+        assertThat(successful.checkId()).isNotEqualTo(check.checkId());
+        var successfulClaim = store.claim(current, worker, heartbeat).orElseThrow();
+        assertThat(store.finish(successfulClaim, Outcome.PUBLISH,
+                List.of(new AcpModelInfo(newModel, "First run", null)), heartbeat)).isTrue();
+        saveDefaultModel(token, check.checkId(), newModel, 409);
+        assertThat(selection("default").settingsRevision()).isEqualTo(current.settingsRevision());
+
+        saveDefaultModel(token, successful.checkId(), newModel, 200);
+        assertThat(settingsService.getRuntimeSettings().defaultCodingModel()).isEqualTo(newModel);
+        assertThat(selection("default").settingsRevision()).isEqualTo(current.settingsRevision() + 1);
+    }
+
+    private Map<String, Object> catalogConfiguration(Selection selection) {
+        return jdbcTemplate.queryForMap("""
+                SELECT configuration_revision, catalog_revision, snapshot_json, refresh_json
+                FROM agent_model_catalog WHERE profile_key = ?
+                """, selection.catalogKey());
+    }
+
+    private void saveDefaultModel(String token, UUID checkId, String model, int expectedStatus) throws Exception {
+        mockMvc.perform(put("/api/settings/first-run/model").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("check_id", checkId, "model_id", model))))
+                .andExpect(status().is(expectedStatus));
     }
 
     @Test

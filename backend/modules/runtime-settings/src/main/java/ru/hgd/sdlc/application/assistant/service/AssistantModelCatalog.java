@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantModelCatalogQuery;
-import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelQueries;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
@@ -18,10 +18,10 @@ public class AssistantModelCatalog implements AssistantModelCatalogQuery {
 
     private final AgentWorkspaceSettings agents;
     private final WorkerExecutionSettings settings;
-    private final RunModelResolutionService models;
+    private final CodingAgentModelQueries models;
 
     public AssistantModelCatalog(AgentWorkspaceSettings agents, WorkerSettingQueries settings,
-            RunModelResolutionService models) {
+            CodingAgentModelQueries models) {
         this.agents = agents;
         this.settings = new WorkerExecutionSettings(settings::findById);
         this.models = models;

@@ -4,7 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -22,14 +22,14 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
     private final CatalogDestinationChangeGuard catalogDestinationGuard;
-    private final WorkerModelCatalogStore modelCatalog;
+    private final CodingAgentModelCatalogCommands modelCatalog;
     private final boolean apiRole;
     private final java.util.concurrent.locks.ReentrantLock runtimeUpdateLock = new java.util.concurrent.locks.ReentrantLock();
 
     public RuntimeSettingsAssembler(SystemSettingStore systemSettingStore, SettingsNormalizer normalizer,
             AgentTemplateLoader agentTemplateLoader, ScmProviderConfigService scmProviderConfigService,
             ApplicationEventPublisher eventPublisher, CatalogDestinationChangeGuard catalogDestinationGuard,
-            WorkerModelCatalogStore modelCatalog, @Value("${hgsdlc.application.role:standalone}") String applicationRole) {
+            CodingAgentModelCatalogCommands modelCatalog, @Value("${hgsdlc.application.role:standalone}") String applicationRole) {
         this.systemSettingStore = systemSettingStore;
         this.normalizer = normalizer;
         this.agentTemplateLoader = agentTemplateLoader;

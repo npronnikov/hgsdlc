@@ -147,7 +147,10 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ),
     ":modules:runtime-settings" to mapOf(
         "api" to setOf(
-            ":modules:assistant", ":modules:orchestration",
+            ":modules:analytics-api", ":modules:assistant", ":modules:configuration", ":modules:orchestration",
+        ),
+        "implementation" to setOf(
+            ":modules:catalog", ":modules:integrations", ":modules:orchestration-api", ":modules:projects", ":shared-kernel",
         ),
     ),
     ":modules:scheduling" to mapOf(

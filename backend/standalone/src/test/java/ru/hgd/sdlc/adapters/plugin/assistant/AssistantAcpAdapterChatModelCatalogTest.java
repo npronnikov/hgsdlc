@@ -5,7 +5,7 @@ import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
-import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelQueries;
 import ru.hgd.sdlc.application.assistant.service.AssistantModelCatalog;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
@@ -25,18 +25,18 @@ import static org.mockito.Mockito.when;
 
 /**
  * Catalog mapping for the chat-open selector: the assistant adapter reuses the shared
- * per-agent catalog (RunModelResolutionService) with the same agent-resolution semantics
+ * per-agent catalog (CodingAgentModelQueries) with the same agent-resolution semantics
  * as live sessions, seeds currentModelId from default_coding_model, and degrades to an
  * empty list on any probe failure instead of throwing.
  */
 class AssistantAcpAdapterChatModelCatalogTest {
 
     private final AssistantAcpSessionStore sessionStore = mock(AssistantAcpSessionStore.class);
-    private final RunModelResolutionService runModelResolutionService = mock(RunModelResolutionService.class);
+    private final CodingAgentModelQueries modelQueries = mock(CodingAgentModelQueries.class);
     private final AgentWorkspaceSettings agents = mock(AgentWorkspaceSettings.class);
     private final SettingsRepository settings = mock(SettingsRepository.class);
     private final AssistantAcpAdapter adapter =
-            new AssistantAcpAdapter(sessionStore, new AssistantModelCatalog(agents, settings, runModelResolutionService));
+            new AssistantAcpAdapter(sessionStore, new AssistantModelCatalog(agents, settings, modelQueries));
 
     private void stubSettings(String codingAgent, String defaultCodingModel) {
         var defaultSetting = Optional.ofNullable(defaultCodingModel)
@@ -46,7 +46,7 @@ class AssistantAcpAdapterChatModelCatalogTest {
     }
 
     private void stubCatalog(String agent, AcpModelInfo... models) {
-        when(runModelResolutionService.loadModels(agent)).thenReturn(List.of(models));
+        when(modelQueries.loadModels(agent)).thenReturn(List.of(models));
     }
 
     /** Stored agent flows straight through; default_coding_model seeds the current pick. */
@@ -100,14 +100,14 @@ class AssistantAcpAdapterChatModelCatalogTest {
         stubSettings("qwen", null);
         // doThrow, not when(): re-stubbing a throwing stub via when() would fire the old throw.
         doThrow(RunModelException.catalogUnavailable())
-                .when(runModelResolutionService).loadModels("qwen");
+                .when(modelQueries).loadModels("qwen");
 
         AssistantChatModels models = adapter.chatModelCatalog();
 
         assertTrue(models.availableModels().isEmpty());
 
         doThrow(new AcpProcessLimitReachedException("limit", Map.of()))
-                .when(runModelResolutionService).loadModels("qwen");
+                .when(modelQueries).loadModels("qwen");
 
         AssistantChatModels limited = adapter.chatModelCatalog();
 

@@ -7,6 +7,9 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.convert.ApplicationConversionService;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentCheckQueries;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelQueries;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
@@ -38,6 +41,9 @@ class ApiWorkerModelCatalogConfigurationTest {
                         .hasSingleBean(CodingAgentModelCatalogPort.class)
                         .doesNotHaveBean(WorkerModelCatalogRefresh.class)
                         .hasBean("codingAgentCheckService")
+                        .hasSingleBean(CodingAgentCheckQueries.class)
+                        .hasSingleBean(CodingAgentModelQueries.class)
+                        .hasSingleBean(CodingAgentModelCatalogCommands.class)
                         .doesNotHaveBean("unavailableWorkerModelCatalog")
                         .doesNotHaveBean("workerModelDiscovery"));
     }

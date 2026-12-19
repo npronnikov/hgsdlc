@@ -9,7 +9,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
@@ -25,7 +25,7 @@ class SettingsServiceTest {
         var catalogGuard = new CatalogDestinationChangeGuard(Mockito.mock(CatalogPublicationStateStore.class));
         RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer,
                 agentTemplateLoader, Mockito.mock(ScmProviderConfigService.class), event -> {}, catalogGuard,
-                Mockito.mock(WorkerModelCatalogStore.class), "standalone");
+                Mockito.mock(CodingAgentModelCatalogCommands.class), "standalone");
         return new SettingsService(
                 systemSettingStore,
                 runtimeSettingsAssembler,

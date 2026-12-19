@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelQueries;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
@@ -28,7 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public class RunModelResolutionService {
+public class RunModelResolutionService implements CodingAgentModelQueries {
     private static final Logger log = LoggerFactory.getLogger(RunModelResolutionService.class);
 
     private final CodingAgentModelCatalogPort catalogPort;
@@ -45,6 +46,7 @@ public class RunModelResolutionService {
         this.settings = new WorkerExecutionSettings(settings::findById);
     }
 
+    @Override
     public List<AcpModelInfo> loadModels(String codingAgent) {
         List<AcpModelInfo> models = catalogPort.loadModels(codingAgent);
         return models == null ? List.of() : List.copyOf(models);

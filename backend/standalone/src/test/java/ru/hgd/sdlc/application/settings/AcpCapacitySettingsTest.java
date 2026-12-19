@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
-import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
 import ru.hgd.sdlc.application.settings.port.out.CatalogPublicationStateStore;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -25,10 +25,10 @@ class AcpCapacitySettingsTest {
             data.put(setting.getSettingKey(), setting);
             return setting;
         });
-        service = service("standalone", event -> {}, mock(WorkerModelCatalogStore.class));
+        service = service("standalone", event -> {}, mock(CodingAgentModelCatalogCommands.class));
     }
 
-    private SettingsService service(String role, ApplicationEventPublisher events, WorkerModelCatalogStore catalog) {
+    private SettingsService service(String role, ApplicationEventPublisher events, CodingAgentModelCatalogCommands catalog) {
         var normalizer = new SettingsNormalizer();
         var templates = new AgentTemplateLoader();
         var store = new SystemSettingStore(repository, normalizer, templates,
@@ -62,7 +62,7 @@ class AcpCapacitySettingsTest {
 
     @Test
     void publishesRuntimeSettingsImmediatelyOnlyOnTheApiRole() {
-        var catalog = mock(WorkerModelCatalogStore.class);
+        var catalog = mock(CodingAgentModelCatalogCommands.class);
         var apiEvents = mock(ApplicationEventPublisher.class);
         var api = service("api", apiEvents, catalog);
         api.updateRuntimeSettings(limits(6, 2, 1));

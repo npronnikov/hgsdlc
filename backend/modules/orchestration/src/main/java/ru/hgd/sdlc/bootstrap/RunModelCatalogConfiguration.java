@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerModelCatalogStoreImpl;
+import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
@@ -33,6 +34,11 @@ public class RunModelCatalogConfiguration {
         WorkerModelCatalogStore workerModelCatalogStore(JdbcTemplate jdbc, ObjectMapper mapper,
                 @Value("${runtime.model-names-cache.ttl:24h}") Duration ttl, ApplicationEventPublisher events) {
             return new WorkerModelCatalogStoreImpl(jdbc, mapper, ttl, Duration.ofMinutes(2), Duration.ofSeconds(45), events);
+        }
+
+        @Bean
+        CodingAgentModelCatalogCommands codingAgentModelCatalogCommands(WorkerModelCatalogStore store) {
+            return store::clearConfiguration;
         }
 
         @Bean
