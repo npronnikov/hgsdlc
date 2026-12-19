@@ -111,7 +111,6 @@ public class OperationGateway {
                 // Business rows precede the scoped key. The lock callback only loads the current resource;
                 // status/version checks for a new command belong in apply, after the replay check.
                 C resource = lockResource.apply(prepared);
-                requireAccess.run();
                 Instant now = Instant.now();
                 var reservation = IdempotencyRecord.builder()
                         .id(UUID.randomUUID())
@@ -126,6 +125,9 @@ public class OperationGateway {
                     // is refreshed even if the scoped key was blocked waiting for the other transaction.
                     throw new ConflictException("Operation receipt disappeared");
                 }
+                // Reservation can wait for another transaction to roll back. Refresh access after that
+                // wait, while denial can still roll back the uncommitted reservation before any business write.
+                requireAccess.run();
                 Response<T> response = apply.apply(resource, prepared);
                 try {
                     reservation.setResponseJson(mapper.writeValueAsString(response.body()));

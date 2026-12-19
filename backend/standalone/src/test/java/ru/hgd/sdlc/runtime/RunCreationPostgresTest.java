@@ -268,8 +268,9 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                 () -> fail("A forbidden replay must not contact the owner")));
     }
 
-    @Test
-    void contenderRefreshesAuthorizationAfterWaitingForCommittedReceipt() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void contenderRefreshesAuthorizationAfterReservationWait(boolean commitWinner) throws Exception {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
         var project = projectRepository.findById(schedule.getProjectId()).orElseThrow();
         var actor = createTeamUser("receipt-contender-" + UUID.randomUUID(), "test", TeamRole.DEV, project.getTeamId());
@@ -286,6 +287,9 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
             var winner = pool.submit(() -> operations.command(request, authorized, () -> null, ignored -> {
                 reserved.countDown();
                 waitForRelease(releaseWinner);
+                if (!commitWinner) {
+                    throw new IllegalStateException("Injected winner rollback");
+                }
                 return expected;
             }));
             try {
@@ -301,10 +305,22 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                 actor.setTeamRole(TeamRole.PRODUCT_OWNER);
                 userRepository.save(actor);
                 releaseWinner.countDown();
-                assertEquals(expected, winner.get(10, TimeUnit.SECONDS));
+                if (commitWinner) {
+                    assertEquals(expected, winner.get(10, TimeUnit.SECONDS));
+                } else {
+                    var winnerFailure = assertThrows(java.util.concurrent.ExecutionException.class,
+                            () -> winner.get(10, TimeUnit.SECONDS));
+                    assertInstanceOf(ForbiddenException.class, winnerFailure.getCause());
+                }
                 var failure = assertThrows(java.util.concurrent.ExecutionException.class,
                         () -> contender.get(10, TimeUnit.SECONDS));
                 assertInstanceOf(ForbiddenException.class, failure.getCause());
+                if (!commitWinner) {
+                    assertTrue(idempotency.findByIdempotencyKeyAndScope(request.key(), request.scope()).isEmpty());
+                    actor.setTeamRole(TeamRole.DEV);
+                    userRepository.save(actor);
+                    assertEquals(expected, operations.command(request, authorized, () -> null, ignored -> expected));
+                }
                 assertEquals(actor.getId(), idempotency.findByIdempotencyKeyAndScope(request.key(), request.scope())
                         .orElseThrow().getActorUserId());
             } finally {

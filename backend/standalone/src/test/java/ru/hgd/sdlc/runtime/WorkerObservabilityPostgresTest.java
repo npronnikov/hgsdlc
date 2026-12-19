@@ -26,6 +26,11 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecution;
+import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
@@ -60,8 +65,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerObservabilityPostgresTest {
@@ -211,7 +220,7 @@ class WorkerObservabilityPostgresTest {
     }
 
     @Test
-    void idempotencyPruneUsesSharedJournalAndPreservesFreshAndPendingReceipts() {
+    void idempotencyPruneUsesSharedJournalAndPreservesFreshAndPendingReceipts() throws Exception {
         var now = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
         var cutoff = now.minusHours(24);
         jdbc.update("""
@@ -228,13 +237,13 @@ class WorkerObservabilityPostgresTest {
                     "--hgsdlc.scheduler.polling-interval=1h");
              var apiB = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=idempotency-prune",
                     "--hgsdlc.scheduler.polling-interval=1h")) {
-            var diagnostics = apiB.getBean(ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery.class);
-            org.awaitility.Awaitility.await().atMost(TIMEOUT).untilAsserted(() ->
+            var diagnostics = apiB.getBean(SchedulerDiagnosticsQuery.class);
+            await().atMost(TIMEOUT).untilAsserted(() ->
                     assertThat(diagnostics.snapshot().entries()).anyMatch(entry ->
                             entry.jobName().equals("idempotency-prune") && entry.instanceId().equals("global")));
             var task = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now());
             var journal = apiA.getBean(SchedulerInvocationJournal.class);
-            var receipts = apiA.getBean(ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository.class);
+            var receipts = apiA.getBean(IdempotencyRepository.class);
             journal.createOrRead(task);
             var interrupted = journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofMinutes(5));
             assertThat(interrupted.accepted()).isTrue();
@@ -243,25 +252,64 @@ class WorkerObservabilityPostgresTest {
             // First batch committed. Expire the original generation without completing its invocation.
             jdbc.update("UPDATE scheduler_job_executions SET lease_expires_at=now() - interval '1 second' WHERE invocation_id=?",
                     task.invocationId());
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> journal.inFence(interrupted.lease(), () ->
+            assertThatThrownBy(() -> journal.inFence(interrupted.lease(), () ->
                     receipts.deleteCompletedBefore(cutoff.toInstant(), 1000)))
-                    .isInstanceOf(ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException.class);
-            var operations = apiA.getBean(ru.hgd.sdlc.application.idempotency.OperationGateway.class);
-            var request = new ru.hgd.sdlc.application.idempotency.OperationGateway.Request<>(
-                    "active-replay", "retention-test", "hash", String.class);
+                    .isInstanceOf(SchedulerLeaseLostException.class);
+            var operations = apiA.getBean(OperationGateway.class);
+            var request = new OperationGateway.Request<>("active-replay", "retention-test", "hash", String.class);
             var accepted = operations.command(request, () -> {}, () -> null,
-                    ignored -> new ru.hgd.sdlc.application.idempotency.OperationGateway.Response<>(201, "original"));
-            var resultFuture = java.util.concurrent.CompletableFuture.supplyAsync(() ->
-                    apiB.getBean(SchedulerInvocationExecutor.class).execute(task.invocationId(), SchedulerTarget.global()));
-            assertThat(operations.command(request, () -> {}, () -> null, ignored -> {
-                throw new AssertionError("Fresh replay must not execute while pruning");
-            })).isEqualTo(accepted);
-            var result = resultFuture.join();
+                    ignored -> new OperationGateway.Response<>(201, "original"));
+            String expiringKey = jdbc.queryForObject("""
+                    SELECT idempotency_key FROM idempotency_keys
+                    WHERE scope='retention-test' AND completed_at <= ?
+                    ORDER BY completed_at,id LIMIT 1
+                    """, String.class, cutoff);
+            jdbc.update("""
+                    UPDATE idempotency_keys SET response_json=CAST(? AS jsonb), response_status=201
+                    WHERE scope='retention-test' AND idempotency_key=?
+                    """, "\"at-cutoff\"", expiringKey);
+            var expiringRequest = new OperationGateway.Request<>(expiringKey, "retention-test", "hash", String.class);
+            var concurrentRequest = new OperationGateway.Request<>("concurrent-reservation", "retention-test", "hash", String.class);
+            SchedulerExecution result;
+            // Hold one of the oldest eligible rows to establish that cleanup, replay and a new
+            // reservation/completion really overlap on separate connections.
+            try (var blocker = jdbc.getDataSource().getConnection()) {
+                blocker.setAutoCommit(false);
+                try (var lock = blocker.prepareStatement("""
+                        SELECT id FROM idempotency_keys WHERE scope='retention-test' AND idempotency_key=? FOR UPDATE
+                        """)) {
+                    lock.setString(1, expiringKey);
+                    try (var locked = lock.executeQuery()) {
+                        assertThat(locked.next()).isTrue();
+                    }
+                }
+                var resultFuture = CompletableFuture.supplyAsync(() ->
+                        apiB.getBean(SchedulerInvocationExecutor.class).execute(task.invocationId(), SchedulerTarget.global()));
+                try {
+                    await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForObject("""
+                            SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+                            AND wait_event_type='Lock' AND query ILIKE '%DELETE%' AND query ILIKE '%idempotency_keys%'
+                            """, Integer.class)).isPositive());
+                    assertThat(operations.command(request, () -> {}, () -> null, ignored -> {
+                        throw new AssertionError("Fresh replay must not execute while pruning");
+                    })).isEqualTo(accepted);
+                    assertThat(operations.command(expiringRequest, () -> {}, () -> null, ignored -> {
+                        throw new AssertionError("Existing receipt at cutoff must replay before deletion");
+                    }).body()).isEqualTo("at-cutoff");
+                    assertThat(operations.command(concurrentRequest, () -> {}, () -> null,
+                            ignored -> new OperationGateway.Response<>(201, "concurrent")).body()).isEqualTo("concurrent");
+                } finally {
+                    blocker.commit();
+                }
+                result = resultFuture.get(30, TimeUnit.SECONDS);
+            }
             assertThat(result.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
             assertThat(result.attemptGeneration()).isEqualTo(2);
             assertThat(result.result().summary().processed()).isEqualTo(2001);
             assertThat(apiA.getBean(SchedulerInvocationExecutor.class).execute(task.invocationId(), SchedulerTarget.global()))
                     .isEqualTo(result);
+            assertThat(operations.command(expiringRequest, () -> {}, () -> null,
+                    ignored -> new OperationGateway.Response<>(201, "after-prune")).body()).isEqualTo("after-prune");
             var next = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now().plusSeconds(3600));
             apiB.getBean(SchedulerInvocationJournal.class).createOrRead(next);
             var repeated = apiB.getBean(SchedulerInvocationExecutor.class).execute(next.invocationId(), SchedulerTarget.global());
@@ -272,9 +320,9 @@ class WorkerObservabilityPostgresTest {
             assertThat(apiB.getBean(SchedulerInvocationExecutor.class).execute(expired.invocationId(), SchedulerTarget.global())
                     .result().summary().processed()).isEqualTo(1);
             assertThat(operations.command(request, () -> {}, () -> null,
-                    ignored -> new ru.hgd.sdlc.application.idempotency.OperationGateway.Response<>(201, "new")).body()).isEqualTo("new");
+                    ignored -> new OperationGateway.Response<>(201, "new")).body()).isEqualTo("new");
             assertThat(jdbc.queryForList("SELECT idempotency_key FROM idempotency_keys WHERE scope='retention-test' ORDER BY idempotency_key", String.class))
-                    .containsExactly("active-replay", "fresh", "pending");
+                    .containsExactly("active-replay", "concurrent-reservation", expiringKey, "fresh", "pending");
         } finally {
             jdbc.update("DELETE FROM idempotency_keys WHERE scope='retention-test'");
         }
