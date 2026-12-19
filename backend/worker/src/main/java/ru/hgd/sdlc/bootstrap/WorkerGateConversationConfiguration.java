@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,7 +22,6 @@ import java.util.function.Consumer;
 @Import({WorkerRunAccess.class, WorkerGateConversationController.class})
 public class WorkerGateConversationConfiguration {
     @Bean
-    @ConditionalOnMissingBean(GateConversationUseCase.class)
     GateConversationUseCase workerGateConversation(GateAskService asks) {
         return new GateConversationUseCase() {
             @Override

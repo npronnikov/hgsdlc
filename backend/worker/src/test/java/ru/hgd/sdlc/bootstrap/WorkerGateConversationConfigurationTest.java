@@ -16,11 +16,16 @@ import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.service.GateAskService;
 
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class WorkerGateConversationConfigurationTest {
     @ParameterizedTest
@@ -32,7 +37,8 @@ class WorkerGateConversationConfigurationTest {
             context.registerBean(ObjectMapper.class, () -> new ObjectMapper());
             context.registerBean(AuthorizationService.class, () -> mock(AuthorizationService.class));
             context.registerBean(GateAssistantMutationAccess.class, () -> mock(GateAssistantMutationAccess.class));
-            context.registerBean(GateConversationUseCase.class, () -> mock(GateConversationUseCase.class));
+            var asks = mock(GateAskService.class);
+            context.getBeanFactory().registerSingleton("gateAskService", asks);
             context.registerBean(ExecutionGateInstanceRepository.class, () -> mock(ExecutionGateInstanceRepository.class));
             context.registerBean(RunWorkerQueueRepository.class, () -> mock(RunWorkerQueueRepository.class));
             new AnnotatedBeanDefinitionReader(context)
@@ -43,6 +49,16 @@ class WorkerGateConversationConfigurationTest {
             assertThat(mappings.values())
                     .filteredOn(mapping -> mapping.getBeanType() == WorkerGateConversationController.class)
                     .hasSize(routeCount);
+            if (routeCount == 0) {
+                assertThat(context.getBeansOfType(GateConversationUseCase.class)).isEmpty();
+            } else {
+                assertThat(context.getBeansOfType(GateConversationUseCase.class)).containsOnlyKeys("workerGateConversation");
+                var gateId = UUID.randomUUID();
+                var state = new GateChatModelStateResult(List.of(), "model", List.of(), "session");
+                when(asks.getChatModelState(gateId, "session")).thenReturn(state);
+                assertThat(context.getBean(GateConversationUseCase.class).getGateChatModelState(gateId, "session"))
+                        .isSameAs(state);
+            }
         }
     }
 

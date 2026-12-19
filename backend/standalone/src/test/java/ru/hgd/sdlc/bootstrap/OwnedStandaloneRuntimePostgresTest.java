@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,6 +17,8 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -26,17 +30,28 @@ import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkCommandController;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.scheduler.SchedulerEngine;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.io.IOException;
@@ -44,6 +59,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -95,8 +111,10 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     @Autowired
     ApplicationContext context;
 
-    @Test
-    void restartKeepsCurrentSchemaAndVolumeInADisposablePostgresDatabase() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "standalone-persistent-owner"})
+    void restartKeepsCurrentSchemaAndVolumeInADisposablePostgresDatabase(String workerId) throws Exception {
+        String expectedWorkerId = workerId.isBlank() ? "worker_solo" : workerId;
         String name = "restart_" + UUID.randomUUID().toString().replace("-", "");
         var administrator = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(),
                 POSTGRES.getUsername(), POSTGRES.getPassword()));
@@ -104,37 +122,81 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         String database = POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/" + name);
         var dataSource = new DriverManagerDataSource(database, POSTGRES.getUsername(), POSTGRES.getPassword());
         var jdbc = new JdbcTemplate(dataSource);
-        Path workspace = Files.createDirectory(tempDir.resolve("restart-volume"));
+        Path workspace = Files.createDirectory(tempDir.resolve("restart-volume")).toRealPath();
+        UUID runId = UUID.randomUUID();
+        UUID auditId = UUID.randomUUID();
+        Path runWorkspace = RunWorkspaceRoot.resolve(workspace, runId);
         try {
-            WorkerRegistryRepository.Identity original;
+            WorkerRegistryRepository.Registration original;
             List<Map<String, Object>> markers;
             String volumeMarker;
-            var first = StandaloneTestEnvironment.startPersistentContext(database, POSTGRES.getUsername(), POSTGRES.getPassword(), workspace);
+            var first = StandaloneTestEnvironment.startPersistentContext(database, POSTGRES.getUsername(), POSTGRES.getPassword(),
+                    workspace, workerId);
             var firstLease = first.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
             try (first) {
                 assertThat(first.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
-                original = first.getBean(WorkerRegistrationSession.class).identity();
-                assertThat(original.workerId()).isEqualTo("worker_solo");
+                var session = first.getBean(WorkerRegistrationSession.class);
+                assertThat(session.acceptsWork()).isTrue();
+                assertThat(session.identity().workerId()).isEqualTo(expectedWorkerId);
+                original = first.getBean(WorkerRegistryRepository.class).findByWorkerId(expectedWorkerId).orElseThrow().registration();
+                assertThat(original.identity()).isEqualTo(session.identity());
+                assertThat(original.workspaceBindingId()).isNotNull();
+                assertThat(original.workspaceRoot()).isEqualTo(workspace.toString());
                 assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isTrue();
                 markers = jdbc.queryForList("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE '%worker_execution_v2%' ORDER BY setting_key");
                 assertThat(markers).hasSize(3);
                 volumeMarker = Files.readString(workspace.resolve(".hgsdlc-volume-id"));
+
+                Instant now = Instant.now();
+                UUID projectId = first.getBean(ProjectRepository.class).save(Project.builder().id(UUID.randomUUID())
+                        .name("Persistent run project").teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE)
+                        .createdAt(now).updatedAt(now).build()).getId();
+                var run = RunEntity.builder().id(runId).projectId(projectId).targetBranch("main")
+                        .flowCanonicalName("restart-flow@1.0").flowSnapshotJson("{}").status(RunStatus.COMPLETED)
+                        .currentNodeId("complete").featureRequest("Stored run").createdBy("test").createdAt(now)
+                        .workspaceRoot(runWorkspace.toString()).build();
+                new TransactionTemplate(first.getBean(PlatformTransactionManager.class)).executeWithoutResult(transaction -> {
+                    first.getBean(OwnedRunCreationRepository.class).insertRun(run, expectedWorkerId);
+                    first.getBean(ExecutionAuditEventRepository.class).save(AuditEventEntity.builder()
+                            .id(auditId).runId(runId).eventType("run_created").eventTime(now).actorType(ActorType.SYSTEM)
+                            .payloadJson("{}").build());
+                });
+                Files.createDirectories(runWorkspace);
+                Files.writeString(runWorkspace.resolve("evidence.txt"), "persisted content");
+                first.getBean(SettingsService.class).updateWorkspaceRoot(tempDir.resolve("different-runtime-setting").toString(), "test");
             } finally {
                 firstLease.close();
             }
-            var second = StandaloneTestEnvironment.startPersistentContext(database, POSTGRES.getUsername(), POSTGRES.getPassword(), workspace);
+            var second = StandaloneTestEnvironment.startPersistentContext(database, POSTGRES.getUsername(), POSTGRES.getPassword(),
+                    workspace, workerId);
             var secondLease = second.getBean(WorkerProcessConfiguration.WorkerProcessResources.class).lease();
             try (second) {
                 assertThat(second.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
-                var replacement = second.getBean(WorkerRegistrationSession.class);
-                assertThat(replacement.acceptsWork()).isTrue();
-                assertThat(replacement.identity().workerId()).isEqualTo(original.workerId());
-                assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.incarnationId());
-                assertThat(jdbc.queryForList("SELECT worker_id FROM run_workers", String.class)).containsExactly("worker_solo");
+                var session = second.getBean(WorkerRegistrationSession.class);
+                assertThat(session.acceptsWork()).isTrue();
+                var registry = second.getBean(WorkerRegistryRepository.class);
+                var replacement = registry.findByWorkerId(expectedWorkerId).orElseThrow().registration();
+                assertThat(replacement.identity()).isEqualTo(session.identity());
+                assertThat(replacement.identity().workerId()).isEqualTo(original.identity().workerId());
+                assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.identity().incarnationId());
+                assertThat(replacement.workspaceBindingId()).isEqualTo(original.workspaceBindingId());
+                assertThat(replacement.workspaceRoot()).isEqualTo(original.workspaceRoot());
+                assertThat(registry.heartbeat(original.identity(), 1)).isFalse();
+                assertThat(jdbc.queryForList("SELECT worker_id FROM run_workers", String.class)).containsExactly(expectedWorkerId);
                 assertThat(WorkerSchemaMarkers.schemaComplete(dataSource)).isTrue();
                 assertThat(jdbc.queryForList("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE '%worker_execution_v2%' ORDER BY setting_key"))
                         .isEqualTo(markers);
                 assertThat(Files.readString(workspace.resolve(".hgsdlc-volume-id"))).isEqualTo(volumeMarker);
+
+                var historical = second.getBean(ExecutionRunRepository.class).findById(runId).orElseThrow();
+                assertThat(historical.getStatus()).isEqualTo(RunStatus.COMPLETED);
+                assertThat(historical.getWorkspaceRoot()).isEqualTo(runWorkspace.toString());
+                assertThat(jdbc.queryForObject("SELECT worker_id FROM runs WHERE id=?", String.class, runId)).isEqualTo(expectedWorkerId);
+                assertThat(Files.readString(runWorkspace.resolve("evidence.txt"))).isEqualTo("persisted content");
+                var history = second.getBean(ExecutionAuditEventRepository.class).findByIdAndRunId(auditId, runId).orElseThrow();
+                assertThat(history.getEventType()).isEqualTo("run_created");
+                assertThat(history.getActorType()).isEqualTo(ActorType.SYSTEM);
+                assertThat(history.getPayloadJson()).isEqualTo("{}");
             } finally {
                 secondLease.close();
             }

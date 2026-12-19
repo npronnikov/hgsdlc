@@ -5,9 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockServletContext;
@@ -156,10 +154,7 @@ class WorkerBenchmarkSourceControllerTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @EnableMethodSecurity
-    @Import(GlobalExceptionHandler.class)
-    @ComponentScan(basePackageClasses = WorkerRunAccess.class, useDefaultFilters = false,
-            includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
-                    pattern = "ru\\.hgd\\.sdlc\\.adapters\\.internal\\.worker\\.WorkerBenchmarkSourceController"))
+    @Import({GlobalExceptionHandler.class, WorkerBenchmarkSourceController.class})
     static class WebConfiguration implements WebMvcConfigurer {
         @Bean
         WorkerRunAccess access() {

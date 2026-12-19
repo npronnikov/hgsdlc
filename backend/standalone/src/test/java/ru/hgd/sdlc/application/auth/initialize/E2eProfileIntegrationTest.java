@@ -169,7 +169,9 @@ class E2eProfileIntegrationTest {
         assertThat(context.getBean(AcpRuntimePort.class)).isInstanceOf(StubAcpRuntimeAdapter.class);
         assertThat(context.getBeansOfType(AcpRuntimeAdapter.class)).isEmpty();
         assertThat(context.getBeansOfType(StubCodingAgentModelCatalogAdapter.class)).hasSize(1);
-        assertThat(context.getBeansOfType(AcpModelCatalogProbe.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AcpModelCatalogProbe.class).values())
+                .containsExactly(context.getBean(StubCodingAgentModelCatalogAdapter.class));
+        assertThat(context.getBeansOfType(CodingAgentModelCatalogPort.class)).containsOnlyKeys("sharedWorkerModelCatalog");
         var models = context.getBean(CodingAgentModelCatalogPort.class);
         assertThat(models).isInstanceOf(SharedWorkerModelCatalog.class);
         assertThat(models.loadModels("claude")).extracting(AcpModelInfo::modelId).containsExactly("e2e-default");

@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,7 +15,6 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 public class ApiReworkCheckpointConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
-    @ConditionalOnMissingBean(ReworkCheckpointReader.class)
     ReworkCheckpointReader apiGateReworkCheckpointReader(CurrentRunLineService runLine, RunRepositoryRepository repositories,
             ExecutionAuditEventRepository audit, JsonPayloads json) {
         var workspace = new RunRepositoryWorkspaceService(repositories, () -> {

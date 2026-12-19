@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -28,7 +27,6 @@ class WorkerOwnerReadConfiguration {
     }
 
     @Bean
-    @Primary
     RunWorkerAdapter apiRunWakeAdapter(RunWorkerQueueRepository queue, WorkerRouteDirectory routes,
             WorkerHttpClient workerHttp) {
         return new RunWorkerWakeRouter(queue, routes, workerHttp);

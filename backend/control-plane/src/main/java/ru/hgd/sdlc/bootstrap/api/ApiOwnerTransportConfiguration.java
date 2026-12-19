@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap.api;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
@@ -45,7 +44,6 @@ public class ApiOwnerTransportConfiguration {
     }
 
     @Bean
-    @Primary
     DebugContinuationOptions routedDebugContinuationOptions(RunOwnerDebugContinuation owner) {
         return (runId, nodeId, credential, actor) -> owner.options(runId, nodeId, credential);
     }

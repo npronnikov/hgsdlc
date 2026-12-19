@@ -54,12 +54,23 @@ TEST_RESOURCES = {
     "db/changelog/test-worker-preserved-history-schema.yaml",
 }
 TEST_CLASSES = {
-    "AcpCapacityScheduler", "E2eStubCodingAgentSeed", "StubAcpRuntimeAdapter",
+    "AcpCapacityScheduler", "E2eApplication", "E2eRunEventsSeed", "E2eStubCodingAgentSeed", "StubAcpRuntimeAdapter",
     "StubCodingAgentModelCatalogAdapter", "LegacyRunStepService", "LegacyRuntimeController",
     "HistoricalWorkspacePreparationConfiguration", "HistoricalBenchmarkConfiguration",
+    "TestProfilePasswordEncoderConfig", "RuntimeIntegrationTestConfig", "StandaloneTestEnvironment",
+    "WorkspaceApiProcess", "WorkspaceWorkerProcess",
 }
 
 RETIRED_RUNTIME_TYPES = {
+    "ApplicationRoleComponentFilter",
+    "ExecutionSettingsConfiguration",
+    "OwnedGateAdmissionConfiguration",
+    "OwnedRunApiConfiguration",
+    "PersistenceAdaptersConfig",
+    "RunCreationTransactionConfiguration",
+    "RuntimeSchedulingConfig",
+    "StandaloneBenchmarkConfiguration",
+    "WorkerRuntimeConfiguration",
     "AcpCapacityScheduler",
     "AcpCodingAgentModelCatalogAdapter",
     "AiNodeExecutionService$LegacyTransitions",
@@ -291,6 +302,14 @@ require(not any(name.startswith(PACKAGE + "domain/") or name.endswith("JpaReposi
                 for name in composition_classes), "runtime composition: domain persistence class")
 control_plane_classes = standalone_libraries[control_plane_name]
 worker_classes = standalone_libraries[worker_name]
+route_status = PACKAGE + "adapters/internal/worker/WorkerHttpRouteStatus.class"
+require(route_status in control_plane_classes and route_status not in composition_classes,
+        "api: owner HTTP route status")
+orchestration_configurations = {PACKAGE + "bootstrap/" + name for name in (
+    "OwnedRunAdmissionConfiguration.class", "OwnedRunRecoveryConfiguration.class", "RunModelCatalogConfiguration.class",
+)}
+require(orchestration_configurations <= standalone_libraries[orchestration_name]
+        and not orchestration_configurations & composition_classes, "orchestration: owner configurations")
 evaluation_execution_classes = standalone_libraries[evaluation_execution_name]
 require({PACKAGE + "application/benchmark/" + name for name in (
     "OwnedBenchmarkDispatchRepository.class", "OwnedBenchmarkDispatcher.class",

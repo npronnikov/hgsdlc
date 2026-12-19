@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerModelCatalogStoreImpl;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
@@ -37,7 +36,6 @@ public class RunModelCatalogConfiguration {
         }
 
         @Bean
-        @Primary
         CodingAgentModelCatalogPort sharedWorkerModelCatalog(RuntimeModelSelection selections,
                 WorkerModelCatalogStore store, ObjectProvider<WorkerModelCatalogRefresh> refreshes,
                 WorkerSettingQueries settings) {

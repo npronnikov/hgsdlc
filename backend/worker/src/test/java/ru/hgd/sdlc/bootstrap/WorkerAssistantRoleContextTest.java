@@ -8,16 +8,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.boot.actuate.beans.BeansEndpoint;
 import org.springframework.boot.actuate.web.mappings.servlet.DispatcherServletsMappingDescriptionProvider;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.data.repository.core.support.RepositoryFactoryInformation;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogRequest;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
@@ -36,6 +38,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
@@ -43,6 +46,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
+import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
@@ -51,6 +55,7 @@ import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
+import ru.hgd.sdlc.application.settings.RuntimeModelSelection;
 import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 
@@ -83,7 +88,7 @@ class WorkerAssistantRoleContextTest {
         when(processes.activities()).thenReturn(new RunActivityRegistry());
         var resources = new WorkerProcessConfiguration.WorkerProcessResources(workspace, lease, processes);
 
-        try (var context = new SpringApplicationBuilder(WorkerApplication.class)
+        try (var context = RoleApplication.builder(WorkerApplication.class, ApplicationRole.WORKER)
                 .initializers(ctx -> ctx.addBeanFactoryPostProcessor(beans -> {
                     var definition = (AbstractBeanDefinition) beans.getBeanDefinition("workerProcessResources");
                     definition.setInstanceSupplier(() -> resources);
@@ -108,12 +113,21 @@ class WorkerAssistantRoleContextTest {
                     .singleElement().isInstanceOf(SharedWorkerModelCatalog.class);
             assertThat(context.getBeansOfType(WorkerModelCatalogRefresh.class).values())
                     .singleElement().isInstanceOf(WorkerModelDiscovery.class);
+            assertThat(context.getBeansOfType(WorkerModelCatalogStore.class)).containsOnlyKeys("workerModelCatalogStore");
+            assertThat(context.getBeansOfType(RuntimeModelSelection.class)).hasSize(1);
+            assertThat(context.getBeansOfType(CodingAgentCheckService.class)).hasSize(1);
             assertThat(context.getBean(WorkerAssistantConversationController.class)).isNotNull();
             assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
             assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();
             assertThat(context.getBean(WorkerGateConversationController.class)).isNotNull();
             assertThat(context.getBean(GateAskService.class)).isNotNull();
             var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+            assertThat(mappings.getHandlerMethods().entrySet())
+                    .filteredOn(mapping -> mapping.getValue().getBeanType() == WorkerModelCatalogController.class)
+                    .singleElement().satisfies(mapping -> {
+                        assertThat(mapping.getKey().getPatternValues()).containsExactly(WorkerModelCatalogRequest.PATH);
+                        assertThat(mapping.getKey().getMethodsCondition().getMethods()).containsExactly(RequestMethod.POST);
+                    });
             assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
                     handler.getBeanType().getSimpleName().equals("WorkerCatalogPublicationController"));
             assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->

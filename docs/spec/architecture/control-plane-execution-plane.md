@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-12-18
+last_updated: 2026-12-19
 ---
 
 # Control Plane и Execution Plane
@@ -28,9 +28,40 @@ last_updated: 2026-12-18
 | `:shared-kernel`, `:modules:http-streaming` | Общие технические примитивы и транспорт SSE |
 | `:database-schema`, `:runtime-composition` | Единый Liquibase master, общая ролевая Spring-конфигурация и междоменные адаптеры |
 
-Control Plane собирается командой `:control-plane:bootJar` в `backend/control-plane/build/libs/hgsdlc-control-plane.jar`. Docker target `control-plane-runtime` используется для образа `hgsdlc/control-plane`. В конфигурации запуска этот компонент имеет `HGSDLC_APPLICATION_ROLE=api`, а в Kubernetes его Deployment называется `hgsdlc-api`.
+## Spring-композиция ролей
 
-Разрешённый compile/runtime/test граф фиксируется в [Gradle-конфигурации](../../../backend/build.gradle.kts). [ArchUnit](../../../backend/standalone/src/test/java/ru/hgd/sdlc/ArchitectureTest.java) проверяет владельцев JPA-сущностей по фактическим артефактам и доступ к репозиториям через границы модулей. Локальные переходы Run/Gate/Node внутри Orchestration используют managed JPA state с единой транзакционной семантикой. Порты чтения, авторизации и команд для HTTP, Assistant и физического исполнения ACP передают detached records. Event Stream и Evaluation получают проекции и факты выполнения через публичные контракты владельца.
+```mermaid
+flowchart TD
+    api[ApiApplication] --> public[ApiModuleConfiguration]
+    api --> remote[ApiOwnerTransportConfiguration]
+    worker[WorkerApplication] --> execution[WorkerModuleConfiguration]
+    worker --> private[WorkerHttpConfiguration]
+    standalone[HgdSdlcApplication] --> public
+    standalone --> execution
+    standalone --> local[StandaloneRunConfiguration и SPA]
+    api & worker & standalone --> common[RuntimeCompositionConfiguration и RuntimeStartupConfiguration]
+    public & execution & common --> owners[Конфигурации доменов-владельцев]
+    common --> persistence[RuntimePersistenceConfiguration]
+    persistence --> schema[database-schema]
+```
+
+Все три production entry points явно импортируют общую инфраструктуру и конфигурацию своей роли. `ApiModuleConfiguration` подключает публичные use cases, HTTP, Scheduling и Event Stream. `WorkerModuleConfiguration` подключает физическое исполнение и lifecycle владельца. Раздельные entry points добавляют внутренний HTTP-транспорт. Standalone импортирует обе функциональные конфигурации, связывает owner operations с локальными use cases и раздаёт SPA. Конфигурации функций используют явные `@Import` и `@Bean`.
+
+Новый сервис домена регистрируется в функциональной конфигурации своего модуля. Репозитории и managed entities принадлежат доменам. `RuntimePersistenceConfiguration` подключает owner-конфигурации и единую persistence unit с узкими package scopes для сущностей, converters и Spring Data interfaces. Междоменные связи подключаются из `runtime-composition`, а публичный REST и приватный HTTP владельца — в соответствующей ролевой конфигурации. Для операции, которая нужна Standalone и split, общий use case подключается через один функциональный блок, а способ доставки определяется ролью. Проверки полного контекста и собственных classpaths подтверждают состав beans, маршрутов, lifecycle и jobs.
+
+### Запуск и проверка
+
+| Артефакт | Entry point | `HGSDLC_APPLICATION_ROLE` | Команда сборки из `backend/` |
+| --- | --- | --- | --- |
+| `hgsdlc-control-plane.jar` | `ApiApplication` | `api` | `./gradlew :control-plane:bootJar` |
+| `hgsdlc-worker.jar` | `WorkerApplication` | `worker` | `./gradlew :worker:bootJar` |
+| `human-guided-sdlc-*.jar` | `HgdSdlcApplication` | `standalone` | `./gradlew :standalone:bootJar` |
+
+`RoleApplication` устанавливает defaults соответствующего entry point и канонизирует `hgsdlc.application.role` до инициализации beans. Несовместимая или неизвестная роль отклоняется до запуска lifecycle. Сохраняются default `spring.jpa.open-in-view=false` и `hgsdlc.scheduler.enabled=true`. Docker targets `control-plane-runtime`, `worker-runtime` и `runtime` используют соответствующие JAR и role properties. Kubernetes Deployment Control Plane называется `hgsdlc-api`.
+
+Полные role integration tests используют реальные production roots с явно заданными тестовыми свойствами. `StandaloneTestEnvironment.application(...)` выбирает role builder и профиль `test`. Частичные Spring tests импортируют нужные конфигурации и fixtures. Изолированный E2E runner запускает `:standalone:bootRunE2e` через `E2eApplication` из отдельного source set `standalone/src/e2e`, который добавляет stub-адаптеры и seeders к Standalone root. Локальный запуск production-композицией по-прежнему выполняется через `:standalone:bootRun`.
+
+Разрешённые прямые зависимости по scope и фактические compile/runtime/test/E2E classpaths фиксируются в [Gradle-конфигурации](../../../backend/build.gradle.kts). Control Plane и Worker объявляют используемые домены явно через `implementation`. Standalone объявляет обе роли и домены, непосредственно используемые локальным транспортом, а тестовые и E2E зависимости имеют собственные scopes. В `runtime-composition` единственный project export через `api` — `:modules:analytics-api`, публичные типы расписаний и наблюдаемости. `:database-schema` подключается через `runtimeOnly`. [ArchUnit](../../../backend/standalone/src/test/java/ru/hgd/sdlc/ArchitectureTest.java) проверяет владельцев JPA-сущностей по фактическим артефактам и доступ к репозиториям через границы модулей. Локальные переходы Run/Gate/Node внутри Orchestration используют managed JPA state с единой транзакционной семантикой. Порты чтения, авторизации и команд для HTTP, Assistant и физического исполнения ACP передают detached records. Event Stream и Evaluation получают проекции и факты выполнения через публичные контракты владельца.
 
 ## Тик и события
 
@@ -43,7 +74,7 @@ Control Plane собирается командой `:control-plane:bootJar` в 
 
 ## Эксплуатация
 
-- API выполняет Liquibase через `:database-schema`. Контрольные суммы одной истории проверяются в JAR всех ролей.
+- API и Standalone выполняют Liquibase через `:database-schema`. Split Worker проверяет готовность схемы перед стартом. Контрольные суммы одной истории проверяются в JAR всех ролей.
 - Worker применяет локальные DB-транзакции со своей PostgreSQL-ролью. [SQL grants](../../../deploy/k8s/worker-postgres.sql) ограничивают доступ к календарю, authoring, identity commands, отчётам, планированию и локальным DML. Обязательные row locks и fencing сохраняются.
 - При обновлении разделённых ролей приостановить старые бизнес-таймеры, остановить прежних Worker, применить миграции через API, выдать новые grants и поднять новые Worker. После readiness включить Scheduler в Control Plane. Подробности перехода и отката зафиксированы в [плане Scheduling](../../superpowers/plans/2026-12-17-scheduler-module/plan.md).
-- Для проверки используются `./gradlew test`, `./gradlew verifyBackendModuleGraph`, `./gradlew :standalone:postgresMigrationTest`, проверка ролевых JAR и изолированный E2E runner. Результаты по этапам находятся в [журнале реализации](../../superpowers/plans/2026-12-17-service-decomposition/execution-journal.md).
+- Для проверки используются `./gradlew test`, `./gradlew :verifyBackendModuleGraph`, `./gradlew :standalone:postgresMigrationTest`, проверка ролевых JAR и изолированный E2E runner. Результаты по этапам находятся в [журнале реализации композиции](../../superpowers/plans/2026-12-18-spring-runtime-composition/execution-journal.md).

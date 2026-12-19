@@ -26,12 +26,15 @@ import org.testcontainers.containers.PostgreSQLContainer;
 
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.execution.port.in.DebugContinuationOptions;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
 import ru.hgd.sdlc.eventstream.PostgresNotificationReceiver;
 import ru.hgd.sdlc.eventstream.RunEventFeed;
@@ -54,6 +57,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.DebugContinuationRequest;
 import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -460,6 +464,10 @@ class ApiModuleContextTest {
         assertThat(loader.getResource("ru/hgd/sdlc/application/scheduling/WorkerSchedulerReceiver.class")).isNull();
         assertThat(context.getBeansOfType(LocalWorkerObservability.class)).isEmpty();
         assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
+        assertThat(context.getBeansOfType(RunWorkerAdapter.class).values())
+                .singleElement().isInstanceOf(RunWorkerWakeRouter.class);
+        assertThat(context.getBeansOfType(DebugContinuationOptions.class)).containsOnlyKeys("routedDebugContinuationOptions");
+        assertThat(context.getBeansOfType(ReworkCheckpointReader.class)).containsOnlyKeys("apiGateReworkCheckpointReader");
         assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
         assertThat(context.getBeansOfType(PostgresNotificationReceiver.class)).hasSize(1);
         assertThat(context.getBeansOfType(RunEventFeed.class)).hasSize(1);

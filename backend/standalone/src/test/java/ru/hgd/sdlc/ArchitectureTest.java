@@ -2,6 +2,7 @@ package ru.hgd.sdlc;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -13,12 +14,26 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import jakarta.persistence.Converter;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Entity;
+import jakarta.persistence.MappedSuperclass;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.RepositoryDefinition;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.RuntimeCompositionConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimePersistenceConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerApplication;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -39,6 +54,69 @@ class ArchitectureTest {
         assertTrue(CLASSES.contain("ru.hgd.sdlc.adapters.internal.worker.WorkerWakeEndpoint"));
         assertTrue(CLASSES.contain("ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager"));
         assertTrue(CLASSES.contain("ru.hgd.sdlc.application.execution.result.RuntimeViews$RunView"));
+    }
+
+    @Test
+    void runtimeRolesAndDomainOwnersRespectArtifactBoundaries() {
+        String api = moduleOrigin(CLASSES.get(ApiApplication.class));
+        String worker = moduleOrigin(CLASSES.get(WorkerApplication.class));
+        String standalone = moduleOrigin(CLASSES.get(HgdSdlcApplication.class));
+        String composition = moduleOrigin(CLASSES.get(RuntimeCompositionConfiguration.class));
+        Set<String> roleOrigins = Set.of(api, worker, standalone, composition);
+        noClasses().that(DescribedPredicate.not(outsideModules(Set.of(api, composition))))
+                .should().dependOnClassesThat(DescribedPredicate.not(outsideModules(Set.of(worker, standalone))))
+                .check(CLASSES);
+        noClasses().that(DescribedPredicate.not(outsideModules(Set.of(worker, composition))))
+                .should().dependOnClassesThat(DescribedPredicate.not(outsideModules(Set.of(api, standalone))))
+                .check(CLASSES);
+
+        var domainOrigins = CLASSES.stream()
+                .filter(type -> type.getPackageName().startsWith("ru.hgd.sdlc.domain.")
+                        || type.getPackageName().startsWith("ru.hgd.sdlc.application."))
+                .map(ArchitectureTest::moduleOrigin)
+                .filter(origin -> !roleOrigins.contains(origin))
+                .collect(Collectors.toSet());
+        noClasses().that(DescribedPredicate.not(outsideModules(domainOrigins)))
+                .should().dependOnClassesThat(DescribedPredicate.not(outsideModules(roleOrigins)))
+                .check(CLASSES);
+    }
+
+    @Test
+    void jpaRegistrationScansOnlyManagedOwnerPackagesOnce() {
+        Set<String> sharedRegistration = Set.of(RuntimePersistenceConfiguration.class.getName());
+        assertEquals(sharedRegistration, CLASSES.stream()
+                .filter(type -> type.isAnnotatedWith(EntityScan.class) || type.isMetaAnnotatedWith(EntityScan.class))
+                .map(JavaClass::getName).collect(Collectors.toSet()));
+        assertEquals(sharedRegistration, CLASSES.stream()
+                .filter(type -> type.isAnnotatedWith(EnableJpaRepositories.class)
+                        || type.isMetaAnnotatedWith(EnableJpaRepositories.class))
+                .map(JavaClass::getName).collect(Collectors.toSet()));
+
+        var managedPackages = CLASSES.stream()
+                .filter(type -> type.isAnnotatedWith(Entity.class) || type.isAnnotatedWith(Converter.class)
+                        || type.isAnnotatedWith(Embeddable.class) || type.isAnnotatedWith(MappedSuperclass.class))
+                .map(JavaClass::getPackageName).collect(Collectors.toSet());
+        var repositoryPackages = CLASSES.stream()
+                .filter(type -> type.isInterface() && (type.isAssignableTo(Repository.class)
+                        || type.isAnnotatedWith(RepositoryDefinition.class)))
+                .map(JavaClass::getPackageName).collect(Collectors.toSet());
+        var entities = RuntimePersistenceConfiguration.class.getAnnotation(EntityScan.class);
+        var repositories = RuntimePersistenceConfiguration.class.getAnnotation(EnableJpaRepositories.class);
+        assertOwnerScanScopes(entities.value(), entities.basePackages(), entities.basePackageClasses(), managedPackages);
+        assertOwnerScanScopes(repositories.value(), repositories.basePackages(), repositories.basePackageClasses(), repositoryPackages);
+    }
+
+    private static void assertOwnerScanScopes(String[] values, String[] packages, Class<?>[] markers,
+            Set<String> ownerPackages) {
+        var scopes = new ArrayList<>(Arrays.asList(values));
+        scopes.addAll(Arrays.asList(packages));
+        Arrays.stream(markers).map(Class::getPackageName).forEach(scopes::add);
+        // A recursive scan of an owner package includes its subpackages, such as settings.mcp.
+        var expectedScopes = ownerPackages.stream()
+                .filter(pkg -> ownerPackages.stream().noneMatch(parent -> pkg.startsWith(parent + ".")))
+                .collect(Collectors.toSet());
+        assertEquals(expectedScopes, Set.copyOf(scopes));
+        assertEquals(expectedScopes.size(), scopes.size(), "Duplicate JPA scan scope");
     }
 
     @Test
@@ -375,7 +453,7 @@ class ArchitectureTest {
             }
         };
         noClasses().that(technicalModules).should().beAnnotatedWith(jakarta.persistence.Entity.class).check(CLASSES);
-        noClasses().that(technicalModules).should().beAssignableTo(org.springframework.data.jpa.repository.JpaRepository.class)
+        noClasses().that(technicalModules).should().beAssignableTo(Repository.class)
                 .check(CLASSES);
     }
 

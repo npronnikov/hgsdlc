@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -29,15 +30,16 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class WorkerHttpClientTest {
@@ -45,7 +47,6 @@ class WorkerHttpClientTest {
     private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
     private final UUID runId = UUID.randomUUID();
     private final Identity owner = new Identity("owner", UUID.randomUUID());
-    private final RunWorkerAdapter standalone = mock(RunWorkerAdapter.class);
     private HttpServer server;
     private AnnotationConfigApplicationContext context;
     private WorkerHttpClient client;
@@ -66,7 +67,6 @@ class WorkerHttpClientTest {
         context.registerBean(RunWorkerQueueRepository.class, () -> queue);
         context.registerBean(WorkerRegistryRepository.class, () -> registry);
         context.registerBean(SettingsRepository.class, () -> mock(SettingsRepository.class));
-        context.registerBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone);
         context.register(WorkerOwnerReadConfiguration.class);
         context.refresh();
         client = context.getBean(WorkerHttpClient.class);
@@ -144,6 +144,8 @@ class WorkerHttpClientTest {
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
                 new User(), CREDENTIAL.substring("Bearer ".length()), List.of());
 
+        assertEquals(Set.of("apiRunWakeAdapter"), context.getBeansOfType(RunWorkerAdapter.class).keySet());
+        assertInstanceOf(RunWorkerWakeRouter.class, context.getBean(RunWorkerAdapter.class));
         SecurityContextHolder.getContext().setAuthentication(authentication);
         try {
             context.getBean(RunWorkerAdapter.class).wake(runId);
@@ -151,7 +153,6 @@ class WorkerHttpClientTest {
             SecurityContextHolder.clearContext();
         }
 
-        verifyNoInteractions(standalone);
         assertRequest(request, """
                 {"worker_id":"owner","incarnation_id":"%s"}
                 """.formatted(owner.incarnationId()));

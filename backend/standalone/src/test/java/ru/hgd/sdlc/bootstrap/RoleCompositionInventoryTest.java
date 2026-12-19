@@ -23,6 +23,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.internal.scheduler.HttpSchedulerWorkerDelivery;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
@@ -40,12 +41,17 @@ import ru.hgd.sdlc.application.execution.port.in.RunContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotUseCase;
 import ru.hgd.sdlc.application.execution.port.in.TakeoverActions;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.RoutedDebugContinuation;
@@ -53,10 +59,21 @@ import ru.hgd.sdlc.application.execution.service.RoutedFailureSnapshots;
 import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RoutedTakeover;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.scheduling.JournaledScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.LocalSchedulerWorkerDelivery;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerRunWakeDelivery;
+import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDelivery;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
+import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.scheduler.SchedulerEngine;
 
@@ -64,6 +81,7 @@ import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -152,9 +170,9 @@ class RoleCompositionInventoryTest {
             }
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
-            assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(scheduler && role != ApplicationRole.WORKER ? 1 : 0);
-            assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).hasSize(scheduler && role != ApplicationRole.API ? 1 : 0);
             assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).hasSize(role == ApplicationRole.API ? 0 : 1);
+            assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(role == ApplicationRole.API ? 0 : 1);
+            assertSchedulerBindings(role, scheduler, context);
             assertOwnerBindings(role, context);
             inventory(label, context);
         } finally {
@@ -164,13 +182,64 @@ class RoleCompositionInventoryTest {
         }
     }
 
+    private static void assertSchedulerBindings(ApplicationRole role, boolean scheduler, ConfigurableApplicationContext context) {
+        boolean globalScheduler = scheduler && role != ApplicationRole.WORKER;
+        boolean workerReceiver = scheduler && role != ApplicationRole.API;
+        assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(globalScheduler ? 1 : 0);
+        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(globalScheduler ? 1 : 0);
+        assertThat(context.getBeansOfType(SchedulerWorkerDelivery.class)).hasSize(globalScheduler ? 1 : 0);
+        assertThat(context.getBeansOfType(SchedulerRunWakeDelivery.class)).hasSize(globalScheduler ? 1 : 0);
+        assertThat(context.getBeansOfType(ScheduledRunWake.class)).hasSize(globalScheduler ? 1 : 0);
+        if (globalScheduler) {
+            var delivery = context.getBean(SchedulerWorkerDelivery.class);
+            assertThat(delivery).isSameAs(context.getBean(SchedulerRunWakeDelivery.class))
+                    .isInstanceOf(role == ApplicationRole.API ? HttpSchedulerWorkerDelivery.class : LocalSchedulerWorkerDelivery.class);
+            assertThat(context.getBean(ScheduledRunWake.class)).isInstanceOf(JournaledScheduledRunWake.class);
+        }
+        assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).hasSize(workerReceiver ? 1 : 0);
+        assertThat(context.getBeansOfType(SchedulerInvocationJournal.class)).hasSize(scheduler ? 1 : 0);
+        assertThat(context.getBeansOfType(SchedulerInvocationExecutor.class)).hasSize(scheduler ? 1 : 0);
+        assertThat(context.containsBean("schedulerWorkerRoutes")).isEqualTo(scheduler && role == ApplicationRole.WORKER);
+        assertThat(context.containsBean("schedulerPrivateSecurity")).isEqualTo(scheduler && role == ApplicationRole.WORKER);
+
+        var jobs = EnumSet.noneOf(SchedulerJobName.class);
+        if (globalScheduler) {
+            jobs.addAll(EnumSet.of(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SchedulerJobName.CATALOG_PR_QUEUE,
+                    SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerJobName.WORKER_METRIC_PRUNE,
+                    SchedulerJobName.BENCHMARK_REPORT, SchedulerJobName.NOTIFICATION_DELIVERY,
+                    SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.SCHEDULER_HISTORY_PRUNE));
+        }
+        if (workerReceiver) {
+            jobs.addAll(EnumSet.of(SchedulerJobName.PR_QUEUE, SchedulerJobName.BENCHMARK_DISPATCH,
+                    SchedulerJobName.BENCHMARK_EVIDENCE, SchedulerJobName.BENCHMARK_JUDGE,
+                    SchedulerJobName.WORKER_EXTERNAL_GATE_POLL));
+        }
+        assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
+                .extracting(ScheduledJobHandler::job).containsExactlyInAnyOrderElementsOf(jobs);
+        var localJobs = assertThat(context.getBean(JobRegistry.class).registrations())
+                .extracting(registration -> registration.job().name());
+        if (role == ApplicationRole.API) {
+            localJobs.isEmpty();
+        } else {
+            localJobs.containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample", "worker-heartbeat",
+                    "worker-run-queue", "acp-process-sweep", "acp-deferred-cleanup", "assistant-acp-session-sweep");
+        }
+    }
+
     private static void assertOwnerBindings(ApplicationRole role, ConfigurableApplicationContext context) {
         assertThat(context.getBeansOfType(CodingAgentModelCatalogPort.class)).containsOnlyKeys("sharedWorkerModelCatalog");
+        assertThat(context.getBeansOfType(RunGitIdentitySettings.class)).containsOnlyKeys("runGitIdentitySettings");
+        int physicalBindings = role == ApplicationRole.API ? 0 : 1;
+        assertThat(context.getBeansOfType(AcpProcessSettings.class)).hasSize(physicalBindings);
+        assertThat(context.getBeansOfType(AiNodeExecutionSettings.class)).hasSize(physicalBindings);
+        assertThat(context.getBeansOfType(WorkspaceRootProvider.class)).hasSize(physicalBindings);
+        assertThat(context.getBeansOfType(ExecutionSettingsSnapshotReader.class)).hasSize(physicalBindings);
         if (role != ApplicationRole.WORKER) {
             assertThat(context.getBeansOfType(RunContinuationUseCase.class).values())
                     .singleElement().isInstanceOf(RoutedRunContinuation.class);
         }
         if (role == ApplicationRole.API) {
+            assertThat(context.getBeansOfType(RunWorkerAdapter.class).values()).singleElement().isInstanceOf(RunWorkerWakeRouter.class);
             assertThat(context.getBeansOfType(RunOwnerLifecycle.class).values()).singleElement().isInstanceOf(WorkerHttpClient.class);
             assertThat(context.getBeansOfType(TakeoverActions.class).values()).singleElement().isInstanceOf(RoutedTakeover.class);
             assertThat(context.getBeansOfType(GateConversationActions.class)).containsOnlyKeys("routedGateConversation");
@@ -183,6 +252,9 @@ class RoleCompositionInventoryTest {
             assertThat(context.getBeansOfType(WorkerModelCatalogRefresh.class).values())
                     .singleElement().isInstanceOf(WorkerModelCatalogClient.class);
         } else {
+            assertThat(context.getBeansOfType(RunWorkerAdapter.class))
+                    .containsOnlyKeys("localOwnedRunWakeAdapter", "ownedRunDispatcher");
+            assertThat(context.getBean(RunWorkerAdapter.class)).isSameAs(context.getBean("localOwnedRunWakeAdapter"));
             for (Class<?> remote : List.of(WorkerHttpClient.class, WorkerAssistantConversationClient.class,
                     WorkerDebugContinuationClient.class, WorkerFailureSnapshotClient.class,
                     WorkerGateConversationClient.class, WorkerModelCatalogClient.class)) {

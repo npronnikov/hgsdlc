@@ -804,7 +804,7 @@ flowchart TB
         command["Команды Run / Gate"]
         route["WorkerHttpClient"]
     end
-    subgraph core["core"]
+    subgraph orchestration["orchestration"]
         admission["OwnedRunAdmission"]
         queue["Реестр воркеров и очередь Run"]
     end
@@ -824,7 +824,7 @@ flowchart TB
     route -->|"Актуальное поколение владельца"| files
 ```
 
-`core` содержит общие модели, порты и persistence. `api` и `worker` зависят от `core`, а `standalone` связывает эти модули. Граф Gradle проверяет `:verifyBackendModuleGraph`. Границы application, domain и adapters проверяются ArchUnit. [Дизайн Worker Execution v2](../spec/execution/run_lifecycle/design.md)
+Orchestration владеет состоянием Run, реестром и очередью. Control Plane и Worker используют явные зависимости от доменных модулей, а `runtime-composition` связывает общую инфраструктуру и междоменные контракты. Standalone импортирует общие и ролевые функциональные конфигурации с локальным owner transport. Граф Gradle проверяет `:verifyBackendModuleGraph`. Границы application, domain и adapters проверяются ArchUnit. [Композиция ролей](../spec/architecture/control-plane-execution-plane.md#spring-композиция-ролей) · [Дизайн Worker Execution v2](../spec/execution/run_lifecycle/design.md)
 
 ---
 

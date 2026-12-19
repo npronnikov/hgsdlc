@@ -13,6 +13,9 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.ComponentScans;
+import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.Schedules;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
@@ -20,7 +23,20 @@ import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.service.OwnedRunRecoveryState;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.RuntimeCompositionConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimePersistenceConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimeStartupConfiguration;
+import ru.hgd.sdlc.bootstrap.RuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerApplication;
+import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
+import ru.hgd.sdlc.bootstrap.api.ApiOwnerTransportConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduling.SchedulerReceiverConfiguration;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobConfiguration;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
+import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
+import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
 
 import java.util.Arrays;
 import java.util.Set;
@@ -47,6 +63,7 @@ class RuntimeArchitectureTest {
                 "AcpCodingAgentModelCatalogAdapter",
                 "AiNodeExecutionService$LegacyTransitions",
                 "AiNodeExecutor",
+                "ApplicationRoleComponentFilter",
                 "BenchmarkDispatcher",
                 "BenchmarkEvidenceCleanupService",
                 "BenchmarkEvidenceService",
@@ -68,6 +85,7 @@ class RuntimeArchitectureTest {
                 "ExecutionQueryUseCase",
                 "ExecutionReworkUseCase",
                 "ExecutionStartUseCase",
+                "ExecutionSettingsConfiguration",
                 "ExternalGateDispatchWorker",
                 "ExternalGateNodeExecutor",
                 "ExternalGatePollingWorker",
@@ -95,10 +113,14 @@ class RuntimeArchitectureTest {
                 "LocalRunWorkspaceCleanup",
                 "NodeExecutionRouter",
                 "NodeExecutorPort",
+                "OwnedGateAdmissionConfiguration",
+                "OwnedRunApiConfiguration",
+                "PersistenceAdaptersConfig",
                 "PluginAdaptersConfig",
                 "RevisitOrchestrationService",
                 "RunCreator",
                 "RunCreatorViews",
+                "RunCreationTransactionConfiguration",
                 "RunGateOrchestrationService",
                 "RunGitRepositoryOperations",
                 "RunLifecycleService",
@@ -109,9 +131,11 @@ class RuntimeArchitectureTest {
                 "RuntimeQueryService",
                 "RuntimeRecoveryInitializer",
                 "RuntimeRestMapper",
+                "RuntimeSchedulingConfig",
                 "ScheduleLeadership",
                 "ServerMetricSampleJpaRepository",
                 "ServerMetricSampleRepositoryImpl",
+                "StandaloneBenchmarkConfiguration",
                 "StandaloneV2RunConfiguration",
                 "SystemJobs$Cron",
                 "SystemJobs$LegacyTimers",
@@ -122,6 +146,7 @@ class RuntimeArchitectureTest {
                 "WorkerExecutionMode",
                 "WorkerRegistryRepositoryImpl$RegistryLock",
                 "WorkerRegistryRepositoryImpl$ScheduleCandidate",
+                "WorkerRuntimeConfiguration",
                 "WorkerScheduleDispatchConfiguration",
                 "WorkerScheduleLeadership",
                 "WorkerScheduleLeadershipConfiguration",
@@ -132,6 +157,45 @@ class RuntimeArchitectureTest {
         }).toList();
         assertTrue(remaining.isEmpty(), "Retired execution classes: " + remaining);
         assertNull(RuntimeArchitectureTest.class.getClassLoader().getResource("worker-execution-test-fixtures"));
+    }
+
+    @Test
+    void applicationComponentsAreRegisteredExplicitly() {
+        var scanned = RUNTIME_CLASSES.stream()
+                .filter(type -> type.isAnnotatedWith(ComponentScan.class) || type.isMetaAnnotatedWith(ComponentScan.class)
+                        || type.isAnnotatedWith(ComponentScans.class) || type.isMetaAnnotatedWith(ComponentScans.class))
+                .map(JavaClass::getName).toList();
+        assertTrue(scanned.isEmpty(), "Component scanning in application configuration: " + scanned);
+        noClasses().should().dependOnClassesThat().haveFullyQualifiedName(
+                        "org.springframework.context.annotation.ClassPathBeanDefinitionScanner")
+                .orShould().dependOnClassesThat().haveFullyQualifiedName(
+                        "org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
+    void roleRootsReuseTheSharedAndRoleSpecificConfigurations() {
+        var api = Set.of(ApiApplication.class.getAnnotation(Import.class).value());
+        var worker = Set.of(WorkerApplication.class.getAnnotation(Import.class).value());
+        var standalone = Set.of(HgdSdlcApplication.class.getAnnotation(Import.class).value());
+        var shared = Set.of(RuntimeCompositionConfiguration.class, RuntimeStartupConfiguration.class);
+        assertTrue(api.containsAll(shared));
+        assertTrue(worker.containsAll(shared));
+        assertTrue(standalone.containsAll(shared));
+        assertTrue(api.containsAll(Set.of(ApiModuleConfiguration.class, ApiOwnerTransportConfiguration.class)));
+        assertFalse(api.contains(WorkerModuleConfiguration.class));
+        assertFalse(api.contains(WorkerHttpConfiguration.class));
+        assertTrue(worker.containsAll(Set.of(WorkerModuleConfiguration.class, WorkerHttpConfiguration.class)));
+        assertFalse(worker.contains(ApiModuleConfiguration.class));
+        assertFalse(worker.contains(ApiOwnerTransportConfiguration.class));
+        assertTrue(standalone.containsAll(Set.of(ApiModuleConfiguration.class, WorkerModuleConfiguration.class)));
+        assertFalse(standalone.contains(ApiOwnerTransportConfiguration.class));
+        assertFalse(standalone.contains(WorkerHttpConfiguration.class));
+
+        var composition = Set.of(RuntimeCompositionConfiguration.class.getAnnotation(Import.class).value());
+        assertTrue(composition.containsAll(Set.of(RuntimePersistenceConfiguration.class, RuntimeSupportConfiguration.class,
+                SystemJobConfiguration.class, SchedulerReceiverConfiguration.class)));
+        assertFalse(composition.contains(RuntimeStartupConfiguration.class));
     }
 
     @Test

@@ -338,6 +338,8 @@ Playwright и `testing/e2e/.run/inst-N/backend.log`, где также сохр�
 )
 ```
 
+`bootRunE2e` запускает явный `E2eApplication` из отдельного source set `backend/standalone/src/e2e`. Он импортирует Standalone production root, тестовые ACP-адаптеры и seeders. Конфигурация E2E и её зависимости подключены отдельно от production JAR.
+
 `global-setup.ts` выполняет вход через реальную страницу `/#/login` в браузере (chromium) и сохраняет
 `storageState.json`. Переменные: `E2E_BASE_URL`, `E2E_USER/PASSWORD`, `E2E_STORAGE_STATE`.
 

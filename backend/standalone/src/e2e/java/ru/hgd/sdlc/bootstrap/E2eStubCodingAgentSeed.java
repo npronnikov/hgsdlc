@@ -4,10 +4,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
-import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CheckState;
 import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
 import org.springframework.beans.factory.annotation.Value;
@@ -52,11 +49,6 @@ public class E2eStubCodingAgentSeed implements ApplicationRunner {
         }
         systemSettingStore.updateWorkspaceRoot(workspaceRoot.toString(), E2E_SEED_ACTOR);
         systemSettingStore.updateRuntimeCodingAgent(E2E_CODING_AGENT, E2E_SEED_ACTOR);
-    }
-
-    @Bean
-    AcpModelCatalogProbe e2eModelCatalogProbe(StubCodingAgentModelCatalogAdapter stub) {
-        return stub::loadModels;
     }
 
     @EventListener(ApplicationReadyEvent.class)
