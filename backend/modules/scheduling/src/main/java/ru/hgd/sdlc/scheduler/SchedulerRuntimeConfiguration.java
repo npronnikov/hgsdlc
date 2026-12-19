@@ -51,6 +51,10 @@ public class SchedulerRuntimeConfiguration {
         for (String id : configuredJobs.split(",")) {
             if (!id.isBlank()) enabled.add(SchedulerJobName.of(id.trim()));
         }
+        if (!enabled.contains(SchedulerJobName.SCHEDULER_WORKER_SYNC)
+                && enabled.stream().anyMatch(job -> job.scope() == SchedulerJobName.Scope.WORKER)) {
+            throw new IllegalStateException("hgsdlc.scheduler.jobs requires scheduler-worker-sync when worker jobs are enabled");
+        }
         for (SchedulerJobName job : enabled) {
             if (job.scope() == SchedulerJobName.Scope.GLOBAL && handlers.stream().noneMatch(handler -> handler.job() == job)) {
                 throw new IllegalStateException("Scheduled global job lacks a handler: " + job.id());
