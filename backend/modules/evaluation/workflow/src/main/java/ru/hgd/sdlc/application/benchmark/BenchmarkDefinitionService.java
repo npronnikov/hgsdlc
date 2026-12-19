@@ -11,7 +11,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -33,11 +35,17 @@ public class BenchmarkDefinitionService {
     private final BenchmarkBasketService baskets;
     private final BenchmarkRunService runs;
 
-    private TransactionTemplate launches;
+    private TransactionTemplate mutations;
+    private OperationGateway operations;
 
     @Autowired
     void configureLaunchTransaction(PlatformTransactionManager transactions) {
-        launches = new TransactionTemplate(transactions);
+        mutations = new TransactionTemplate(transactions);
+    }
+
+    @Autowired
+    void configureCommands(OperationGateway operations) {
+        this.operations = operations;
     }
 
     public record View(UUID id, UUID projectId, BenchmarkBasketService.Basket basket,
@@ -56,10 +64,30 @@ public class BenchmarkDefinitionService {
     private record Row(UUID id, UUID projectId, UUID basketId, String configJson,
                        long resourceVersion, Instant createdAt, Instant updatedAt) {}
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public View create(BenchmarkRunService.DraftRequest config, String actor) {
-        runs.validateDraft(config);
-        var basket = baskets.get(config.basketId());
+        var prepared = runs.prepareDraft(config);
+        return mutations.execute(status -> {
+            baskets.lockMutationScope(config.basketId());
+            return createLocked(config, actor, prepared);
+        });
+    }
+
+    public View create(BenchmarkRunService.DraftRequest config, User actor, OperationGateway.Request<View> receipt) {
+        if (config == null || config.basketId() == null) throw new ValidationException("basket_id is required");
+        return operations.commandPrepared(receipt, () -> baskets.requireCurrentBasketAccess(config.basketId(), actor.getId()),
+                () -> runs.prepareDraft(config),
+                prepared -> {
+                    baskets.lockMutationScope(config.basketId());
+                    return config;
+                },
+                (locked, prepared) -> new OperationGateway.Response<>(201,
+                        createLocked(locked, actor.getUsername(), prepared))).body();
+    }
+
+    private View createLocked(BenchmarkRunService.DraftRequest config, String actor,
+            BenchmarkRunService.PreparedDraft prepared) {
+        var basket = runs.validatePreparedDraft(config, prepared);
         requireUnassignedBasket(basket.id(), null);
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
@@ -71,43 +99,74 @@ public class BenchmarkDefinitionService {
         return get(id);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public View update(UUID id, BenchmarkRunService.DraftRequest config, long expectedVersion) {
         if (config == null) throw new ValidationException("Benchmark configuration is required");
-        Row current = row(id, true);
-        if (current.resourceVersion() != expectedVersion) {
+        Row snapshot = row(id, false);
+        if (snapshot.resourceVersion() != expectedVersion) {
             throw new ConflictException("Benchmark configuration changed before update");
         }
-        BenchmarkRunService.DraftRequest effective = withEnv(decode(current.configJson()), config);
-        runs.validateDraft(effective);
-        var basket = baskets.get(config.basketId());
+        BenchmarkRunService.DraftRequest effective = withEnv(decode(snapshot.configJson()), config);
+        var prepared = runs.prepareDraft(effective);
+        return mutations.execute(status -> {
+            runs.lockLaunchProject(snapshot.projectId());
+            Row current = row(id, true);
+            if (current.resourceVersion() != expectedVersion) {
+                throw new ConflictException("Benchmark configuration changed before update");
+            }
+            if (!current.projectId().equals(baskets.projectId(effective.basketId()))) {
+                throw new ValidationException("Basket must belong to this project");
+            }
+            baskets.lockBasket(effective.basketId());
+            return updateLocked(current, effective, expectedVersion, prepared);
+        });
+    }
+
+    private View updateLocked(Row current, BenchmarkRunService.DraftRequest effective, long expectedVersion,
+            BenchmarkRunService.PreparedDraft prepared) {
+        var basket = runs.validatePreparedDraft(effective, prepared);
         if (!current.projectId().equals(basket.projectId())) {
             throw new ValidationException("Basket must belong to this project");
         }
-        requireUnassignedBasket(basket.id(), id);
+        requireUnassignedBasket(basket.id(), current.id());
         int updated = jdbc.update("""
                 UPDATE benchmarks SET basket_id=?, config_json=?, updated_at=?,
                                       resource_version=resource_version+1
                 WHERE id=? AND resource_version=?
-                """, basket.id(), encode(effective), Timestamp.from(Instant.now()), id, expectedVersion);
+                """, basket.id(), encode(effective), Timestamp.from(Instant.now()), current.id(), expectedVersion);
         if (updated != 1) throw new ConflictException("Benchmark configuration changed before update");
-        return get(id);
+        return get(current.id());
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public BenchmarkRunService.RunView launch(UUID id, long expectedVersion,
                                                long expectedBasketVersion, String actor) {
-        return launch(id, expectedVersion, expectedBasketVersion, actor, null, null);
+        var prepared = prepareLaunch(id, expectedVersion, expectedBasketVersion, null);
+        return mutations.execute(status -> launchLocked(lockLaunch(prepared), prepared, expectedBasketVersion, actor));
     }
 
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public BenchmarkRunService.RunView launch(UUID id, long expectedVersion, long expectedBasketVersion,
-            User actor, String callerCredential) {
-        return launch(id, expectedVersion, expectedBasketVersion, actor.getUsername(), actor.getId(), callerCredential);
+            User actor, String callerCredential, OperationGateway.Request<BenchmarkRunService.RunView> receipt) {
+        return operations.commandPrepared(receipt, () -> requireCurrentAccess(id, actor.getId()),
+                () -> prepareLaunch(id, expectedVersion, expectedBasketVersion, callerCredential),
+                this::lockLaunch,
+                (locked, prepared) -> new OperationGateway.Response<>(201,
+                        launchLocked(locked, prepared, expectedBasketVersion, actor.getUsername()))).body();
     }
 
-    private BenchmarkRunService.RunView launch(UUID id, long expectedVersion, long expectedBasketVersion,
-            String actor, UUID actorId, String callerCredential) {
+    private void requireCurrentAccess(UUID id, UUID actorId) {
+        UUID projectId = jdbc.query("SELECT project_id FROM benchmarks WHERE id=?",
+                (rs, row) -> rs.getObject(1, UUID.class), id).stream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Benchmark not found: " + id));
+        baskets.requireCurrentProjectAccess(projectId, actorId);
+    }
+
+    private record PreparedLaunch(Row snapshot, BenchmarkRunService.PreparedCases cases) {}
+
+    private record LockedLaunch(Row definition, Project project) {}
+
+    private PreparedLaunch prepareLaunch(UUID id, long expectedVersion, long expectedBasketVersion,
+            String callerCredential) {
         Row snapshot = row(id, false);
         if (snapshot.resourceVersion() != expectedVersion) {
             throw new ConflictException("Benchmark configuration changed before launch");
@@ -115,27 +174,30 @@ public class BenchmarkDefinitionService {
         runs.requireActiveLaunchProject(snapshot.projectId());
         var prepared = runs.prepareOwnedCases(snapshot.basketId(), expectedBasketVersion,
                 decode(snapshot.configJson()), callerCredential);
-        return launches.execute(status -> launchLocked(snapshot, expectedBasketVersion, actor, actorId, prepared));
+        return new PreparedLaunch(snapshot, prepared);
     }
 
-    private BenchmarkRunService.RunView launchLocked(Row snapshot, long expectedBasketVersion,
-            String actor, UUID actorId, BenchmarkRunService.PreparedCases prepared) {
-        runs.lockActiveLaunchProject(snapshot.projectId());
-        runs.lockPreparedOwners(prepared);
-        Row current = row(snapshot.id(), true);
-        if (current.resourceVersion() != snapshot.resourceVersion()) {
+    private LockedLaunch lockLaunch(PreparedLaunch prepared) {
+        var project = runs.lockLaunchProject(prepared.snapshot().projectId());
+        runs.lockPreparedOwners(prepared.cases());
+        Row current = row(prepared.snapshot().id(), true);
+        baskets.lockBasket(current.basketId());
+        return new LockedLaunch(current, project);
+    }
+
+    private BenchmarkRunService.RunView launchLocked(LockedLaunch locked, PreparedLaunch prepared,
+            long expectedBasketVersion, String actor) {
+        runs.requireActiveLaunchProject(locked.project());
+        Row current = locked.definition();
+        if (current.resourceVersion() != prepared.snapshot().resourceVersion()) {
             throw new ConflictException("Benchmark configuration changed before launch");
         }
-        baskets.lockBasket(current.basketId());
         var basket = baskets.get(current.basketId());
         if (basket.resourceVersion() != expectedBasketVersion) {
             throw new ConflictException("Benchmark basket changed before launch");
         }
-        if (actorId != null) {
-            baskets.requireCurrentProjectAccess(basket.projectId(), actorId);
-        }
         return runs.launchWithLockedProject(current.id(), current.resourceVersion(), decode(current.configJson()),
-                actor, prepared);
+                actor, prepared.cases());
     }
 
     public View get(UUID id) {

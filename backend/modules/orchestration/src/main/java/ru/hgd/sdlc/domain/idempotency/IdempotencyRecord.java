@@ -32,6 +32,10 @@ public class IdempotencyRecord {
     @Column(name = "request_hash", nullable = false, length = 128)
     private String requestHash;
 
+    @Setter(AccessLevel.NONE)
+    @Column(name = "actor_user_id", updatable = false)
+    private UUID actorUserId;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "response_json", columnDefinition = "jsonb")
     private String responseJson;
@@ -41,4 +45,8 @@ public class IdempotencyRecord {
 
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    // Loaded with the response snapshot so pruning cannot race a separate status lookup.
+    @Column(name = "response_status", insertable = false, updatable = false)
+    private Integer responseStatus;
 }

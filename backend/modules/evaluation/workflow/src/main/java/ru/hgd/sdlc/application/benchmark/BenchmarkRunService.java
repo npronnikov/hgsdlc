@@ -36,6 +36,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -95,6 +96,22 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     }
 
     public void validateDraft(DraftRequest request) {
+        prepareDraft(request);
+    }
+
+    record PreparedDraft(String codingAgent) {}
+
+    private record ValidatedDraft(BenchmarkBasketService.Basket basket, String codingAgent) {}
+
+    PreparedDraft prepareDraft(DraftRequest request) {
+        return new PreparedDraft(validateDraft(request, null).codingAgent());
+    }
+
+    BenchmarkBasketService.Basket validatePreparedDraft(DraftRequest request, PreparedDraft prepared) {
+        return validateDraft(request, Objects.requireNonNull(prepared)).basket();
+    }
+
+    private ValidatedDraft validateDraft(DraftRequest request, PreparedDraft prepared) {
         if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
         var basket = baskets.get(request.basketId());
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
@@ -109,12 +126,19 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
         if (request.judgeModel() == null || request.judgeModel().isBlank()) {
             throw new ValidationException("Final Judge model is required");
         }
-        requireJudgeCatalog(challenger, request);
-        validatedRunModel(challenger, request.runModel());
+        if (prepared == null) {
+            requireModelsAndJudgeCatalog(challenger, request);
+        } else {
+            if (!Objects.equals(prepared.codingAgent(), challenger.getCodingAgent())) {
+                throw new ConflictException("Challenger Flow changed before benchmark save");
+            }
+            judgeCatalog.validate(challenger.getCodingAgent(), safeList(request.skills()), safeList(request.subagents()));
+        }
         validatedEnv(challenger, request.env());
         validatedGateBindings(basket.projectId(), challenger, request.externalGateBindings());
         judgeDefaults.instruction(request.language(), request.additionalInstruction());
         judgeDefaults.schema(request.additionalSchemaJson());
+        return new ValidatedDraft(basket, challenger.getCodingAgent());
     }
 
     record PreparedCases(UUID basketId, long basketVersion, Map<UUID, PreparedCase> cases) {}
@@ -152,7 +176,16 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
     }
 
     void lockActiveLaunchProject(UUID projectId) {
-        requireActiveProject(projects.lockById(projectId), projectId);
+        requireActiveLaunchProject(lockLaunchProject(projectId));
+    }
+
+    Project lockLaunchProject(UUID projectId) {
+        return projects.lockById(projectId)
+                .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
+    }
+
+    void requireActiveLaunchProject(Project project) {
+        requireActiveProject(Optional.of(project), project.getId());
     }
 
     private static void requireActiveProject(Optional<Project> found, UUID projectId) {
@@ -344,18 +377,16 @@ public class BenchmarkRunService extends BenchmarkRunQueries {
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + canonicalName));
     }
 
-    private void requireJudgeCatalog(FlowVersion challenger, DraftRequest request) {
-        if (modelResolution.loadModels(challenger.getCodingAgent()).stream()
+    private void requireModelsAndJudgeCatalog(FlowVersion challenger, DraftRequest request) {
+        var models = modelResolution.loadModels(challenger.getCodingAgent());
+        if (models.stream()
                 .noneMatch(model -> model.modelId().equals(request.judgeModel()))) {
             throw new ValidationException("Final Judge model is unavailable for " + challenger.getCodingAgent());
         }
         judgeCatalog.validate(challenger.getCodingAgent(), safeList(request.skills()), safeList(request.subagents()));
-    }
-
-    private void validatedRunModel(FlowVersion challenger, String requestedModel) {
         // Missing on definitions saved before candidate model selection: retain runtime defaults.
-        if (requestedModel != null && modelResolution.loadModels(challenger.getCodingAgent()).stream()
-                .noneMatch(model -> model.modelId().equals(requestedModel))) {
+        if (request.runModel() != null && models.stream()
+                .noneMatch(model -> model.modelId().equals(request.runModel()))) {
             throw new ValidationException("Candidate Run model is unavailable for " + challenger.getCodingAgent());
         }
     }

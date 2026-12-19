@@ -5,9 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import org.springframework.beans.factory.annotation.Qualifier;
+import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
-import ru.hgd.sdlc.domain.auth.Role;
-import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -72,9 +71,8 @@ public class BenchmarkSourceAccess {
 
     void requireCurrentProjectAccess(UUID projectId, UUID actorId) {
         var actor = users.findById(actorId)
-                .filter(User::isEnabled)
-                .filter(user -> user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR))
                 .orElseThrow(() -> new ForbiddenException("Benchmark access is required"));
+        IdentityAuthorization.requirePlatformOperator(actor, "Benchmark access is required");
         authorization.requireProjectView(projectId, actor);
     }
 }

@@ -2876,6 +2876,10 @@
         "worker-metric-prune": {
           "name": "Expired metric cleanup",
           "description": "Deletes worker samples older than the configured retention period."
+        },
+        "idempotency-prune": {
+          "name": "Expired command receipt cleanup",
+          "description": "Deletes completed command receipts after 24 hours."
         }
       }
     },

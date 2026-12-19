@@ -130,4 +130,5 @@ export const cleanupAndMetricJobs = [
   { id: 'workspace-cleanup-queue', location: 'worker' },
   { id: 'server-metric-sample', location: 'worker' },
   { id: 'worker-metric-prune', location: 'leader' },
+  { id: 'idempotency-prune', location: 'leader' },
 ] as const;

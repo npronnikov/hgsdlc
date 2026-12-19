@@ -37,7 +37,7 @@ public class ProductOwnerProfileRunController {
     }
 
     @PostMapping
-    @Idempotent(scope = "runs.product-owner-profile.create", runCreation = true)
+    @Idempotent(scope = "runs.product-owner-profile.create")
     @ResponseStatus(HttpStatus.CREATED)
     public RunCreateResponse create(@PathVariable UUID projectId, @PathVariable UUID profileId,
             @RequestBody Request request, @AuthenticationPrincipal User actor) {
@@ -45,8 +45,8 @@ public class ProductOwnerProfileRunController {
             throw new ValidationException("expected_resource_version is required");
         }
         return runCreationFacade.createFromProfile(projectId, actor,
-                () -> launchProfiles.requireProductOwnerProfileAccess(projectId, profileId, actor),
-                () -> prepareRequest(projectId, profileId, request, actor));
+                currentActor -> launchProfiles.requireProductOwnerProfileAccess(projectId, profileId, currentActor),
+                currentActor -> prepareRequest(projectId, profileId, request, currentActor));
     }
 
     private RunCreateRequest prepareRequest(UUID projectId, UUID profileId, Request request, User actor) {

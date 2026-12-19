@@ -65,6 +65,7 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
     UUID basket, definition, run, caseId, evaluation, recommendation;
     Path caseRoot;
     UUID projectId;
+    UUID configuratorId;
     String admin, member, outsider, configurator;
 
     @BeforeEach
@@ -85,6 +86,7 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
         user.setGlobalRole(GlobalRole.FLOW_CONFIGURATOR);
         user.setRoles(Set.of(Role.FLOW_CONFIGURATOR, Role.QA));
         userRepository.save(user);
+        configuratorId = user.getId();
         configurator = login(name, "test-password");
         basket = UUID.randomUUID(); definition = UUID.randomUUID(); run = UUID.randomUUID();
         caseId = UUID.randomUUID(); evaluation = UUID.randomUUID(); recommendation = UUID.randomUUID();
@@ -218,6 +220,37 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.error.message").value("Project is archived and cannot be launched: " + projectId));
 
         assertEquals(before, snapshot());
+    }
+
+    @Test
+    void basketCopyReplaysTheAcceptedSnapshotButChecksTheCurrentPlatformRole() throws Exception {
+        String path = "/api/benchmark/baskets/" + basket + "/copy";
+        String key = UUID.randomUUID().toString();
+        var first = mockMvc.perform(post(path).header("Authorization", "Bearer " + configurator)
+                        .header("Idempotency-Key", key))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        var replay = mockMvc.perform(post(path).header("Authorization", "Bearer " + configurator)
+                        .header("Idempotency-Key", key))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        assertEquals(objectMapper.readTree(first).path("data"), objectMapper.readTree(replay).path("data"));
+        assertEquals(2, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM benchmark_baskets", Integer.class));
+        assertEquals(configuratorId, jdbcTemplate.queryForObject(
+                "SELECT actor_user_id FROM idempotency_keys WHERE idempotency_key=?", UUID.class, key));
+        assertEquals(201, jdbcTemplate.queryForObject(
+                "SELECT response_status FROM idempotency_keys WHERE idempotency_key=?", Integer.class, key));
+
+        jdbcTemplate.update("UPDATE idempotency_keys SET actor_user_id=NULL,response_status=NULL WHERE idempotency_key=?", key);
+        mockMvc.perform(post(path).header("Authorization", "Bearer " + configurator).header("Idempotency-Key", key))
+                .andExpect(status().isCreated());
+
+        User user = userRepository.findById(configuratorId).orElseThrow();
+        user.setGlobalRole(null);
+        user.setRole(Role.QA);
+        user.setRoles(Set.of(Role.QA));
+        userRepository.save(user);
+        mockMvc.perform(post(path).header("Authorization", "Bearer " + configurator).header("Idempotency-Key", key))
+                .andExpect(status().isForbidden());
+        assertEquals(2, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM benchmark_baskets", Integer.class));
     }
 
     @Test

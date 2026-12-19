@@ -206,7 +206,7 @@ class RoleCompositionInventoryTest {
         if (globalScheduler) {
             jobs.addAll(EnumSet.of(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SchedulerJobName.CATALOG_PR_QUEUE,
                     SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerJobName.WORKER_METRIC_PRUNE,
-                    SchedulerJobName.BENCHMARK_REPORT, SchedulerJobName.NOTIFICATION_DELIVERY,
+                    SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.BENCHMARK_REPORT, SchedulerJobName.NOTIFICATION_DELIVERY,
                     SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.SCHEDULER_HISTORY_PRUNE));
         }
         if (workerReceiver) {

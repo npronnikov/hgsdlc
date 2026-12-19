@@ -3,16 +3,19 @@ package ru.hgd.sdlc.adapters.rest.idempotency;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
-import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 @Aspect
 public class IdempotencyAspect {
@@ -40,47 +43,37 @@ public class IdempotencyAspect {
         Map<String, Object> payload = buildPayload(attributes, joinPoint.getArgs());
         String requestHash = idempotencyService.hashPayload(payload);
 
-        if (idempotent.runCreation()) {
-            attributes.getRequest().setAttribute(DELEGATED_RECEIPT,
-                    new DelegatedReceipt(idempotencyKey, scope, requestHash));
-            try {
-                return joinPoint.proceed();
-            } finally {
-                attributes.getRequest().removeAttribute(DELEGATED_RECEIPT);
-            }
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        Object principal = authentication == null ? null : authentication.getPrincipal();
+        DelegatedReceipt receipt;
+        if (principal instanceof User user && user.getId() != null) {
+            receipt = new DelegatedReceipt(idempotencyKey, scope, requestHash, user.getId(), user.getCreatedAt());
+        } else if (principal instanceof ApiKeyPrincipal) {
+            receipt = new DelegatedReceipt(idempotencyKey, scope, requestHash, null, null);
+        } else {
+            throw new ForbiddenException("Authentication with an account UUID or API key is required");
         }
-
-        @SuppressWarnings("unchecked")
-        Class<Object> responseType = (Class<Object>) ((MethodSignature) joinPoint.getSignature()).getReturnType();
-
-        return idempotencyService.execute(
-                idempotencyKey,
-                scope,
-                requestHash,
-                responseType,
-                () -> proceed(joinPoint)
-        );
+        attributes.getRequest().setAttribute(DELEGATED_RECEIPT, receipt);
+        try {
+            return joinPoint.proceed();
+        } finally {
+            attributes.getRequest().removeAttribute(DELEGATED_RECEIPT);
+        }
     }
 
     public static <T> OperationGateway.Request<T> delegatedRequest(Class<T> responseType) {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
                 && attributes.getRequest().getAttribute(DELEGATED_RECEIPT) instanceof DelegatedReceipt receipt) {
+            if (receipt.actorUserId() != null) {
+                return OperationGateway.Request.userHttp(receipt.key(), receipt.scope(), receipt.hash(), responseType,
+                        receipt.actorUserId(), receipt.actorCreatedAt());
+            }
             return new OperationGateway.Request<>(receipt.key(), receipt.scope(), receipt.hash(), responseType);
         }
-        throw new IllegalStateException("Run creation requires an idempotency receipt");
+        throw new IllegalStateException("Command requires an idempotency receipt");
     }
 
-    private record DelegatedReceipt(String key, String scope, String hash) {}
-
-    private Object proceed(ProceedingJoinPoint joinPoint) {
-        try {
-            return joinPoint.proceed();
-        } catch (RuntimeException | Error ex) {
-            throw ex;
-        } catch (Throwable ex) {
-            throw new IllegalStateException(ex);
-        }
-    }
+    private record DelegatedReceipt(String key, String scope, String hash, UUID actorUserId, Instant actorCreatedAt) {}
 
     private Map<String, Object> buildPayload(ServletRequestAttributes attributes, Object[] args) {
         Map<String, Object> payload = new LinkedHashMap<>();

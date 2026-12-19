@@ -211,6 +211,76 @@ class WorkerObservabilityPostgresTest {
     }
 
     @Test
+    void idempotencyPruneUsesSharedJournalAndPreservesFreshAndPendingReceipts() {
+        var now = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
+        var cutoff = now.minusHours(24);
+        jdbc.update("""
+                INSERT INTO idempotency_keys(id,idempotency_key,scope,request_hash,created_at,completed_at)
+                SELECT gen_random_uuid(), 'expired-' || i, 'retention-test', 'hash', ?, ?
+                FROM generate_series(1, 3001) i
+                """, now.minusDays(2), cutoff);
+        jdbc.update("""
+                INSERT INTO idempotency_keys(id,idempotency_key,scope,request_hash,created_at,completed_at,response_status)
+                VALUES (?, 'fresh', 'retention-test', 'hash', ?, ?, 201),
+                       (?, 'pending', 'retention-test', 'hash', ?, NULL, NULL)
+                """, UUID.randomUUID(), now.minusDays(2), now.minusHours(23), UUID.randomUUID(), now.minusDays(4));
+        try (var apiA = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=idempotency-prune",
+                    "--hgsdlc.scheduler.polling-interval=1h");
+             var apiB = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=idempotency-prune",
+                    "--hgsdlc.scheduler.polling-interval=1h")) {
+            var diagnostics = apiB.getBean(ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery.class);
+            org.awaitility.Awaitility.await().atMost(TIMEOUT).untilAsserted(() ->
+                    assertThat(diagnostics.snapshot().entries()).anyMatch(entry ->
+                            entry.jobName().equals("idempotency-prune") && entry.instanceId().equals("global")));
+            var task = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now());
+            var journal = apiA.getBean(SchedulerInvocationJournal.class);
+            var receipts = apiA.getBean(ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository.class);
+            journal.createOrRead(task);
+            var interrupted = journal.claim(task.invocationId(), SchedulerTarget.global(), Duration.ofMinutes(5));
+            assertThat(interrupted.accepted()).isTrue();
+            assertThat(journal.<Integer>inFence(interrupted.lease(), () ->
+                    receipts.deleteCompletedBefore(cutoff.toInstant(), 1000))).isEqualTo(1000);
+            // First batch committed. Expire the original generation without completing its invocation.
+            jdbc.update("UPDATE scheduler_job_executions SET lease_expires_at=now() - interval '1 second' WHERE invocation_id=?",
+                    task.invocationId());
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> journal.inFence(interrupted.lease(), () ->
+                    receipts.deleteCompletedBefore(cutoff.toInstant(), 1000)))
+                    .isInstanceOf(ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException.class);
+            var operations = apiA.getBean(ru.hgd.sdlc.application.idempotency.OperationGateway.class);
+            var request = new ru.hgd.sdlc.application.idempotency.OperationGateway.Request<>(
+                    "active-replay", "retention-test", "hash", String.class);
+            var accepted = operations.command(request, () -> {}, () -> null,
+                    ignored -> new ru.hgd.sdlc.application.idempotency.OperationGateway.Response<>(201, "original"));
+            var resultFuture = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    apiB.getBean(SchedulerInvocationExecutor.class).execute(task.invocationId(), SchedulerTarget.global()));
+            assertThat(operations.command(request, () -> {}, () -> null, ignored -> {
+                throw new AssertionError("Fresh replay must not execute while pruning");
+            })).isEqualTo(accepted);
+            var result = resultFuture.join();
+            assertThat(result.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+            assertThat(result.attemptGeneration()).isEqualTo(2);
+            assertThat(result.result().summary().processed()).isEqualTo(2001);
+            assertThat(apiA.getBean(SchedulerInvocationExecutor.class).execute(task.invocationId(), SchedulerTarget.global()))
+                    .isEqualTo(result);
+            var next = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now().plusSeconds(3600));
+            apiB.getBean(SchedulerInvocationJournal.class).createOrRead(next);
+            var repeated = apiB.getBean(SchedulerInvocationExecutor.class).execute(next.invocationId(), SchedulerTarget.global());
+            assertThat(repeated.result().summary().processed()).isZero();
+            jdbc.update("UPDATE idempotency_keys SET completed_at=? WHERE scope='retention-test' AND idempotency_key='active-replay'", cutoff);
+            var expired = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now().plusSeconds(7200));
+            apiB.getBean(SchedulerInvocationJournal.class).createOrRead(expired);
+            assertThat(apiB.getBean(SchedulerInvocationExecutor.class).execute(expired.invocationId(), SchedulerTarget.global())
+                    .result().summary().processed()).isEqualTo(1);
+            assertThat(operations.command(request, () -> {}, () -> null,
+                    ignored -> new ru.hgd.sdlc.application.idempotency.OperationGateway.Response<>(201, "new")).body()).isEqualTo("new");
+            assertThat(jdbc.queryForList("SELECT idempotency_key FROM idempotency_keys WHERE scope='retention-test' ORDER BY idempotency_key", String.class))
+                    .containsExactly("active-replay", "fresh", "pending");
+        } finally {
+            jdbc.update("DELETE FROM idempotency_keys WHERE scope='retention-test'");
+        }
+    }
+
+    @Test
     void twoApiReplicasReadTheSameOfflineHistoryWithoutContactingTheWorker() throws Exception {
         var second = new Identity("worker-b", UUID.randomUUID());
         register(first);

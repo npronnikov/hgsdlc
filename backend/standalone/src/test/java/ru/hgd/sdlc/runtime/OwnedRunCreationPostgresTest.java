@@ -307,6 +307,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             return null;
         }).when(workerTransport).wake(any());
         String created = submit().andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        assertEquals(userRepository.findByUsername("admin").orElseThrow().getId(), receiptActor());
         UUID run = UUID.fromString(objectMapper.readTree(created).path("data").path("run_id").asText());
         var row = runRepository.findById(run).orElseThrow();
         assertEquals("CREATED", row.getStatus().name());
@@ -557,6 +558,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 String.class, run));
         assertEquals("external_api", runRepository.findById(run).orElseThrow().getLaunchSource().apiValue());
         assertEquals(201, receiptStatus());
+        assertNull(receiptActor());
 
         assertTrue(registry.beginDrain(worker));
         assertEquals(accepted, createdData(mockMvc.perform(request)));
@@ -586,6 +588,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID run = UUID.fromString(accepted.path("run_id").asText());
         assertEquals("product_ui", runRepository.findById(run).orElseThrow().getLaunchSource().apiValue());
         assertEquals(201, receiptStatus());
+        assertEquals(owner.getId(), receiptActor());
 
         assertTrue(registry.beginDrain(worker));
         var edited = profiles.setProductOwnerAccess(projectId, profile.id(), true, "main",
@@ -597,6 +600,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(request).andExpect(status().isNotFound());
         assertEquals(1, count("runs"));
         verify(workerTransport).wake(run);
+    }
+
+    @Test
+    void projectRunCreationBindsReceiptToAuthenticatedAccount() throws Exception {
+        registerWorker("worker-1", "compatible", settingsRevision());
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var body = objectMapper.writeValueAsBytes(Map.of("flow_canonical_name", flow,
+                "feature_request", "launch project run", "publish_mode", "local",
+                "ai_session_mode", "isolated_attempt_sessions"));
+        var request = post("/api/projects/{projectId}/runs", projectId)
+                .header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", key).contentType("application/json").content(body);
+        var accepted = createdData(mockMvc.perform(request));
+        assertEquals(admin.getId(), receiptActor());
+        assertEquals(accepted, createdData(mockMvc.perform(request)));
+        assertEquals(1, count("runs"));
     }
 
     @Test
@@ -4691,6 +4710,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     private Integer receiptStatus() {
         return jdbcTemplate.queryForObject(
                 "SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?", Integer.class, key);
+    }
+
+    private UUID receiptActor() {
+        return jdbcTemplate.queryForObject(
+                "SELECT actor_user_id FROM idempotency_keys WHERE idempotency_key = ?", UUID.class, key);
     }
 
     private ResultActions submit() throws Exception {

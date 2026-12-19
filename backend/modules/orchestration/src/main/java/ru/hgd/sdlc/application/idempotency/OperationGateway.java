@@ -118,10 +118,13 @@ public class OperationGateway {
                         .idempotencyKey(request.key())
                         .scope(request.scope())
                         .requestHash(request.hash())
+                        .actorUserId(request.actorUserId())
                         .createdAt(now)
                         .build();
                 if (!receipts.reserveInCurrentTransaction(reservation)) {
-                    return findResponse(request).orElseThrow(() -> new ConflictException("Operation receipt disappeared"));
+                    // A concurrent acceptance won. Resolve it after leaving this transaction so access
+                    // is refreshed even if the scoped key was blocked waiting for the other transaction.
+                    throw new ConflictException("Operation receipt disappeared");
                 }
                 Response<T> response = apply.apply(resource, prepared);
                 try {
@@ -147,22 +150,79 @@ public class OperationGateway {
             if (!request.hash().equals(record.getRequestHash()) && !record.getRequestHash().equals(request.legacyHash())) {
                 throw new ConflictException("Idempotency key reused with different request");
             }
+            requireCompatibleActor(request, record);
             if (record.getCompletedAt() == null) {
                 throw new ConflictException("Idempotency key is already in progress");
             }
-            int status = receipts.findOperationStatus(record.getId())
-                    .orElseThrow(() -> new ConflictException("Operation receipt has no HTTP status"));
+            String body = record.getResponseJson();
+            if (body == null || "null".equals(body.strip())) {
+                throw new ConflictException("Operation receipt has no response body");
+            }
+            Integer status = record.getResponseStatus();
+            if (status == null && record.getActorUserId() == null) {
+                status = request.legacySuccessStatus();
+            }
+            if (status == null) {
+                throw new ConflictException("Operation receipt has no HTTP status");
+            }
             try {
-                return new Response<>(status, mapper.readValue(record.getResponseJson(), request.responseType()));
+                return new Response<>(status, mapper.readValue(body, request.responseType()));
             } catch (JsonProcessingException e) {
                 throw new ValidationException("Failed to deserialize operation response");
             }
         });
     }
 
-    public record Request<T>(String key, String scope, String hash, Class<T> responseType, String legacyHash) {
+    private static void requireCompatibleActor(Request<?> request, IdempotencyRecord record) {
+        UUID recordedActor = record.getActorUserId();
+        if (recordedActor != null) {
+            if (!recordedActor.equals(request.actorUserId())) {
+                throw new ConflictException("Idempotency receipt belongs to a different account");
+            }
+            return;
+        }
+        // Historical user HTTP receipts only recorded the username in their request hash.
+        // Equal or unknown timestamps cannot establish the required account precedence.
+        Instant createdAt = record.getCreatedAt();
+        if (request.actorUserId() != null && (request.actorCreatedAt() == null || createdAt == null
+                || !request.actorCreatedAt().isBefore(createdAt)
+                || (record.getCompletedAt() != null && record.getCompletedAt().isBefore(createdAt)))) {
+            throw new ConflictException("Cannot verify the author of the historical idempotency receipt");
+        }
+    }
+
+    public record Request<T>(String key, String scope, String hash, Class<T> responseType, String legacyHash,
+                             UUID actorUserId, Instant actorCreatedAt, Integer legacySuccessStatus) {
         public Request(String key, String scope, String hash, Class<T> responseType) {
             this(key, scope, hash, responseType, null);
+        }
+
+        public Request(String key, String scope, String hash, Class<T> responseType, String legacyHash) {
+            this(key, scope, hash, responseType, legacyHash, null, null, null);
+        }
+
+        public Request {
+            if (legacySuccessStatus != null && (actorUserId == null
+                    || !legacySuccessStatus.equals(knownLegacyStatus(scope)))) {
+                throw new IllegalArgumentException("Invalid legacy success status for idempotency scope");
+            }
+        }
+
+        public static <T> Request<T> userHttp(String key, String scope, String hash, Class<T> responseType,
+                UUID actorUserId, Instant actorCreatedAt) {
+            if (actorUserId == null) {
+                throw new IllegalArgumentException("User HTTP receipt requires an account UUID");
+            }
+            return new Request<>(key, scope, hash, responseType, null, actorUserId, actorCreatedAt,
+                    knownLegacyStatus(scope));
+        }
+
+        private static Integer knownLegacyStatus(String scope) {
+            return switch (scope) {
+                case "flows.save", "skills.save", "subagents.save" -> 200;
+                case "benchmark-definition-create", "benchmark-basket-copy", "benchmark-run-launch" -> 201;
+                case null, default -> null;
+            };
         }
     }
 

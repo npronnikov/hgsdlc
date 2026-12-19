@@ -43,7 +43,7 @@ public class ExternalRuntimeController {
     }
 
     @PostMapping("/runs/launch")
-    @Idempotent(scope = "runs.external.launch", runCreation = true)
+    @Idempotent(scope = "runs.external.launch")
     @ResponseStatus(HttpStatus.CREATED)
     public RunCreationController.RunCreateResponse launchRun(
             @RequestBody ExternalLaunchRequest request,

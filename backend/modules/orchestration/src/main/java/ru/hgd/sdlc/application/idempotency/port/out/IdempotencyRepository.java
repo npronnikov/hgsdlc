@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.idempotency.port.out;
 
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -17,9 +18,11 @@ public interface IdempotencyRepository {
 
     void completeOperation(IdempotencyRecord receipt, int responseStatus);
 
-    IdempotencyRecord save(IdempotencyRecord record);
+    Instant databaseNow();
+
+    /** Deletes one bounded batch of completed receipts at or before the retention cutoff. */
+    int deleteCompletedBefore(Instant cutoff, int limit);
 
     IdempotencyRecord saveAndFlush(IdempotencyRecord record);
 
-    void delete(IdempotencyRecord record);
 }

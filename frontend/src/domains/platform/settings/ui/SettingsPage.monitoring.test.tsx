@@ -268,6 +268,21 @@ describe('SettingsPage workers', () => {
     expect(workerApi.getSchedulerDeliveries).toHaveBeenCalledWith('invocation-a', 0, 25, expect.any(AbortSignal));
   });
 
+  it('shows the global command receipt cleanup in cleanup schedules', async () => {
+    workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
+      local: [],
+      worker: workerId ? { workerId, incarnationId: 'generation-a', value: [] } : null,
+      scheduler: { running: true, databaseAvailable: true, entries: [{
+        jobName: 'idempotency-prune', instanceId: 'global', targetKind: 'GLOBAL', workerId: null,
+        incarnationId: null, timing: { cron: '0 0 * * * *', zone: 'UTC' }, status: 'SCHEDULED',
+        nextExecution: '2026-12-19T13:00:00Z', overdueMillis: 0,
+      }] },
+    }));
+    workerApi.getSchedulerHistory.mockResolvedValue({ enabled: true, offset: 0, limit: 25, hasMore: false, entries: [] });
+    render(<MemoryRouter initialEntries={['/settings?section=cleanup-metrics']}><SettingsPage /></MemoryRouter>);
+    expect(await screen.findByRole('row', { name: /Expired command receipt cleanup/ })).toHaveTextContent('idempotency-prune');
+  });
+
   it('hides the legacy worker leader when the directory reports embedded scheduling', async () => {
     workerApi.getServerStateWorkers.mockResolvedValueOnce({ selection_required: true, scheduler_embedded: true, workers: [{
       worker_id: 'worker-a', incarnation_id: 'generation-a', online: true, state: 'READY', schedule_leader: true,

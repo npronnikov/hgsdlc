@@ -16,13 +16,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
+import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 import java.util.UUID;
@@ -33,15 +32,13 @@ import java.util.UUID;
 public class BenchmarkDefinitionController {
     private final BenchmarkDefinitionService definitions;
     private final BenchmarkDeletionService deletion;
-    private final BenchmarkBasketService baskets;
     private final AuthorizationService authorization;
     private final HttpServletRequest servletRequest;
 
     public BenchmarkDefinitionController(BenchmarkDefinitionService definitions, BenchmarkDeletionService deletion,
-            BenchmarkBasketService baskets, AuthorizationService authorization, HttpServletRequest servletRequest) {
+            AuthorizationService authorization, HttpServletRequest servletRequest) {
         this.definitions = definitions;
         this.deletion = deletion;
-        this.baskets = baskets;
         this.authorization = authorization;
         this.servletRequest = servletRequest;
     }
@@ -72,10 +69,7 @@ public class BenchmarkDefinitionController {
     @ResponseStatus(HttpStatus.CREATED)
     public BenchmarkDefinitionService.View create(@RequestBody BenchmarkRunService.DraftRequest config,
                                                    @AuthenticationPrincipal User user) {
-        if (config == null || config.basketId() == null) throw new ValidationException("basket_id is required");
-        var basket = baskets.get(config.basketId());
-        authorization.requireProjectView(basket.projectId(), user);
-        return definitions.create(config, user.getUsername());
+        return definitions.create(config, user, IdempotencyAspect.delegatedRequest(BenchmarkDefinitionService.View.class));
     }
 
     @GetMapping("/{id}")
@@ -104,9 +98,9 @@ public class BenchmarkDefinitionController {
     @ResponseStatus(HttpStatus.CREATED)
     public BenchmarkRunService.RunView launch(@PathVariable UUID id, @RequestBody LaunchRequest request,
             @AuthenticationPrincipal User user) {
-        get(id, user);
         // Keep the transport credential out of the idempotency request hash.
         return definitions.launch(id, request.resourceVersion(), request.basketVersion(), user,
-                servletRequest.getHeader(HttpHeaders.AUTHORIZATION));
+                servletRequest.getHeader(HttpHeaders.AUTHORIZATION),
+                IdempotencyAspect.delegatedRequest(BenchmarkRunService.RunView.class));
     }
 }

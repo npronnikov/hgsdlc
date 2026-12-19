@@ -21,6 +21,7 @@ CHANGELOGS = {
     "152-run-read-revisions.sql",
     "153-scheduler-journal.sql",
     "154-notification-deliveries.sql",
+    "155-idempotency-actor-user-id.sql",
 }
 EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/RunEventFeed.class",

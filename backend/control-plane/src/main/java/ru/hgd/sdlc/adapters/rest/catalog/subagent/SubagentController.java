@@ -4,6 +4,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.adapters.rest.catalog.CatalogSaveFacade;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentCommandUseCase;
 import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentQueryUseCase;
@@ -17,15 +18,18 @@ public class SubagentController {
     private final SubagentQueryUseCase subagentQueryUseCase;
     private final SubagentCommandUseCase subagentCommandUseCase;
     private final SubagentRestMapper mapper;
+    private final CatalogSaveFacade saves;
 
     public SubagentController(
             SubagentQueryUseCase subagentQueryUseCase,
             SubagentCommandUseCase subagentCommandUseCase,
-            SubagentRestMapper mapper
+            SubagentRestMapper mapper,
+            CatalogSaveFacade saves
     ) {
         this.subagentQueryUseCase = subagentQueryUseCase;
         this.subagentCommandUseCase = subagentCommandUseCase;
         this.mapper = mapper;
+        this.saves = saves;
     }
 
     @GetMapping
@@ -139,9 +143,7 @@ public class SubagentController {
             @RequestBody SubagentSaveRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return mapper.toSubagentResponse(
-                subagentCommandUseCase.save(mapper.toSaveCommand(subagentId, request, user))
-        );
+        return saves.saveSubagent(subagentId, request, user);
     }
 
     @PostMapping("/{subagentId}/deprecate")

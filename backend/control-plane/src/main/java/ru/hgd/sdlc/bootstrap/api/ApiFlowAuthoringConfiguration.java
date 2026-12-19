@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap.api;
 
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.adapters.rest.catalog.CatalogSaveFacade;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowController;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowValidationController;
@@ -26,7 +27,8 @@ import ru.hgd.sdlc.bootstrap.PublicationPersistenceConfiguration;
 @Configuration(proxyBeanMethods = false)
 @Import({AgentCatalogPersistenceConfiguration.class, PublicationPersistenceConfiguration.class,
         FlowValidationController.class, FlowValidationService.class, FlowValidator.class,
-        FlowController.class, FlowService.class, FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,
+        FlowController.class, CatalogSaveFacade.class, FlowService.class, FlowReadController.class, FlowReadService.class,
+        WorkflowRestMapper.class,
         FlowReferenceValidationService.class, McpFlowReferenceValidator.class,
         PublicationRequestService.class, DirectFlowPublicationService.class,
         PublicationQueryService.class, PublicationReadController.class, FlowPublicationApprovalController.class,

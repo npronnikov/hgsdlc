@@ -133,6 +133,46 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
+    void actorReceiptMigrationPreservesHistoricalRowsAndOldReaderContract() throws Exception {
+        var ds = database("receipt_actor");
+        migrateBefore(ds, "155-idempotency-actor-user-id.sql");
+        var jdbc = new JdbcTemplate(ds);
+        jdbc.update("""
+                INSERT INTO idempotency_keys(id,idempotency_key,scope,request_hash,response_json,created_at,
+                    completed_at,response_status)
+                VALUES (?, 'completed', 'flows.save', 'legacy-hash', '{"accepted":true}'::jsonb,
+                    CURRENT_TIMESTAMP - interval '1 minute', CURRENT_TIMESTAMP, NULL),
+                       (?, 'pending', 'skills.save', 'pending-hash', NULL, CURRENT_TIMESTAMP, NULL, NULL),
+                       (?, 'system', 'runtime-key', 'system-hash', '{"accepted":true}'::jsonb,
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 202)
+                """, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        String oldProjection = """
+                SELECT id,idempotency_key,scope,request_hash,response_json::text,created_at,completed_at,response_status
+                FROM idempotency_keys ORDER BY idempotency_key
+                """;
+        var oldRows = jdbc.queryForList(oldProjection);
+
+        migrateRuntime(ds);
+
+        assertThat(jdbc.queryForList(oldProjection)).isEqualTo(oldRows);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_keys WHERE actor_user_id IS NOT NULL",
+                Integer.class)).isZero();
+        UUID actorId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO idempotency_keys(id,idempotency_key,scope,request_hash,response_json,created_at,
+                    completed_at,response_status,actor_user_id)
+                VALUES (?, 'new', 'flows.save', 'same-compatible-hash', '{"accepted":true}'::jsonb,
+                    CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,200,?)
+                """, UUID.randomUUID(), actorId);
+        assertThat(jdbc.queryForObject("SELECT request_hash FROM idempotency_keys WHERE idempotency_key='new'",
+                String.class)).isEqualTo("same-compatible-hash");
+        assertThat(jdbc.queryForObject("SELECT actor_user_id FROM idempotency_keys WHERE idempotency_key='new'",
+                UUID.class)).isEqualTo(actorId);
+        assertIndex(jdbc, "idx_idempotency_completed_at", "INDEX", "(completed_at, id)");
+        assertThat(foreignKeys(jdbc)).noneMatch(fk -> fk.startsWith("idempotency_keys:"));
+    }
+
+    @Test
     void adapterSecretMigrationCompletesPendingDeletionsAndPreservesCurrentBindings() throws Exception {
         var ds = database("pending_adapter_deletion");
         migrateBefore(ds, "147-finalize-external-adapter-secret-deletion.sql");
@@ -758,6 +798,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 "assistant_conversations.worker_id:varchar:YES:160", "assistant_conversations.bound_run_id:uuid:YES",
                 "benchmark_run_cases.worker_id:varchar:NO:160", "run_repositories.push_expected_remote_sha:varchar:YES:64",
                 "idempotency_keys.response_status:int4:YES", "idempotency_keys.response_json:jsonb:YES",
+                "idempotency_keys.actor_user_id:uuid:YES",
                 "external_gate_execution.callback_result_json:text:YES", "worker_metric_samples.worker_id:varchar:NO:160",
                 "worker_metric_samples.incarnation_id:uuid:NO", "run_schedules.pending_fire_at:timestamptz:YES");
         assertThat(jdbc.queryForList("""
@@ -804,6 +845,7 @@ class ClusterConfigurationMigrationPostgresTest {
         assertIndex(jdbc, "idx_runs_worker_dispatch", "INDEX", "(worker_id, status, created_at)");
         assertIndex(jdbc, "idx_worker_metrics_worker_time", "INDEX", "(worker_id, captured_at");
         assertIndex(jdbc, "idx_run_input_files_gate", "INDEX", "(gate_id)");
+        assertIndex(jdbc, "idx_idempotency_completed_at", "INDEX", "(completed_at, id)");
         assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname='public'", String.class))
                 .doesNotContain("idx_server_metric_samples_captured_at");
     }

@@ -305,6 +305,9 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.domain.serverstate")) {
                     return true;
                 }
+                if (input.getName().equals("ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries")) {
+                    return true; // Read current identity for command authorization and replay.
+                }
                 if (packageName.startsWith("ru.hgd.sdlc.domain.auth")
                         || packageName.startsWith("ru.hgd.sdlc.domain.shared")
                         || packageName.startsWith("ru.hgd.sdlc.application.authz")

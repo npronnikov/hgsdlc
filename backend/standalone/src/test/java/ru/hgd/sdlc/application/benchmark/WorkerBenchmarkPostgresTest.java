@@ -202,6 +202,7 @@ class WorkerBenchmarkPostgresTest {
         when(baskets.get(basketId)).thenReturn(new BenchmarkBasketService.Basket(basketId, project, "reference@1",
                 List.of("api"), 0, List.of(new BenchmarkBasketService.BasketCase(basketCase, source,
                         "test", "HEALTHY", null, Instant.now()))));
+        when(baskets.projectId(basketId)).thenReturn(project);
         mockHealthySource(source, new Identity(workerId, incarnation));
         when(runs.findByIdForUpdate(source)).thenReturn(Optional.of(sourceRun()));
         when(runs.findById(source)).thenReturn(Optional.of(sourceRun()));
@@ -1359,11 +1360,11 @@ class WorkerBenchmarkPostgresTest {
 
     @Test
     void repeatedLaunchesKeepSeparateCasesAndTheSameConfigurationFingerprint() throws Exception {
-        var runService = service(false);
+        var runService = service();
         var definitions = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runService);
         definitions.configureLaunchTransaction(transaction.getTransactionManager());
         var initial = draft(null, Map.of());
-        var saved = transaction.execute(ignored -> definitions.update(benchmark, initial, 0));
+        var saved = definitions.update(benchmark, initial, 0);
         var first = definitions.launch(benchmark, saved.resourceVersion(), 0, "actor");
         var second = definitions.launch(benchmark, saved.resourceVersion(), 0, "actor");
         assertThat(first.id()).isNotEqualTo(second.id());
@@ -1379,9 +1380,9 @@ class WorkerBenchmarkPostgresTest {
         var modelA = draft(" candidate-a ", Map.of());
         var modelB = draft("candidate-b", Map.of());
         runService.validateDraft(modelA);
-        var a = transaction.execute(ignored -> definitions.update(benchmark, modelA, saved.resourceVersion()));
+        var a = definitions.update(benchmark, modelA, saved.resourceVersion());
         var runA = definitions.launch(benchmark, a.resourceVersion(), 0, "actor");
-        var b = transaction.execute(ignored -> definitions.update(benchmark, modelB, a.resourceVersion()));
+        var b = definitions.update(benchmark, modelB, a.resourceVersion());
         var runB = definitions.launch(benchmark, b.resourceVersion(), 0, "actor");
         assertThat(runService.get(runA.id()).runModel()).isEqualTo("candidate-a");
         assertThat(runService.get(runB.id()).runModel()).isEqualTo("candidate-b");
@@ -1403,19 +1404,19 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void savingConfigurationDoesNotLaunchAndRepeatedLaunchesUseTheSameDefinition() {
         jdbc.update("DELETE FROM benchmarks WHERE id=?", benchmark);
-        var runService = service(false);
+        var runService = service();
         var definitions = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runService);
         definitions.configureLaunchTransaction(transaction.getTransactionManager());
-        var saved = transaction.execute(ignored -> definitions.create(draft("candidate-a", Map.of("TOKEN", "secret")), "operator"));
+        var saved = definitions.create(draft("candidate-a", Map.of("TOKEN", "secret")), "operator");
         assertThat(saved.resourceVersion()).isZero();
         assertThat(saved.config().runModel()).isEqualTo("candidate-a");
         assertThat(saved.config().env()).isEmpty();
         assertThat(saved.envKeys()).containsExactly("TOKEN");
         assertThat(saved.runs()).isEmpty();
-        var edited = transaction.execute(ignored -> definitions.update(saved.id(), draft("candidate-b", Map.of()), saved.resourceVersion()));
+        var edited = definitions.update(saved.id(), draft("candidate-b", Map.of()), saved.resourceVersion());
         assertThat(edited.resourceVersion()).isEqualTo(1);
         assertThat(edited.config().runModel()).isEqualTo("candidate-b");
-        assertThatThrownBy(() -> transaction.execute(ignored -> definitions.update(saved.id(), draft("candidate-b", Map.of()), 0)))
+        assertThatThrownBy(() -> definitions.update(saved.id(), draft("candidate-b", Map.of()), 0))
                 .isInstanceOf(ConflictException.class);
         var first = definitions.launch(saved.id(), edited.resourceVersion(), 0, "operator");
         var second = definitions.launch(saved.id(), edited.resourceVersion(), 0, "operator");
@@ -1432,6 +1433,7 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void editingCopiesCasesWithoutChangingTheSavedBenchmarkBasket() {
         var baskets = new BenchmarkBasketService(jdbc, new BenchmarkSourceRunsService(runs, null), new ObjectMapper(), ownership());
+        baskets.configureCommands(null, projectRepository());
         var copy = transaction.execute(ignored -> baskets.copy(basketId, "actor"));
         assertThat(copy.id()).isNotEqualTo(basketId);
         assertThat(copy.cases().getFirst().sourceRunId()).isEqualTo(source);
@@ -1744,10 +1746,6 @@ class WorkerBenchmarkPostgresTest {
     }
 
     private BenchmarkRunService service() {
-        return service(true);
-    }
-
-    private BenchmarkRunService service(boolean requireCatalogOutsideTransaction) {
         var json = new ObjectMapper();
         var flows = mock(WorkflowRepository.class);
         var parser = mock(FlowYamlParser.class);
@@ -1762,9 +1760,7 @@ class WorkerBenchmarkPostgresTest {
         when(paths.extractProjectPathAliases(flow)).thenReturn(Set.of());
         when(env.collectRequiredEnvVars(flow)).thenReturn(Set.of());
         when(models.loadModels("qwen")).thenAnswer(call -> {
-            if (requireCatalogOutsideTransaction) {
-                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            }
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return List.copyOf(availableModels);
         });
         var snapshots = new CatalogExecutionSnapshots(mock(SkillVersionQueries.class), mock(SubagentVersionQueries.class), flows,

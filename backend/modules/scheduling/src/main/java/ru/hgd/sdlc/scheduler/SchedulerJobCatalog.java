@@ -31,6 +31,7 @@ public final class SchedulerJobCatalog {
                 timing::externalGatePollInterval);
         cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerTimingDefaults.ASSISTANT_CHAT_EXPIRY);
         cron(SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerTimingDefaults.WORKER_METRIC_PRUNE);
+        cron(SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerTimingDefaults.IDEMPOTENCY_PRUNE);
         fixed(SchedulerJobName.NOTIFICATION_DELIVERY, () -> Duration.ZERO,
                 () -> configuredDelay("hgsdlc.notifications.delivery-interval", "10s"));
         fixed(SchedulerJobName.SCHEDULER_WORKER_SYNC, () -> Duration.ZERO,

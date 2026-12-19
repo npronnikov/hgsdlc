@@ -21,19 +21,21 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController.RunCreateResponse;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
-import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -54,10 +56,12 @@ class ApiRunCreationConfigurationTest {
     void publicRunRouteRegistersIdempotencyAndDelegatesToCoreOnTheApiClasspath() throws Exception {
         var projectId = UUID.randomUUID();
         var runId = UUID.randomUUID();
-        var actor = User.builder().username("operator").build();
+        var actor = User.builder().id(UUID.randomUUID()).createdAt(Instant.parse("2026-01-01T10:00:00Z"))
+                .username("operator").enabled(true).build();
+        var users = mock(UserIdentityQueries.class);
+        when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
         var authorization = mock(AuthorizationService.class);
         var creation = mock(RunCreationUseCase.class);
-        var receipts = mock(IdempotencyRepository.class);
         var mapper = new ObjectMapper();
         when(creation.<RunCreateResponse>createWithViewReceipt(any(), eq(projectId), same(actor), any(), any(), any()))
                 .thenAnswer(call -> {
@@ -65,6 +69,9 @@ class ApiRunCreationConfigurationTest {
                     assertThat(receipt.key()).isEqualTo("launch-1");
                     assertThat(receipt.scope()).isEqualTo("runs.create");
                     assertThat(receipt.hash()).matches("[0-9a-f]{64}");
+                    assertThat(receipt.actorUserId()).isEqualTo(actor.getId());
+                    assertThat(receipt.actorCreatedAt()).isEqualTo(actor.getCreatedAt());
+                    assertThat(receipt.legacySuccessStatus()).isNull();
                     call.<Runnable>getArgument(3).run();
                     Supplier<CreateRunCommand> prepare = call.getArgument(4);
                     var command = prepare.get();
@@ -84,8 +91,9 @@ class ApiRunCreationConfigurationTest {
                     .addFirst(new MapPropertySource("role", Map.of("hgsdlc.application.role", "api")));
             context.registerBean(ObjectMapper.class, () -> mapper);
             context.registerBean(AuthorizationService.class, () -> authorization);
+            context.registerBean(UserIdentityQueries.class, () -> users);
             context.registerBean(RunCreationUseCase.class, () -> creation);
-            context.registerBean(IdempotencyService.class, () -> new IdempotencyService(receipts, mapper));
+            context.registerBean(IdempotencyService.class, () -> new IdempotencyService(mapper));
             new AnnotatedBeanDefinitionReader(context).register(MvcConfiguration.class,
                     ApiRunCreationConfiguration.class, ApiResponseBodyAdvice.class, GlobalExceptionHandler.class);
             context.refresh();
@@ -102,7 +110,10 @@ class ApiRunCreationConfigurationTest {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.run_id").value(runId.toString()));
             verify(authorization).requireLaunchFromRunConsole(projectId, actor);
-            verifyNoInteractions(receipts);
+            when(users.findById(actor.getId())).thenReturn(Optional.empty());
+            mvc.perform(post("/api/runs").header("Idempotency-Key", "launch-1")
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden());
         } finally {
             SecurityContextHolder.clearContext();
         }

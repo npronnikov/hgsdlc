@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
+import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceHealth;
 import ru.hgd.sdlc.domain.auth.User;
@@ -67,8 +68,7 @@ public class BenchmarkBasketController {
     @Idempotent(scope = "benchmark-basket-copy")
     @ResponseStatus(HttpStatus.CREATED)
     public BenchmarkBasketService.Basket copy(@PathVariable UUID id, @AuthenticationPrincipal User user) {
-        get(id, user);
-        return baskets.copy(id, user.getUsername());
+        return baskets.copy(id, user, IdempotencyAspect.delegatedRequest(BenchmarkBasketService.Basket.class));
     }
 
     @PostMapping("/baskets/{id}/cases")

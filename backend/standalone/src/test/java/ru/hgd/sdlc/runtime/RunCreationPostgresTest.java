@@ -269,6 +269,51 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     }
 
     @Test
+    void contenderRefreshesAuthorizationAfterWaitingForCommittedReceipt() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var project = projectRepository.findById(schedule.getProjectId()).orElseThrow();
+        var actor = createTeamUser("receipt-contender-" + UUID.randomUUID(), "test", TeamRole.DEV, project.getTeamId());
+        var request = OperationGateway.Request.userHttp(UUID.randomUUID().toString(), "runs.create", "hash",
+                String.class, actor.getId(), actor.getCreatedAt());
+        var expected = new OperationGateway.Response<>(201, "completed");
+        Runnable authorized = () -> authorization.requireLaunchFromRunConsole(project.getId(),
+                userRepository.findById(actor.getId()).orElseThrow());
+        var reserved = new CountDownLatch(1);
+        var releaseWinner = new CountDownLatch(1);
+        var contenderPid = new CompletableFuture<Integer>();
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var winner = pool.submit(() -> operations.command(request, authorized, () -> null, ignored -> {
+                reserved.countDown();
+                waitForRelease(releaseWinner);
+                return expected;
+            }));
+            try {
+                assertTrue(reserved.await(10, TimeUnit.SECONDS));
+                var contender = pool.submit(() -> operations.command(request, authorized, () -> {
+                    contenderPid.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return null;
+                }, ignored -> fail("Concurrent replay must not execute business changes")));
+                int pid = contenderPid.get(10, TimeUnit.SECONDS);
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertEquals("Lock", jdbcTemplate
+                        .queryForObject("SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, pid)));
+
+                actor.setTeamRole(TeamRole.PRODUCT_OWNER);
+                userRepository.save(actor);
+                releaseWinner.countDown();
+                assertEquals(expected, winner.get(10, TimeUnit.SECONDS));
+                var failure = assertThrows(java.util.concurrent.ExecutionException.class,
+                        () -> contender.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(ForbiddenException.class, failure.getCause());
+                assertEquals(actor.getId(), idempotency.findByIdempotencyKeyAndScope(request.key(), request.scope())
+                        .orElseThrow().getActorUserId());
+            } finally {
+                releaseWinner.countDown();
+            }
+        }
+    }
+
+    @Test
     void acceptancePersistsMutationAndReceiptBeforeWakeAndRollbackReleasesTheKey() {
         var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
         var run = createWithoutWake(command(schedule, "main", "run_console", false));

@@ -12,8 +12,8 @@ import java.util.UUID;
 
 public interface IdempotencyJpaRepository extends JpaRepository<IdempotencyRecord, UUID> {
     String INSERT_RESERVATION = """
-            INSERT INTO idempotency_keys (id, idempotency_key, scope, request_hash, created_at)
-            VALUES (:id, :idempotencyKey, :scope, :requestHash, :createdAt)
+            INSERT INTO idempotency_keys (id, idempotency_key, scope, request_hash, created_at, actor_user_id)
+            VALUES (:id, :idempotencyKey, :scope, :requestHash, :createdAt, :actorUserId)
             """;
 
     @Modifying
@@ -23,7 +23,8 @@ public interface IdempotencyJpaRepository extends JpaRepository<IdempotencyRecor
             @Param("idempotencyKey") String idempotencyKey,
             @Param("scope") String scope,
             @Param("requestHash") String requestHash,
-            @Param("createdAt") Instant createdAt);
+            @Param("createdAt") Instant createdAt,
+            @Param("actorUserId") UUID actorUserId);
 
     @Modifying
     @Query(value = INSERT_RESERVATION + "ON CONFLICT DO NOTHING", nativeQuery = true)
@@ -32,7 +33,8 @@ public interface IdempotencyJpaRepository extends JpaRepository<IdempotencyRecor
             @Param("idempotencyKey") String idempotencyKey,
             @Param("scope") String scope,
             @Param("requestHash") String requestHash,
-            @Param("createdAt") Instant createdAt);
+            @Param("createdAt") Instant createdAt,
+            @Param("actorUserId") UUID actorUserId);
 
     @Query(value = "SELECT response_status FROM idempotency_keys WHERE id = :id", nativeQuery = true)
     Optional<Integer> findOperationStatus(@Param("id") UUID id);
@@ -40,6 +42,17 @@ public interface IdempotencyJpaRepository extends JpaRepository<IdempotencyRecor
     @Modifying
     @Query(value = "UPDATE idempotency_keys SET response_status = :status WHERE id = :id", nativeQuery = true)
     int updateOperationStatus(@Param("id") UUID id, @Param("status") int status);
+
+    @Modifying
+    @Query(value = """
+            DELETE FROM idempotency_keys WHERE id IN (
+                SELECT id FROM idempotency_keys
+                WHERE completed_at <= :cutoff
+                ORDER BY completed_at, id
+                LIMIT :limit
+            )
+            """, nativeQuery = true)
+    int deleteCompletedBefore(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
     Optional<IdempotencyRecord> findByIdempotencyKeyAndScope(String idempotencyKey, String scope);
 }

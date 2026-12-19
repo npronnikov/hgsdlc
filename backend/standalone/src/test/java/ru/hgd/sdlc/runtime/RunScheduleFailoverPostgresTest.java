@@ -177,6 +177,20 @@ class RunScheduleFailoverPostgresTest extends RuntimeIntegrationTestBase {
                 .extracting(RunWorkerQueueRepository.DueRun::runId).contains(cronRuns.getFirst());
         verify(wakeup, times(1)).wake(manualRun);
 
+        // A completed calendar receipt may expire independently of the durable calendar cursor.
+        jdbcTemplate.update("UPDATE idempotency_keys SET completed_at=now() - interval '25 hours' WHERE scope=?",
+                "run_schedule_cron:" + scheduleId);
+        var prune = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now());
+        journal.createOrRead(prune);
+        assertThat(executor.execute(prune.invocationId(), SchedulerTarget.global()).result().summary().processed()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM idempotency_keys WHERE scope=?", Integer.class,
+                "run_schedule_cron:" + scheduleId)).isZero();
+        replay(cronTick);
+        tick();
+        assertThat(calendar.pendingFire(scheduleId)).isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE schedule_id = ?", Integer.class, scheduleId))
+                .isEqualTo(3);
+
         mockMvc.perform(post("/api/run-schedules/{id}/pause", scheduleId).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
         assertThat(trigger(token, scheduleId, "second-manual")).isEqualTo(manual);

@@ -102,6 +102,28 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     }
 
     @Test
+    void acceptedGateCommandStillAppliesOnceAfterReceiptRetentionExpires() throws Exception {
+        String key = key();
+        var request = new ApproveGateCommand(gate.getResourceVersion(), "approval before retention expiry", null);
+        assertEquals(202, admission.acceptApproval(gate.getId(), request, key, assignee).status());
+        var expiredAt = java.time.OffsetDateTime.now().minusHours(25);
+        jdbcTemplate.update("UPDATE idempotency_keys SET completed_at=? WHERE idempotency_key=?", expiredAt, key);
+        var repository = fixtureContext.getBean(ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository.class);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+                fixtureContext.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        assertEquals(1, transaction.<Integer>execute(status -> repository.deleteCompletedBefore(
+                repository.databaseNow().minus(java.time.Duration.ofHours(24)), 1000)));
+        assertEquals(0, receiptCount());
+        assertNotNull(pendingGate());
+        assertTrue(apply());
+        assertEquals(GateStatus.APPROVED, savedGate().getStatus());
+        assertEquals(1, gateTransitionCount());
+        assertNull(pendingGate());
+        assertThrows(ConflictException.class, () -> admission.acceptApproval(gate.getId(), request, key, assignee));
+        assertEquals(1, gateTransitionCount());
+    }
+
+    @Test
     void invalidLegacyAndMissingHumanLoginFailBeforeGit() throws Exception {
         String baseline = git("rev-parse", "HEAD");
         enablePlatformIdentity();

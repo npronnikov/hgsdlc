@@ -13,6 +13,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Source;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns.Repository;
@@ -44,6 +46,8 @@ public class BenchmarkBasketService {
     private BenchmarkLocalSourceReader localSourceReader;
     private BenchmarkSourceAccess sourceAccess;
     private TransactionTemplate caseWrites;
+    private OperationGateway operations;
+    private ProjectTransactionQueries projects;
 
     @Autowired
     void configureCaseWrites(PlatformTransactionManager transactions) {
@@ -63,6 +67,12 @@ public class BenchmarkBasketService {
     @Autowired
     void configureAuthorization(BenchmarkSourceAccess sourceAccess) {
         this.sourceAccess = sourceAccess;
+    }
+
+    @Autowired
+    void configureCommands(OperationGateway operations, ProjectTransactionQueries projects) {
+        this.operations = operations;
+        this.projects = projects;
     }
 
     public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
@@ -196,6 +206,16 @@ public class BenchmarkBasketService {
         sourceAccess.requireCurrentProjectAccess(projectId, actorId);
     }
 
+    void requireCurrentBasketAccess(UUID basketId, UUID actorId) {
+        requireCurrentProjectAccess(projectId(basketId), actorId);
+    }
+
+    UUID projectId(UUID basketId) {
+        return jdbc.query("SELECT project_id FROM benchmark_baskets WHERE id=?",
+                (rs, row) -> rs.getObject(1, UUID.class), basketId).stream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Benchmark basket not found: " + basketId));
+    }
+
     public String manifestChangeReason(String savedManifestJson, BenchmarkSourceHealth health) {
         return BenchmarkSourceAccess.manifestChangeReason(json, savedManifestJson, health);
     }
@@ -206,9 +226,31 @@ public class BenchmarkBasketService {
         if (rows.isEmpty()) throw new NotFoundException("Benchmark basket not found: " + basketId);
     }
 
+    // Both launch and purge lock the project first. Inserting a copy or definition
+    // also acquires FK locks on that project and may touch the source Runs.
+    void lockMutationScope(UUID basketId) {
+        UUID projectId = projectId(basketId);
+        projects.lockById(projectId)
+                .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
+        lockBasket(basketId);
+    }
+
     @Transactional
     public Basket copy(UUID basketId, String actor) {
-        lockBasket(basketId);
+        lockMutationScope(basketId);
+        return copyLocked(basketId, actor);
+    }
+
+    public Basket copy(UUID basketId, User actor, OperationGateway.Request<Basket> receipt) {
+        return operations.command(receipt, () -> requireCurrentBasketAccess(basketId, actor.getId()),
+                () -> {
+                    lockMutationScope(basketId);
+                    return basketId;
+                },
+                locked -> new OperationGateway.Response<>(201, copyLocked(locked, actor.getUsername()))).body();
+    }
+
+    private Basket copyLocked(UUID basketId, String actor) {
         Basket original = get(basketId);
         UUID copyId = create(original.projectId(), original.referenceFlow(), original.aliases(), actor);
         Instant now = Instant.now();

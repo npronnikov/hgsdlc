@@ -4,6 +4,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.adapters.rest.catalog.CatalogSaveFacade;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowCommandUseCase;
@@ -15,15 +16,18 @@ public class FlowController {
     private final FlowCommandUseCase flowCommandUseCase;
     private final FlowYamlParser flowYamlParser;
     private final WorkflowRestMapper mapper;
+    private final CatalogSaveFacade saves;
 
     public FlowController(
             FlowCommandUseCase flowCommandUseCase,
             FlowYamlParser flowYamlParser,
-            WorkflowRestMapper mapper
+            WorkflowRestMapper mapper,
+            CatalogSaveFacade saves
     ) {
         this.flowCommandUseCase = flowCommandUseCase;
         this.flowYamlParser = flowYamlParser;
         this.mapper = mapper;
+        this.saves = saves;
     }
 
     @DeleteMapping("/{flowId}/versions/{version}/draft")
@@ -45,8 +49,7 @@ public class FlowController {
             @RequestBody FlowSaveRequest request,
             @AuthenticationPrincipal User user
     ) {
-        var saved = flowCommandUseCase.save(mapper.toSaveFlowCommand(flowId, request, user));
-        return mapper.toFlowResponse(saved, flowYamlParser.parse(saved.getFlowYaml()));
+        return saves.saveFlow(flowId, request, user);
     }
 
     @PostMapping("/{flowId}/deprecate")

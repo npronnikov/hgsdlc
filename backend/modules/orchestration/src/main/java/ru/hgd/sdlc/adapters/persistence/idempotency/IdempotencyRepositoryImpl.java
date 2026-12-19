@@ -7,15 +7,19 @@ import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 @Transactional
 public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     private final IdempotencyJpaRepository repository;
     private final RuntimePersistenceDialect dialect;
+    private final JdbcTemplate jdbc;
 
     public IdempotencyRepositoryImpl(IdempotencyJpaRepository repository, JdbcTemplate jdbc) {
         this.repository = repository;
+        this.jdbc = jdbc;
         dialect = RuntimePersistenceDialect.from(jdbc);
     }
     @Override
@@ -31,14 +35,16 @@ public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     public boolean reserveInCurrentTransaction(IdempotencyRecord reservation) {
         if (dialect == RuntimePersistenceDialect.H2) {
             return repository.insertReservationH2(reservation.getId(), reservation.getIdempotencyKey(),
-                    reservation.getScope(), reservation.getRequestHash(), reservation.getCreatedAt()) == 1;
+                    reservation.getScope(), reservation.getRequestHash(), reservation.getCreatedAt(),
+                    reservation.getActorUserId()) == 1;
         }
         return repository.insertReservation(
                 reservation.getId(),
                 reservation.getIdempotencyKey(),
                 reservation.getScope(),
                 reservation.getRequestHash(),
-                reservation.getCreatedAt()) == 1;
+                reservation.getCreatedAt(),
+                reservation.getActorUserId()) == 1;
     }
 
     @Override
@@ -56,15 +62,19 @@ public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     }
 
     @Override
-    public IdempotencyRecord save(IdempotencyRecord record) {
-        return repository.save(record);
+    @Transactional(readOnly = true)
+    public Instant databaseNow() {
+        return jdbc.queryForObject("SELECT CURRENT_TIMESTAMP", OffsetDateTime.class).toInstant();
     }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int deleteCompletedBefore(Instant cutoff, int limit) {
+        return repository.deleteCompletedBefore(cutoff, limit);
+    }
+
     @Override
     public IdempotencyRecord saveAndFlush(IdempotencyRecord record) {
         return repository.saveAndFlush(record);
-    }
-    @Override
-    public void delete(IdempotencyRecord record) {
-        repository.delete(record);
     }
 }

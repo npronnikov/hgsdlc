@@ -84,6 +84,17 @@ class SchedulerJobCatalogTest {
     }
 
     @Test
+    void idempotencyPruneRunsHourlyWithGlobalScope() {
+        var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "UTC");
+        var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
+        var job = catalog.get(SchedulerJobName.IDEMPOTENCY_PRUNE);
+        assertThat(job.name().scope()).isEqualTo(SchedulerJobName.Scope.GLOBAL);
+        var first = job.firstDue(Instant.parse("2026-12-19T07:15:00Z"));
+        assertThat(first).isEqualTo(Instant.parse("2026-12-19T08:00:00Z"));
+        assertThat(job.nextDue(first.plusSeconds(5))).isEqualTo(Instant.parse("2026-12-19T09:00:00Z"));
+    }
+
+    @Test
     void chatExpiryFiresEveryHourInTheSchedulerZone() {
         var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "Europe/Moscow");
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));

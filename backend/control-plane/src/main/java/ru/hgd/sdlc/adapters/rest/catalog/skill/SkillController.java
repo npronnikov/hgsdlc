@@ -5,6 +5,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.adapters.rest.catalog.CatalogSaveFacade;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillCommandUseCase;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillQueryUseCase;
@@ -19,15 +20,18 @@ public class SkillController {
     private final SkillQueryUseCase skillQueryUseCase;
     private final SkillCommandUseCase skillCommandUseCase;
     private final SkillRestMapper mapper;
+    private final CatalogSaveFacade saves;
 
     public SkillController(
             SkillQueryUseCase skillQueryUseCase,
             SkillCommandUseCase skillCommandUseCase,
-            SkillRestMapper mapper
+            SkillRestMapper mapper,
+            CatalogSaveFacade saves
     ) {
         this.skillQueryUseCase = skillQueryUseCase;
         this.skillCommandUseCase = skillCommandUseCase;
         this.mapper = mapper;
+        this.saves = saves;
     }
 
     @GetMapping
@@ -162,9 +166,7 @@ public class SkillController {
             @RequestBody SkillSaveRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return mapper.toSkillResponse(
-                skillCommandUseCase.save(mapper.toSaveCommand(skillId, request, user))
-        );
+        return saves.saveSkill(skillId, request, user);
     }
 
     @PostMapping("/{skillId}/deprecate")

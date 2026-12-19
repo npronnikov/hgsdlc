@@ -11,6 +11,7 @@ public record SchedulerTimingDefaults(Duration externalGatePollInterval) {
 
     public static final String ASSISTANT_CHAT_EXPIRY = "0 11 * * * *";
     public static final String WORKER_METRIC_PRUNE = "0 0 4 * * *";
+    public static final String IDEMPOTENCY_PRUNE = "0 0 * * * *";
 
     public static final FixedDelay RUN_SCHEDULE_DISPATCH = new FixedDelay(
             "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:30000}}",

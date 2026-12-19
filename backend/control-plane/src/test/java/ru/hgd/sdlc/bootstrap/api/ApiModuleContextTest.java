@@ -155,7 +155,7 @@ class ApiModuleContextTest {
                     .extracting(ScheduledJobHandler::job)
                     .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
-                            SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
                             SchedulerJobName.SCHEDULER_HISTORY_PRUNE);
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");

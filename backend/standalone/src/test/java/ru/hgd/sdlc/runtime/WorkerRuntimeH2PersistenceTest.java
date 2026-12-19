@@ -196,6 +196,56 @@ class WorkerRuntimeH2PersistenceTest {
         }
     }
 
+    @Test
+    void receiptRetentionDeletesOnlyCompletedRowsAtOrBeforeCutoffInBoundedBatches() {
+        String scope = "receipt-retention-" + UUID.randomUUID();
+        Instant cutoff = Instant.parse("2026-01-01T10:00:00Z");
+        var factory = new LocalContainerEntityManagerFactoryBean();
+        factory.setDataSource(SOURCE);
+        factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setPackagesToScan(IdempotencyRecord.class.getPackageName());
+        factory.afterPropertiesSet();
+        try (var emf = factory.getObject()) {
+            var receipts = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf))
+                    .getRepository(IdempotencyJpaRepository.class);
+            var repository = new IdempotencyRepositoryImpl(receipts, JDBC);
+            var transaction = new TransactionTemplate(new JpaTransactionManager(emf));
+            UUID actor = UUID.randomUUID();
+            transaction.executeWithoutResult(status -> {
+                for (String key : Set.of("expired", "boundary", "fresh", "pending")) {
+                    var receipt = IdempotencyRecord.builder().id(UUID.randomUUID()).idempotencyKey(key)
+                            .scope(scope).requestHash("hash").createdAt(cutoff.minusSeconds(100))
+                            .actorUserId("expired".equals(key) ? null : actor).build();
+                    assertThat(repository.reserveInCurrentTransaction(receipt)).isTrue();
+                    if ("pending".equals(key)) {
+                        continue;
+                    }
+                    receipt.setCompletedAt(switch (key) {
+                        case "expired" -> cutoff.minusSeconds(1);
+                        case "boundary" -> cutoff;
+                        default -> cutoff.plusSeconds(1);
+                    });
+                    receipt.setResponseJson("\"result\"");
+                    if ("expired".equals(key)) {
+                        repository.saveAndFlush(receipt);
+                    } else {
+                        repository.completeOperation(receipt, 200);
+                    }
+                }
+            });
+            assertThat(transaction.<Integer>execute(status -> repository.deleteCompletedBefore(cutoff, 1))).isEqualTo(1);
+            assertThat(repository.findByIdempotencyKeyAndScope("expired", scope)).isEmpty();
+            assertThat(repository.findByIdempotencyKeyAndScope("boundary", scope)).isPresent();
+            assertThat(transaction.<Integer>execute(status -> repository.deleteCompletedBefore(cutoff, 1))).isEqualTo(1);
+            assertThat(transaction.<Integer>execute(status -> repository.deleteCompletedBefore(cutoff, 1))).isEqualTo(0);
+            assertThat(repository.findByIdempotencyKeyAndScope("boundary", scope)).isEmpty();
+            assertThat(repository.findByIdempotencyKeyAndScope("fresh", scope)).isPresent()
+                    .get().extracting(IdempotencyRecord::getActorUserId).isEqualTo(actor);
+            assertThat(repository.findByIdempotencyKeyAndScope("pending", scope)).isPresent()
+                    .get().extracting(IdempotencyRecord::getCompletedAt).isNull();
+        }
+    }
+
     private static WorkerRegistryRepositoryImpl currentRegistry() {
         return new WorkerRegistryRepositoryImpl(NAMED,
                 org.mockito.Mockito.mock(WorkerSettingQueries.class));

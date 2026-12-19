@@ -12,8 +12,8 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 @Configuration(proxyBeanMethods = false)
 public class OrchestrationIdempotencyConfiguration {
     @Bean
-    IdempotencyService idempotencyService(IdempotencyRepository receipts, ObjectMapper mapper) {
-        return new IdempotencyService(receipts, mapper);
+    IdempotencyService idempotencyService(ObjectMapper mapper) {
+        return new IdempotencyService(mapper);
     }
 
     @Bean

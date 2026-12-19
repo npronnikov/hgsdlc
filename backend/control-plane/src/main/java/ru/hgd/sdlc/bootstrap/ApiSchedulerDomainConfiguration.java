@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
@@ -23,6 +24,7 @@ import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 
+import java.time.Duration;
 import java.util.function.Function;
 
 @Configuration(proxyBeanMethods = false)
@@ -31,6 +33,7 @@ import java.util.function.Function;
 @Import({RoleRunScheduleConfiguration.class, RunScheduleDispatchJob.class})
 public class ApiSchedulerDomainConfiguration {
     private static final int PRUNE_BATCH = 5000;
+    private static final int IDEMPOTENCY_PRUNE_BATCH = 1000;
 
     @Bean
     ScheduledJobHandler scheduledRunDispatch(RunScheduleDispatchJob dispatch, ScheduledRunWake wake) {
@@ -64,6 +67,20 @@ public class ApiSchedulerDomainConfiguration {
                 count = invocation.transaction(() -> samples.deleteExpiredForScheduler(clock.now(), retention, PRUNE_BATCH));
                 deleted += count;
             } while (count == PRUNE_BATCH);
+            return processed(deleted);
+        });
+    }
+
+    @Bean
+    ScheduledJobHandler scheduledIdempotencyPrune(IdempotencyRepository receipts) {
+        return new Handler(SchedulerJobName.IDEMPOTENCY_PRUNE, invocation -> {
+            var cutoff = receipts.databaseNow().minus(Duration.ofHours(24));
+            long deleted = 0;
+            int count;
+            do {
+                count = invocation.transaction(() -> receipts.deleteCompletedBefore(cutoff, IDEMPOTENCY_PRUNE_BATCH));
+                deleted += count;
+            } while (count == IDEMPOTENCY_PRUNE_BATCH);
             return processed(deleted);
         });
     }
