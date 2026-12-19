@@ -18,9 +18,6 @@ public final class SystemJobs {
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 
-    // Закрывает простаивающие сессии ассистента и убирает оборванные соединения ACP. Сразу, затем раз в минуту.
-    public static final FixedDelay ASSISTANT_ACP_SESSION_SWEEP = springDelay("assistant-acp-session-sweep", "60000", "0");
-
     // Разбирает очередь удаления и очищает workspace по сроку хранения. По умолчанию ежедневно в 03:00.
     public static final Job WORKSPACE_CLEANUP_QUEUE = new Job("workspace-cleanup-queue", SPRING,
             "database cron " + WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY);

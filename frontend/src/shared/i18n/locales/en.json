@@ -2857,10 +2857,6 @@
           "name": "ACP cleanup retry",
           "description": "Retries deferred cleanup of ACP process resources."
         },
-        "assistant-acp-session-sweep": {
-          "name": "Assistant ACP session sweep",
-          "description": "Closes idle assistant sessions and removes broken ACP connections."
-        },
         "assistant-chat-expiry": {
           "name": "Assistant chat expiry",
           "description": "Closes chats when the sign-in session or chat retention period expires."

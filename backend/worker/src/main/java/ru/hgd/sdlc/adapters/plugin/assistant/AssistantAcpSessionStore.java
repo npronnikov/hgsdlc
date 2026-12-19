@@ -565,22 +565,6 @@ public class AssistantAcpSessionStore {
         });
     }
 
-    // Turn-aware LRU: evicts idle sessions older than turnTimeout and dead connections; never mid-turn (a later turn cold-starts and re-feeds history).
-    public synchronized void sweepIdleAssistantSessions() {
-        long cutoff = System.currentTimeMillis() - limits().turnTimeout().toMillis();
-        for (var entry : sessions.entrySet()) {
-            if (activeTurns.contains(entry.getKey())) {
-                continue;
-            }
-            Session s = entry.getValue();
-            AcpClientSideConnection conn = s.getConnection();
-            if (!conn.isAlive() 
-                || (!conn.hasActiveTurn() && s.getLastUsedMillis() < cutoff)) {
-                evict(entry.getKey());
-            }
-        }
-    }
-
     @PreDestroy
     public synchronized void shutdown() {
         for (Session s : sessions.values()) {

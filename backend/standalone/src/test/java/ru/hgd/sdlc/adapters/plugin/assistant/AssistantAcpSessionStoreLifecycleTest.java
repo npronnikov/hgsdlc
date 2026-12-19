@@ -175,7 +175,6 @@ class AssistantAcpSessionStoreLifecycleTest {
         try (var turn = store.openTurn(A)) {
             assertTrue(store.acquire(A).freshlyCreated());
             store.pinLastUsedMillisForTest(A, 0);
-            store.sweepIdleAssistantSessions();
             try (var competing = store.openTurn(B)) {
                 var failure = assertThrows(AcpRuntimeException.class, () -> store.acquire(B));
                 assertEquals("ACP_ASSISTANT_BUSY", failure.getErrorCode());

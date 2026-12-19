@@ -122,7 +122,6 @@ export const backgroundJobs = [
   { id: 'worker-heartbeat', location: 'worker' },
   { id: 'acp-process-sweep', location: 'worker' },
   { id: 'acp-deferred-cleanup', location: 'worker' },
-  { id: 'assistant-acp-session-sweep', location: 'worker' },
   { id: 'assistant-chat-expiry', location: 'apiAndWorker' },
 ] as const;
 

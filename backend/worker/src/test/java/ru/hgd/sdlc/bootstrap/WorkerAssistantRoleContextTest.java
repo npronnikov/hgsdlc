@@ -144,7 +144,7 @@ class WorkerAssistantRoleContextTest {
                     .extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample",
                             "worker-heartbeat", "worker-run-queue", "acp-process-sweep",
-                            "acp-deferred-cleanup", "assistant-acp-session-sweep");
+                            "acp-deferred-cleanup");
             assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
             assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).hasSize(1);
             assertThat(context.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();

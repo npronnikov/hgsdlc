@@ -79,7 +79,7 @@ class WorkerRoleContextTest {
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep",
-                        "assistant-acp-session-sweep", "server-metric-sample", "workspace-cleanup-queue",
+                        "server-metric-sample", "workspace-cleanup-queue",
                         "worker-heartbeat", "worker-run-queue");
         for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
                 AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
