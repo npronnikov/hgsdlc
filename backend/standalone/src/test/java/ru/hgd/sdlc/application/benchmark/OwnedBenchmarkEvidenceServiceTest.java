@@ -19,6 +19,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase;
@@ -645,12 +646,149 @@ public class OwnedBenchmarkEvidenceServiceTest {
         assertEquals("PENDING", judgeStatus());
         assertEquals(0, count("benchmark_evaluations"));
         verifyNoInteractions(acp);
+        verify(processes, never()).releaseBenchmarkSlot(caseId);
+        try (var cleanup = activities.tryBeginCleanup(caseId)) {
+            assertNotNull(cleanup, "Failed capacity admission must release the writer permit");
+        }
         when(processes.reserveBenchmarkSlot(any())).thenReturn(true);
         judge.tick();
         tasks.removeFirst().run();
         assertEquals("EVALUATED", status());
         assertEquals(1, count("benchmark_evaluations"));
         verify(acp).executeNodeTurn(argThat(request -> request.run().launchSource() == RunLaunchSource.BENCHMARK));
+    }
+
+    @Test
+    void deniedWriterPermitDoesNotReserveCapacityOrCreateAttempt() {
+        evidence.collectPending();
+        var judge = judgeService();
+        try (var cleanup = activities.tryBeginCleanup(caseId)) {
+            assertNotNull(cleanup);
+            judge.tick();
+            assertEquals("PENDING", judgeStatus());
+            assertEquals(0, count("benchmark_evaluations"));
+            verify(processes, never()).reserveBenchmarkSlot(caseId);
+            verify(processes, never()).releaseBenchmarkSlot(caseId);
+            verifyNoInteractions(acp);
+        }
+
+        judge.tick();
+
+        assertEquals(List.of("VALID"), evaluationStatuses());
+        verify(processes).reserveBenchmarkSlot(caseId);
+        verify(processes).releaseBenchmarkSlot(caseId);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reservesAndReleasesCapacityWithinWriterPermitAfterFinishingEvaluation(boolean executionError) {
+        evidence.collectPending();
+        when(processes.reserveBenchmarkSlot(caseId)).thenAnswer(call -> {
+            assertNull(activities.tryBeginCleanup(caseId), "Writer permit must cover capacity reservation");
+            return true;
+        });
+        when(acp.executeNodeTurn(any())).thenAnswer(call -> {
+            assertNull(activities.tryBeginCleanup(caseId), "Writer permit must cover ACP execution");
+            assertEquals(List.of("RUNNING"), evaluationStatuses());
+            if (executionError) throw new IllegalStateException("ACP execution failed");
+            return validResult();
+        });
+        doAnswer(call -> {
+            assertEquals(List.of("RUNNING"), evaluationStatuses(), "Stop must precede publication");
+            return null;
+        }).when(processes).stop(eq(caseId), anyString());
+        String evaluationStatus = executionError ? "INVALID" : "VALID";
+        doAnswer(call -> {
+            assertNull(activities.tryBeginCleanup(caseId), "Writer permit must cover capacity release");
+            assertEquals(List.of(evaluationStatus), evaluationStatuses());
+            return null;
+        }).when(processes).releaseBenchmarkSlot(caseId);
+
+        judgeService().tick();
+
+        assertEquals(executionError ? "EVALUATION_FAILED" : "EVALUATED", status());
+        var order = inOrder(processes, acp);
+        order.verify(processes).reserveBenchmarkSlot(caseId);
+        order.verify(acp).executeNodeTurn(any());
+        order.verify(processes).stop(eq(caseId), anyString());
+        order.verify(processes).releaseBenchmarkSlot(caseId);
+        verify(processes, times(1)).releaseBenchmarkSlot(caseId);
+        try (var cleanup = activities.tryBeginCleanup(caseId)) {
+            assertNotNull(cleanup);
+        }
+    }
+
+    @Test
+    void expiredClaimReleasesCapacityWithinWriterPermitWithoutPublishing() {
+        evidence.collectPending();
+        when(acp.executeNodeTurn(any())).thenAnswer(call -> {
+            expireClaim();
+            return validResult();
+        });
+        doAnswer(call -> {
+            assertNull(activities.tryBeginCleanup(caseId));
+            assertEquals(List.of("RUNNING"), evaluationStatuses());
+            return null;
+        }).when(processes).releaseBenchmarkSlot(caseId);
+
+        judgeService().tick();
+
+        assertEquals("JUDGING", status());
+        assertEquals(List.of("RUNNING"), evaluationStatuses());
+        verify(processes).releaseBenchmarkSlot(caseId);
+        try (var cleanup = activities.tryBeginCleanup(caseId)) {
+            assertNotNull(cleanup);
+        }
+    }
+
+    @Test
+    void failingCapacityReleasePreservesExecutionAndReleaseErrors() {
+        evidence.collectPending();
+        var executionFailure = new RunWorkerUnavailableException("Task process cleanup failed");
+        var releaseFailure = new IllegalStateException("Supervisor exit confirmation failed");
+        when(acp.executeNodeTurn(any())).thenThrow(executionFailure);
+        doThrow(releaseFailure).when(processes).releaseBenchmarkSlot(caseId);
+
+        judgeService().tick();
+
+        assertArrayEquals(new Throwable[]{releaseFailure}, executionFailure.getSuppressed());
+        assertEquals(List.of("RUNNING"), evaluationStatuses());
+        assertEquals("JUDGING", status());
+        verify(processes).releaseBenchmarkSlot(caseId);
+        try (var cleanup = activities.tryBeginCleanup(caseId)) {
+            assertNotNull(cleanup, "Failed capacity release must still close the writer permit");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unconfirmedExitDoesNotPublishEvenWithValidResultFile(boolean cleanupThrows) {
+        evidence.collectPending();
+        UUID launch = UUID.randomUUID();
+        Path resultFile = evidenceRoot.resolve("judge/attempt-1-result.json");
+        when(acp.executeNodeTurn(any())).thenAnswer(call -> {
+            Files.writeString(resultFile, validResult().text());
+            activities.holdForUnconfirmedProcess(caseId, launch);
+            if (cleanupThrows) throw new RunWorkerUnavailableException("Task process cleanup failed");
+            return validResult();
+        });
+
+        judgeService().tick();
+
+        assertTrue(Files.isRegularFile(resultFile));
+        assertTrue(activities.hasUnconfirmedProcesses(caseId));
+        assertEquals("JUDGING", status());
+        assertEquals("RUNNING", judgeStatus());
+        assertEquals(List.of("RUNNING"), evaluationStatuses());
+        assertNull(errorCode());
+        assertNull(jdbc.queryForObject("SELECT raw_response FROM benchmark_evaluations WHERE run_case_id=?", String.class, caseId));
+        verify(processes, never()).stop(eq(caseId), anyString());
+        verify(processes).releaseBenchmarkSlot(caseId);
+        expireClaim();
+        judgeService().tick();
+        assertEquals(List.of("RUNNING"), evaluationStatuses());
+        verify(acp, times(1)).executeNodeTurn(any());
+        verify(processes, times(1)).reserveBenchmarkSlot(caseId);
     }
 
     @Test

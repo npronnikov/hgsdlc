@@ -7,12 +7,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpSessionResumeProperties;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
@@ -215,6 +220,120 @@ class ManagedWorkerExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"prompt-ok", "session-error", "initialize-error", "prompt-silent", "initialize-retry"})
+    void finalJudgeTaskConfirmsItsTreeAndRetainsItsReservation(String mode) throws Exception {
+        Path volume = temp.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
+            assertFinalJudgeTask(volume, instanceId, worker, lease, tickets, new MacOsProcessGroups(tickets),
+                    mapper, mode, "(/bin/sleep 120) & echo $! > judge-child.pid; ");
+        }
+    }
+
+    static void assertFinalJudgeTask(Path volume, UUID instanceId, Identity worker, WorkerWorkspaceLease lease,
+            LaunchTicketStore tickets, ManagedProcessController.PlatformProcessGroups platform, ObjectMapper mapper,
+            String mode, String childCommand) throws Exception {
+        var controller = new ManagedProcessController(tickets, platform);
+        var groups = new WorkerRunProcesses(lease, instanceId, worker, controller);
+        groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+        var settings = mock(AcpProcessSettings.class);
+        var runs = mock(ExecutionRunRepository.class);
+        var workspace = mock(RunWorkspacePaths.class);
+        Path ordinaryRoot = Files.createDirectory(volume.resolve("ordinary-run"));
+        Path judgeRoot = Files.createDirectory(volume.resolve("judge"));
+        var ordinary = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING)
+                .workspaceRoot(ordinaryRoot.toString()).build();
+        UUID caseId = UUID.randomUUID();
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(2, 0, 1));
+        when(settings.getAiTimeoutSeconds()).thenReturn(5);
+        when(runs.findById(ordinary.getId())).thenReturn(Optional.of(ordinary));
+        when(workspace.resolveRunRoot(ordinaryRoot.toString(), ordinary.getId())).thenReturn(ordinaryRoot);
+        when(workspace.resolveRunRoot(judgeRoot.toString(), caseId)).thenReturn(judgeRoot);
+        Path ordinaryPeer = ordinaryRoot.resolve("peer");
+        Path judgePeer = judgeRoot.resolve("peer");
+        Path firstJudgePeer = judgeRoot.resolve("first-peer");
+        boolean retry = "initialize-retry".equals(mode);
+        String ordinaryCommand = AcpShellFixture.command(ordinaryPeer, "normal");
+        if (retry) {
+            when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(ordinaryCommand,
+                    childCommand.replace("judge-child.pid", "first-judge-child.pid")
+                            + AcpShellFixture.command(firstJudgePeer, "initialize-error"),
+                    childCommand + AcpShellFixture.command(judgePeer, "prompt-ok"));
+        } else {
+            when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(ordinaryCommand,
+                    childCommand + AcpShellFixture.command(judgePeer, mode));
+        }
+        var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper,
+                mock(org.springframework.context.ApplicationEventPublisher.class),
+                new AcpProcessLauncher(settings, mapper, groups), Duration.ofMillis(300));
+        var resume = new AcpSessionResumeProperties();
+        resume.setEnabled(retry);
+        resume.setMaxAttempts(2);
+        resume.setInitialBackoff(Duration.ZERO);
+        var judge = new BenchmarkJudgeAcpTurn(new AcpRuntimeAdapter(manager, settings, mapper, resume));
+        Path prompt = Files.writeString(judgeRoot.resolve("prompt.txt"), "Judge fixture");
+        var request = new BenchmarkJudgeAcpTurn.Request(caseId, 1, "qwen", "fixture-model", "Judge fixture",
+                judgeRoot, prompt, judgeRoot.resolve("stdout.jsonl"), judgeRoot.resolve("stderr.txt"), List.of());
+
+        try {
+            var other = manager.ensureRunProcess(AcpRuntimeSnapshots.run(ordinary), "qwen");
+            try (var writer = groups.activities().enterWriter(caseId)) {
+                assertTrue(manager.reserveBenchmarkSlot(caseId));
+                try {
+                    if ("prompt-ok".equals(mode) || retry) {
+                        assertEquals("end_turn", judge.execute(request).stopReason());
+                    } else {
+                        var failure = assertThrows(AcpRuntimeException.class, () -> judge.execute(request));
+                        if ("prompt-silent".equals(mode)) {
+                            assertEquals("ACP_COMPLETION_OBSERVATION_LOST", failure.getErrorCode());
+                            assertEquals("ACP_TIMEOUT", failure.getDetails().get("original_error_code"));
+                        }
+                    }
+
+                    assertEquals(List.of(ordinary.getId()), tickets.readAll().stream()
+                            .map(LaunchTicket::runId).toList());
+                    Path marker = judgeRoot.resolve(".hgsdlc/acp/process.json");
+                    if ("initialize-error".equals(mode)) {
+                        assertFalse(Files.exists(marker));
+                    } else {
+                        assertEquals("stopped", mapper.readTree(marker.toFile()).path("status").asText());
+                    }
+                    assertStopped(judgeRoot.resolve("judge-child.pid"));
+                    AcpShellFixture.assertStopped(judgePeer);
+                    if (retry) {
+                        assertStopped(judgeRoot.resolve("first-judge-child.pid"));
+                        AcpShellFixture.assertStopped(firstJudgePeer);
+                    }
+                    assertTrue(other.process().isAlive());
+                    assertEquals(2, manager.liveCount());
+                    assertEquals(1, manager.benchmarkLiveCount());
+                    assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+                } finally {
+                    manager.releaseBenchmarkSlot(caseId);
+                }
+                assertEquals(1, manager.liveCount());
+                assertEquals(0, manager.benchmarkLiveCount());
+                assertTrue(other.process().isAlive());
+            }
+        } finally {
+            try {
+                manager.stop(ordinary.getId(), "test finished");
+            } finally {
+                for (var pending : tickets.readAll()) {
+                    controller.stopAndConfirm(pending, Duration.ofSeconds(5));
+                }
+            }
+        }
+        assertTrue(tickets.readAll().isEmpty());
+        assertEquals(0, manager.liveCount());
+        assertEquals(0, manager.benchmarkLiveCount());
+    }
+
     @Test
     void stopCannotFinishWhileTheStandardShellAdapterCanStillSpawn() throws Exception {
         Path volume = temp.toRealPath();
@@ -335,7 +454,7 @@ class ManagedWorkerExecutionTest {
         }
     }
 
-    private void assertStopped(Path pidFile) throws Exception {
+    private static void assertStopped(Path pidFile) throws Exception {
         long pid = Long.parseLong(Files.readString(pidFile).strip());
         var member = ProcessHandle.of(pid);
         if (member.isPresent()) {

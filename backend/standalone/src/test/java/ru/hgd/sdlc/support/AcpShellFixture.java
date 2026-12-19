@@ -62,7 +62,7 @@ public final class AcpShellFixture {
                             session-silent) : ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture-session","models":{"availableModels":[{"modelId":"fixture-model","name":"Fixture","description":"local peer"}],"currentModelId":"fixture-model"}}}' ;;
                         esac
-                    elif [[ %s == prompt-ok ]]; then
+                    elif [[ %s == prompt-ok || %s == prompt-silent ]]; then
                         id_pattern='"id":([0-9]+)'
                         if [[ "$request" =~ $id_pattern ]]; then
                             id="${BASH_REMATCH[1]}"
@@ -72,7 +72,9 @@ public final class AcpShellFixture {
                                 *'"method":"qwen/status/session/tasks"'*)
                                     printf '{"jsonrpc":"2.0","id":%%s,"result":{"v":1,"sessionId":"fixture-session","tasks":[]}}\n' "$id" ;;
                                 *'"method":"session/prompt"'*)
-                                    printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+                                    if [[ %s == prompt-ok ]]; then
+                                        printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                                    fi ;;
                             esac
                         fi
                     fi
@@ -80,7 +82,8 @@ public final class AcpShellFixture {
                 """.formatted(
                 quote(directory.resolve("bash.txt")), quote(directory.resolve("environment.txt")),
                 quote(directory.resolve("pid.txt")), quote(directory.resolve("requests.jsonl")),
-                quote(mode), quote(directory.resolve("release-initialize")), quote(mode), quote(mode))
+                quote(mode), quote(directory.resolve("release-initialize")), quote(mode),
+                quote(mode), quote(mode), quote(mode))
                 .replace("fixture-model", model));
         return ". " + quote(script);
     }

@@ -7,8 +7,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ApplicationEventPublisher;
+import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
@@ -30,6 +35,7 @@ class AcpCapacityAdmissionTest {
     final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     final AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
     final RunWorkspacePaths paths = mock(RunWorkspacePaths.class);
+    final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     final Map<UUID, RunEntity> records = new ConcurrentHashMap<>();
     final Map<Process, AtomicBoolean> alive = new ConcurrentHashMap<>();
 
@@ -51,7 +57,7 @@ class AcpCapacityAdmissionTest {
             if (process != null) alive.get(process.process()).set(false);
             return null;
         }).when(launcher).stop(any());
-        return new AcpProcessManager(settings, paths, new WorkerRunProcessStateService(runs), new ObjectMapper(), mock(ApplicationEventPublisher.class), launcher);
+        return new AcpProcessManager(settings, paths, new WorkerRunProcessStateService(runs), new ObjectMapper(), eventPublisher, launcher);
     }
 
     RunEntity run(boolean benchmark) {
@@ -83,6 +89,174 @@ class AcpCapacityAdmissionTest {
         manager.releaseBenchmarkSlot(judge);
         assertFalse(afterDeath.process().isAlive());
         assertEquals(0, manager.liveCount());
+    }
+
+    @Test
+    void taskExitCallbackRetainsJudgeCapacityUntilFinalRelease() {
+        AcpProcessManager manager = manager();
+        UUID judge = UUID.randomUUID();
+        var afterExit = new AtomicReference<Runnable>();
+        doAnswer(call -> {
+            afterExit.set(call.getArgument(1, Runnable.class));
+            return null;
+        }).when(launcher).afterTaskExit(any(Process.class), any(Runnable.class));
+        assertTrue(manager.reserveBenchmarkSlot(judge));
+        var judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
+        var process = manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test");
+
+        assertNotNull(afterExit.get());
+        afterExit.get().run();
+
+        assertFalse(process.process().isAlive());
+        assertEquals(1, manager.liveCount());
+        assertEquals(1, manager.benchmarkLiveCount());
+        assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+        verifyNoInteractions(eventPublisher);
+
+        manager.releaseBenchmarkSlot(judge);
+        manager.releaseBenchmarkSlot(judge);
+
+        assertEquals(0, manager.liveCount());
+        assertEquals(0, manager.benchmarkLiveCount());
+        verify(eventPublisher).publishEvent(any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
+    void ticketWithoutRegisteredProcessRetainsJudgeCapacityUntilLaterConfirmation() {
+        AcpProcessManager manager = manager();
+        UUID judge = UUID.randomUUID();
+        UUID ticket = UUID.randomUUID();
+        var activities = new RunActivityRegistry();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
+        when(launcher.tryBeginCleanupWithProcessRecovery(judge))
+                .thenAnswer(call -> activities.tryBeginCleanupWithProcessRecovery(judge));
+        when(launcher.confirmCleanupProcesses(judge)).thenAnswer(call -> {
+            assertThrows(RunActivityRegistry.RunStoppingException.class, () -> activities.enterWriter(judge));
+            return !activities.hasUnconfirmedProcesses(judge);
+        });
+        when(launcher.hasUnconfirmedProcesses(any(UUID.class)))
+                .thenAnswer(call -> activities.hasUnconfirmedProcesses(call.getArgument(0, UUID.class)));
+        when(launcher.start(anyString(), any(Path.class), eq(judge), anyList(), anyMap(), nullable(Path.class)))
+                .thenAnswer(call -> {
+                    activities.holdForUnconfirmedProcess(judge, ticket);
+                    throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unconfirmed launch");
+                });
+        assertTrue(manager.reserveBenchmarkSlot(judge));
+        var judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
+        assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test"));
+
+        assertThrows(RunWorkerUnavailableException.class, () -> manager.releaseBenchmarkSlot(judge));
+        manager.retryPendingBenchmarkReleases();
+
+        assertEquals(1, manager.liveCount());
+        assertEquals(1, manager.benchmarkLiveCount());
+        assertTrue(activities.hasUnconfirmedProcesses(judge));
+        assertFalse(manager.reserveBenchmarkSlot(judge));
+        assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+        verifyNoInteractions(eventPublisher);
+
+        activities.confirmProcessExit(judge, ticket);
+        manager.retryPendingBenchmarkReleases();
+        manager.retryPendingBenchmarkReleases();
+        manager.releaseBenchmarkSlot(judge);
+
+        assertEquals(0, manager.liveCount());
+        assertEquals(0, manager.benchmarkLiveCount());
+        verify(eventPublisher).publishEvent(any(AcpSlotFreedEvent.class));
+        assertTrue(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+    }
+
+    @Test
+    void managedPendingReleaseWaitsForOriginalWriterAndRecoversUnderCleanupPermit() {
+        AcpProcessManager manager = manager();
+        UUID judge = UUID.randomUUID();
+        UUID ticket = UUID.randomUUID();
+        var activities = new RunActivityRegistry();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
+        when(launcher.hasUnconfirmedProcesses(judge)).thenAnswer(call -> activities.hasUnconfirmedProcesses(judge));
+        when(launcher.tryBeginCleanupWithProcessRecovery(judge))
+                .thenAnswer(call -> activities.tryBeginCleanupWithProcessRecovery(judge));
+        when(launcher.start(anyString(), any(Path.class), eq(judge), anyList(), anyMap(), nullable(Path.class)))
+                .thenAnswer(call -> {
+                    activities.holdForUnconfirmedProcess(judge, ticket);
+                    throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unconfirmed launch");
+                });
+        when(launcher.confirmCleanupProcesses(judge)).thenAnswer(call -> {
+            assertEquals(1, manager.benchmarkLiveCount());
+            activities.confirmProcessExit(judge, ticket);
+            assertThrows(RunActivityRegistry.RunStoppingException.class, () -> activities.enterWriter(judge));
+            return true;
+        });
+        var judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
+        try (var writer = activities.enterWriter(judge)) {
+            assertTrue(manager.reserveBenchmarkSlot(judge));
+            assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test"));
+            assertThrows(RunWorkerUnavailableException.class, () -> manager.releaseBenchmarkSlot(judge));
+
+            manager.retryPendingBenchmarkReleases();
+
+            assertEquals(1, manager.liveCount());
+            assertEquals(1, manager.benchmarkLiveCount());
+            assertTrue(activities.hasUnconfirmedProcesses(judge));
+            verify(launcher).tryBeginCleanupWithProcessRecovery(judge);
+            verify(launcher, never()).confirmCleanupProcesses(judge);
+            verifyNoInteractions(eventPublisher);
+        }
+
+        manager.retryPendingBenchmarkReleases();
+
+        assertFalse(activities.hasUnconfirmedProcesses(judge));
+        assertEquals(0, manager.liveCount());
+        assertEquals(0, manager.benchmarkLiveCount());
+        verify(launcher).confirmCleanupProcesses(judge);
+        verify(eventPublisher).publishEvent(any(AcpSlotFreedEvent.class));
+        try (var cleanup = activities.tryBeginCleanup(judge)) {
+            assertNotNull(cleanup, "Recovery must release its cleanup permit");
+        }
+    }
+
+    @Test
+    void failedJudgeStopRetainsCapacityUntilPendingReleaseRetriesSuccessfully() {
+        AcpProcessManager manager = manager();
+        UUID judge = UUID.randomUUID();
+        var activities = new RunActivityRegistry();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
+        when(launcher.tryBeginCleanupWithProcessRecovery(judge))
+                .thenAnswer(call -> activities.tryBeginCleanupWithProcessRecovery(judge));
+        when(launcher.confirmCleanupProcesses(judge)).thenReturn(true);
+        assertTrue(manager.reserveBenchmarkSlot(judge));
+        var judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
+        var process = manager.ensureRunProcess(AcpRuntimeSnapshots.run(judgeRun), "test");
+        when(launcher.hasManagedGroup(process.process())).thenReturn(true);
+        var stopFailure = new IllegalStateException("Supervisor exit confirmation failed");
+        doThrow(stopFailure).doAnswer(call -> {
+            assertThrows(RunActivityRegistry.RunStoppingException.class, () -> activities.enterWriter(judge));
+            alive.get(process.process()).set(false);
+            return null;
+        }).when(launcher).stop(any(AcpProcessLauncher.StartedAcpProcess.class));
+
+        try (var writer = activities.enterWriter(judge)) {
+            assertSame(stopFailure, assertThrows(IllegalStateException.class, () -> manager.releaseBenchmarkSlot(judge)));
+            manager.retryPendingBenchmarkReleases();
+
+            assertTrue(process.process().isAlive());
+            assertEquals(1, manager.liveCount());
+            assertEquals(1, manager.benchmarkLiveCount());
+            assertFalse(manager.reserveBenchmarkSlot(judge));
+            assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+            verify(launcher).stop(any(AcpProcessLauncher.StartedAcpProcess.class));
+            verifyNoInteractions(eventPublisher);
+        }
+
+        manager.retryPendingBenchmarkReleases();
+
+        assertFalse(process.process().isAlive());
+        assertEquals(0, manager.liveCount());
+        assertEquals(0, manager.benchmarkLiveCount());
+        verify(eventPublisher).publishEvent(any(AcpSlotFreedEvent.class));
+        try (var cleanup = activities.tryBeginCleanup(judge)) {
+            assertNotNull(cleanup, "Recovery must release its cleanup permit");
+        }
     }
 
     @Test

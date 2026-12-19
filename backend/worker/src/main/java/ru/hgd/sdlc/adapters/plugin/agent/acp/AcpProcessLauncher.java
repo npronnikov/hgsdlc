@@ -290,6 +290,29 @@ public class AcpProcessLauncher {
         return workerProcesses == null ? null : workerProcesses.beginTask(MANAGED_PROCESS_TERMINATION_WAIT);
     }
 
+    boolean hasUnconfirmedProcesses(UUID owner) {
+        return workerProcesses != null && workerProcesses.activities().hasUnconfirmedProcesses(owner);
+    }
+
+    RunActivityRegistry.Permit tryBeginCleanupWithProcessRecovery(UUID owner) {
+        return workerProcesses == null ? null : workerProcesses.activities().tryBeginCleanupWithProcessRecovery(owner);
+    }
+
+    boolean confirmCleanupProcesses(UUID owner) {
+        if (workerProcesses == null) {
+            return false;
+        }
+        try {
+            return workerProcesses.stopCleanupProcesses(owner, MANAGED_PROCESS_TERMINATION_WAIT);
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (IOException failure) {
+            log.debug("ACP ticket cleanup still pending for {}", owner, failure);
+            return false;
+        }
+    }
+
     public void deferCleanup(StartedAcpProcess started, Runnable afterStop) {
         var pending = new DeferredCleanup(started, afterStop);
         deferredCleanups.add(pending);

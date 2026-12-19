@@ -43,17 +43,26 @@ public class OwnedBenchmarkJudge {
     }
 
     private void evaluate(WorkerRegistrationSession local, Pending item) {
-        if (!local.acceptsWork() || !acp.reserveBenchmarkSlot(item.caseId())) {
+        if (!local.acceptsWork()) {
             return;
         }
         try (var writer = activities.enterWriter(item.caseId())) {
-            evaluateClaim(local, item);
+            if (!local.acceptsWork() || !acp.reserveBenchmarkSlot(item.caseId())) {
+                return;
+            }
+            // Close the reservation inside the writer permit and preserve both
+            // execution and cleanup failures if they happen together.
+            try (AutoCloseable reservation = () -> acp.releaseBenchmarkSlot(item.caseId())) {
+                evaluateClaim(local, item);
+            }
         } catch (RunWorkerUnavailableException | RunActivityRegistry.RunStoppingException paused) {
-            log.debug("Benchmark Judge deferred for case {}", item.caseId());
-        } catch (RuntimeException failure) {
+            if (paused.getCause() != null || paused.getSuppressed().length != 0) {
+                log.warn("Benchmark Judge cleanup interrupted for case {}", item.caseId(), paused);
+            } else {
+                log.debug("Benchmark Judge deferred for case {}", item.caseId());
+            }
+        } catch (Exception failure) {
             log.warn("Benchmark Judge interrupted for case {}", item.caseId(), failure);
-        } finally {
-            acp.releaseBenchmarkSlot(item.caseId());
         }
     }
 
@@ -65,6 +74,9 @@ public class OwnedBenchmarkJudge {
         Runnable requireCurrent = () -> {
             if (Thread.currentThread().isInterrupted() || !local.acceptsWork() || !claims.isCurrent(claim)) {
                 throw new RunWorkerUnavailableException("The benchmark Judge claim is no longer current");
+            }
+            if (activities.hasUnconfirmedProcesses(item.caseId())) {
+                throw new RunWorkerUnavailableException("Final Judge ACP process exit is not confirmed");
             }
         };
         var verified = verifyOrFail(claim, null, requireCurrent);

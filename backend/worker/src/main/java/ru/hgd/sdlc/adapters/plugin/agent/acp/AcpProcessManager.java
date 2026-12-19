@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.dao.OptimisticLockingFailureException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -64,6 +65,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final java.util.Set<UUID> startingRuns = new java.util.HashSet<>();
     private final java.util.Set<UUID> benchmarkProcesses = new java.util.HashSet<>();
     private final java.util.Set<UUID> judgeOwners = new java.util.HashSet<>();
+    private final java.util.Set<UUID> pendingJudgeReleases = new java.util.HashSet<>();
     private enum RunProcessOwner { CONTINUATION, GATE_ASK }
     private final Map<UUID, RunProcessOwner> runProcessOwners = new java.util.HashMap<>();
     private OwnedAcpProcessState ownedProcessState;
@@ -141,6 +143,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses.Task beginTask() {
         return processLauncher.beginTask();
+    }
+
+    synchronized boolean hasUnconfirmedProcesses(UUID owner) {
+        return unconfirmedStops.containsKey(owner) || processLauncher.hasUnconfirmedProcesses(owner);
     }
 
     // stderrDumpPath: when a fresh spawn fails, the process's stderr tail is written
@@ -387,6 +393,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     @Override
     public synchronized boolean reserveBenchmarkSlot(UUID owner) {
+        if (pendingJudgeReleases.contains(owner)) return false;
         if (judgeOwners.contains(owner)) return true;
         if (!hasCapacity(owner, Consumer.BENCHMARK)) return false;
         reserveSlot(owner, Consumer.BENCHMARK, true);
@@ -396,12 +403,58 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     @Override
     public void releaseBenchmarkSlot(UUID owner) {
-        synchronized (this) {
-            awaitRunStartup(owner);
-            judgeOwners.remove(owner);
-            removeAndDestroy(owner, AcpProcessStatus.STOPPED, "Final Judge worker finished");
+        if (releaseBenchmarkSlotLocked(owner, false)) {
+            publishSlotFreed();
         }
-        publishSlotFreed();
+    }
+
+    private synchronized boolean releaseBenchmarkSlotLocked(UUID owner, boolean retry) {
+        if (!judgeOwners.contains(owner) || (retry && !pendingJudgeReleases.contains(owner))) {
+            return false;
+        }
+        // Confirm exact launch tickets even if no Process was returned. A managed
+        // retry holds the recovery permit while confirming and clearing registration.
+        if (retry && processLauncher.hasUnconfirmedProcesses(owner)
+                && !processLauncher.confirmCleanupProcesses(owner)) {
+            return false;
+        }
+        try {
+            awaitRunStartup(owner);
+            removeAndDestroy(owner, AcpProcessStatus.STOPPED, "Final Judge worker finished");
+            if (hasUnconfirmedProcesses(owner)) {
+                throw new RunWorkerUnavailableException("Final Judge ACP process exit is not confirmed");
+            }
+            judgeOwners.remove(owner);
+            reservations.remove(owner);
+            pendingJudgeReleases.remove(owner);
+            return true;
+        } catch (RuntimeException failure) {
+            pendingJudgeReleases.add(owner);
+            throw failure;
+        }
+    }
+
+    void retryPendingBenchmarkReleases() {
+        List<UUID> pending;
+        synchronized (this) {
+            pending = List.copyOf(pendingJudgeReleases);
+        }
+        for (UUID owner : pending) {
+            try {
+                boolean released;
+                try (var cleanup = processLauncher.tryBeginCleanupWithProcessRecovery(owner)) {
+                    if (processLauncher.managedWorker() != null && cleanup == null) {
+                        continue;
+                    }
+                    released = releaseBenchmarkSlotLocked(owner, true);
+                }
+                if (released) {
+                    publishSlotFreed();
+                }
+            } catch (RuntimeException failure) {
+                log.debug("Final Judge ACP cleanup still pending for case {}", owner, failure);
+            }
+        }
     }
 
     @Override
@@ -626,14 +679,15 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     void stopPreparedProcess(AcpRunProcess expected, String reason) {
-        AcpRunProcess stopped;
+        boolean slotFreed;
         synchronized (this) {
             if (processes.get(expected.runId()) != expected) {
                 return;
             }
-            stopped = removeAndDestroy(expected.runId(), AcpProcessStatus.STOPPED, reason);
+            slotFreed = removeAndDestroy(expected.runId(), AcpProcessStatus.STOPPED, reason) != null
+                    && !judgeOwners.contains(expected.runId());
         }
-        if (stopped != null) {
+        if (slotFreed) {
             publishSlotFreed();
         }
     }

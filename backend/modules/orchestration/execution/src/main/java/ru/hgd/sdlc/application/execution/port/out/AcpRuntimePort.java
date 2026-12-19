@@ -17,6 +17,11 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public interface AcpRuntimePort {
+    /**
+     * Executes a standalone ACP turn, including its internal session retries.
+     * A managed runtime confirms exit of all processes launched by the turn before
+     * returning a result and propagates cleanup failures to the caller.
+     */
     AcpTurnResult executeNodeTurn(NodeTurnRequest request);
 
     AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request);

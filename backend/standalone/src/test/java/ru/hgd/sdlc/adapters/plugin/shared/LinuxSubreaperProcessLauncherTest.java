@@ -11,6 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher.PayloadExecException;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 
@@ -234,6 +235,30 @@ class LinuxSubreaperProcessLauncherTest {
         assertEquals("native", new String(process.getInputStream().readAllBytes()));
         assertFalse(Files.exists(Path.of("/proc", Files.readString(workspace.resolve("writer")).trim())));
         assertEquals(ExitEvidence.treeReaped(), launcher.stopAndConfirm(ticket, WAIT));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
+    void finalJudgeTaskConfirmsDetachedTreeWithTheRealNativeBinary() throws Exception {
+        Path volume = workspace.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-test", UUID.randomUUID());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
+            controlRoot = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            var notifications = new AtomicInteger();
+            var supervisor = LinuxSubreaperProcessLauncher.open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")),
+                    controlRoot, tickets, mapper, ignored -> notifications.incrementAndGet());
+            ManagedWorkerExecutionTest.assertFinalJudgeTask(volume, instanceId, worker, lease, tickets, supervisor,
+                    mapper, "prompt-ok",
+                    "setsid /bin/sh -c 'echo $$ > judge-child.pid; exec /bin/sleep 120' & "
+                            + "while [ ! -s judge-child.pid ]; do sleep 0.02; done; ");
+            assertEquals(0, notifications.get());
+        }
     }
 
     @Test

@@ -29,6 +29,23 @@ its termination before releasing the turn. Assistant restores conversation
 history from the database, and a Gate request targeting an existing AI session
 uses the saved session identifier with `session/load`.
 
+The Final Judge of a benchmark uses one managed `WorkerRunProcesses.Task` for
+its ACP turn, including all internal session retries. The task confirms exit
+of each native process group and its descendants before the Judge reads the
+result. The Judge holds its workspace writer permit from before reserving
+capacity through evaluation and the final attempt to release the reservation.
+Both the global ACP slot and the Benchmark slot remain reserved across process
+restarts and result validation.
+
+A cleanup failure interrupts the Judge evaluation, even if the agent has
+already written a valid result. The current attempt follows the existing
+Worker recovery path without publishing a Judge result. Unconfirmed launches
+retain their tickets, workspace protection and slot reservation, including
+launches for which no process handle was returned. The reservation becomes
+available after confirmed cleanup or safe Worker recovery. Deferred cleanup
+uses the case's process-recovery permit to exclude concurrent workspace
+writers and retention cleanup.
+
 The shared model catalog is valid for 24 hours by default. Reading an expired
 or missing catalog triggers one worker probe for the agent, shared by concurrent
 readers. The worker publishes the new snapshot after a successful probe.

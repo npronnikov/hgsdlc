@@ -383,7 +383,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     }
 
     /** Stops only the native groups for a target whose cleanup permit already excludes new launches. */
-    boolean stopCleanupProcesses(UUID activity, Duration timeout) throws IOException, InterruptedException {
+    public boolean stopCleanupProcesses(UUID activity, Duration timeout) throws IOException, InterruptedException {
         if (!workspace.verifyMountedVolume() || !previousWritersGone()) {
             return false;
         }
@@ -543,6 +543,12 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
+    public static final class TaskCleanupException extends IllegalStateException {
+        public TaskCleanupException(Throwable cause) {
+            super("Task process cleanup failed", cause);
+        }
+    }
+
     public final class Task implements AutoCloseable {
         private final UUID id = UUID.randomUUID();
         private final Duration timeout;
@@ -599,7 +605,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                             quarantineUnconfirmedStop();
                         }
                         if (failed == null) {
-                            failed = new IllegalStateException("Task process cleanup failed", failure);
+                            failed = new TaskCleanupException(failure);
                         } else {
                             failed.addSuppressed(failure);
                         }

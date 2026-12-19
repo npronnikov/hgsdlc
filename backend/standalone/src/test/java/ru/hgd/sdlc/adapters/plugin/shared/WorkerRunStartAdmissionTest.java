@@ -3,12 +3,22 @@ package ru.hgd.sdlc.adapters.plugin.shared;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Recovery;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.RecoveryConfirmation;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry.RunStoppingException;
+import ru.hgd.sdlc.application.execution.support.BenchmarkJudgeAcpTurn;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 
@@ -26,17 +36,21 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WorkerRunStartAdmissionTest {
@@ -325,6 +339,81 @@ class WorkerRunStartAdmissionTest {
             try (var writer = processes.activities().enterWriter(runId)) {
                 assertFalse(processes.activities().hasUnconfirmedProcesses(runId));
             }
+        }
+    }
+
+    @Test
+    void judgeWithOnlyAnUnconfirmedLaunchTicketReleasesCapacityAfterSafeRecovery() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID caseId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var store = new LaunchTicketStore(lease.launchDirectory(), volumeId, worker.workerId(), mapper);
+            var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, new ManagedProcessController(store, platform));
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            var exitConfirmed = new AtomicBoolean();
+            when(platform.spawn(any(), any(), any())).thenThrow(new IOException("Launch failed without a Process"));
+            when(platform.stopAndConfirm(any(), any())).thenAnswer(call -> {
+                if (!exitConfirmed.get()) {
+                    return new ExitEvidence(false, "exit missing");
+                }
+                // Recovery must exclude concurrent cleanup and writers while proving and releasing this ticket.
+                try (var competing = processes.activities().tryBeginCleanupWithProcessRecovery(caseId)) {
+                    assertNull(competing);
+                }
+                return ExitEvidence.treeReaped();
+            });
+            var settings = mock(AcpProcessSettings.class);
+            when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn("/bin/true");
+            when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(2, 0, 1));
+            var workspace = mock(RunWorkspacePaths.class);
+            Path judgeRoot = Files.createDirectory(volume.resolve("judge"));
+            when(workspace.resolveRunRoot(judgeRoot.toString(), caseId)).thenReturn(judgeRoot);
+            var manager = new AcpProcessManager(settings, workspace, mock(WorkerRunProcessState.class), mapper,
+                    mock(org.springframework.context.ApplicationEventPublisher.class),
+                    new AcpProcessLauncher(settings, mapper, processes));
+            var judge = new BenchmarkJudgeAcpTurn(new AcpRuntimeAdapter(manager, settings, mapper));
+            var sweeper = new AcpProcessSweeper(manager, () -> 60);
+            var request = new BenchmarkJudgeAcpTurn.Request(caseId, 1, "qwen", "fixture-model", "Judge fixture",
+                    judgeRoot, judgeRoot.resolve("prompt.txt"), judgeRoot.resolve("stdout.jsonl"),
+                    judgeRoot.resolve("stderr.txt"), List.of());
+
+            try (var writer = processes.activities().enterWriter(caseId)) {
+                assertTrue(manager.reserveBenchmarkSlot(caseId));
+                assertThrows(RunWorkerUnavailableException.class, () -> judge.execute(request));
+                assertEquals(List.of(caseId), store.readAll().stream().map(LaunchTicket::runId).toList());
+                assertTrue(processes.activities().hasUnconfirmedProcesses(caseId));
+                assertTrue(manager.snapshot().processes().isEmpty());
+                assertFalse(Files.exists(judgeRoot.resolve(".hgsdlc/acp/process.json")));
+                assertThrows(RunWorkerUnavailableException.class, () -> manager.releaseBenchmarkSlot(caseId));
+                assertEquals(1, manager.liveCount());
+                assertEquals(1, manager.benchmarkLiveCount());
+                assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+
+                exitConfirmed.set(true);
+                sweeper.sweepStaleProcesses();
+                verify(platform).stopAndConfirm(any(), any());
+                assertEquals(1, store.readAll().size());
+                assertEquals(1, manager.benchmarkLiveCount());
+            }
+            assertThrows(RunStoppingException.class, () -> processes.activities().enterWriter(caseId));
+            assertFalse(manager.reserveBenchmarkSlot(caseId));
+
+            sweeper.sweepStaleProcesses();
+
+            verify(platform, times(2)).stopAndConfirm(any(), any());
+            assertTrue(store.readAll().isEmpty());
+            assertFalse(processes.activities().hasUnconfirmedProcesses(caseId));
+            assertEquals(0, manager.liveCount());
+            assertEquals(0, manager.benchmarkLiveCount());
+            try (var writer = processes.activities().enterWriter(caseId)) {
+                assertTrue(manager.reserveBenchmarkSlot(caseId));
+                manager.releaseBenchmarkSlot(caseId);
+            }
+            assertEquals(0, manager.liveCount());
         }
     }
 

@@ -18,6 +18,7 @@ public class AcpProcessSweeper {
     }
 
     public void sweepStaleProcesses() {
+        processManager.retryPendingBenchmarkReleases();
         Instant cutoff = Instant.now().minusSeconds(gateIdleTimeoutSeconds.getAsInt());
         // Include dead entries so they can be released while their Runs wait at a Gate.
         for (AcpRunProcess process : processManager.trackedProcesses()) {

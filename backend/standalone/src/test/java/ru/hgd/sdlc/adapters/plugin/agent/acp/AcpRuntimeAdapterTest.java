@@ -7,12 +7,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
@@ -229,6 +231,8 @@ class AcpRuntimeAdapterTest {
     @Test
     void judgeTurnPassesReadOnlyRootsToConnection() throws Exception {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        var task = Mockito.mock(WorkerRunProcesses.Task.class);
+        Mockito.when(processManager.beginTask()).thenReturn(task);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService(), new ObjectMapper());
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
@@ -248,6 +252,51 @@ class AcpRuntimeAdapterTest {
                 null, null, null, null, null, null, List.of(), Map.of(), "", inputs));
 
         Assertions.assertEquals("compared", result.text());
+        var ordered = Mockito.inOrder(processManager, connection, task);
+        ordered.verify(processManager).beginTask();
+        ordered.verify(connection).prompt(Mockito.eq("judge-session"), Mockito.eq("compare"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class),
+                Mockito.any(Duration.class), Mockito.eq(inputs));
+        ordered.verify(task).close();
+        Mockito.verify(processManager, Mockito.times(1)).beginTask();
+        Mockito.verify(task, Mockito.times(1)).close();
+    }
+
+    @Test
+    void judgePromptAndImmediateStopFailuresArePreservedWhenTaskCleanupFails() throws Exception {
+        var manager = Mockito.mock(AcpProcessManager.class);
+        var task = Mockito.mock(WorkerRunProcesses.Task.class);
+        var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var run = RunEntity.builder().id(UUID.randomUUID()).build();
+        Path promptPath = Files.writeString(tempDir.resolve("judge.prompt.md"), "compare");
+        var promptFailure = new AcpRuntimeException("ACP_TIMEOUT", "Prompt timed out");
+        var stopFailure = new AcpRuntimeException("ACP_TIMEOUT", "Immediate stop was not confirmed");
+        var cleanupFailure = new WorkerRunProcesses.TaskCleanupException(new IllegalStateException("Exit not confirmed"));
+        Mockito.when(manager.beginTask()).thenReturn(task);
+        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", List.of(), Map.of(), "", null))
+                .thenReturn(runProcess(run, connection));
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult("judge-session", null));
+        Mockito.when(connection.prompt(Mockito.eq("judge-session"), Mockito.eq("compare"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class)))
+                .thenThrow(promptFailure);
+        Mockito.doThrow(stopFailure).when(manager).stop(run.getId(), "ACP attempt completion failed");
+        Mockito.when(manager.hasUnconfirmedProcesses(run.getId())).thenReturn(true);
+        Mockito.doThrow(cleanupFailure).when(task).close();
+
+        var failure = Assertions.assertThrows(RunWorkerUnavailableException.class,
+                () -> adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
+                        AcpRuntimeSnapshots.run(run), null, null, "claude", tempDir, promptPath,
+                        tempDir.resolve("judge.stdout.log"), null,
+                        null, null, null, null, null, null, List.of(), Map.of(), "")));
+
+        Assertions.assertSame(stopFailure, failure.getCause());
+        Assertions.assertArrayEquals(new Throwable[]{promptFailure, cleanupFailure}, stopFailure.getSuppressed());
+        Mockito.verify(connection).prompt(Mockito.eq("judge-session"), Mockito.eq("compare"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class));
+        Mockito.verify(manager).stop(run.getId(), "ACP attempt completion failed");
+        Mockito.verify(task).close();
     }
 
     @Test

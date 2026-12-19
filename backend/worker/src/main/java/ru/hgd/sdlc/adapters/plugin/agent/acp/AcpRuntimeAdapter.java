@@ -13,6 +13,8 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses.TaskCleanupException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
@@ -23,6 +25,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
@@ -63,7 +66,17 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
-        return withSessionResume(request, (operation, session) -> executeNodeTurnOnce(request, operation, session));
+        try (var task = processManager.beginTask()) {
+            return withSessionResume(request, (operation, session) -> executeNodeTurnOnce(request, operation, session));
+        } catch (RuntimeException failure) {
+            if (failure instanceof TaskCleanupException
+                    || Arrays.stream(failure.getSuppressed()).anyMatch(TaskCleanupException.class::isInstance)) {
+                var unavailable = new RunWorkerUnavailableException("Final Judge ACP task cleanup failed");
+                unavailable.initCause(failure);
+                throw unavailable;
+            }
+            throw failure;
+        }
     }
 
     private <T> T withSessionResume(NodeTurnRequest request,
@@ -78,7 +91,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 return attemptTurn.apply(operation, sessionIdRef);
             } catch (AcpRuntimeException ex) {
                 boolean lastAttempt = attempt >= maxAttempts;
-                if (lastAttempt || isReplyTurn(request) || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
+                if (lastAttempt || isReplyTurn(request) || !sessionResumeProperties.isRetryable(ex.getErrorCode())
+                        || processManager.hasUnconfirmedProcesses(request.run().id())) {
                     throw ex;
                 }
                 // Сессия уже создана — продолжаем ЕЁ (session/load по сохранённому id,
@@ -226,10 +240,17 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             return new AcpTurnResult(sessionId, modelSelection, promptResult.stopReason(), promptResult.text());
         } catch (RuntimeException ex) {
             if (isTimeout(ex) || ex instanceof AcpRuntimeException acp && acp.getErrorCode().startsWith("ACP_COMPLETION_")) {
-                if (checkTrackedProcess) {
-                    processManager.stopPreparedProcess(process, "ACP attempt completion failed");
-                } else {
-                    processManager.stop(request.run().id(), "ACP attempt completion failed");
+                try {
+                    if (checkTrackedProcess) {
+                        processManager.stopPreparedProcess(process, "ACP attempt completion failed");
+                    } else {
+                        processManager.stop(request.run().id(), "ACP attempt completion failed");
+                    }
+                } catch (RuntimeException stopFailure) {
+                    if (stopFailure != ex) {
+                        stopFailure.addSuppressed(ex);
+                    }
+                    throw stopFailure;
                 }
             }
             throw ex;
