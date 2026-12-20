@@ -323,11 +323,21 @@ public class AcpProcessLauncher {
         });
     }
 
+    void deferProbeCleanup(UUID owner, StartedAcpProcess started, Runnable afterStop) {
+        deferredCleanups.add(new DeferredCleanup(owner, started, afterStop));
+    }
+
     public void retryDeferredCleanup() {
         for (int remaining = deferredCleanups.size(); remaining > 0; remaining--) {
             DeferredCleanup pending = deferredCleanups.poll();
             if (pending == null) {
                 return;
+            }
+            if (pending.owner() != null) {
+                if (!retryProbeCleanup(pending)) {
+                    deferredCleanups.add(pending);
+                }
+                continue;
             }
             try {
                 stopManaged(pending.started());
@@ -335,11 +345,34 @@ public class AcpProcessLauncher {
                 deferredCleanups.add(pending);
                 continue;
             }
-            try {
-                pending.complete();
-            } catch (RuntimeException failure) {
-                log.warn("ACP post-stop cleanup failed ({})", failure.getClass().getSimpleName());
+            completeDeferredCleanup(pending);
+        }
+    }
+
+    private boolean retryProbeCleanup(DeferredCleanup pending) {
+        try (var cleanup = tryBeginCleanupWithProcessRecovery(pending.owner())) {
+            if (cleanup == null) {
+                return false;
             }
+            if (pending.started() != null) {
+                stopManaged(pending.started());
+            }
+            if (!confirmCleanupProcesses(pending.owner())) {
+                return false;
+            }
+            completeDeferredCleanup(pending);
+            return true;
+        } catch (RuntimeException failure) {
+            log.debug("ACP model probe cleanup still pending", failure);
+            return false;
+        }
+    }
+
+    private void completeDeferredCleanup(DeferredCleanup pending) {
+        try {
+            pending.complete();
+        } catch (RuntimeException failure) {
+            log.warn("ACP post-stop cleanup failed ({})", failure.getClass().getSimpleName());
         }
     }
 
@@ -454,10 +487,14 @@ public class AcpProcessLauncher {
         return true;
     }
 
-    private record DeferredCleanup(StartedAcpProcess started, Runnable afterStop,
+    private record DeferredCleanup(UUID owner, StartedAcpProcess started, Runnable afterStop,
                                    java.util.concurrent.atomic.AtomicBoolean completed) {
         private DeferredCleanup(StartedAcpProcess started, Runnable afterStop) {
-            this(started, afterStop, new java.util.concurrent.atomic.AtomicBoolean());
+            this(null, started, afterStop);
+        }
+
+        private DeferredCleanup(UUID owner, StartedAcpProcess started, Runnable afterStop) {
+            this(owner, started, afterStop, new java.util.concurrent.atomic.AtomicBoolean());
         }
 
         private void complete() {

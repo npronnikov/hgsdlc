@@ -3,18 +3,32 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.FileSystemUtils;
+import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.AcpModelProbeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -24,6 +38,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +55,9 @@ class AcpAgentModelProbeTest {
                         Mockito.anyMap(), Mockito.any(Duration.class)))
                 .thenThrow(new AcpProcessLauncher.InitializationFailure(
                         new AcpRuntimeException("ACP_CALL_FAILED", "handshake rejected")));
-        var probe = new AcpAgentModelProbe(launcher, Mockito.mock(AcpProcessManager.class), tempDir,
+        var processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(processManager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
+        var probe = new AcpAgentModelProbe(launcher, processManager, tempDir,
                 Duration.ofSeconds(2), null);
         assertThatThrownBy(() -> probe.probeModels("qwen"))
                 .isInstanceOfSatisfying(AcpModelProbeException.class, failure ->
@@ -206,6 +223,26 @@ class AcpAgentModelProbeTest {
     }
 
     @Test
+    void releasesSlotWhenWorkspaceWriterAdmissionFails() throws Exception {
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var processManager = Mockito.mock(AcpProcessManager.class);
+        var slot = UUID.randomUUID();
+        Mockito.when(processManager.acquireTransientSlot()).thenReturn(slot);
+        Mockito.when(launcher.enterWriter(slot)).thenThrow(new AcpRuntimeException("RUN_CANCELLED", "stopped"));
+        var probe = new AcpAgentModelProbe(launcher, processManager, tempDir, Duration.ofSeconds(30), null);
+
+        assertThatThrownBy(() -> probe.probeModels("codex"))
+                .isInstanceOfSatisfying(AcpModelProbeException.class, failure ->
+                        assertThat(failure.reason()).isEqualTo(AcpModelProbeException.Reason.ACP_START_FAILED));
+
+        Mockito.verify(processManager).releaseTransientSlot(slot);
+        Mockito.verify(launcher, Mockito.never()).beginTask();
+        try (var remaining = Files.list(tempDir)) {
+            Assertions.assertEquals(0, remaining.count());
+        }
+    }
+
+    @Test
     void treatsMissingSessionModelStateAsEmptyCatalog() {
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
@@ -259,9 +296,11 @@ class AcpAgentModelProbeTest {
                         )
                 ));
         AcpProcessLauncher launcher = launcherReturning(connection);
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(processManager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
         AcpAgentModelProbe probe = new AcpAgentModelProbe(
                 launcher,
-                Mockito.mock(AcpProcessManager.class),
+                processManager,
                 tempDir,
                 Duration.ofSeconds(30), null
         );
@@ -371,36 +410,150 @@ class AcpAgentModelProbeTest {
         Mockito.verify(processManager).releaseTransientSlot(Mockito.any());
     }
 
-    @Test
-    void unconfirmedManagedProbeRetainsWorkspaceAndCapacity() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void managedProbeConfirmsExitBeforeClosingTransportAndReleasingCapacity(boolean confirmedAtTaskExit)
+            throws Exception {
         var connection = Mockito.mock(AcpClientSideConnection.class);
         Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session", new AcpClientSideConnection.SessionModelState(List.of(), null)));
-        var launcher = Mockito.mock(AcpProcessLauncher.class);
-        var processManager = Mockito.mock(AcpProcessManager.class);
-        var slot = UUID.randomUUID();
-        Mockito.when(processManager.acquireTransientSlot()).thenReturn(slot);
-        var started = new AcpProcessLauncher.StartedAcpProcess("codex-acp", Mockito.mock(Process.class), connection);
-        var workspace = org.mockito.ArgumentCaptor.forClass(Path.class);
-        Mockito.when(launcher.start(
-                Mockito.eq("codex"), workspace.capture(), Mockito.any(UUID.class), Mockito.eq(List.of()),
-                Mockito.eq(Map.of()), Mockito.any(Duration.class))).thenReturn(started);
-        Mockito.when(launcher.hasManagedGroup(started.process())).thenReturn(true);
-        Mockito.doThrow(AcpCompletionBarrier.error("STOP_UNCONFIRMED", "missing exit proof"))
-                .when(launcher).stop(started);
-        var probe = new AcpAgentModelProbe(launcher, processManager, tempDir, Duration.ofSeconds(30), null);
+        try (var fixture = new ManagedProbe()) {
+            var process = Mockito.mock(Process.class);
+            var confirmed = new AtomicBoolean(confirmedAtTaskExit);
+            Mockito.when(fixture.platform.spawn(Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(process);
+            Mockito.doAnswer(call -> {
+                UUID owner = call.getArgument(2);
+                Path workspace = call.getArgument(1);
+                var spawned = fixture.processes.spawn(new ProcessExecutionRequest(owner, List.of("/bin/true"),
+                        workspace, 0, null, null, false));
+                return new AcpProcessLauncher.StartedAcpProcess("codex-acp", spawned, connection);
+            }).when(fixture.launcher).start(Mockito.eq("codex"), Mockito.any(Path.class), Mockito.any(UUID.class),
+                    Mockito.eq(List.of()), Mockito.eq(Map.of()), Mockito.any(Duration.class));
+            Mockito.when(fixture.platform.stopAndConfirm(Mockito.any(), Mockito.any())).thenAnswer(call -> {
+                var ticket = call.<LaunchTicket>getArgument(0);
+                Assertions.assertEquals(1, fixture.manager.liveCount());
+                Assertions.assertTrue(Files.isDirectory(ticket.workingDirectory()));
+                Assertions.assertNull(fixture.processes.activities().tryBeginCleanupWithProcessRecovery(ticket.runId()));
+                Mockito.verify(connection, Mockito.never()).closeTransport();
+                return new ExitEvidence(confirmed.get(), "exit proof");
+            });
 
-        var failure = Assertions.assertThrows(IllegalStateException.class, () -> probe.probeModels("codex"));
-        Assertions.assertEquals("ACP model probe cleanup is pending", failure.getMessage());
+            if (confirmedAtTaskExit) {
+                Assertions.assertEquals(List.of(), fixture.probe.probeModels("codex"));
+            } else {
+                Assertions.assertThrows(IllegalStateException.class, () -> fixture.probe.probeModels("codex"));
+                var ticket = fixture.store.readAll().getFirst();
+                Assertions.assertTrue(Files.isDirectory(ticket.workingDirectory()));
+                Assertions.assertTrue(fixture.processes.activities().hasUnconfirmedProcesses(ticket.runId()));
+                Assertions.assertThrows(AcpProcessLimitReachedException.class, fixture.manager::acquireTransientSlot);
+                confirmed.set(true);
+                fixture.launcher.retryDeferredCleanup();
+            }
 
-        Mockito.verify(processManager, Mockito.never()).releaseTransientSlot(slot);
-        Assertions.assertTrue(Files.isDirectory(workspace.getValue()));
-        var afterStop = org.mockito.ArgumentCaptor.forClass(Runnable.class);
-        Mockito.verify(launcher).deferCleanup(Mockito.eq(started), afterStop.capture());
-        afterStop.getValue().run();
-        Mockito.verify(processManager).releaseTransientSlot(slot);
-        Assertions.assertFalse(Files.exists(workspace.getValue()));
+            Mockito.verify(connection).closeTransport();
+            fixture.assertClean();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void managedProbeRecoversTicketEvenWhenLaunchReturnsNoProcess(boolean confirmedAtTaskExit) throws Exception {
+        try (var fixture = new ManagedProbe()) {
+            var confirmed = new AtomicBoolean(confirmedAtTaskExit);
+            Mockito.when(fixture.platform.spawn(Mockito.any(), Mockito.any(), Mockito.any()))
+                    .thenThrow(new IOException("Launch failed without a Process"));
+            Mockito.when(fixture.platform.stopAndConfirm(Mockito.any(), Mockito.any())).thenAnswer(call -> {
+                var ticket = call.<LaunchTicket>getArgument(0);
+                Assertions.assertEquals(1, fixture.manager.liveCount());
+                Assertions.assertTrue(Files.isDirectory(ticket.workingDirectory()));
+                Assertions.assertNull(fixture.processes.activities().tryBeginCleanupWithProcessRecovery(ticket.runId()));
+                return new ExitEvidence(confirmed.get(), "exit proof");
+            });
+
+            if (confirmedAtTaskExit) {
+                assertThatThrownBy(() -> fixture.probe.probeModels("qwen"))
+                        .isInstanceOfSatisfying(AcpModelProbeException.class, failure ->
+                                assertThat(failure.reason()).isEqualTo(AcpModelProbeException.Reason.ACP_START_FAILED));
+            } else {
+                Assertions.assertThrows(IllegalStateException.class, () -> fixture.probe.probeModels("qwen"));
+                var ticket = fixture.store.readAll().getFirst();
+                Assertions.assertTrue(fixture.processes.activities().hasUnconfirmedProcesses(ticket.runId()));
+                Assertions.assertTrue(Files.isDirectory(ticket.workingDirectory()));
+                Assertions.assertThrows(AcpProcessLimitReachedException.class, fixture.manager::acquireTransientSlot);
+                fixture.launcher.retryDeferredCleanup();
+                Assertions.assertEquals(1, fixture.manager.liveCount());
+                confirmed.set(true);
+                fixture.launcher.retryDeferredCleanup();
+            }
+            fixture.assertClean();
+        }
+    }
+
+    @Test
+    void unconfirmedStartupIsRetriedByTheSameTaskBeforeReleasingCapacity() throws Exception {
+        try (var fixture = new ManagedProbe()) {
+            var process = Mockito.mock(Process.class);
+            Mockito.when(fixture.platform.spawn(Mockito.any(), Mockito.any(), Mockito.any()))
+                    .thenThrow(new ManagedProcessController.StartUnconfirmedException(process,
+                            new IOException("Launch acknowledgement missing")));
+            Mockito.when(fixture.platform.stopAndConfirm(Mockito.any(), Mockito.any()))
+                    .thenReturn(new ExitEvidence(false, "exit missing"), ExitEvidence.treeReaped());
+
+            assertThatThrownBy(() -> fixture.probe.probeModels("qwen"))
+                    .isInstanceOfSatisfying(AcpModelProbeException.class, failure ->
+                            assertThat(failure.reason()).isEqualTo(AcpModelProbeException.Reason.ACP_START_FAILED));
+
+            fixture.assertClean();
+            fixture.launcher.retryDeferredCleanup();
+            Mockito.verify(fixture.platform, Mockito.times(2)).stopAndConfirm(Mockito.any(), Mockito.any());
+            Mockito.verify(process).getOutputStream();
+            Mockito.verify(process).getInputStream();
+            Mockito.verify(process).getErrorStream();
+        }
+    }
+
+    private final class ManagedProbe implements AutoCloseable {
+        private final Path probeRoot;
+        private final WorkerWorkspaceLease lease;
+        private final LaunchTicketStore store;
+        private final ManagedProcessController.PlatformProcessGroups platform;
+        private final WorkerRunProcesses processes;
+        private final AcpProcessLauncher launcher;
+        private final AcpProcessManager manager;
+        private final AcpAgentModelProbe probe;
+
+        private ManagedProbe() throws IOException, InterruptedException {
+            probeRoot = Files.createDirectory(tempDir.resolve("probes"));
+            var volume = Files.createDirectory(tempDir.resolve("volume"));
+            UUID volumeId = WorkerWorkspaceLease.standaloneVolumeId(volume, true);
+            var worker = new Identity("worker-0", UUID.randomUUID());
+            lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId());
+            var mapper = new ObjectMapper();
+            store = new LaunchTicketStore(lease.launchDirectory(), volumeId, worker.workerId(), mapper);
+            platform = Mockito.mock(ManagedProcessController.PlatformProcessGroups.class);
+            processes = new WorkerRunProcesses(lease, volumeId, worker, new ManagedProcessController(store, platform));
+            processes.recoverPreviousLaunches(Duration.ofSeconds(1));
+            var settings = Mockito.mock(AcpProcessSettings.class);
+            Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn("/bin/true");
+            launcher = Mockito.spy(new AcpProcessLauncher(settings, mapper, processes));
+            manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class),
+                    Mockito.mock(WorkerRunProcessState.class), mapper, event -> {}, launcher);
+            probe = new AcpAgentModelProbe(launcher, manager, probeRoot, Duration.ofSeconds(30), null);
+        }
+
+        private void assertClean() throws IOException {
+            Assertions.assertEquals(0, manager.liveCount());
+            Assertions.assertTrue(store.readAll().isEmpty());
+            try (var remaining = Files.list(probeRoot)) {
+                Assertions.assertEquals(0, remaining.count());
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            lease.close();
+        }
     }
 
     private AcpProcessLauncher launcherReturning(AcpClientSideConnection connection) {
